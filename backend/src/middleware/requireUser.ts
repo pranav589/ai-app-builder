@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from "express"
 import { getCurrentUser } from "../services/current-user"
 import { SESSION_COOKIE } from "../services/session"
 import type { PublicUser } from "../services/users"
+import { logTiming } from "../services/timing"
 
 declare global {
   namespace Express {
@@ -31,7 +32,9 @@ export async function requireUser(req: Request, res: Response, next: NextFunctio
       res.status(401).json({ error: "Unauthorized" })
       return
     }
+    const t0 = Date.now()
     const user = await getCurrentUser(token)
+    logTiming("auth", `getCurrentUser ${req.method} ${req.path}`, Date.now() - t0)
     if (!user) {
       res.status(401).json({ error: "Unauthorized" })
       return

@@ -11,6 +11,8 @@ import { getProvider } from "@/lib/app-backend/registry"
 import type { AgentPhase } from "@app/shared/agent/types"
 import type { EditRequest } from "./protocol"
 import type { LiveRun } from "./registry"
+import { logTiming } from "../timing"
+import { refreshDeviceBuild } from "../device/device.service"
 
 export function friendlyError(e: unknown) {
   if (e instanceof AgentConfigError) return "The AI agent isn't configured on the server yet."
@@ -30,8 +32,10 @@ export function friendlyError(e: unknown) {
  * ours to take (a duplicate delivery or a run another worker holds).
  */
 export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: boolean }> {
+  const tClaim = Date.now()
   const row = await claimRun(runId)
   if (!row) return { taken: false }
+  logTiming(row.projectId, "claim-run", Date.now() - tClaim)
 
   const projectId = row.projectId
   const input = row.input as RunInput
@@ -39,39 +43,48 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
   const run = await createEventSink(runId, projectId)
   let ok = true
   let failure: string | undefined
+  const t0 = Date.now()
+  const step = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
+    const s = Date.now()
+    try {
+      return await fn()
+    } finally {
+      logTiming(projectId, name, Date.now() - s)
+    }
+  }
 
   try {
     if (input.task === "backend") {
       // Runs queued before providers were pluggable carry no provider: they were CloudHike's.
       const provider = getProvider(input.provider ?? DEFAULT_BACKEND_PROVIDER)
-      await provider.provision(run, projectId, input.userId!, parseServices(provider.id, input.services))
+      await step("backend-provision", () => provider.provision(run, projectId, input.userId!, parseServices(provider.id, input.services)))
     } else if (input.task === "plan") {
       // The fast router (Phase 8): a verified project with a built app gets
       // most chat messages classified and handled without the slow planner
       // call. Falls through to the planner for everything it isn't sure
       // about, exactly as if this didn't run.
-      const { handled } = await routeMessage(run, projectId)
+      const { handled } = await step("router", () => routeMessage(run, projectId))
       if (!handled) {
         const hasAssistant = await db
           .select({ id: messages.id })
           .from(messages)
           .where(and(eq(messages.projectId, projectId), eq(messages.sender, "assistant")))
           .limit(1)
-        const { approved, edit } = await runPlanning(run, projectId, { first: hasAssistant.length === 0 })
-        if (approved) await generate(run, projectId)
+        const { approved, edit } = await step("planning", () => runPlanning(run, projectId, { first: hasAssistant.length === 0 }))
+        if (approved) await step("generation", () => generate(run, projectId))
         // Changes to built screens skip the plan and the full build.
         else if (edit) {
-          const { needsPlan } = await dispatchEdit(run, projectId, edit, { escalate: true })
+          const { needsPlan } = await step("edit", () => dispatchEdit(run, projectId, edit, { escalate: true }))
           // It needed a new screen after all: plan it (once), then build just that.
           if (needsPlan) {
-            const again = await runPlanning(run, projectId, { first: false, nudge: NEW_SCREEN_NUDGE })
-            if (again.approved) await generate(run, projectId)
-            else if (again.edit) await dispatchEdit(run, projectId, again.edit)
+            const again = await step("planning-retry", () => runPlanning(run, projectId, { first: false, nudge: NEW_SCREEN_NUDGE }))
+            if (again.approved) await step("generation", () => generate(run, projectId))
+            else if (again.edit) await step("edit", () => dispatchEdit(run, projectId, again.edit!))
           }
         }
       }
     } else {
-      await generate(run, projectId)
+      await step("generation", () => generate(run, projectId))
     }
   } catch (e) {
     ok = false
@@ -87,6 +100,8 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
     await finishRun(runId, ok ? "succeeded" : "failed", failure).catch((e) => console.error("finishing agent run failed", runId, e))
     run.emit({ type: "done" })
     await run.close()
+    logTiming(projectId, `run total (task=${input.task} action=${input.action})`, Date.now() - t0, ok ? "ok" : "failed")
+    if (ok) void refreshDeviceBuild(projectId)
   }
   return { taken: true, ok }
 }
@@ -94,7 +109,9 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
 /** A build, then the connected backend's tables for any new collections. */
 async function generate(run: Parameters<typeof runGeneration>[0], projectId: string) {
   await runGeneration(run, projectId)
+  const t = Date.now()
   await syncBackendSchema(projectId)
+  logTiming(projectId, "sync-backend-schema", Date.now() - t)
 }
 
 /** Sends an edit through the change gateway. */

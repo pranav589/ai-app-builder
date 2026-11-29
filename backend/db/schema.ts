@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { boolean, customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
-// Mirrors the live CloudHike `users` table. `id` is the CloudHike Auth user id.
+// `id` is the identity provider's user id (a Supabase Auth id).
 export const users = pgTable("users", {
   id: text("id").primaryKey(),
   name: text("name"),
@@ -19,7 +19,7 @@ export type ProjectAsset = {
   name: string;
   type: string;
   size: number;
-  /** Object key in the CloudHike Storage bucket. */
+  /** Object key in the storage bucket. */
   key: string;
 };
 
@@ -69,7 +69,7 @@ export type Project = typeof projects.$inferSelect;
 // ---------------------------------------------------------------- agent runs
 // One row per agent run (planning, building, editing, repair). The partial
 // unique index allows a single active run per project across every server
-// instance and Cloudhike Jobs worker. Created by db/sql/agent-jobs.sql (npm run db:sql).
+// instance. Created by db/sql/agent-jobs.sql (npm run db:sql).
 export type AgentRunStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
 export const agentRuns = pgTable(
@@ -84,8 +84,6 @@ export const agentRuns = pgTable(
     /** What the worker should do: { task, action }. */
     input: jsonb("input"),
     status: text("status").$type<AgentRunStatus>().notNull().default("queued"),
-    /** Cloudhike Jobs run id; null when the run executes in-process. */
-    jobId: text("job_id"),
     attempts: integer("attempts").notNull().default(0),
     error: text("error"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -147,6 +145,25 @@ export const appSnapshots = pgTable(
 );
 
 export type AppSnapshotRow = typeof appSnapshots.$inferSelect;
+
+// ---------------------------------------------------------------- sessions
+/**
+ * The builder's own sign-in sessions (services/identity). Supabase Auth only checks the password;
+ * the cookie holds a random token and only its SHA-256 is stored, so a leaked table can't be
+ * replayed as cookies. No FK to `users`: the session is issued before `ensureUser` writes the row.
+ */
+export const userSessions = pgTable(
+  "user_sessions",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    userId: text("user_id").notNull(),
+    email: text("email").notNull(),
+    name: text("name"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("user_sessions_user_id").on(t.userId)]
+);
 
 // ---------------------------------------------------------------- app backends
 // Created by db/sql/cloudhike.sql (npm run db:sql). Secrets are encrypted at rest.
@@ -412,6 +429,8 @@ export const deviceBuilds = pgTable("device_builds", {
   projectId: text("project_id").primaryKey().references(() => projects.id, { onDelete: "cascade" }),
   userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   status: text("status").$type<DeviceBuildStatus>().notNull(),
+  /** The one platform this build exported: a single-platform `expo export` is about half the bundle and upload time of both. */
+  platform: text("platform").$type<BuildPlatform>().default("android").notNull(),
   /** projects.currentVersion this build was made from; set once ready, compared against the live value to show a "rebuild" badge. */
   builtVersion: integer("built_version"),
   /** S3 key prefix (e.g. "device/<projectId>/<buildId>/") holding this build's `expo export` output, including metadata.json. Set once ready. */

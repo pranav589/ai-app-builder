@@ -207,6 +207,16 @@ export async function getPublicProjectBySlug(slug: string) {
 /**
  * Looks up a project owned by a specific user by ID.
  */
+/** Ownership + status only, for callers that don't need the (large) project doc. */
+export async function getProjectStatusForUser(projectId: string, userId: string) {
+  const [project] = await db
+    .select({ id: projects.id, status: projects.status })
+    .from(projects)
+    .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
+    .limit(1);
+  return project ?? null;
+}
+
 export async function getProjectForUser(projectId: string, userId: string) {
   const [project] = await db
     .select({

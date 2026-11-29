@@ -2,11 +2,11 @@ import { eq } from "drizzle-orm"
 
 import { db, messages } from "@/db"
 import { readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
-import { emptyDataModel, normalizeDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
-import { asMotionLevel, baseThemeFromPlan, fallbackThemes, normalizeThemes, type AppTheme, type ThemePackage } from "@app/shared/app-runtime/theme"
+import { emptyDataModel, normalizeDataModel, withSeeds, type DataModel } from "@app/shared/app-runtime/data-model"
+import { asMotionLevel, baseThemeFromPlan, fallbackThemes, normalizeThemes, type AppTheme, type MotionLevel, type ThemePackage } from "@app/shared/app-runtime/theme"
 import { autoImport, checkFile, projectExports, screenPath, type ProjectFiles } from "@app/shared/app-project/project"
 import { undefinedNames } from "@/lib/app-project/analyze"
-import { applyHunks, parseEdits } from "@/lib/app-project/patch"
+import { applyHunks } from "@/lib/app-project/patch"
 import { ICONS } from "@app/shared/app-project/icons"
 import { platformFiles } from "@/lib/app-project/templates"
 import { PLATFORM_KIT_FILES } from "@/lib/app-project/platform-kits"
@@ -14,16 +14,18 @@ import { withApiClientDeps } from "@/lib/app-project/api-client"
 import { compileManifest } from "@app/shared/manifest/compile"
 import { syncManifest } from "@app/shared/manifest/migrate"
 import { coderAdapter } from "@/lib/verify/coder"
-import { MAX_REPAIRS, runChange } from "@/lib/verify/run"
+import { MAX_REPAIRS, runChange, type ModelAdapter } from "@/lib/verify/run"
 import { verifiedNewScreenPrompt } from "@/lib/verify/prompts"
+import { toolCallsToFileMap, type ToolCallLog } from "@/lib/verify/tools"
 import { commitSnapshot } from "@/lib/versions/store"
-import { getAgents, heartbeat, streamText } from "./agents"
+import { getAgents, heartbeat, runWithTools } from "./agents"
 import { regenOutcome, screenSideFiles, storedSideFiles } from "./generation-guard"
 import { latestPlan, loadProject, saveDoc, saveMessage, saveScreens, setPhase } from "./history"
 import { fillSeedImages } from "./seed-images"
 import {
   fixPrompt,
   foundationPrompt,
+  type FoundationPart,
   layoutsPrompt,
   routeContracts,
   shellPrompt,
@@ -31,60 +33,74 @@ import {
 import {
   componentsHash,
   dataHash,
-  extractCode,
-  parseFiles,
-  parseFoundationJson,
   screenBuildHash,
   screenSpecHash,
   shellHash,
   themeHash,
 } from "./protocol"
+import { toolCallsToFoundation } from "./tools"
 import type { LiveRun } from "./registry"
 import type { AppPlan, BuildProgress, GeneratedScreen } from "@app/shared/agent/types"
 import { emitAttempts, verifyDebugFail } from "./verify-glue"
+import { logTiming } from "../timing"
 
 // ---------------------------------------------------------------- foundation
 
-/**
- * Makes the theme package and data model the screens are built on. Parts
- * that are still current are kept (a plan tweak that doesn't touch the design
- * keeps the creator's chosen theme). Never fails: a broken AI answer falls
- * back to derived themes and an empty data model.
- */
-async function buildFoundation(
-  run: LiveRun,
-  plan: AppPlan,
-  doc: AppDoc
-): Promise<{ themes: ThemePackage; data: DataModel }> {
-  const tHash = themeHash(plan)
-  const dHash = dataHash(plan)
-  let themes = doc.themes?.hash === tHash && doc.themes.themes.length ? doc.themes : undefined
-  let data = doc.data?.hash === dHash ? doc.data : undefined
-  if (themes && data) return { themes, data }
-
+/** One foundation call; never throws (a broken AI answer means the caller uses its fallback). */
+async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart, existing?: DataModel) {
   const { foundation } = getAgents()
   const hb = heartbeat(run, () => "Creating the theme package and app data")
-  let raw = ""
   try {
     const base = fallbackThemes(plan)[0]
-    raw = await streamText(foundation, foundationPrompt(plan, base, new Date().toISOString().slice(0, 10), data ? undefined : doc.data), () => hb.touch())
+    const { toolCalls } = await runWithTools(foundation, foundationPrompt(plan, base, new Date().toISOString().slice(0, 10), part, existing))
+    return toolCallsToFoundation(toolCalls)
   } catch (e) {
-    console.warn("foundation generation failed, using fallbacks", e instanceof Error ? e.message : e)
+    console.warn(`foundation (${part}) generation failed, using fallbacks`, e instanceof Error ? e.message : e)
+    return null
   } finally {
     hb.stop()
   }
-  const parsed = parseFoundationJson(raw)
+}
 
-  if (!themes) {
-    const list = parsed?.themes ? normalizeThemes(parsed.themes, plan) : fallbackThemes(plan)
-    const keep = doc.themes?.activeId
-    themes = { themes: list, activeId: list.some((t) => t.id === keep) ? keep! : list[0].id, hash: tHash, motion: asMotionLevel(parsed?.motion) }
-  }
-  if (!data) {
+/**
+ * The data schema and motion level the screens are built on (kept when still
+ * current), and `seeded`: the same model once a second call has written the
+ * full seed records. Screens only need the schema to start writing, so they
+ * don't wait for the seeds. Never fails: a broken schema answer falls back to
+ * an empty data model, a broken seeds answer to the one example record each.
+ */
+async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc): Promise<{ data: DataModel; motion?: MotionLevel; seeded: Promise<DataModel> }> {
+  const dHash = dataHash(plan)
+  let data: DataModel
+  let motion: MotionLevel | undefined
+  if (doc.data?.hash === dHash) {
+    data = doc.data
+  } else {
+    const parsed = await foundationCall(run, plan, "schema", doc.data)
     const fresh = parsed?.data ? normalizeDataModel(parsed.data, dHash) : emptyDataModel(dHash)
     data = doc.data ? mergeDataModels(doc.data, fresh, dHash) : fresh
+    motion = parsed?.motion ? asMotionLevel(parsed.motion) : undefined
   }
-  return { themes, data }
+  // Collections still on a single example record (just written, or left so
+  // by a build that stopped before its seeds landed) get their full seed data.
+  const thin = data.collections.filter((c) => c.seed.length <= 1)
+  const schema = data
+  const seeded = thin.length ? foundationCall(run, plan, "seeds", { ...schema, collections: thin }).then((r) => withSeeds(schema, r?.data)) : Promise.resolve(schema)
+  return { data, motion, seeded }
+}
+
+/**
+ * The theme package. Kept when the design is unchanged (a plan tweak that
+ * doesn't touch the design keeps the creator's chosen theme). Never fails:
+ * falls back to themes derived from the plan.
+ */
+async function buildThemes(run: LiveRun, plan: AppPlan, doc: AppDoc): Promise<ThemePackage> {
+  const tHash = themeHash(plan)
+  if (doc.themes?.hash === tHash && doc.themes.themes.length) return doc.themes
+  const parsed = await foundationCall(run, plan, "themes")
+  const list = parsed?.themes ? normalizeThemes(parsed.themes, plan) : fallbackThemes(plan)
+  const keep = doc.themes?.activeId
+  return { themes: list, activeId: list.some((t) => t.id === keep) ? keep! : list[0].id, hash: tHash, motion: parsed?.motion ? asMotionLevel(parsed.motion) : undefined }
 }
 
 /**
@@ -157,24 +173,16 @@ async function checkAndFix(
     const whole = attempt === MAX_FIXES - 1
     console.warn(`[fix] ${path} attempt ${attempt + 1} (${whole ? "whole file" : "patch"}):`, blocking(problems))
     try {
-      const info: { finishReason?: string } = {}
-      const raw = await streamText(fixer, fixPrompt(path, current, problems, whole ? "file" : "patch"), () => hb.touch(), undefined, info)
-      // A cut-off reply is unusable; don't let it replace anything.
-      if (info.finishReason === "length") {
-        console.warn(`[fix] ${path}: fixer output cut off at the limit`)
-        continue
-      }
+      const { toolCalls } = await runWithTools(fixer, fixPrompt(path, current, problems, whole ? "file" : "patch"))
       let candidate: string | null = null
-      const edits = parseEdits(raw).filter((e) => e.path === path || e.path.endsWith(path.split("/").pop()!))
-      for (const e of edits) {
-        if (e.kind === "file") candidate = e.code
-        else {
-          const applied = applyHunks(candidate ?? current, e.hunks)
+      const matchesPath = (p: string) => p === path || p.endsWith(path.split("/").pop()!)
+      for (const call of toolCalls) {
+        if (call.name === "write_file" && matchesPath((call.args as { path: string }).path)) candidate = (call.args as { content: string }).content
+        else if (call.name === "edit_file" && matchesPath((call.args as { path: string }).path)) {
+          const applied = applyHunks(candidate ?? current, (call.args as { hunks: { search: string; replace: string }[] }).hunks)
           if (!applied.failed.length) candidate = applied.code
         }
       }
-      // A bare code reply (no blocks) is a whole file.
-      if (candidate === null && !edits.length && /export\s+default|export\s+(function|const)/.test(raw)) candidate = extractCode(raw)
       if (candidate === null) continue
       const next = inspectFile(path, candidate, files)
       // Keep the fix only if it is no worse. A runtime report counts as fixed once the model has rewritten the file.
@@ -271,9 +279,9 @@ async function buildShell(
   const templates = templateShell(plan)
   const { shell } = getAgents()
   const hb = heartbeat(run, () => (keep ? "Updating navigation" : "Setting up navigation and components"))
-  let raw = ""
+  let toolCalls: ToolCallLog = []
   try {
-    raw = await streamText(shell, keep ? layoutsPrompt(plan, theme, keep.layouts, keep.components) : shellPrompt(plan, theme), () => hb.touch())
+    ;({ toolCalls } = await runWithTools(shell, keep ? layoutsPrompt(plan, theme, keep.layouts, keep.components) : shellPrompt(plan, theme)))
   } catch (e) {
     console.warn("shell generation failed", e instanceof Error ? e.message : e)
   } finally {
@@ -282,7 +290,7 @@ async function buildShell(
   const hasTabs = plan.screens.some((s) => s.presentation === "tab")
   const allowed = keep ? LAYOUT_PATH : SHELL_PATH
   const generated = Object.fromEntries(
-    Object.entries(parseFiles(raw)).filter(([p]) => allowed.test(p) && (hasTabs || !p.startsWith("app/(tabs)/")))
+    Object.entries(toolCallsToFileMap(toolCalls)).filter(([p]) => allowed.test(p) && (hasTabs || !p.startsWith("app/(tabs)/")))
   )
   // Screens don't exist yet, but layouts may reference their files.
   const placeholders = Object.fromEntries(plannedPaths.map((p) => [p, ""]))
@@ -357,7 +365,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   })
   run.emit({ type: "build_start", message: buildMsg, screens })
 
-  // Themes + data and the shell don't depend on each other: build them in
+  // Data, themes and the shell don't depend on each other: build them in
   // parallel. The shell is designed against the plan's own palette, which
   // is what the theme package's first theme is anyway.
   const designTheme = baseThemeFromPlan(plan)
@@ -366,13 +374,21 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     type: "status",
     text: keepShell ? "Creating the theme package and app data" : keepComponents ? "Updating navigation, themes and data" : "Setting up themes, data and navigation",
   })
-  const [{ themes, data }, shellFiles] = await Promise.all([
-    buildFoundation(run, plan, doc).then(async (r) => {
-      console.info(`[build ${projectId}] foundation ${Date.now() - t0}ms`)
-      const data = await fillSeedImages(r.data, run)
-      const result = { themes: r.themes, data }
-      run.emit({ type: "foundation", themes: result.themes, data: result.data })
-      return result
+  const themesReady = buildThemes(run, plan, doc).then((t) => {
+    logTiming(projectId, "foundation themes", Date.now() - t0)
+    return t
+  })
+  const [{ data: schemaData, motion: dataMotion, seeded }, shellFiles] = await Promise.all([
+    buildData(run, plan, doc).then((r) => {
+      logTiming(projectId, "foundation schema", Date.now() - t0)
+      const seeded = r.seeded.then(async (full) => {
+        logTiming(projectId, "foundation seeds", Date.now() - t0)
+        const tImages = Date.now()
+        const withImages = await fillSeedImages(full, run)
+        logTiming(projectId, "seed-images", Date.now() - tImages)
+        return withImages
+      })
+      return { data: r.data, motion: r.motion, seeded }
     }),
     keepShell
       ? Object.fromEntries(Object.entries(doc.files!).filter(([p]) => SHELL_PATH.test(p)))
@@ -388,10 +404,30 @@ export async function runGeneration(run: LiveRun, projectId: string) {
             ? { components: oldComponents, layouts: Object.fromEntries(Object.entries(doc.files ?? {}).filter(([p]) => LAYOUT_PATH.test(p))) }
             : undefined
         ).then((r) => {
-          console.info(`[build ${projectId}] shell ${Date.now() - t0}ms (${Object.keys(r).length} files)`)
+          logTiming(projectId, "shell (layouts+components)", Date.now() - t0, `files=${Object.keys(r).length}`)
           return r
         }),
   ])
+
+  // The full seed records replace this when they land (seedsLanded below).
+  let data = schemaData
+
+  // Screens need the data model and motion level, not the theme colors (they
+  // only read tokens, which every theme defines), so they don't wait for the
+  // themes call: until it lands they build on a provisional package. It has
+  // no hash, so a build that dies before the real themes arrive regenerates
+  // them next time. Kept themes, or a data model kept without a motion level,
+  // mean waiting is free or unavoidable.
+  const themesCurrent = doc.themes?.hash === themeHash(plan) && !!doc.themes.themes.length
+  let themes: ThemePackage
+  if (themesCurrent || !dataMotion) {
+    const t = await themesReady
+    themes = { ...t, motion: themesCurrent ? t.motion : (dataMotion ?? t.motion) }
+  } else {
+    const list = doc.themes?.themes.length ? doc.themes.themes : fallbackThemes(plan)
+    themes = { themes: list, activeId: list.some((t) => t.id === doc.themes?.activeId) ? doc.themes!.activeId : list[0].id, hash: "", motion: dataMotion }
+  }
+  run.emit({ type: "foundation", themes, data })
 
   // Project files: platform modules and config, then the shell. On the
   // Navigation and typed nav/data files come from the manifest compiler,
@@ -405,14 +441,39 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // build after that has to re-merge them back in or they silently vanish
   // the moment any edit (not just a connect/disconnect) rebuilds this file,
   // even though the connected screens still import @/lib/api and need them.
-  const platform = { ...platformFiles(plan, themes, data), ...PLATFORM_KIT_FILES }
-  if (doc.backend.provider !== "local" && platform["package.json"]) platform["package.json"] = withApiClientDeps(platform["package.json"])
+  const platformFor = (t: ThemePackage) => {
+    const out = { ...platformFiles(plan, t, data), ...PLATFORM_KIT_FILES }
+    if (doc.backend.provider !== "local" && out["package.json"]) out["package.json"] = withApiClientDeps(out["package.json"])
+    return out
+  }
+  let platform = platformFor(themes)
   const manifest = syncManifest({ ...doc, data }, plan)
   const generated = compileManifest(manifest, { connected: doc.backend.provider !== "local" })
   let sideFiles = storedSideFiles(doc.files ?? {}, (p) => SHELL_PATH.test(p))
   let files: ProjectFiles = { ...platform, ...shellFiles, ...generated, ...sideFiles }
   await saveDoc(projectId, { ...doc, screens, themes, data, files, manifest, shellHash: sHash, componentsHash: cHash })
   run.emit({ type: "files", files })
+
+  // The real themes, once the parallel call lands (mid-build): the preview restyles, nothing is rebuilt.
+  // The full seed records, once their call lands: the preview fills in, and
+  // every screen's verdict waits for them (the render gate runs screens
+  // against the seed data), so no screen is ever checked against examples only.
+  const seedsLanded = seeded.then((full) => {
+    data = full
+    platform = platformFor(themes)
+    files = { ...platform, ...shellFiles, ...generated, ...sideFiles }
+    run.emit({ type: "foundation", themes, data })
+    run.emit({ type: "files", files })
+  })
+  const themesLanded = themes.hash
+    ? Promise.resolve()
+    : themesReady.then((t) => {
+        themes = { ...t, motion: themes.motion }
+        platform = platformFor(themes)
+        files = { ...platform, ...shellFiles, ...generated, ...sideFiles }
+        run.emit({ type: "foundation", themes, data })
+        run.emit({ type: "files", files })
+      })
 
   // Several screens finish at once now, so progress saves are queued: each
   // write carries the latest state and they run one after another, in order.
@@ -441,11 +502,18 @@ export async function runGeneration(run: LiveRun, projectId: string) {
 
   let failures = 0
   const kept: string[] = []
-  const buildScreen = async (screenId: string, n: number) => {
+  // The lead screen's first checked draft, the style reference for screens started before it's verified.
+  let lead: { code: string; problems?: string } | undefined
+  let releaseLead = () => {}
+  const leadReady = new Promise<void>((resolve) => (releaseLead = resolve))
+
+  const buildScreen = async (screenId: string, n: number, isLead = false) => {
     const spec = plan.screens.find((s) => s.id === screenId)!
     const path = screenPath(spec)
-    // The first finished screen keeps the rest consistent.
-    const reference = screens.find((s) => s.state === "ready" && s.code && s.id !== screenId)?.code
+    // A finished screen keeps the rest consistent; before one exists, the lead's draft does.
+    const verified = screens.find((s) => s.state === "ready" && s.code && s.id !== screenId)?.code
+    const reference = verified ?? (lead?.code || undefined)
+    const referenceProblems = verified || !lead?.code ? undefined : lead.problems
 
     active.add(spec.name)
     void update(screenId, { state: "generating", error: undefined, code: undefined })
@@ -456,6 +524,8 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     const hb = heartbeat(run, statusText)
     let code = ""
     let error: string | undefined
+    let resetPending = false
+    let attemptDraft = ""
     try {
       // A brand-new screen goes through the same change gateway an edit
       // does: the coder model (@/kit, typed @/nav and @/data/types), bounded
@@ -469,22 +539,42 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         data,
         components: components(),
         styleReference: reference?.slice(0, STYLE_REF_LIMIT),
+        referenceProblems,
         contracts,
         motion: themes.motion ?? "subtle",
       })
-      const result = await runChange({ files: allFiles }, prompt, coderAdapter, {
+      const model: ModelAdapter = async (turns, onDelta) => {
+        const reply = await coderAdapter(turns, onDelta)
+        await seedsLanded
+        allFiles["data/seed.json"] = files["data/seed.json"]
+        return reply
+      }
+      const result = await runChange({ files: allFiles }, prompt, model, {
         debugFail: verifyDebugFail(),
         projectKey: projectId,
         onDelta: (delta) => {
           hb.touch()
+          // A retry that rewrites the file replaces the live preview (the
+          // client clears its buffer for this screen id on screen_start); a
+          // patch-only retry streams nothing, so the previous draft stays up.
+          if (resetPending) {
+            resetPending = false
+            run.emit({ type: "screen_start", id: screenId, index: n, total: todo.length })
+          }
+          if (delta.length > attemptDraft.length) attemptDraft = delta
           run.emit({ type: "screen_delta", id: screenId, delta })
         },
-        onState: (state) => {
-          if (state !== "writing" && state !== "repairing") return
-          // Reset the live preview for the retry; the client clears its
-          // buffer for this screen id on screen_start.
-          run.emit({ type: "screen_start", id: screenId, index: n, total: todo.length })
-          run.emit({ type: "status", text: state === "repairing" ? `Retrying ${spec.name}` : statusText() })
+        onState: (state, info) => {
+          if (state === "writing" || state === "repairing") {
+            resetPending = true
+            attemptDraft = ""
+            run.emit({ type: "status", text: state === "repairing" ? `Retrying ${spec.name}` : statusText() })
+          }
+          // The lead's first verdict releases the other screens: with its draft (the longest file it wrote), plus what the verifier rejected in it, if anything.
+          if (isLead && !lead && (state === "committed" || (state === "verifying" && info?.startsWith("failed at")))) {
+            lead = { code: attemptDraft, problems: state === "committed" ? undefined : info!.replace(/^failed at \w+: /, "") }
+            releaseLead()
+          }
         },
       })
       emitAttempts(run, result.attempts)
@@ -499,13 +589,15 @@ export async function runGeneration(run: LiveRun, projectId: string) {
           files = { ...files, ...extra }
           run.emit({ type: "files", files })
         }
-        console.info(`[build ${projectId}] screen ${screenId}: verified in ${Date.now() - started}ms (${result.attempts.length} attempt${result.attempts.length === 1 ? "" : "s"})`)
+        logTiming(projectId, `screen ${screenId}`, Date.now() - started, `attempts=${result.attempts.length}`)
       }
     } catch (e) {
       error = e instanceof Error ? e.message : "Generation failed."
       console.error("screen generation failed", screenId, e)
     } finally {
       hb.stop()
+      // Whatever happened, the others never wait past the lead's own end.
+      if (isLead) releaseLead()
     }
 
     active.delete(spec.name)
@@ -517,24 +609,33 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     if (active.size) run.emit({ type: "status", text: statusText() })
   }
 
-  // The first screen alone sets the visual reference (unless one is already
-  // built); the rest are built a few at a time.
+  // The first screen sets the visual reference (unless one is already
+  // built). The rest start at its first verdict rather than once it's fully
+  // verified: a draft that failed goes along with the verifier's complaints,
+  // so they learn from its mistakes instead of waiting out its repairs.
   const tBuild = Date.now()
   const queue = todo.map((id, n) => [id, n] as const)
+  const drain = async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) await buildScreen(next[0], next[1])
+  }
+  const tasks: Promise<void>[] = []
   if (!screens.some((s) => s.state === "ready" && s.code) && queue.length) {
     const [id, n] = queue.shift()!
-    await buildScreen(id, n)
+    // The lead's slot drains the queue once it's done, so concurrency stays at SCREEN_CONCURRENCY.
+    tasks.push(buildScreen(id, n, true).then(drain))
+    await Promise.race([leadReady, tasks[0]])
+    logTiming(projectId, "lead screen released the rest", Date.now() - tBuild, lead?.problems ? "draft failed a check" : "draft passed")
   }
-  const workers = Array.from({ length: Math.min(SCREEN_CONCURRENCY, queue.length) }, async () => {
-    for (let next = queue.shift(); next; next = queue.shift()) await buildScreen(next[0], next[1])
-  })
-  await Promise.all(workers)
-  await saveChain
-  console.info(`[build ${projectId}] ${todo.length} screens in ${Date.now() - tBuild}ms (concurrency ${SCREEN_CONCURRENCY})`)
+  // Each drain() takes its first screen synchronously, so this stops once the queue is spoken for.
+  while (tasks.length < SCREEN_CONCURRENCY && queue.length) tasks.push(drain())
+  await Promise.all(tasks)
+  await Promise.all([saveChain, themesLanded, seedsLanded])
+  logTiming(projectId, "screens (all)", Date.now() - tBuild, `count=${todo.length} concurrency=${SCREEN_CONCURRENCY}`)
 
   // The shell is kept; refresh only in case a later build changes it.
   files = { ...platform, ...shellFiles, ...generated, ...sideFiles }
   const finalDoc: AppDoc = { ...doc, screens, themes, data, files, manifest, shellHash: sHash, componentsHash: cHash }
+  const tCommit = Date.now()
   const { version, doc: committedDoc } = await commitSnapshot(projectId, finalDoc, {
     author: project.userId,
     intent: todo.length ? `Built ${todo.length} screen${todo.length === 1 ? "" : "s"}` : "Rebuilt (no screens changed)",
@@ -543,6 +644,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // commitSnapshot may have pruned package.json/app.json; the client's code
   // tab is built from the files stream, not a fresh read of this commit, so
   // without this it would show the pre-prune files until reopened.
+  logTiming(projectId, "commit-snapshot", Date.now() - tCommit)
   if (committedDoc.files && committedDoc.files !== files) run.emit({ type: "files", files: committedDoc.files })
   await setPhase(projectId, "ready")
   run.emit({ type: "phase", phase: "ready" })

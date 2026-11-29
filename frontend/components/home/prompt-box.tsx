@@ -46,8 +46,6 @@ type PendingFile = {
 // idle -> (uploading ->) creating -> done, then we navigate to the workspace.
 type Phase = "idle" | "uploading" | "creating" | "done"
 
-const PENDING_PROMPT_KEY = "ch_pending_prompt"
-
 const SUGGESTIONS = [
   "A habit tracker with streaks and reminders",
   "A minimalist recipe app with grocery lists",
@@ -59,13 +57,12 @@ const SUGGESTIONS = [
 
 export function PromptBox() {
   const router = useRouter()
-  const { user, isPending, openAuthDialog } = useAuth()
+  const { user, openAuthDialog } = useAuth()
   const [value, setValue] = React.useState("")
   const [files, setFiles] = React.useState<PendingFile[]>([])
   const [phase, setPhase] = React.useState<Phase>("idle")
   const [progress, setProgress] = React.useState(0)
   const [error, setError] = React.useState<string | null>(null)
-  const [droppedFiles, setDroppedFiles] = React.useState(0)
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const filesRef = React.useRef(files)
   filesRef.current = files
@@ -181,47 +178,11 @@ export function PromptBox() {
     if (!user) {
       // The prompt and files stay in this component's state while the dialog is
       // open, so nothing is lost; the project is created right after signing in.
-      openAuthDialog({
-        mode: "sign-up",
-        onSuccess: () => createProject(prompt, files),
-        // A GitHub/Google sign-in reloads the page: keep the text across it.
-        // Files can't survive a reload; remember how many so we can say so.
-        onBeforeSocialRedirect: () => {
-          try {
-            sessionStorage.setItem(
-              PENDING_PROMPT_KEY,
-              JSON.stringify({ prompt, fileCount: files.length })
-            )
-          } catch {
-            // storage unavailable: the prompt is simply not restored
-          }
-        },
-      })
+      openAuthDialog({ mode: "sign-up", onSuccess: () => createProject(prompt, files) })
       return
     }
     createProject(prompt, files)
   }
-
-  // After a GitHub/Google round trip the page has reloaded: restore what the user typed.
-  // With no files to re-attach and a signed-in user, carry straight on.
-  const resumedRef = React.useRef(false)
-  React.useEffect(() => {
-    if (isPending || resumedRef.current) return
-    resumedRef.current = true
-    let pending: { prompt: string; fileCount: number } | null = null
-    try {
-      const raw = sessionStorage.getItem(PENDING_PROMPT_KEY)
-      sessionStorage.removeItem(PENDING_PROMPT_KEY)
-      pending = raw ? JSON.parse(raw) : null
-    } catch {
-      return
-    }
-    if (!pending?.prompt) return
-    setValue(pending.prompt)
-    setDroppedFiles(pending.fileCount)
-    if (user && pending.fileCount === 0) createProject(pending.prompt, [])
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPending])
 
   const statusText =
     phase === "uploading"
@@ -352,12 +313,6 @@ export function PromptBox() {
         <p role="alert" className="mt-4 flex items-center justify-center gap-2 text-sm text-destructive">
           <AlertCircle className="size-4 shrink-0" />
           {error}
-        </p>
-      )}
-      {droppedFiles > 0 && !busy && (
-        <p role="status" className="mt-2 text-center text-sm text-muted-foreground">
-          Signing in reloaded the page, so please re-attach your {droppedFiles}{" "}
-          {droppedFiles === 1 ? "file" : "files"}, then press Send.
         </p>
       )}
 

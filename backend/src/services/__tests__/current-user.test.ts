@@ -11,9 +11,10 @@ vi.mock("@/lib/identity", async (orig) => ({
 }))
 vi.mock("@/lib/users", () => ({ ensureUser: (u: IdentityUser) => ensureUser(u) }))
 
-const { getCurrentUser, ServiceUnavailableError } = await import("../current-user")
+const { forgetSession, getCurrentUser, ServiceUnavailableError } = await import("../current-user")
 
 beforeEach(() => {
+  forgetSession("tok")
   getSessionUser.mockReset()
   ensureUser.mockClear()
 })
@@ -39,5 +40,21 @@ describe("getCurrentUser", () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     getSessionUser.mockRejectedValue(new Error("down"))
     await expect(getCurrentUser("tok")).rejects.toBeInstanceOf(ServiceUnavailableError)
+  })
+
+  it("reuses a confirmed session and its user row for later requests", async () => {
+    getSessionUser.mockResolvedValue({ id: "u1", email: "a@b.c", name: "A" })
+    await getCurrentUser("tok")
+    await getCurrentUser("tok")
+    expect(getSessionUser).toHaveBeenCalledTimes(1)
+    expect(ensureUser).toHaveBeenCalledTimes(1)
+  })
+
+  it("asks the provider again after forgetSession (sign-out)", async () => {
+    getSessionUser.mockResolvedValue({ id: "u1", email: "a@b.c", name: "A" })
+    await getCurrentUser("tok")
+    forgetSession("tok")
+    getSessionUser.mockResolvedValue(null)
+    expect(await getCurrentUser("tok")).toBeNull()
   })
 })

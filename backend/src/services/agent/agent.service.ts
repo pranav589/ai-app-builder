@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm"
 import { db, projects } from "@/db"
-import { getLastMessageSender, getProjectForUser, updateProjectTheme as dbUpdateTheme } from "../projects/projects.service"
+import { getLastMessageSender, getProjectForUser, getProjectStatusForUser, updateProjectTheme as dbUpdateTheme } from "../projects/projects.service"
 import { executeRun } from "./execute"
 import { parseElementRef } from "@app/shared/agent/element-context"
 import { latestPlan, saveUserMessage, applyCanvasEdits as orchestratorCanvasEdits, repairFile } from "./orchestrator"
@@ -11,13 +11,11 @@ import {
   finishRun,
   holdRun,
   openRun,
-  setJobId,
   silentRun,
   streamRun,
   type RunInput,
 } from "./run-store"
 import type { AgentPhase } from "@app/shared/agent/types"
-import { agentRunner, jobQueue, jobTimeoutSeconds, JobsError, type IncomingHeaders } from "../jobs"
 import { MAX_PROMPT_LENGTH } from "@app/shared/project-rules"
 import { DEFAULT_BACKEND_PROVIDER, parseServices, providerInfo } from "@app/shared/app-backend/providers"
 import { getProvider } from "../app-backend/registry"
@@ -25,6 +23,8 @@ import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { claimRepairAttempt } from "./repair-cap"
 import { AgentConfigError } from "./config"
 import type { ElementEdit } from "@app/shared/preview/protocol"
+import { logTiming } from "../timing"
+import { refreshDeviceBuild } from "../device/device.service"
 
 export type AgentActionInput = {
   action: RunInput["action"]
@@ -45,6 +45,7 @@ export async function handleAgentAction(
   body: AgentActionInput,
   signal?: AbortSignal
 ): Promise<AgentActionResult> {
+  const t0 = Date.now()
   const action = body.action
   const ACTIONS = ["start", "resume", "message", "approve", "backend"]
   if (!ACTIONS.includes(action)) {
@@ -61,12 +62,12 @@ export async function handleAgentAction(
     return { type: "json", status: 400, body: { error: `Keep messages under ${MAX_PROMPT_LENGTH} characters.` } }
   }
 
-  const project = await getProjectForUser(projectId, userId)
+  // Independent lookups against a remote DB: run them side by side.
+  const [project, live] = await Promise.all([getProjectStatusForUser(projectId, userId), waitOutShortRun(projectId, signal)])
   if (!project) {
     return { type: "json", status: 404, body: { error: "Project not found." } }
   }
 
-  const live = await activeRun(projectId)
   if (live) {
     if (live.kind === "agent" && (action === "start" || action === "resume")) {
       const resp = await streamRun(live.id, { join: true, signal })
@@ -120,54 +121,30 @@ export async function handleAgentAction(
     throw e
   }
 
-  let runner: "queue" | "inline"
-  try {
-    runner = agentRunner()
-  } catch (e) {
-    console.error(e)
-    await failQueuedRun(run.id, String(e), "The agent isn't configured on the server yet.")
-    const resp = await streamRun(run.id, { join: false, signal })
-    return { type: "stream", response: resp }
-  }
-
-  if (runner === "queue") {
-    try {
-      const job = await jobQueue.enqueue({
-        path: "/api/jobs/agent",
-        body: { runId: run.id },
-        timeoutSeconds: jobTimeoutSeconds(),
-        retries: 2,
-      })
-      await setJobId(run.id, job.id)
-    } catch (e) {
-      const message =
-        e instanceof JobsError && e.status === 402
-          ? "The server ran out of job-queue compute minutes. Top up the queue's account to keep generating."
-          : "Could not start the agent."
-      await failQueuedRun(run.id, String(e), message)
-      if (!(e instanceof JobsError)) console.error("enqueue agent job failed", run.id, e)
-    }
-  } else {
-    void executeRun(run.id).catch((e) => console.error("in-process agent run failed", run.id, e))
-  }
+  void executeRun(run.id).catch((e) => console.error("in-process agent run failed", run.id, e))
+  logTiming(projectId, `agent request pre-run (action=${action})`, Date.now() - t0)
 
   const resp = await streamRun(run.id, { join: false, signal })
   return { type: "stream", response: resp }
 }
 
-export async function handleJobWorker(raw: string, headers: IncomingHeaders) {
-  if (!jobQueue.verifySignature(raw, headers)) {
-    return { status: 401, body: { error: "Bad signature" } }
+/** How long a message waits for a repair or canvas edit (seconds of work) to free the project. */
+const SHORT_RUN_WAIT_MS = 60_000
+
+/**
+ * A runtime-crash repair or canvas edit holds the project for a few seconds,
+ * often right after an edit lands, exactly when the user sends the next
+ * message. Waiting it out beats rejecting the message. Returns the run still
+ * active afterwards (an agent run, or a short one that overran), if any.
+ */
+async function waitOutShortRun(projectId: string, signal?: AbortSignal) {
+  const until = Date.now() + SHORT_RUN_WAIT_MS
+  let live = await activeRun(projectId)
+  while (live && live.kind !== "agent" && Date.now() < until && !signal?.aborted) {
+    await new Promise((r) => setTimeout(r, 500))
+    live = await activeRun(projectId)
   }
-
-  let runId = ""
-  try {
-    runId = String((JSON.parse(raw) as { runId?: unknown }).runId ?? "")
-  } catch {}
-  if (!runId) return { status: 400, body: { error: "Bad request" } }
-
-  const result = await executeRun(runId)
-  return { status: 200, body: { runId, ...result } }
+  return live
 }
 
 export async function handleCanvasEdits(
@@ -206,6 +183,7 @@ export async function handleCanvasEdits(
     await finishRun(lock.id, ok ? "succeeded" : "failed").catch((e) =>
       console.error("releasing canvas-edit lock failed", e)
     )
+    if (ok) void refreshDeviceBuild(projectId)
   }
 }
 
@@ -258,6 +236,7 @@ export async function handleRepairFile(userId: string, projectId: string, path: 
     await finishRun(lock.id, ok ? "succeeded" : "failed").catch((e) =>
       console.error("releasing repair lock failed", e)
     )
+    if (ok) void refreshDeviceBuild(projectId)
   }
 }
 

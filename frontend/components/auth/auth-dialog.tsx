@@ -23,21 +23,18 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
-import { GitHubIcon, GoogleIcon } from "@/components/auth/social-icons"
-import type { AuthMode, AuthUser, SocialProvider } from "@/components/auth/auth-provider"
+import type { AuthMode, AuthUser } from "@/components/auth/auth-provider"
 import { apiClient, getApiErrorData, getApiErrorMessage } from "@/lib/api-client"
 
 type Props = {
   open: boolean
   mode: AuthMode
-  initialError?: string | null
   onModeChange: (mode: AuthMode) => void
   onClose: () => void
   onSuccess: (user: AuthUser) => void
-  onSocial: (provider: SocialProvider) => void
 }
 
-export function AuthDialog({ open, mode, initialError, onModeChange, onClose, onSuccess, onSocial }: Props) {
+export function AuthDialog({ open, mode, onModeChange, onClose, onSuccess }: Props) {
   const [busy, setBusy] = React.useState(false)
 
   return (
@@ -47,11 +44,9 @@ export function AuthDialog({ open, mode, initialError, onModeChange, onClose, on
         <AuthForm
           key={mode}
           mode={mode}
-          initialError={initialError}
           onBusyChange={setBusy}
           onModeChange={onModeChange}
           onSuccess={onSuccess}
-          onSocial={onSocial}
         />
       </DialogContent>
     </Dialog>
@@ -60,19 +55,16 @@ export function AuthDialog({ open, mode, initialError, onModeChange, onClose, on
 
 function AuthForm({
   mode,
-  initialError,
   onBusyChange,
   onModeChange,
   onSuccess,
-  onSocial,
-}: Pick<Props, "mode" | "initialError" | "onModeChange" | "onSuccess" | "onSocial"> & {
+}: Pick<Props, "mode" | "onModeChange" | "onSuccess"> & {
   onBusyChange?: (busy: boolean) => void
 }) {
   const isSignUp = mode === "sign-up"
   const [values, setValues] = React.useState({ name: "", email: "", password: "" })
   const [errors, setErrors] = React.useState<FieldErrors>({})
-  const [formError, setFormError] = React.useState<string | null>(initialError ?? null)
-  const [socialLoading, setSocialLoading] = React.useState<SocialProvider | null>(null)
+  const [formError, setFormError] = React.useState<string | null>(null)
 
   const authMutation = useMutation({
     mutationFn: async (body: Record<string, unknown>) => {
@@ -95,25 +87,12 @@ function AuthForm({
     },
   })
 
-  const busy = authMutation.isPending || socialLoading !== null
+  const busy = authMutation.isPending
 
   React.useEffect(() => {
     onBusyChange?.(busy)
   }, [busy, onBusyChange])
 
-  // Coming back via the browser's back button restores this page from cache mid-redirect.
-  React.useEffect(() => {
-    const reset = (e: PageTransitionEvent) => e.persisted && setSocialLoading(null)
-    window.addEventListener("pageshow", reset)
-    return () => window.removeEventListener("pageshow", reset)
-  }, [])
-
-  const handleSocial = (provider: SocialProvider) => {
-    if (busy) return
-    setFormError(null)
-    setSocialLoading(provider)
-    onSocial(provider)
-  }
   const [showPassword, setShowPassword] = React.useState(false)
   const nameRef = React.useRef<HTMLInputElement>(null)
   const emailRef = React.useRef<HTMLInputElement>(null)
@@ -212,35 +191,7 @@ function AuthForm({
         </Alert>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        {(
-          [
-            { id: "google", label: "Google", Icon: GoogleIcon },
-            { id: "github", label: "GitHub", Icon: GitHubIcon },
-          ] as const
-        ).map(({ id, label, Icon }) => (
-          <Button
-            key={id}
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={() => handleSocial(id)}
-            className="h-11 rounded-(--r-md) text-base"
-          >
-            {socialLoading === id ? <Spinner /> : <Icon className="size-5" />}
-            {label}
-          </Button>
-        ))}
-      </div>
-
-      <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <span className="h-px flex-1 bg-border" />
-        or continue with email
-        <span className="h-px flex-1 bg-border" />
-      </div>
-
       <form onSubmit={handleSubmit} noValidate className="grid gap-4">
-
         {isSignUp && (
           <div className="grid gap-1.5">
             <Label htmlFor="auth-name">Name</Label>

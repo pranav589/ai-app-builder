@@ -26,9 +26,4 @@ describe("Auth Controller", () => {
     expect(res.status).toBe(200)
     expect(res.body).toEqual({ ok: true })
   })
-
-  it("POST /api/auth/social returns 400 for missing token", async () => {
-    const res = await request(app).post("/api/auth/social").send({})
-    expect(res.status).toBe(400)
-  })
 })

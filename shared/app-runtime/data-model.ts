@@ -26,6 +26,31 @@ export function emptyDataModel(hash = ""): DataModel {
   return { collections: [], settings: {}, user: { name: "Alex Morgan", email: "alex@example.com" }, hash }
 }
 
+/** A collection's seed records from the AI: objects only, at most 20, each with an id. */
+function normalizeSeed(name: string, raw: unknown): Record<string, unknown>[] {
+  return (Array.isArray(raw) ? raw : [])
+    .filter((r): r is Record<string, unknown> => !!r && typeof r === "object" && !Array.isArray(r))
+    .slice(0, 20)
+    .map((r, i) => ({ ...r, id: typeof r.id === "string" && r.id ? r.id.slice(0, 40) : `${name}-${i + 1}` }))
+}
+
+/**
+ * Fills in seed records written by a separate call ({ collections: [{ name, seed }] })
+ * for collections the model already has. A collection the reply leaves out,
+ * or gives no usable records, keeps the seed it had.
+ */
+export function withSeeds(model: DataModel, raw: unknown): DataModel {
+  const list = raw && typeof raw === "object" && Array.isArray((raw as { collections?: unknown }).collections) ? (raw as { collections: unknown[] }).collections : []
+  const seeds = new Map<string, Record<string, unknown>[]>()
+  for (const c of list) {
+    if (!c || typeof c !== "object") continue
+    const name = ident((c as Record<string, unknown>).name)
+    const seed = name ? normalizeSeed(name, (c as Record<string, unknown>).seed) : []
+    if (name && seed.length) seeds.set(name, seed)
+  }
+  return { ...model, collections: model.collections.map((c) => (seeds.has(c.name) ? { ...c, seed: seeds.get(c.name)! } : c)) }
+}
+
 /** Validates the AI's data model, dropping anything malformed. */
 export function normalizeDataModel(raw: unknown, hash: string): DataModel {
   const m = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
@@ -52,10 +77,7 @@ export function normalizeDataModel(raw: unknown, hash: string): DataModel {
       })
       .filter((f): f is DataField => !!f)
       .slice(0, 16)
-    const seed = (Array.isArray(col.seed) ? col.seed : [])
-      .filter((r): r is Record<string, unknown> => !!r && typeof r === "object" && !Array.isArray(r))
-      .slice(0, 20)
-      .map((r, i) => ({ ...r, id: typeof r.id === "string" && r.id ? r.id.slice(0, 40) : `${name}-${i + 1}` }))
+    const seed = normalizeSeed(name, col.seed)
     const category = isImageLibraryCategory(col.category) ? col.category : undefined
     collections.push({ name, label: typeof col.label === "string" ? col.label.slice(0, 40) : name, fields, seed, ...(category ? { category } : {}) })
   }

@@ -3,6 +3,7 @@ import { identity, IdentityError } from "../services/identity"
 import { extractToken } from "../middleware/requireUser"
 import { SESSION_COOKIE, SESSION_COOKIE_OPTIONS } from "../services/session"
 import { ensureUser } from "../services/users"
+import { forgetSession } from "../services/current-user"
 import { validateCredentials } from "@app/shared/auth-validation"
 
 /** 4xx from the provider is the person's to fix; anything else upstream is our 502 (503 stays "try again"). */
@@ -99,34 +100,9 @@ export async function signUp(req: Request, res: Response, next: NextFunction) {
 export async function signOut(req: Request, res: Response, next: NextFunction) {
   const token = extractToken(req)
   if (token) {
+    forgetSession(token)
     await identity.signOut(token).catch(() => undefined)
   }
   res.clearCookie(SESSION_COOKIE, { path: "/" })
   res.json({ ok: true })
-}
-
-export async function social(req: Request, res: Response, next: NextFunction) {
-  const token = String(req.body?.token || "")
-  if (!token || token.length > 4096) {
-    res.status(400).json({ error: "Bad request" })
-    return
-  }
-
-  try {
-    const authUser = await identity.getSessionUser(token)
-    if (!authUser) {
-      res.status(401).json({ error: "Sign-in expired. Try again." })
-      return
-    }
-    const user = await ensureUser(authUser)
-    res.cookie(SESSION_COOKIE, token, SESSION_COOKIE_OPTIONS)
-    res.json({ user })
-  } catch (err) {
-    if (err instanceof IdentityError) {
-      sendIdentityError(res, err)
-      return
-    }
-    console.error("social sign-in failed", err)
-    res.status(500).json({ error: "Something went wrong. Try again." })
-  }
 }

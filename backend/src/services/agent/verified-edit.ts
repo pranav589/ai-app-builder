@@ -13,6 +13,7 @@ import { latestPlan, loadProject, saveMessage, setPhase } from "./history"
 import type { EditRequest } from "./protocol"
 import type { LiveRun } from "./registry"
 import { emitAttempts, verifyDebugFail, withCurrentPlatform } from "./verify-glue"
+import { logTiming } from "../timing"
 
 /**
  * The edit path: builds a Workspace from the AppDoc, runs the change
@@ -25,11 +26,18 @@ import { emitAttempts, verifyDebugFail, withCurrentPlatform } from "./verify-glu
  * doesn't exist) returns { needsPlan: true } without saving anything, so the
  * caller can send it through the plan instead of dropping it.
  */
-export async function runVerifiedEdit(run: LiveRun, projectId: string, edit: EditRequest, opts: { escalate?: boolean } = {}): Promise<{ needsPlan: boolean }> {
-  const project = await loadProject(projectId)
+export async function runVerifiedEdit(
+  run: LiveRun,
+  projectId: string,
+  edit: EditRequest,
+  opts: { escalate?: boolean; loaded?: { project: Awaited<ReturnType<typeof loadProject>>; plan: Awaited<ReturnType<typeof latestPlan>> } } = {}
+): Promise<{ needsPlan: boolean }> {
+  const t0 = Date.now()
+  // The router already read these in this run; nothing writes them in between.
+  const [project, plan] = opts.loaded ? [opts.loaded.project, opts.loaded.plan] : await Promise.all([loadProject(projectId), latestPlan(projectId)])
   const doc = readAppDoc(project.previewScreens)
   const ready = doc.screens.filter((s) => s.state === "ready" && s.code && s.path)
-  const manifest = ensureManifest(doc, await latestPlan(projectId))
+  const manifest = ensureManifest(doc, plan)
   if (!manifest) return { needsPlan: true }
   const ws = withCurrentPlatform(workspaceFromDoc({ ...doc, manifest }))
 
@@ -58,6 +66,8 @@ export async function runVerifiedEdit(run: LiveRun, projectId: string, edit: Edi
     }
   )
 
+  logTiming(projectId, "edit-context", Date.now() - t0, `targets=${label} prompt_chars=${prompt.length}`)
+  const tChange = Date.now()
   const result = await runChange(ws, prompt, coderAdapter, {
     debugFail: verifyDebugFail(),
     projectKey: projectId,
@@ -67,6 +77,7 @@ export async function runVerifiedEdit(run: LiveRun, projectId: string, edit: Edi
     },
   })
   emitAttempts(run, result.attempts)
+  logTiming(projectId, "edit-change", Date.now() - tChange, `attempts=${result.attempts.length} state=${result.state}`)
 
   if (result.state === "needs_user") {
     const msg = await saveMessage(projectId, { sender: "assistant", kind: "standard", text: result.message })
@@ -77,15 +88,18 @@ export async function runVerifiedEdit(run: LiveRun, projectId: string, edit: Edi
   }
 
   const updatedDoc = docFromWorkspace(doc, result.ws)
+  // The change is already verified: show it now rather than after the (remote, multi-statement) commit.
+  for (const path of result.changed) {
+    const screen = updatedDoc.screens.find((s) => s.path === path)
+    if (screen) run.emit({ type: "screen_done", screen })
+  }
+  const tCommit = Date.now()
   const { version, doc: committedDoc } = await commitSnapshot(projectId, updatedDoc, {
     author: project.userId,
     intent: result.intent || `Edit: ${edit.instruction.slice(0, 140)}`,
     runId: run.runId,
   })
-  for (const path of result.changed) {
-    const screen = updatedDoc.screens.find((s) => s.path === path)
-    if (screen) run.emit({ type: "screen_done", screen })
-  }
+  logTiming(projectId, "commit-snapshot", Date.now() - tCommit)
   // committedDoc.files (not updatedDoc.files): commitSnapshot may have pruned
   // package.json/app.json, and the client's code tab is built from this
   // stream, not a fresh read of the commit.
@@ -95,9 +109,8 @@ export async function runVerifiedEdit(run: LiveRun, projectId: string, edit: Edi
   // telling the user (e.g. it built the closest version of an unsupported
   // request and said what's missing); a generic "Updated X." would bury that
   // in the Versions panel instead of surfacing it where the user is looking.
-  const msg = await saveMessage(projectId, { sender: "assistant", kind: "standard", text: result.intent || `Updated ${label}.`, version })
+  const [msg] = await Promise.all([saveMessage(projectId, { sender: "assistant", kind: "standard", text: result.intent || `Updated ${label}.`, version }), setPhase(projectId, "ready")])
   run.emit({ type: "message_done", message: msg })
-  await setPhase(projectId, "ready")
   run.emit({ type: "phase", phase: "ready" })
   return { needsPlan: false }
 }

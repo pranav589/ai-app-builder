@@ -10,9 +10,7 @@ export class SecretKeyError extends Error {}
 
 let cached: Buffer | null = null
 
-// CLOUDHIKE_ENCRYPTION_KEY is the variable's name from before providers were
-// pluggable; deployments that still set it must keep decrypting what's stored.
-const rawKey = () => (process.env.SECRETS_ENCRYPTION_KEY || process.env.CLOUDHIKE_ENCRYPTION_KEY)?.trim()
+const rawKey = () => process.env.SECRETS_ENCRYPTION_KEY?.trim()
 
 export const hasSecretKey = () => !!rawKey()
 

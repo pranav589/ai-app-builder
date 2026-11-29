@@ -206,6 +206,38 @@ export function completeColors(seed: Seed, mode: "light" | "dark"): ThemeColors 
   return c
 }
 
+/** A look-only change to the app: some colors of the active theme and/or the corner style. */
+export type ThemeChange = { colors?: Partial<ThemeColors>; radius?: ThemeRadius }
+
+/** Tokens computed from a base color, dropped when it changes so completeColors re-derives them. */
+const DERIVED_FROM: Partial<Record<ThemeColorKey, ThemeColorKey[]>> = {
+  primary: ["onPrimary", "primarySoft"],
+  accent: ["onAccent"],
+  background: ["surfaceAlt", "textMuted", "border"],
+  surface: ["primarySoft", "surfaceAlt", "border"],
+  text: ["surfaceAlt", "textMuted", "border"],
+}
+
+/**
+ * Applies a ThemeChange without touching any screen: colors go to the active
+ * theme (the one the user is looking at), the corner style to every theme,
+ * since it's a shape decision rather than a palette one.
+ */
+export function applyThemeChange(pkg: ThemePackage, change: ThemeChange): ThemePackage {
+  const colors = Object.fromEntries(
+    Object.entries(change.colors ?? {}).filter(([k, v]) => (THEME_COLOR_KEYS as readonly string[]).includes(k) && isHex(v))
+  ) as Partial<ThemeColors>
+  const activeId = activeThemeOf(pkg)?.id
+  const themes = pkg.themes.map((t) => {
+    const radius = change.radius ?? t.radius
+    if (t.id !== activeId || !Object.keys(colors).length) return { ...t, radius }
+    const seed: Partial<ThemeColors> = { ...t.colors }
+    for (const k of Object.keys(colors) as ThemeColorKey[]) for (const d of DERIVED_FROM[k] ?? []) if (!(d in colors)) delete seed[d]
+    return { ...t, radius, colors: completeColors({ ...seed, ...colors } as Seed, t.mode) }
+  })
+  return { ...pkg, themes }
+}
+
 /** The theme taken straight from the approved plan's design direction. */
 export function baseThemeFromPlan(plan: AppPlan): AppTheme {
   const d = plan.design

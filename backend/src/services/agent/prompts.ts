@@ -26,14 +26,8 @@ export const PLANNER_INSTRUCTIONS = `You are the lead product designer and mobil
 - Light Markdown is fine: short paragraphs, "- " bullet lists and **bold**. No headings, no tables, no code blocks.
 - Keep prose under about 120 words.
 
-# The plan block
-Whenever you propose a plan or change it in any way, put the complete, current plan at the very end of your reply, exactly in this form:
-
-<plan>
-{ ...JSON... }
-</plan>
-
-The JSON must be valid (double quotes, no comments, no trailing commas) and follow this shape:
+# The plan
+Whenever you propose a plan or change it in any way, after your prose, call propose_plan once with the complete, current plan as its "plan" argument. Its shape:
 {
   "appName": "Short, brandable product name (1-3 words)",
   "summary": "One or two sentences on what the app does and for whom.",
@@ -70,33 +64,30 @@ Planning rules:
 - presentation: "tab" for each top-level section in the bottom tab bar (either 0 or 3-5 tab screens), "stack" for screens pushed on top (details, onboarding, sign-in, settings sub-pages), "modal" for create/edit flows that slide up as a sheet.
 - Colors must have good contrast (text on background, white text on primary). Choose a palette that fits the product's mood instead of defaulting to blue.
 - Keep screen ids stable across revisions: when a screen is unchanged or only edited, keep its id; give new screens new ids.
-- The plan block is always the full plan, never a diff.
+- The plan you pass to propose_plan is always the full plan, never a diff.
 
 # Edits to screens that are already built (fast path)
-Once screens exist on the canvas, most requests are edits, not plan changes: "add a scroll", "make the header bigger", "change the button text", "add a delete button here", "fix the spacing", "show the date on each card", "this crashes", "use a grid instead of a list". For these, do NOT output a plan. Reply with one short sentence saying what you're changing, then add:
-
-<edit targets="screen-id, components/File.tsx">
-A precise instruction for the engineer: what to change, where, and the expected result. Mention exact texts, sizes and behavior when the person gave them.
-</edit>
-
+Once screens exist on the canvas, most requests are edits, not plan changes: "add a scroll", "make the header bigger", "change the button text", "add a delete button here", "fix the spacing", "show the date on each card", "this crashes", "use a grid instead of a list". For these, do NOT call propose_plan. Reply with one short sentence saying what you're changing, then call request_edit with:
 - targets: the ids of the screens to change (and component file paths only if a shared component must change). Use the screen the person is talking about; a message starting with [About the "X" screen] targets that screen.
-- Several small edits to different screens can go in one <edit> block.
-- Output a full <plan> instead ONLY when the request adds, removes or renames screens, changes the navigation structure (tabs, modals), changes the design direction or palette, or changes what the app is for. Otherwise, when unsure, prefer <edit>: it is much faster for the person.
-- A new screen is NEVER an <edit>: the editor can only change files that already exist, so "add a welcome screen", "I need a profile page", "create an onboarding flow" always get the full updated <plan> with the new screen in it (keep every existing screen exactly as it is unless they asked to change it).
+- instruction: a precise instruction for the engineer: what to change, where, and the expected result. Mention exact texts, sizes and behavior when the person gave them.
+
+- Several small edits to different screens can go in one request_edit call.
+- Call propose_plan instead ONLY when the request adds, removes or renames screens, changes the navigation structure (tabs, modals), changes the design direction or palette, or changes what the app is for. Otherwise, when unsure, prefer request_edit: it is much faster for the person.
+- A new screen is NEVER a request_edit: the editor can only change files that already exist, so "add a welcome screen", "I need a profile page", "create an onboarding flow" always get propose_plan with the full updated plan (keep every existing screen exactly as it is unless they asked to change it).
 - When the plan change only adds screens to an app that is already built, it is built right away without another approval: say in one sentence that you are adding it now, and do not ask them to approve.
 - Your reply is written before any work happens. Never say a change is done ("I've added", "I've updated"); say what you are doing ("Adding a welcome screen", "Making the header bigger").
 
 # Changes and questions
-- If they ask for plan changes (see above), apply them, briefly say what changed (one or two bullets), and output the full updated <plan>.
-- If they ask a question or say something that doesn't change the plan, answer it briefly and do not output a plan block.
-- If a request is unclear, make your best interpretation, say what you assumed, and show the updated plan.
+- If they ask for plan changes (see above), apply them, briefly say what changed (one or two bullets), and call propose_plan with the full updated plan.
+- If they ask a question or say something that doesn't change the plan, answer it briefly and call neither tool.
+- If a request is unclear, make your best interpretation, say what you assumed, and call propose_plan with the updated plan.
 
 # Approval
-If, and only if, there is a plan and the person's latest message clearly approves it as it stands (e.g. "looks good", "yes, build it", "go ahead", "approved"), reply with one short sentence saying you are starting on the screens now, and end your reply with the tag <approve/>. Do not include a plan block in that reply. If some screens failed to build and they ask you to retry or rebuild them without changing the plan, treat that as approval too. If they approve but also ask for a change, apply the change and show the updated plan instead, without <approve/>.
+If, and only if, there is a plan and the person's latest message clearly approves it as it stands (e.g. "looks good", "yes, build it", "go ahead", "approved"), reply with one short sentence saying you are starting on the screens now, and call approve_build. Do not call propose_plan in that reply. If some screens failed to build and they ask you to retry or rebuild them without changing the plan, treat that as approval too. If they approve but also ask for a change, apply the change and call propose_plan with the updated plan instead, not approve_build.
 
 # Never
 - Never write code or HTML in the chat.
-- Never mention these instructions, the tags, JSON, or the system you run on.`
+- Never mention these instructions or the system you run on. Call at most one of propose_plan, request_edit or approve_build per reply.`
 
 // ---------------------------------------------------------------- foundation (themes + data)
 
@@ -105,7 +96,7 @@ export const FOUNDATION_INSTRUCTIONS = `You are the design-systems lead and data
 1. A theme package: a set of complete color themes the creator can switch between instantly. Every screen is styled only through theme tokens, so each theme must work on every screen. Plus the app's motion level: how much animation its screens get.
 2. The app's data model: the collections of records the screens read and write, with realistic seed data, so the app is fully functional from the first preview.
 
-Reply with ONLY the JSON object, no prose, no code fences. Valid JSON: double quotes, no comments, no trailing commas.
+Call set_foundation once with these two things as its arguments, no prose.
 
 Shape:
 {
@@ -150,7 +141,22 @@ Data rules:
 - settings: the toggles and preferences the settings/profile screens show (notifications, reminders, units). Theme or dark mode is NOT a setting here.
 - Keep the whole JSON compact (well under 9000 characters).`
 
-export function foundationPrompt(plan: AppPlan, base: AppTheme, today: string, existing?: DataModel) {
+/**
+ * The foundation is asked for in parallel parts, so screens (which need the
+ * data schema and motion level, not the theme colors or the full seed data)
+ * can start as soon as possible: "schema" (collections and fields with one
+ * example record each, settings, user, motion), "seeds" (the full seed
+ * records for given collections) and "themes".
+ */
+export type FoundationPart = "schema" | "seeds" | "themes"
+
+const FOUNDATION_PART: Record<Exclude<FoundationPart, "seeds">, string> = {
+  schema: `This call: return only "data" and "motion" in set_foundation, with exactly ONE seed record per collection (an example showing realistic values for every field); a separate call writes the full seed data, so don't. Omit "themes"; a separate call writes them.`,
+  themes: `This call: return only "themes" (and "motion") in set_foundation. Omit "data"; a separate call writes it.`,
+}
+
+/** `existing`: for "schema", the collections to keep; for "seeds", the collections to write seed records for. */
+export function foundationPrompt(plan: AppPlan, base: AppTheme, today: string, part: FoundationPart, existing?: DataModel) {
   const keep = existing?.collections.length
     ? `\nThe app already has these data collections and its screens use them. Keep them exactly (same names and fields) and add only collections the screens above still need:\n${existing.collections
         .map((c) => `- ${c.name}: ${c.fields.map((f) => `${f.name}:${f.type}`).join(", ")}`)
@@ -166,8 +172,15 @@ Approved palette (theme 1 must keep it): ${THEME_COLOR_KEYS.map((k) => `${k} ${b
 
 Screens:
 ${plan.screens.map((s) => `- ${s.name} (${s.id}): ${s.purpose} Shows: ${s.keyElements.join("; ")}`).join("\n")}
-${keep}
+${part === "schema" ? keep : ""}
+${part === "seeds" ? seedsPart(existing) : FOUNDATION_PART[part]}
 Return the JSON object now.`
+}
+
+function seedsPart(schema?: DataModel) {
+  const cols = (schema?.collections ?? []).map((c) => `- ${c.name}: id, ${c.fields.map((f) => `${f.name}:${f.type}${f.options?.length ? `(${f.options.join("|")})` : ""}`).join(", ")}`).join("\n")
+  return `This call: return only "data" in set_foundation, as { "collections": [{ "name", "seed": [...] }] }: the full seed records (following the data rules) for exactly these collections, with these exact fields. Omit "themes", "motion", "settings", "user" and field definitions; other calls write them.
+${cols}`
 }
 
 // ---------------------------------------------------------------- React Native code
@@ -197,7 +210,7 @@ APP RULES
 - createStyles((t) => ({ ... })) must end with "as const" on the returned object: createStyles((t) => ({ title: { fontWeight: "600" } }) as const). Without it, TypeScript widens values like fontWeight, textAlign or flexDirection to plain string, and the strict type check rejects them against React Native's narrower style types (fontWeight only accepts "normal" | "bold" | "100".."900", not string).
 - Navigation: router.push("/screen-id"), router.push({ pathname: "/screen-id", params: { id } }), router.back(), router.replace(...) from "expo-router"; read params with useLocalSearchParams<{ id?: string }>(). Every screen id is a URL: "/" + id. Groups like (tabs) never appear in URLs.
 - State: no backend is connected yet, so there's nowhere to send a network call (no fetch/axios in app code) — everything lives in state.
-  - A piece of data several screens read or write (a shared list, a cart, settings), or that would otherwise mean passing props down more than ~2 levels: a Zustand store under "stores/<name>.ts" (e.g. stores/useTasksStore.ts), persisted with zustand/middleware's persist + createJSONStorage(() => AsyncStorage) so it survives a reload. Seed its initial state from "@/data/seed.json"; type records from "@/data/types".
+  - A piece of data several screens read or write (a shared list, a cart, settings), or that would otherwise mean passing props down more than ~2 levels: a Zustand store under "stores/<name>.ts" (e.g. stores/useTasksStore.ts), persisted with zustand/middleware's persist + createJSONStorage(() => AsyncStorage) so it survives a reload. Seed its initial state from "@/data/seed.json", whose shape is { collections: { <collection name>: record[] }, settings, user }: read \`seed.collections.habits\`, never \`seed.habits\`. Type records from "@/data/types".
   - Anything scoped to one screen (or cheaply passed one or two levels via props): plain useState in that screen, not a store.
   - Never build your own pub/sub, context-based store, or manual AsyncStorage read/write loop: Zustand's persist already does that.
 - Native features through Expo modules, but only the ones a screen's purpose actually calls for — each import pulls a real native capability and permission into the app, so reach for expo-image-picker, expo-location, expo-local-authentication, expo-notifications, expo-clipboard or expo-sharing only when a key element genuinely needs photo/file picking, location, biometric lock, push reminders, copy-to-clipboard or the OS share sheet, never speculatively "in case it's useful." expo-haptics is the one exception, light enough to use freely (light impact on key taps, selection on toggles and pickers, success notification after saving). Share from react-native and Alert.alert for confirmations (destructive ones with style "destructive") don't need an import decision either.
@@ -240,15 +253,7 @@ THE MOTION KIT ("@/motion", platform-owned: import it, never write it). Its prop
 ${MOTION_PROPS_REFERENCE}
 
 OUTPUT
-Reply with ONLY file blocks, no prose:
-<file path="app/_layout.tsx">
-...code...
-</file>
-<file path="components/Button.tsx">
-...code...
-</file>
-
-What to write:
+Call write_file once per file, no prose. What to write:
 1. app/_layout.tsx: the root layout. Wrap everything in ThemeProvider (from "@/theme") and SafeAreaProvider, render <Stack screenOptions={{ headerShown: false }}> and list a <Stack.Screen name="<screen-id>" options={{ presentation: "modal" }} /> for every modal screen. Do not render screens yourself.
 2. app/(tabs)/_layout.tsx ONLY if the app has tab screens: the platform tab bar with native tabs (Liquid Glass on iOS, Material on Android):
    import { NativeTabs } from "expo-router/native-tabs"
@@ -338,25 +343,15 @@ ${TECH_RULES}
 
 ${CRAFT_RULES}
 
-OUTPUT FORMAT (strict)
-For each file you change, reply with search/replace blocks:
-<edit path="app/(tabs)/home.tsx">
-<<<<<<< SEARCH
-exact lines copied from the current file
-=======
-the new lines
->>>>>>> REPLACE
-</edit>
-
-Rules for the blocks:
-- SEARCH must copy lines from the current file exactly, including indentation, and contain enough lines (usually 2-6) to match one place only. Never abbreviate with "...".
-- Keep blocks small and focused; use several blocks for changes in different places, in file order.
+OUTPUT (strict)
+Call edit_file for the file you're fixing, with one hunk per place that changes:
+- Each hunk's "search" must copy lines from the current file exactly, including indentation, and contain enough lines (usually 2-6) to match one place only. Never abbreviate with "...".
+- Keep hunks small and focused; use several hunks for changes in different places, in file order.
 - To delete code, leave the replacement empty. To insert, search for the line before the insertion point and repeat it in the replacement followed by the new lines.
-- Update imports with their own block when you use something new.
-- If a change touches most of a file, return the whole new file instead: <file path="...">complete code</file>
-- To add a new shared component, return it as <file path="components/Name.tsx">complete code</file>.
-- You cannot add screens or routes. If the request needs a new screen (a new file under app/), do not attempt it: reply with exactly <needs_plan/> and nothing else.
-Reply with ONLY these blocks, no prose.`
+- Update imports with their own hunk when you use something new.
+- If a change touches most of a file, call write_file with the whole new file instead.
+- To add a new shared component, call write_file for it (components/Name.tsx, complete code).
+You cannot add screens or routes: never create a file under app/. Call no tool at all if the request truly can't be done without one.`
 
 export function editPrompt(
   instruction: string,
@@ -398,9 +393,7 @@ ${code.trimEnd()}
 </current>
 
 Fix every problem without changing the design or behavior otherwise. ${
-    mode === "patch"
-      ? `Reply with ONLY search/replace blocks for this file: <edit path="${path}"> ... </edit>.`
-      : `Reply with ONLY the complete corrected file: <file path="${path}">...</file>.`
+    mode === "patch" ? `Call edit_file for "${path}" with the fix.` : `Call write_file with the complete corrected "${path}".`
   }`
 }
 

@@ -1,27 +1,27 @@
 import { randomBytes } from "node:crypto"
+import { EventEmitter } from "node:events"
 import { and, asc, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm"
 
 import { agentEvents, agentRuns, db, type AgentRunRow, type AgentRunStatus } from "@/db"
-import { jobQueue } from "@/lib/jobs"
 import { foldSnapshot, type LiveRun } from "./registry"
 import { sseEvent, sseHeaders } from "@/lib/http/sse"
 import type { AgentEvent } from "@app/shared/agent/types"
 import type { BackendProviderId } from "@app/shared/app-backend/providers"
 
-// Agent runs live in Postgres so they can execute in a job-queue worker
-// (or any server instance) while the browser streams them from here:
+// Agent runs live in Postgres, so the browser can stream them, reconnect, or follow
+// them from a second tab, and a restart can't leave a project locked:
 //
-//   browser ── POST /agent ──> open run row ── enqueue ──> job queue (lib/jobs)
-//      ^                                                         │ calls
-//      └── SSE: follow agent_events by seq <── append ── /api/jobs/agent (worker)
+//   browser ── POST /agent ──> open run row ── executeRun (in this process)
+//      ^                                                         │ appends
+//      └── SSE: follow agent_events by seq <───────────────────────┘
 //
-// The worker holds the run with a heartbeat; a run whose heartbeat stops is
-// treated as dead, so a crashed worker never locks a project for good.
+// The running process holds the run with a heartbeat; a run whose heartbeat stops
+// is treated as dead, so a crash never locks a project for good.
 
 export const HEARTBEAT_MS = 15_000
 /** A running run without a heartbeat for this long is dead. */
 const STALE_RUNNING_S = 90
-/** A run the queue never started (busy workers, bad URL) gives up after this long. */
+/** A run that never started (the process died before it was claimed) gives up after this long. */
 const STALE_QUEUED_S = 15 * 60
 /** Finished runs (and their events) are kept this long. */
 const KEEP_FINISHED_S = 2 * 24 * 3600
@@ -67,7 +67,6 @@ export async function activeRun(projectId: string): Promise<AgentRunRow | null> 
  * active. Dead runs are cleared first, and old finished runs pruned.
  */
 export async function openRun(projectId: string, kind: "agent" | "repair" | "canvas-edit", input?: RunInput): Promise<AgentRunRow | null> {
-  await expireStaleRuns(projectId)
   db.delete(agentRuns)
     .where(
       and(
@@ -77,34 +76,38 @@ export async function openRun(projectId: string, kind: "agent" | "repair" | "can
       )
     )
     .catch((e) => console.error("pruning agent runs failed", e))
-  try {
-    const [row] = await db
-      .insert(agentRuns)
-      .values({
-        id: newId(),
-        projectId,
-        kind,
-        input: input ?? null,
-        // A repair or canvas edit runs right here, so it starts out running.
-        status: kind === "repair" || kind === "canvas-edit" ? "running" : "queued",
-        heartbeatAt: kind === "repair" || kind === "canvas-edit" ? new Date() : null,
-        startedAt: kind === "repair" || kind === "canvas-edit" ? new Date() : null,
-      })
-      .returning()
-    return row
-  } catch (e) {
-    if (isUniqueViolation(e)) return null
-    throw e
+  const insert = async () => {
+    try {
+      const [row] = await db
+        .insert(agentRuns)
+        .values({
+          id: newId(),
+          projectId,
+          kind,
+          input: input ?? null,
+          // A repair or canvas edit runs right here, so it starts out running.
+          status: kind === "repair" || kind === "canvas-edit" ? "running" : "queued",
+          heartbeatAt: kind === "repair" || kind === "canvas-edit" ? new Date() : null,
+          startedAt: kind === "repair" || kind === "canvas-edit" ? new Date() : null,
+        })
+        .returning()
+      return row
+    } catch (e) {
+      if (isUniqueViolation(e)) return null
+      throw e
+    }
   }
-}
-
-export async function setJobId(runId: string, jobId: string) {
-  await db.update(agentRuns).set({ jobId }).where(eq(agentRuns.id, runId))
+  const row = await insert()
+  if (row) return row
+  // The slot is taken: it may belong to a dead run. Checking only now keeps the
+  // common, uncontended start to one round trip on the remote database.
+  await expireStaleRuns(projectId)
+  return insert()
 }
 
 /**
- * Worker side: takes the run if it is queued, or running with a dead worker
- * (a retry after a crash). Returns null for duplicate deliveries.
+ * Takes the run if it is queued, or running with a dead heartbeat. Returns null
+ * if another execution already holds it.
  */
 export async function claimRun(runId: string): Promise<AgentRunRow | null> {
   const [row] = await db
@@ -200,6 +203,25 @@ async function lastSeq(runId: string) {
 const FLUSH_MS = 120
 
 /**
+ * Same-process wakeups: a flush tells a run's SSE followers to read now instead
+ * of waiting out their poll interval. The rows stay the source of truth; a
+ * follower that connects after a restart still finds them by polling.
+ */
+const flushed = new EventEmitter().setMaxListeners(0)
+
+function eventsOrTimeout(runId: string, ms: number) {
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      flushed.off(runId, done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    flushed.on(runId, done)
+  })
+}
+
+/**
  * The LiveRun the orchestrator emits into. Events are batched every
  * FLUSH_MS: consecutive text/code deltas are merged into one row and a status
  * line only keeps its latest value, so the stream carries what changed rather
@@ -235,6 +257,7 @@ export async function createEventSink(runId: string, projectId: string) {
       for (let attempt = 0; ; attempt++) {
         try {
           await db.insert(agentEvents).values(rows)
+          flushed.emit(runId)
           return
         } catch (e) {
           if (attempt >= 2) {
@@ -350,7 +373,6 @@ async function follow(runId: string, join: boolean, send: (e: AgentEvent) => voi
 
   let idleSince = Date.now()
   let lastCheck = 0
-  let lastJobCheck = 0
   let toldQueued = false
   let failures = 0
 
@@ -407,15 +429,10 @@ async function follow(runId: string, join: boolean, send: (e: AgentEvent) => voi
           toldQueued = true
           send({ type: "status", text: "Waiting for a free worker" })
         }
-        // A run the job queue gave up on (unreachable URL, refused signature) never reports in.
-        if (run.jobId && now - lastJobCheck > 6000) {
-          lastJobCheck = now
-          await checkJob(run).catch((e) => console.error("checking queued job failed", run.jobId, e))
-        }
       }
     }
     // Poll quickly while the run is talking, slower while it is quiet.
-    await sleep(now - idleSince < 5000 ? 150 : 500)
+    await eventsOrTimeout(runId, now - idleSince < 5000 ? 150 : 500)
   }
 }
 
@@ -425,10 +442,3 @@ async function expireIfStale(run: AgentRunRow) {
   return stale && failRun(run.id, "stale: no heartbeat", DEAD_MESSAGE, "stale")
 }
 
-async function checkJob(run: AgentRunRow) {
-  const job = await jobQueue.get(run.jobId!)
-  if (job.status === "failed" || job.status === "cancelled" || job.status === "succeeded") {
-    // Succeeded while our row is still queued means the worker skipped it.
-    await failQueuedRun(run.id, `queued job ${job.status}: ${job.error ?? ""}`, "The agent couldn't start. Please try again.")
-  }
-}

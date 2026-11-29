@@ -18,13 +18,22 @@ const s3 = new S3Client({
 
 const Bucket = process.env.S3_BUCKET!;
 
-export async function putObject(key: string, body: Buffer, contentType: string) {
-  await s3.send(new PutObjectCommand({ Bucket, Key: key, Body: body, ContentType: contentType }));
+export async function putObject(key: string, body: Buffer, contentType: string, contentEncoding?: "gzip") {
+  await s3.send(new PutObjectCommand({ Bucket, Key: key, Body: body, ContentType: contentType, ContentEncoding: contentEncoding }));
 }
 
 export async function getObjectText(key: string): Promise<string> {
   const res = await s3.send(new GetObjectCommand({ Bucket, Key: key }));
   return res.Body!.transformToString();
+}
+
+/** The object parsed as JSON, or null when it doesn't exist or isn't JSON (e.g. a file older builds never wrote). */
+export async function getObjectJson<T>(key: string): Promise<T | null> {
+  try {
+    return JSON.parse(await getObjectText(key)) as T
+  } catch {
+    return null
+  }
 }
 
 export async function deleteObjects(keys: string[]) {

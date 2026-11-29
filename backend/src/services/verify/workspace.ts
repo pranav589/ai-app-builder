@@ -2,7 +2,7 @@
 // Ported from poc/verified-code/src/core/workspace.ts, plus (Phase 6) the
 // manifest patch and recompile applyChangeSet now does.
 
-import { autoImport, projectExports, screenPath } from "@app/shared/app-project/project"
+import { autoImport, fixLibImports, fixSeedAccess, projectExports, screenPath } from "@app/shared/app-project/project"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import { compileManifest } from "@app/shared/manifest/compile"
 import { applyPatch, validateManifest, type AppManifest } from "@app/shared/manifest/schema"
@@ -140,9 +140,9 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
     if (!isAppOwned(path)) continue
     const code = files[path]
     if (code === undefined) continue // deleted
-    const fixed = autoImport(code, exports)
+    const fixed = autoImport(fixSeedAccess(fixLibImports(path, code, files), files), exports)
     if (fixed !== code) {
-      console.info(`[verify] autoImport added an import in ${path}`)
+      console.info(`[verify] autoImport fixed imports in ${path}`)
       files[path] = fixed
     }
   }
@@ -162,7 +162,7 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
           code: "screen_missing_file",
           severity: "error",
           file: path,
-          message: `The manifest has a screen "${id}" but no file at ${path}. Add it with a <file path="${path}"> block in the same change.`,
+          message: `The manifest has a screen "${id}" but no file at ${path}. Call write_file for "${path}" in the same turn.`,
         })
       }
     }

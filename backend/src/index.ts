@@ -11,12 +11,12 @@ import { backendProvidersRouter } from "./routes/backend-providers.routes"
 import { githubRouter } from "./routes/github.routes"
 import { expoRouter } from "./routes/expo.routes"
 import { publishRouter } from "./routes/publish.routes"
-import { jobsRouter } from "./routes/jobs.routes"
 import { appRuntimeRouter } from "./routes/app-runtime.routes"
 import { appFilesRouter } from "./routes/app-files.routes"
 import { deviceRouter } from "./routes/device.routes"
 import { imagekitRouter } from "./routes/imagekit.routes"
 import { publicRouter } from "./routes/public.routes"
+import { warmPool } from "@/db"
 import { errorHandler } from "./middleware/errorHandler"
 import { isAllowedOrigin } from "./middleware/origin"
 
@@ -47,7 +47,6 @@ app.use(cookieParser())
 
 // Mount raw-body webhook routes before global json parsers
 app.use("/api/publish", publishRouter)
-app.use("/api/jobs", jobsRouter)
 
 // Global body parsers
 app.use(
@@ -84,5 +83,6 @@ const PORT = Number(process.env.PORT || 4000)
 if (process.env.NODE_ENV !== "test") {
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Backend server listening on port ${PORT}`)
+    warmPool().catch((e) => console.error("warming the database pool failed", e))
   })
 }
