@@ -1,11 +1,10 @@
--- Agent runs and their streamed events (Cloudhike Jobs). Safe to run more than once.
+-- Agent runs and their streamed events. Safe to run more than once.
 create table if not exists agent_runs (
   id text primary key,
   project_id text not null references projects(id) on delete cascade,
   kind text not null default 'agent',
   input jsonb,
   status text not null default 'queued',
-  job_id text,
   attempts integer not null default 0,
   error text,
   created_at timestamptz not null default now(),

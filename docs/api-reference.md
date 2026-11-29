@@ -7,7 +7,7 @@ An interactive version of this doc was also published as a Claude Artifact.
 ## Cross-cutting conventions
 
 - **Base URL**: `http://localhost:4000` (or `process.env.NEXT_PUBLIC_API_URL` on the frontend).
-- **Auth**: Authenticated routes require user session via `ch_session` cookie or `Authorization: Bearer <token>` (supported for future mobile clients). Handled by `backend/src/middleware/auth.ts`. Returns `401` if signed out, `404` if project doesn't exist or isn't owned by the user, and `503` if database is unreachable.
+- **Auth**: Authenticated routes require user session via `anything_session` cookie or `Authorization: Bearer <token>` (supported for future mobile clients). Handled by `backend/src/middleware/requireUser.ts`. The cookie holds an opaque session token (see `user_sessions` in `docs/architecture.md`), and `POST /api/auth/sign-out` revokes it immediately. Returns `401` if signed out, `404` if project doesn't exist or isn't owned by the user, and `503` if database is unreachable.
 - **CSRF guard**: Mutating routes validate request origin / content type headers.
 - **Error shape**: JSON error responses are `{"error": string}`, optionally with extra fields (`fieldErrors`, `extraFiles`, `reconnect`).
 - **Layered Architecture**: Express Router (`backend/src/routes/*`) -> Controller (`backend/src/controllers/*`) -> Domain Services (`backend/src/services/*`) -> Database (`backend/db/*`). Controllers never touch the DB directly.
@@ -275,8 +275,7 @@ out, `404` project not found, `409` plan not ready to approve / backend not
 connected yet (`{"error": "...", "reconnect": true}`), `404` unknown backend `provider`, `503` unavailable.
 
 **Notes**: `maxDuration = 800`. One run per project is enforced by a DB mutex
-(`lib/agent/run-store.ts`); dispatches to the job queue (`lib/jobs`, Cloudhike Jobs today) in production,
-runs inline in dev. The `409` "still working" answer is only for another *agent* run: when the project is
+(`lib/agent/run-store.ts`); the run executes inside the backend process (there is no job queue). The `409` "still working" answer is only for another *agent* run: when the project is
 held by a short runtime-crash repair or canvas edit, the request waits for it (up to 60s) and then starts
 normally, so a message sent right after an edit isn't dropped.
 
@@ -869,11 +868,12 @@ Signed out: `{ "user": null }`.
 ```json
 { "email": "pranav@example.com", "password": "hunter2" }
 ```
-**Response 200**: `{ "user": { ... } }`, sets session cookie.
+**Response 200**: `{ "user": { ... } }`, sets the session cookie.
 **Error 400**
 ```json
 { "error": "Check the highlighted fields", "fieldErrors": { "email": "Enter a valid email." } }
 ```
+**Error 4xx from the sign-in service** (wrong password, and so on): `{ "error": "<message>", "code": "<provider error code>" }`, with the service's own status. 5xx messages are replaced by a generic one; an unreachable service answers `503`.
 
 ### `POST /api/auth/sign-up`
 **Sample request**
@@ -889,48 +889,9 @@ Signed out: `{ "user": null }`.
 ### `POST /api/auth/sign-out`
 **Request**: none. **Response 200**: `{ "ok": true }`.
 
-### `POST /api/auth/social`
-Exchange a token issued by the identity provider (`lib/identity`; CloudHike Auth today) for a local session cookie.
-
-**Sample request**
-```json
-{ "token": "ch_tok_abc123..." }
-```
-**Response 200**: `{ "user": { ... } }`.
-**Error 401**
-```json
-{ "error": "Sign-in expired. Try again." }
-```
-
 ---
 
 ## Internal / webhook
-
-### `POST /api/jobs/agent`
-The webhook the job queue's worker (`lib/jobs`; Cloudhike Jobs today) calls back into to actually execute an agent
-run in production. Not called by the frontend.
-
-- **Auth**: the queue's signature, checked by `jobQueue.verifySignature` (Cloudhike Jobs: HMAC in the `x-cloudhike-signature` header)
-  (`verifyJobSignature`), not user auth.
-
-**Sample request**
-```json
-{ "runId": "run_abc123" }
-```
-
-**Response 200** (always, even on internal failure — so Cloudhike doesn't retry)
-```json
-{ "runId": "run_abc123" }
-```
-
-**Error 401**
-```json
-{ "error": "Bad signature" }
-```
-
-**Notes**: `maxDuration = 3600`. Idempotent — redelivery of an already-claimed run is a no-op.
-
----
 
 ### `GET /api/app-files/[projectId]/[...key]`
 Serves a stored asset (image, etc.) by key, scoped to a project.

@@ -108,11 +108,7 @@ flowchart TD
 | `components/workspace/chat-panel.tsx` | Chat UI: message list, plan-approval UI, input box |
 | `app/api/projects/[projectId]/agent/route.ts` | Entry point. Picks a `task` ("plan" / "generate" / "backend") based on project state, opens a run, dispatches it, streams the SSE response back |
 | `lib/agent/run-store.ts` | DB-backed mutex (`openRun`) so only **one run per project** can be active at a time, enforced by a Postgres partial unique index — plus the event sink that backs the SSE stream (`agent_runs` / `agent_events` tables) |
-| `lib/jobs/index.ts` | `agentRunner()` decides whether to enqueue the run to the job queue (production) or just call `executeRun` in-process (local dev); `jobQueue` is the queue in use |
-| `lib/jobs/queue.ts` | The `JobQueue` interface any queue implements |
-| `lib/jobs/cloudhike-jobs.ts` | The Cloudhike Jobs adapter (HTTP queue, signed worker calls) |
-| `app/api/jobs/agent/route.ts` | The webhook the queue's worker calls back into to actually execute a run in production (signature checked by `jobQueue.verifySignature`) |
-| `lib/agent/execute.ts` | `executeRun` — the single entry point both paths above call into |
+| `lib/agent/execute.ts` | `executeRun` — runs the agent in the backend process; `handleAgentAction` starts it without awaiting and streams its events |
 | `lib/agent/orchestrator.ts` | The brain. Facade re-exporting modular agent lifecycle subsystems: planning (`planning.ts`), generation (`generation.ts`), message routing (`router.ts`), history & state persistence (`history.ts`), repair (`repair.ts`), canvas AST edits (`canvas-edit.ts`), and verified single-screen edits (`verified-edit.ts`) |
 | `lib/agent/protocol.ts` | Parses the planner's tagged-block replies into structured data |
 | `lib/agent/config.ts` | Picks which model to use (`getModel` / `getFastModel` / `getCoderModel`) and reasoning effort per task |
@@ -686,48 +682,60 @@ sequenceDiagram
 
 ## 12. Authentication
 
-**What it does**: sign-up/sign-in/sign-out (including social login) for the builder
-app itself, delegated to CloudHike's own auth service rather than reimplemented here.
+**What it does**: email + password sign-up/sign-in/sign-out for the builder app
+itself. Supabase Auth checks the password; the backend then issues and tracks its own
+session, so nothing about a session depends on a remote service after sign-in.
 
 **The flow**:
 
 ```mermaid
 flowchart TD
-    A["You submit the\nsign-in / sign-up form"] --> B["Request sent to\nCloudHike's own\nauth service"]
+    A["You submit the
+sign-in / sign-up form"] --> B["Backend asks
+Supabase Auth to check
+the email + password"]
     B --> C{"Valid?"}
-    C -- "No" --> D["Error shown\n(e.g. 'wrong password')"]
-    C -- "Yes" --> E["A session cookie\nis set in your browser"]
-    E --> F["Every future request you make\nincludes that cookie"]
-    F --> G["Every API route checks\nthe cookie through ONE\nshared helper function"]
+    C -- "No" --> D["Error shown
+(e.g. wrong password)"]
+    C -- "Yes" --> E["Backend creates its own
+session row (hashed token)
+and sets a cookie"]
+    E --> F["Every future request you make
+includes that cookie"]
+    F --> G["Every API route checks
+the cookie through ONE
+shared helper function"]
 ```
 
 **Step by step, in plain English**:
 
 1. You fill in the sign-in or sign-up form and submit.
-2. The request is sent to CloudHike's own authentication service — this app doesn't manage passwords itself.
-3. If something's wrong (bad password, email taken, etc.), you get a specific error message back.
-4. If it succeeds, a session cookie is set in your browser.
-5. From then on, every request your browser makes automatically includes that cookie.
-6. Every protected part of the app (API routes) checks that cookie through one single shared helper, rather than each one re-implementing its own login check.
+2. The backend sends the email and password to Supabase Auth, which is the only thing that ever sees or checks the password.
+3. If something is wrong (bad password, email taken, etc.), you get Supabase's message back; server-side failures get a generic one.
+4. If it succeeds, the backend closes the Supabase session it just opened (it is never used again), creates a session of its own in the `user_sessions` table, and sets a cookie holding a random token. Only the token's hash is stored.
+5. From then on, every request your browser makes includes that cookie.
+6. Every protected part of the app checks it through one shared helper (`getCurrentUser`): look up the session row, then the user row (cached for 30 seconds).
+7. Signing out deletes the session row, so it stops working immediately.
 
 **Files involved**:
 
 | File | Role |
 |---|---|
-| `components/auth/auth-dialog.tsx` | Sign-in/sign-up modal UI |
-| `components/auth/auth-provider.tsx` | React context exposing the current user |
-| `components/auth/social-icons.tsx` | OAuth provider buttons |
-| `app/api/auth/{session,sign-in,sign-up,sign-out,social}/route.ts` | Cookie-session endpoints; `social` exchanges a CloudHike-issued token for the local session cookie |
-| `lib/identity/index.ts`, `types.ts` | `identity`: the builder's sign-in provider behind the `IdentityProvider` interface |
-| `lib/identity/cloudhike.ts` | The CloudHike Auth implementation (sign-up/in/out, session lookup) |
-| `lib/session.ts` | Cookie get/set/clear helpers |
-| `lib/users.ts` | `ensureUser` — upserts a local `users` row mirroring the CloudHike-side user |
-| `lib/current-user.ts` | `getCurrentUser`-style helper every API route uses; throws a `ServiceUnavailableError` if the identity provider can't be reached. Caches a confirmed session for 30s (the provider is a remote call on every request); `forgetSession` drops it on sign-out. The user row itself is read fresh each time |
+| `frontend/components/auth/auth-dialog.tsx` | Sign-in/sign-up modal UI |
+| `frontend/components/auth/auth-provider.tsx` | React context exposing the current user |
+| `backend/src/routes/auth.routes.ts`, `controllers/auth.controller.ts` | `/api/auth/{session,sign-in,sign-up,sign-out}` |
+| `backend/src/services/identity/index.ts`, `types.ts` | `identity`: the builder's sign-in provider behind the `IdentityProvider` interface |
+| `backend/src/services/identity/supabase.ts` | The Supabase Auth implementation: password check on sign-up/in, then hands off to `sessions.ts` |
+| `backend/src/services/identity/sessions.ts` | Issues, looks up and deletes our own sessions (`user_sessions`); stores only a SHA-256 of the token |
+| `backend/src/services/session.ts` | Cookie name and options |
+| `backend/src/services/users.ts` | `ensureUser`: creates the local `users` row (with the signup credits) on first sight of an identity |
+| `backend/src/services/current-user.ts` | `getCurrentUser`, used by every protected route; throws `ServiceUnavailableError` if the session or user lookup fails twice. Caches a confirmed session for 30s; `forgetSession` drops it on sign-out |
 
-**How to explain it to someone technical**: "This app doesn't own its own user
-accounts — it mirrors CloudHike's. Every protected API route calls the same one
-helper (`lib/current-user.ts`) to get the current user or fail consistently, rather
-than each route re-implementing auth checks."
+**How to explain it to someone technical**: "Supabase Auth is only the password
+checker. Our own `user_sessions` table is the source of truth for who is signed in, so
+sessions last 30 days, can be revoked instantly, and need no network call to a third
+party. Every protected API route calls the same helper to get the current user or fail
+consistently."
 
 ---
 
@@ -853,7 +861,7 @@ sequenceDiagram
     else insert succeeds
         DB-->>RS: runId
         RS-->>API: runId
-        API->>W: dispatch (inline dev / Cloudhike Jobs prod)
+        API->>W: start run in-process
         loop every 15s
             W->>DB: heartbeatAt = now()  (holdRun)
         end

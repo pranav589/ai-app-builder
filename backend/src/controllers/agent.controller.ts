@@ -3,7 +3,6 @@ import { Readable } from "node:stream"
 import {
   handleAgentAction,
   handleCanvasEdits,
-  handleJobWorker,
   handleRepairFile,
   handleThemeSwitch,
 } from "../services/agent/agent.service"
@@ -47,16 +46,6 @@ export async function postAgent(req: Request, res: Response, next: NextFunction)
     } else {
       res.end()
     }
-  } catch (err) {
-    next(err)
-  }
-}
-
-export async function postJobWorker(req: Request, res: Response, next: NextFunction) {
-  try {
-    const raw = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : typeof req.body === "string" ? req.body : JSON.stringify(req.body)
-    const result = await handleJobWorker(raw, req.headers)
-    res.status(result.status).json(result.body)
   } catch (err) {
     next(err)
   }

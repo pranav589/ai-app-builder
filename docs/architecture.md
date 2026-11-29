@@ -4,8 +4,9 @@ This document describes the system architecture of **Anything** — a Lovable/v0
 builder that turns a text prompt into a real Expo/React Native mobile app, with live
 browser preview, canvas-based visual editing, QR-to-phone preview via Expo Go, a
 Code tab with diffs/versions, and an optional "Connect Backend" step that provisions
-a real Postgres/Auth/Storage backend via **CloudHike** (the platform this app runs on
-and integrates with for auth, job queueing, and storage).
+a real Postgres/Auth/Storage backend via **CloudHike** (the platform this app integrates
+with for creators' own app backends; the app's own database, object storage and sign-in are on
+Supabase).
 
 A companion document, [`codebase-walkthrough.md`](./codebase-walkthrough.md), is a
 file-by-file, flow-by-flow tour intended for someone who hasn't read this codebase
@@ -40,10 +41,12 @@ flowchart LR
 
     subgraph External
         AIModel["AI model\n(OpenAI-compatible gateway)"]
-        CloudHike["CloudHike\n(Auth, Jobs queue, Storage, hosted Postgres)"]
+        CloudHike["CloudHike\n(creators' app backends)"]
+        SupaAuth["Supabase Auth\n(password check)"]
     end
 
-    DB[("Postgres\nbackend/db/schema.ts")]
+    DB[("Platform Postgres (Supabase)\nbackend/db/schema.ts")]
+    Storage[("Object storage (Supabase)\nS3-compatible")]
 
     UI -- "HTTP / SSE" --> Router
     ServerAPI -- "HTTP (forwarding cookies)" --> Router
@@ -53,7 +56,9 @@ flowchart LR
     Verify -- "parse/policy/typecheck/render gates" --> Verify
     Services <--> AIModel
     Services <--> CloudHike
+    Services --> SupaAuth
     Services <--> DB
+    Services <--> Storage
     UI --> Runtime
     Runtime -- "postMessage" --> Frames["Sandboxed iframes\nrunning preview-runtime/"]
 ```
@@ -87,10 +92,9 @@ The architecture is cleanly separated into three npm workspaces:
 | Device preview | `backend/src/services/device/**` | Exports a project as a real Expo project, runs a local Metro lane, QR-to-Expo-Go |
 | Project Export (ZIP & GitHub) | `backend/src/services/github/**`, `backend/src/services/app-project/zip-export.ts` | Exports runnable Expo project as ZIP or pushes directly to GitHub with real-time SSE progress |
 | Backend integration | `backend/src/services/app-backend/**` (neutral core + one folder per provider), `shared/app-backend/providers.ts`, `frontend/lib/backend/**` | Connects a project to a real Postgres/Auth/Storage backend on a pluggable provider (CloudHike today) |
-| Platform identity | `backend/src/services/identity/**` | The builder's own sign-in behind an `IdentityProvider` interface (CloudHike Auth today) |
+| Platform identity | `backend/src/services/identity/**` | The builder's own sign-in behind an `IdentityProvider` interface (Supabase Auth password check + our own session table) |
 | Versioning | `backend/src/services/versions/**` | Snapshot store, diffing, restore |
-| Jobs | `backend/src/services/jobs/**` | `JobQueue` interface (Cloudhike Jobs today); routes agent runs to a worker or runs inline in dev |
-| Persistence | `backend/db/**` | Drizzle schema + hand-applied SQL for non-drizzle-managed tables |
+| Persistence | `backend/db/**` | Drizzle schema + hand-applied SQL for non-drizzle-managed tables; the platform database is Supabase Postgres (see §9) |
 
 ---
 
@@ -102,7 +106,6 @@ sequenceDiagram
     participant W as Workspace UI
     participant API as /api/projects/[id]/agent
     participant Run as run-store (DB mutex)
-    participant Jobs as Cloudhike Jobs
     participant Orch as orchestrator.ts
     participant AI as AI model
     participant Ver as verify/run.ts (gates)
@@ -111,8 +114,7 @@ sequenceDiagram
     U->>W: submit prompt
     W->>API: POST agent {action: start}
     API->>Run: openRun(projectId)
-    API->>Jobs: enqueue (prod) / run inline (dev)
-    Jobs->>Orch: executeRun()
+    API->>Orch: executeRun() (in-process)
     Orch->>AI: planning prompt
     AI-->>Orch: <plan>...</plan> (streamed)
     Orch-->>W: SSE: plan text (via run-store events)
@@ -140,11 +142,15 @@ Key properties of this flow:
 
 - **One run per project at a time.** `lib/agent/run-store.ts` enforces this with a
   DB-level partial unique index, not just in-memory state — so it is safe across
-  job-queue workers and server restarts.
-- **Dev vs. prod dispatch is transparent to the orchestrator.** `agentRunner()` in `lib/jobs/index.ts`
-  picks between enqueueing to the job queue (`jobQueue`, Cloudhike Jobs today) and calling `executeRun`
-  in-process for local development; `app/api/jobs/agent/route.ts` is the webhook the
-  queue worker calls back into.
+  server instances and restarts.
+- **Agent runs execute inside the backend process.** `handleAgentAction` opens the run, then calls
+  `executeRun` without awaiting it; the HTTP response streams the run's events. There is no job queue
+  (the earlier Cloudhike Jobs integration, its worker webhook and the `agent_runs.job_id` column were
+  removed). The trade-off: a backend restart or redeploy stops any run executing in that process, and a
+  run cannot be moved to another worker. This is acceptable while the backend is a single long-lived
+  server that is redeployed rarely. A durable queue is a possible later step: **BullMQ** (Redis-backed)
+  is the candidate, not a commitment. It would be a new dispatch path in `agent.service.ts` plus a
+  worker entry point that calls `executeRun`, and a Redis instance in the infrastructure.
 - **Progress streams over SSE**, backed by an `agent_events` table rather than a raw
   in-memory stream, so a client reconnect (or a page it opens from a second tab)
   can resume mid-run. With the inline runner, a flush wakes the SSE follower in-process
@@ -430,16 +436,22 @@ so moving to another vendor (or our own system) means a new adapter, not edits a
 
 | Seam | Interface | Picked in | Today |
 |---|---|---|---|
-| Builder sign-in | `IdentityProvider` (`lib/identity/types.ts`): `signUp`, `signIn`, `getSessionUser`, `signOut` | `lib/identity/index.ts` (`identity`) | CloudHike Auth (`identity/cloudhike.ts`) |
-| Agent job queue | `JobQueue` (`lib/jobs/queue.ts`): `enqueue`, `get`, `verifySignature` | `lib/jobs/index.ts` (`jobQueue`) | Cloudhike Jobs (`jobs/cloudhike-jobs.ts`) |
+| Builder sign-in | `IdentityProvider` (`lib/identity/types.ts`): `signUp`, `signIn`, `getSessionUser`, `signOut` | `lib/identity/index.ts` (`identity`) | Supabase Auth for the password check + our own `user_sessions` (`identity/supabase.ts`, `identity/sessions.ts`) |
 | Creators' app backends | `BackendProvider` (`lib/app-backend/types.ts`): `connect`, `provision`, `syncSchema`, `runtime` → `AppServices`, `readFile`, `selfHost` | `lib/app-backend/registry.ts`, per app via `app_backends.provider` | CloudHike (`app-backend/cloudhike/`) |
 
 Notes on each:
 
-- **Identity.** `users.id` is the identity provider's user id and the `ch_session` cookie holds its
-  token, so a replacement must keep existing ids (or ship a migration mapping them). Hosted social
-  sign-in is configured by `NEXT_PUBLIC_AUTH_URL` on the frontend.
-- **Job queue.** Without a configured queue (or with `AGENT_RUNNER=inline`) runs execute in-process.
+- **Identity.** Sign-in is email + password only. `users.id` is the identity provider's user id (a
+  Supabase Auth id today), so a replacement must keep existing ids or ship a migration mapping them.
+  Supabase Auth only verifies the credentials: its access tokens last about an hour and its refresh
+  tokens rotate, which doesn't fit a 30-day cookie that server-rendered pages can read but not update.
+  So after a successful sign-in the backend closes the Supabase session and issues its own random
+  token, stored hashed in `user_sessions` (30 days). The `anything_session` cookie holds that token,
+  sign-out deletes the row (immediate revocation), and a session lookup is a local database read
+  instead of a remote call. "Confirm email" must be off in Supabase Auth: sign-up requires a session
+  back from Supabase and refuses to sign anyone in without one, so it fails rather than skipping the
+  confirmation. Google/GitHub sign-in was removed with the CloudHike move; adding it back means
+  Supabase OAuth providers plus a new frontend flow.
 - **App backends.** Several can coexist: each app's `app_backends.provider` names its adapter, and the
   op protocol (`app-ops.ts`) only ever sees `AppServices` (`contract.ts`), so generated app code and
   exports never change per provider.
@@ -469,7 +481,7 @@ The workspace allows creators to export the complete generated Expo project outs
 2. **Push to GitHub** (`lib/github/**`, `components/workspace/github-push-dialog.tsx`):
    - **OAuth Connect** (`/api/github/connect`, `/api/github/callback`):
      - Pinned with signed HMAC state cookie (`gh_connect`), requests `repo` scope.
-     - Tokens encrypted at rest using AES-256-GCM (`lib/crypto/secret-box.ts`) with `SECRETS_ENCRYPTION_KEY` (the old name `CLOUDHIKE_ENCRYPTION_KEY` is still read).
+     - Tokens encrypted at rest using AES-256-GCM (`lib/crypto/secret-box.ts`) with `SECRETS_ENCRYPTION_KEY`.
      - Stored in `github_connections` table (`userId`, `accessTokenEnc`, `githubLogin`, `githubUserId`, `scope`, `status`).
    - **Repository Link Tracking**:
      - `project_github_links` table records the linked repository (`repoOwner`, `repoName`, `lastBranch`, `lastCommitSha`) per project.
@@ -555,20 +567,59 @@ because notifications sent while it was down are lost.
 
 ## 9. Persistence
 
-- **Drizzle-managed**: `agent_runs` / `agent_events` (run mutex + SSE log),
+**Hosting.** The platform database (users, projects, messages, agent runs, builds, ...) is
+Postgres on **Supabase**, as are sign-in (Supabase Auth plus our own sessions) and
+object storage. CloudHike is used only by the "Connect Backend" feature, which provisions the
+Postgres/Auth/Storage projects of creators' *own* apps (`app-backend/cloudhike/`).
+The backend uses two connection strings, both in `backend/.env`:
+
+| Variable | Points at | Used by |
+|---|---|---|
+| `DATABASE_URL` | Supabase pooler, transaction mode (port 6543) | App queries (`backend/db/index.ts`, `prepare: false` because transaction mode can't hold prepared statements) |
+| `DIRECT_URL` | Session-pinned connection (direct, or the pooler in session mode, port 5432) | `drizzle-kit migrate`, `npm run db:sql`, and the status `LISTEN` connection |
+
+Every query is a network round trip, so keep the Supabase region next to wherever the backend
+runs. A project's region is fixed when it is created and cannot be changed afterwards; moving
+means creating a new project, rebuilding the schema with the commands below, and swapping the two
+env values.
+
+**Object storage.** Project assets and device-preview bundles live in a private bucket on Supabase
+Storage, reached through its S3-compatible endpoint by `backend/src/services/storage.ts` (the generic
+AWS S3 client with `forcePathStyle`, so any S3-compatible store works by changing `S3_ENDPOINT`,
+`S3_REGION`, `S3_BUCKET` and the key pair). Downloads go through short-lived presigned URLs.
+The access key bypasses row-level security, so it is server-only. Objects uploaded with
+`Content-Encoding: gzip` (device bundles) come back with that header for clients that accept gzip and
+decompressed for clients that don't; the phone check hashes the raw bytes after decoding, which is
+unaffected. Creators' own apps keep their own S3 settings (`app-backend/cloudhike/`); those are
+separate from this bucket.
+
+**Building the schema on an empty database:** `npm run db:push` (drizzle migrations), then
+`npm run db:sql` (all `db/sql/*.sql`, idempotent). Nothing else is needed. Existing data is moved
+separately (`pg_dump --data-only` / `pg_restore`); neither command copies rows.
+`npm run db:diff` (`SOURCE_URL=... TARGET_URL=...`, read-only on both) compares the `public`
+schema of two databases (columns, constraints, indexes, triggers) and exits 1 on any difference;
+use it to check a new database against a live one before moving data.
+
+- **Drizzle-managed**: `user_sessions` (builder sign-in sessions; hashed token, 30-day expiry; named to stay
+  apart from Supabase's own `auth.sessions`), `agent_runs` / `agent_events` (run mutex + SSE log),
   `app_snapshots` (version history), `cloudhike_connections` / `app_backends`
   (backend-connect feature, secrets encrypted via `lib/crypto/secret-box.ts`),
   `github_connections` / `project_github_links` (GitHub export tokens and repository links),
   `builds` / `project_app_identities` / `expo_connections` / `web_deployments` (Publish / EAS builds and web hosting subsystem,
   including partial unique index `builds_one_active_per_target`, live web deployment status, and encrypted Expo credentials).
 - **Hand-applied SQL** (`db/sql/*.sql`, applied via `npm run db:sql` →
-  `scripts/migrate-sql.mjs`, all idempotent; includes `status-notify.sql`, the NOTIFY triggers for status SSE): `users`, `projects` (holds `prompt`,
-  `preview_screens` as the whole `AppDoc` JSON, `current_version`, `assets`),
-  `messages` (chat history + plan/pipeline data), `image_library` (curated seed image
+  `scripts/migrate-sql.mjs`, all idempotent; includes `status-notify.sql`, the NOTIFY triggers for status SSE): `image_library` (curated seed image
   library with generated `tsvector` column and GIN index for full-text search),
   and `image_library_misses` (gap tracker for unmatched image queries with upsert
   hit counter), `cloudhike.sql`, and `github.sql` (schema definitions for GitHub connections
-  and project links).
+  and project links), and `platform-parity.sql` (the unique index on `users.email` and the
+  indexes on `projects.user_id` / `messages.project_id`, which the migrations don't create).
+- **Mirrored, not generated**: `users`, `projects` (holds `prompt`,
+  `preview_screens` as the whole `AppDoc` JSON, `current_version`, `assets`) and
+  `messages` (chat history + plan/pipeline data). The first migration (`0000`) creates them on an
+  empty database, but `drizzle.config.ts` `tablesFilter` excludes them (and `messages`) from
+  `drizzle-kit generate`, so a future change to those three tables needs hand-written SQL in
+  `db/sql/`, not `npm run db:generate`.
 
 ---
 
@@ -585,6 +636,8 @@ because notifications sent while it was down are lost.
   against fixed project fixtures and measures first-pass vs. verified-and-committed
   success rate and time-to-verified (current baseline on the `notes` fixture: 42%
   first-pass, 77% verified-and-committed, p50 21.1s).
+- **`backend/scripts/schema-diff.mjs`** (`npm run db:diff`) — read-only schema comparison of two
+  Postgres databases, used before moving the platform database (see §9).
 - **`vendor/type-bundle/`** — a pinned, isolated `node_modules` install the real `tsc`
   gate type-checks generated code against, independent of this app's own dependencies.
 - **`scripts/migrate-to-verified.ts`** — one-off script used to migrate all existing

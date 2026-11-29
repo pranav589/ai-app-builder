@@ -1,0 +1,75 @@
+import { endSession, findSessionUser, startSession } from "./sessions"
+import { IdentityError, type IdentityProvider, type IdentitySession, type IdentityUser } from "./types"
+
+// Supabase Auth (SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY) checks the email and password; the
+// builder's own session (identity/sessions.ts) is what the cookie holds. Supabase's access
+// tokens expire in about an hour and its refresh tokens rotate, which doesn't fit a 30-day
+// cookie that server-rendered pages can read but not update.
+
+type SupabaseUser = { id: string; email?: string; user_metadata?: { name?: string } }
+type SupabaseSession = { access_token?: string; user?: SupabaseUser }
+
+async function call<T>(path: string, init: { body?: unknown; token?: string } = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    apikey: process.env.SUPABASE_PUBLISHABLE_KEY!,
+    "content-type": "application/json",
+  }
+  if (init.token) headers.authorization = `Bearer ${init.token}`
+
+  let res: Response
+  try {
+    res = await fetch(`${process.env.SUPABASE_URL}/auth/v1${path}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(init.body ?? {}),
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    })
+  } catch {
+    throw new IdentityError("Couldn't reach the sign-in service. Try again.", 503)
+  }
+
+  const text = await res.text()
+  let data: unknown = null
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch {
+    // non-JSON body
+  }
+
+  if (!res.ok) {
+    const err = (data ?? {}) as { msg?: string; message?: string; error_code?: string }
+    // Only 4xx messages are meant for people; hide anything from a 5xx.
+    const message = (res.status < 500 && (err.msg ?? err.message)) || "Something went wrong. Try again."
+    throw new IdentityError(message, res.status, err.error_code)
+  }
+  return data as T
+}
+
+/** Supabase opens a session of its own on every sign-in; we never use it, so close it. */
+function closeSupabaseSession(token: string) {
+  void call("/logout?scope=local", { token }).catch(() => undefined)
+}
+
+async function openSession(data: SupabaseSession): Promise<IdentitySession> {
+  const { access_token: accessToken, user } = data
+  // No access token means Supabase is waiting for the email to be confirmed. Signing the
+  // person in anyway would skip that check.
+  if (!accessToken || !user?.email) {
+    throw new IdentityError("Something went wrong. Try again.", 502, "no_session")
+  }
+  closeSupabaseSession(accessToken)
+  const identityUser: IdentityUser = { id: user.id, email: user.email, name: user.user_metadata?.name ?? null }
+  return { token: await startSession(identityUser), user: identityUser }
+}
+
+export const supabaseIdentity: IdentityProvider = {
+  async signUp({ name, email, password }) {
+    return openSession(await call<SupabaseSession>("/signup", { body: { email, password, data: { name } } }))
+  },
+  async signIn({ email, password }) {
+    return openSession(await call<SupabaseSession>("/token?grant_type=password", { body: { email, password } }))
+  },
+  getSessionUser: findSessionUser,
+  signOut: endSession,
+}

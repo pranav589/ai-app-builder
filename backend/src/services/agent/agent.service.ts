@@ -11,13 +11,11 @@ import {
   finishRun,
   holdRun,
   openRun,
-  setJobId,
   silentRun,
   streamRun,
   type RunInput,
 } from "./run-store"
 import type { AgentPhase } from "@app/shared/agent/types"
-import { agentRunner, jobQueue, jobTimeoutSeconds, JobsError, type IncomingHeaders } from "../jobs"
 import { MAX_PROMPT_LENGTH } from "@app/shared/project-rules"
 import { DEFAULT_BACKEND_PROVIDER, parseServices, providerInfo } from "@app/shared/app-backend/providers"
 import { getProvider } from "../app-backend/registry"
@@ -123,36 +121,7 @@ export async function handleAgentAction(
     throw e
   }
 
-  let runner: "queue" | "inline"
-  try {
-    runner = agentRunner()
-  } catch (e) {
-    console.error(e)
-    await failQueuedRun(run.id, String(e), "The agent isn't configured on the server yet.")
-    const resp = await streamRun(run.id, { join: false, signal })
-    return { type: "stream", response: resp }
-  }
-
-  if (runner === "queue") {
-    try {
-      const job = await jobQueue.enqueue({
-        path: "/api/jobs/agent",
-        body: { runId: run.id },
-        timeoutSeconds: jobTimeoutSeconds(),
-        retries: 2,
-      })
-      await setJobId(run.id, job.id)
-    } catch (e) {
-      const message =
-        e instanceof JobsError && e.status === 402
-          ? "The server ran out of job-queue compute minutes. Top up the queue's account to keep generating."
-          : "Could not start the agent."
-      await failQueuedRun(run.id, String(e), message)
-      if (!(e instanceof JobsError)) console.error("enqueue agent job failed", run.id, e)
-    }
-  } else {
-    void executeRun(run.id).catch((e) => console.error("in-process agent run failed", run.id, e))
-  }
+  void executeRun(run.id).catch((e) => console.error("in-process agent run failed", run.id, e))
   logTiming(projectId, `agent request pre-run (action=${action})`, Date.now() - t0)
 
   const resp = await streamRun(run.id, { join: false, signal })
@@ -176,21 +145,6 @@ async function waitOutShortRun(projectId: string, signal?: AbortSignal) {
     live = await activeRun(projectId)
   }
   return live
-}
-
-export async function handleJobWorker(raw: string, headers: IncomingHeaders) {
-  if (!jobQueue.verifySignature(raw, headers)) {
-    return { status: 401, body: { error: "Bad signature" } }
-  }
-
-  let runId = ""
-  try {
-    runId = String((JSON.parse(raw) as { runId?: unknown }).runId ?? "")
-  } catch {}
-  if (!runId) return { status: 400, body: { error: "Bad request" } }
-
-  const result = await executeRun(runId)
-  return { status: 200, body: { runId, ...result } }
 }
 
 export async function handleCanvasEdits(

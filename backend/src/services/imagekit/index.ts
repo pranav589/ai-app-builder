@@ -265,7 +265,7 @@ export function buildTransformedUrl(
       return parsed.toString()
     }
 
-    // If it's an external URL (e.g. Unsplash, S3, CloudHike):
+    // If it's an external URL (e.g. Unsplash, S3):
     // ImageKit supports web proxy transformations or hosted path:
     // Format: {endpoint}/tr:{transforms}/{fullExternalUrl}
     return `${urlEndpoint}/tr:${transformString}/${sourceUrl.replace(/^https?:\/\//, "")}`

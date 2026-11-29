@@ -7,11 +7,11 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Users the identity provider confirmed recently, with their app row. Every
- * API request needs the signed-in user, and both lookups are remote (the
- * provider ~1 s, the user row one ~250 ms database round trip), so a short TTL
- * removes most of that without letting a revoked session live long: sign-out
- * here drops the entry immediately (forgetSession), and a session revoked
- * elsewhere is honored within SESSION_TTL_MS. Nothing in the backend writes
+ * API request needs the signed-in user, and the lookup is two database round
+ * trips (the session row, then the user row), so a short TTL removes most of
+ * that without letting a revoked session live long: sign-out here drops the
+ * entry immediately (forgetSession), and a session ended elsewhere is honored
+ * within SESSION_TTL_MS. Nothing in the backend writes
  * the user row after signup, so serving it from here is safe; a credit change
  * made directly in the database shows up within the same window.
  */

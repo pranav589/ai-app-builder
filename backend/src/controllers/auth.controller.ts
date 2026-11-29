@@ -106,29 +106,3 @@ export async function signOut(req: Request, res: Response, next: NextFunction) {
   res.clearCookie(SESSION_COOKIE, { path: "/" })
   res.json({ ok: true })
 }
-
-export async function social(req: Request, res: Response, next: NextFunction) {
-  const token = String(req.body?.token || "")
-  if (!token || token.length > 4096) {
-    res.status(400).json({ error: "Bad request" })
-    return
-  }
-
-  try {
-    const authUser = await identity.getSessionUser(token)
-    if (!authUser) {
-      res.status(401).json({ error: "Sign-in expired. Try again." })
-      return
-    }
-    const user = await ensureUser(authUser)
-    res.cookie(SESSION_COOKIE, token, SESSION_COOKIE_OPTIONS)
-    res.json({ user })
-  } catch (err) {
-    if (err instanceof IdentityError) {
-      sendIdentityError(res, err)
-      return
-    }
-    console.error("social sign-in failed", err)
-    res.status(500).json({ error: "Something went wrong. Try again." })
-  }
-}

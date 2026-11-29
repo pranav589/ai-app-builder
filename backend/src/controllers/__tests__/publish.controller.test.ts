@@ -16,12 +16,4 @@ describe("Webhooks and Health", () => {
       .send({ buildId: "fake-build" })
     expect(res.status).toBe(401)
   })
-
-  it("POST /api/jobs/agent rejects without valid signature", async () => {
-    const res = await request(app)
-      .post("/api/jobs/agent")
-      .set("Content-Type", "application/json")
-      .send({ runId: "fake-run" })
-    expect(res.status).toBe(401)
-  })
 })

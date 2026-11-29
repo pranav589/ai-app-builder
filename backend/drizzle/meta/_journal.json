@@ -50,6 +50,20 @@
       "when": 1795454901864,
       "tag": "0006_late_sentinel",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795964913754,
+      "tag": "0007_bored_storm",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795966058081,
+      "tag": "0008_moaning_old_lace",
+      "breakpoints": true
     }
   ]
 }

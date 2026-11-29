@@ -11,7 +11,6 @@ import { backendProvidersRouter } from "./routes/backend-providers.routes"
 import { githubRouter } from "./routes/github.routes"
 import { expoRouter } from "./routes/expo.routes"
 import { publishRouter } from "./routes/publish.routes"
-import { jobsRouter } from "./routes/jobs.routes"
 import { appRuntimeRouter } from "./routes/app-runtime.routes"
 import { appFilesRouter } from "./routes/app-files.routes"
 import { deviceRouter } from "./routes/device.routes"
@@ -48,7 +47,6 @@ app.use(cookieParser())
 
 // Mount raw-body webhook routes before global json parsers
 app.use("/api/publish", publishRouter)
-app.use("/api/jobs", jobsRouter)
 
 // Global body parsers
 app.use(
