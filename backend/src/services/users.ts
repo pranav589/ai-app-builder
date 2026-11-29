@@ -18,6 +18,10 @@ function toPublic(u: User): PublicUser {
 export async function ensureUser(auth: IdentityUser): Promise<PublicUser> {
   const email = auth.email.trim().toLowerCase();
 
+  // The common case is a returning user: one read, no write.
+  const [existing] = await db.select().from(users).where(eq(users.id, auth.id)).limit(1);
+  if (existing) return toPublic(existing);
+
   await db
     .insert(users)
     .values({

@@ -3,11 +3,12 @@
 // never loop. Model-agnostic (ModelAdapter) so it can be unit tested with a
 // fake model and exercised for real from lib/verify/coder.ts.
 
-import type { GateName, RunState, Workspace } from "@app/shared/verify/types"
+import type { ChangeSet, FileChange, GateName, RunState, Workspace } from "@app/shared/verify/types"
 import { formatDiagnostics, verifyChange, type Gate, type Verdict } from "./pipeline"
 import { repairPrompt } from "./prompts"
 import { parseReply } from "./protocol"
 import { describeToolCalls, toolCallsToChangeSet, type ToolCallLog } from "./tools"
+import { logTiming } from "../timing"
 
 export const MAX_REPAIRS = 3
 
@@ -53,11 +54,33 @@ export type RunOpts = {
   extraGates?: Gate[]
 }
 
+/**
+ * A repair is applied on top of the previous attempt rather than replacing it,
+ * so it can be a small edit_file patch instead of a whole-file rewrite (a
+ * rewrite is most of a repair's model time): every file that attempt changed
+ * is carried over as a write of its resulting content (after autoImport etc.),
+ * then the repair's own operations run against those. A patch_manifest in the
+ * repair replaces the previous one; without one, the previous one stands.
+ */
+export function onDraft(draft: { cs: ChangeSet; ws: Workspace }, next: ChangeSet): ChangeSet {
+  const carried: FileChange[] = [...new Set(draft.cs.files.map((f) => f.path))].map((path) => {
+    const content = draft.ws.files[path]
+    return content === undefined ? { path, op: "delete" as const } : { path, op: "write" as const, content }
+  })
+  return {
+    intent: next.intent || draft.cs.intent,
+    manifestPatch: next.manifestPatch.length ? next.manifestPatch : draft.cs.manifestPatch,
+    files: [...carried, ...next.files],
+  }
+}
+
 export async function runChange(base: Workspace, userPrompt: string, model: ModelAdapter, opts: RunOpts = {}): Promise<RunResult> {
   const maxRepairs = opts.maxRepairs ?? MAX_REPAIRS
   const emit = opts.onState ?? (() => {})
   const turns: Turn[] = [{ role: "user", content: userPrompt }]
   const attempts: Attempt[] = []
+  // The last attempt that applied cleanly (it may still have failed a gate): repairs build on it.
+  let draft: { cs: ChangeSet; ws: Workspace } | null = null
   emit("received")
 
   for (let n = 1; n <= maxRepairs + 1; n++) {
@@ -97,13 +120,22 @@ export async function runChange(base: Workspace, userPrompt: string, model: Mode
         ],
       }
     } else {
-      verdict = await verifyChange(base, parsed.changeSet, opts.projectKey, opts.extraGates)
+      const cs: ChangeSet = draft ? onDraft(draft, parsed.changeSet) : parsed.changeSet
+      verdict = await verifyChange(base, cs, opts.projectKey, opts.extraGates)
+      if (verdict.ws) draft = { cs, ws: verdict.ws }
     }
     const diagnostics = verdict.ok ? undefined : formatDiagnostics(verdict)
+    const gatesMs = performance.now() - g0
+    logTiming(
+      opts.projectKey ?? "verify",
+      `attempt ${n}`,
+      out.modelMs + gatesMs,
+      `model=${out.modelMs}ms gates=${Math.round(gatesMs)}ms [${verdict.results.map((r) => `${r.gate}=${Math.round(r.ms)}ms${r.ok ? "" : "!"}`).join(" ")}] ${verdict.ok ? "ok" : `failed_at=${verdict.failedAt}`}`
+    )
     attempts.push({
       n,
       modelMs: out.modelMs,
-      gatesMs: performance.now() - g0,
+      gatesMs,
       ok: verdict.ok,
       failedAt: verdict.failedAt,
       diagnostics,
@@ -113,7 +145,7 @@ export async function runChange(base: Workspace, userPrompt: string, model: Mode
 
     if (verdict.ok) {
       emit("committed")
-      return { state: "committed", ws: verdict.ws!, changed: verdict.changed, intent: parsed.changeSet.intent, attempts }
+      return { state: "committed", ws: verdict.ws!, changed: verdict.changed, intent: draft?.cs.intent || parsed.changeSet.intent, attempts }
     }
     emit("verifying", `failed at ${verdict.failedAt}: ${diagnostics}`)
     if (n <= maxRepairs) turns.push({ role: "user", content: repairPrompt(diagnostics!, n, maxRepairs + 1) })

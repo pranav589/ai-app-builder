@@ -106,6 +106,28 @@ export function toolCallsToPlannerReply(log: ToolCallLog): { plan: AppPlan | nul
   return { plan: null, planInvalid: false, approved: !!approveCall, edit: null }
 }
 
+/**
+ * The planner occasionally writes the plan as JSON in its prose instead of
+ * calling propose_plan, which would leave the user with a wall of JSON and
+ * nothing to approve. Pulls that object out: `plan` is set when it's already
+ * valid, otherwise `raw` goes to the plan fixer. `prose` is the text without it.
+ */
+export function planInProse(text: string): { plan: AppPlan | null; raw: unknown; prose: string } | null {
+  const start = text.indexOf("{")
+  const end = text.lastIndexOf("}")
+  if (start < 0 || end <= start) return null
+  const json = text.slice(start, end + 1)
+  if (!/"screens"\s*:\s*\[/.test(json)) return null
+  let raw: unknown
+  try {
+    raw = JSON.parse(json)
+  } catch {
+    return null
+  }
+  const unwrapped = raw && typeof raw === "object" && "plan" in raw ? (raw as { plan: unknown }).plan : raw
+  return { plan: normalizePlan(unwrapped), raw: unwrapped, prose: (text.slice(0, start) + text.slice(end + 1)).trim() }
+}
+
 export function toolCallsToFixedPlan(log: ToolCallLog): AppPlan | null {
   const call = log.find((c) => c.name === "submit_fix")
   if (!call) return null
@@ -120,7 +142,7 @@ export function toolCallsToFixedPlan(log: ToolCallLog): AppPlan | null {
  * possibly-imperfect input with fallbacks, so a stricter tool schema here
  * would only reject output the current loose-JSON path already tolerates.
  */
-export const setFoundationParams = z.object({ themes: z.unknown(), motion: z.unknown().optional(), data: z.unknown() })
+export const setFoundationParams = z.object({ themes: z.unknown().optional(), motion: z.unknown().optional(), data: z.unknown().optional() })
 export const setFoundationTool = tool({
   name: "set_foundation",
   description: "Set the app's theme package, motion level and data model. Reply with ONLY this call.",

@@ -21,8 +21,9 @@ import { and, eq } from "drizzle-orm"
 
 import { db, deviceBuilds } from "@/db"
 import { withBackend } from "@/lib/app-project/with-backend"
-import { DEVICE_ROOT, exportExpoProject } from "@/lib/device/export"
-import { putObject } from "@/lib/storage"
+import { DEVICE_ROOT, DeviceDepsMissingError, exportExpoProject } from "@/lib/device/export"
+import { getObjectJson, putObject } from "@/lib/storage"
+import { logTiming } from "@/lib/timing"
 import type { BuildPlatform } from "@app/shared/api-types"
 import type { FileMap } from "@app/shared/verify/types"
 
@@ -137,6 +138,10 @@ export async function startDeviceBuild(opts: {
   // `node --watch` restarts on every backend edit): no process will ever
   // finish it, so it must not block a new build.
   if (isDeviceBuildRunning(projectId)) return
+  // A warm-up of this project uses the same export directory: drop it if it hasn't started, else let it finish (it's what makes this build fast).
+  const warm = warming.get(projectId)
+  if (warm && !warm.started) warm.cancelled = true
+  else if (warm) await warm.done
 
   await db
     .insert(deviceBuilds)
@@ -150,6 +155,53 @@ export async function startDeviceBuild(opts: {
   })
 }
 
+/** Warm-up exports queued or running, by project (see warmDeviceExport). */
+const warming = new Map<string, { started: boolean; cancelled: boolean; done: Promise<void> }>()
+let warmChain: Promise<void> = Promise.resolve()
+
+/**
+ * One throwaway `expo export`, so Metro's caches for this project are warm
+ * before anyone opens the QR dialog: a project's first export takes ~60 s,
+ * a warm one a few seconds. CPU-heavy, so warm-ups run one at a time across
+ * the server; skipped when the shared device deps aren't installed.
+ */
+export function warmDeviceExport(projectId: string, files: FileMap, platform: BuildPlatform = "android") {
+  if (warming.has(projectId) || isDeviceBuildRunning(projectId)) return
+  const state = { started: false, cancelled: false, done: Promise.resolve() }
+  state.done = warmChain.then(async () => {
+    if (state.cancelled || isDeviceBuildRunning(projectId)) return
+    state.started = true
+    const outDir = path.join(EXPORT_ROOT, projectId, `warm-${Date.now()}`)
+    try {
+      const t0 = Date.now()
+      const projectDir = exportExpoProject(projectId, (await withBackend(projectId, files)).files)
+      await runExportCli(projectDir, outDir, platform, {})
+      logTiming(projectId, `device-warm ${platform}`, Date.now() - t0)
+    } catch (e) {
+      if (!(e instanceof DeviceDepsMissingError)) console.warn("device warm-up failed", projectId, e instanceof Error ? e.message.split("\n")[0] : e)
+    } finally {
+      fs.rmSync(outDir, { force: true, recursive: true })
+    }
+  }).finally(() => warming.delete(projectId))
+  warmChain = state.done
+  warming.set(projectId, state)
+}
+
+/**
+ * Where the previous build of this project put each file, with its hash, so
+ * this build re-uploads only what changed (usually just the JS bundle; fonts
+ * and images are byte-identical between builds). Builds are never deleted, so
+ * those objects stay valid; a cleanup added later must keep every key a newer
+ * build's locations.json still points to.
+ */
+async function previousUploads(projectId: string): Promise<{ hashes: Record<string, string>; locations: Record<string, string> }> {
+  const [row] = await db.select({ s3Prefix: deviceBuilds.s3Prefix }).from(deviceBuilds).where(eq(deviceBuilds.projectId, projectId)).limit(1)
+  const prefix = row?.s3Prefix
+  if (!prefix) return { hashes: {}, locations: {} }
+  const [hashes, locations] = await Promise.all([getObjectJson<Record<string, string>>(prefix + "hashes.json"), getObjectJson<Record<string, string>>(prefix + "locations.json")])
+  return { hashes: hashes ?? {}, locations: Object.fromEntries(Object.keys(hashes ?? {}).map((k) => [k, locations?.[k] ?? prefix + k])) }
+}
+
 async function runBuild(projectId: string, files: FileMap, currentVersion: number, platform: BuildPlatform, run: Run): Promise<void> {
   const buildId = `${Date.now()}-${randomBytes(4).toString("hex")}`
   const outDir = path.join(EXPORT_ROOT, projectId, buildId)
@@ -160,8 +212,11 @@ async function runBuild(projectId: string, files: FileMap, currentVersion: numbe
     fs.rmSync(outDir, { force: true, recursive: true })
     const tPrepared = Date.now()
 
+    // Read alongside the export rather than after it.
+    const prevP = previousUploads(projectId)
     await runExportCli(projectDir, outDir, platform, run)
     const tExported = Date.now()
+    const prev = await prevP
 
     const s3Prefix = `device/${projectId}/${buildId}/`
     // The Expo Updates protocol requires each asset's (and the bundle's) base64url SHA-256 hash
@@ -170,10 +225,20 @@ async function runBuild(projectId: string, files: FileMap, currentVersion: numbe
     // here (the bytes are already in hand for upload) and stored alongside instead of re-hashing
     // on every manifest request.
     const hashes: Record<string, string> = {}
+    // Where each file is stored: under this build's prefix, or (unchanged) wherever an earlier build put it.
+    const locations: Record<string, string> = {}
+    let reused = 0
     await mapConcurrent(listFilesRecursive(outDir), UPLOAD_CONCURRENCY, async (rel) => {
       const relKey = rel.split(path.sep).join("/")
       const buf = await fs.promises.readFile(path.join(outDir, rel))
       hashes[relKey] = createHash("sha256").update(buf).digest("base64url")
+      // The manifest route reads metadata.json from this build's own prefix.
+      if (relKey !== "metadata.json" && prev.hashes[relKey] === hashes[relKey] && prev.locations[relKey]) {
+        locations[relKey] = prev.locations[relKey]
+        reused++
+        return
+      }
+      locations[relKey] = s3Prefix + relKey
       // The JS bundle is the bulk of the upload and compresses several-fold; the hash above stays
       // over the raw bytes since that is what the phone checks after decoding Content-Encoding.
       if (path.extname(rel) === ".js") await putObject(s3Prefix + relKey, await gzipAsync(buf), contentTypeFor(rel), "gzip")
@@ -183,10 +248,11 @@ async function runBuild(projectId: string, files: FileMap, currentVersion: numbe
     // but the manifest route needs it for extra.expoClient -- upload it alongside under the
     // same prefix instead of duplicating app config into Postgres.
     await putObject(s3Prefix + "app.json", fs.readFileSync(path.join(projectDir, "app.json")), "application/json")
-    await putObject(s3Prefix + "hashes.json", Buffer.from(JSON.stringify(hashes)), "application/json")
-    console.log(
-      `[device-build] ${projectId} prepare=${tPrepared - t0}ms export=${tExported - tPrepared}ms upload=${Date.now() - tExported}ms`
-    )
+    await Promise.all([
+      putObject(s3Prefix + "hashes.json", Buffer.from(JSON.stringify(hashes)), "application/json"),
+      putObject(s3Prefix + "locations.json", Buffer.from(JSON.stringify(locations)), "application/json"),
+    ])
+    logTiming(projectId, `device-build ${platform}`, Date.now() - t0, `prepare=${tPrepared - t0}ms export=${tExported - tPrepared}ms upload=${Date.now() - tExported}ms reused=${reused}/${Object.keys(hashes).length}`)
 
     if (runs.get(projectId) !== run) return
     runs.delete(projectId)

@@ -87,6 +87,19 @@ describe("runChange", () => {
     expect(result.attempts[1].ok).toBe(true)
   })
 
+  it("applies a repair on top of the previous attempt, so a small edit_file patch can fix a new file", async () => {
+    const draft = 'import { pad } from "left-pad"\nimport { Text } from "react-native"\nexport default function Stats() {\n  return <Text>Stats</Text>\n}\n'
+    const bad: ToolCallLog = [{ name: "write_file", args: { path: "app/stats.tsx", content: draft } }]
+    const patch: ToolCallLog = [{ name: "edit_file", args: { path: "app/stats.tsx", hunks: [{ search: 'import { pad } from "left-pad"\n', replace: "" }] } }]
+    const result = await runChange(base, "add stats", toolCallAdapter([bad, patch]))
+    expect(result.state).toBe("committed")
+    if (result.state === "committed") {
+      expect(result.ws.files["app/stats.tsx"]).not.toContain("left-pad")
+      expect(result.ws.files["app/stats.tsx"]).toContain("export default function Stats()")
+      expect(result.changed).toContain("app/stats.tsx")
+    }
+  })
+
   it("treats an ask_question tool call the same as a <question> tag", async () => {
     const toolCalls: ToolCallLog = [{ name: "ask_question", args: { question: "Which screen?" } }]
     const result = await runChange(base, "add something", toolCallAdapter([toolCalls]))

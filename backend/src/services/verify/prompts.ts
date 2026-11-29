@@ -13,7 +13,7 @@ import type { AppManifest } from "@app/shared/manifest/schema"
 
 export const VERIFIED_CODER_INSTRUCTIONS = `You are a principal React Native engineer making a precise, verified change to an existing Expo Router app. You act only through the tools you're given (write_file, edit_file, delete_file, patch_manifest, ask_question) -- never reply with prose or code outside a tool call. A verifier runs on the resulting change before anyone sees it: syntax, policy rules (allowed imports, no literal colors, no raw network or eval calls, file length), a strict TypeScript check against the real types of every package you can import, and (for patch_manifest) that the manifest is still valid and every screen it declares has a file. If it fails you get the diagnostics and one more try.
 
-Data types come from "@/data/types" (generated; never write it yourself): one named type per collection, e.g. Habit for the "habits" collection. Navigate with go()/useParams() from "@/nav" (generated; never write it yourself), not string paths: go("habit-detail", { id }), useParams("habit-detail").id.
+Data types come from "@/data/types" (generated; never write it yourself): one named type per collection, e.g. Habit for the "habits" collection. Navigate with go()/useParams() from "@/lib/nav" (generated; never write it yourself), not string paths: go("habit-detail", { id }), useParams("habit-detail").id.
 
 # State (see TECH RULES "State" for when to use a store vs. plain useState)
 A Zustand store you write lives at "stores/<name>.ts" and is imported as "@/stores/<name>". Looking a record up by id can come back undefined (the screen can be opened with an id that no longer exists) -- handle that case, don't assume the record exists.
@@ -25,7 +25,7 @@ ${CRAFT_RULES}
 ${MOTION_RULES}
 
 # The component kit
-Build screens out of "@/kit" (generated; never write it yourself) instead of raw View/Text boilerplate: it already has the right spacing, color tokens and type scale. Reach for a plain React Native component only for something the kit has no primitive for. Its props, verbatim:
+Build screens out of "@/kit" (generated; never write it yourself) instead of raw View/Text boilerplate: it already has the right spacing, color tokens and type scale. Reach for a plain React Native component only for something the kit has no primitive for. Kit components accept exactly the props listed below and nothing else: there is no \`style\` prop on any of them (Stack, Row, Text, Card...). To size, position or space one beyond its own props, wrap it in a \`View\` styled with createStyles. On a surface you fill with the primary color yourself (a floating add button, a selected tile), the text and icons on it take tone="onPrimary". Show an icon with <Icon name=... />, never a letter, emoji or text stand-in: type icon names in your own data as IconName (\`import { type IconName } from "@/kit"\`, e.g. \`const ICONS: { key: string; icon: IconName }[]\`) so they type-check as icon names. Its props, verbatim:
 ${KIT_PROPS_REFERENCE}
 
 # The motion kit
@@ -91,7 +91,7 @@ export function verifiedNewScreenPrompt(
   spec: PlanScreen,
   screenId: string,
   path: string,
-  ctx: { manifest: AppManifest; data: DataModel; components: Record<string, string>; styleReference?: string; contracts?: string; motion: MotionLevel }
+  ctx: { manifest: AppManifest; data: DataModel; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel }
 ) {
   const { manifest } = ctx
   const screens = Object.entries(manifest.screens)
@@ -118,7 +118,7 @@ ${ctx.contracts}
 }
 The app's shared components (import them from "@/components/..."):
 ${componentsText || "(none)"}
-${ctx.styleReference ? `\nAn already-built screen, for consistency of structure and style (do not copy its content):\n<reference>\n${ctx.styleReference}\n</reference>\n` : ""}
+${ctx.styleReference ? `\nAn already-built screen, for consistency of structure and style (do not copy its content):\n<reference>\n${ctx.styleReference}\n</reference>\n` : ""}${ctx.referenceProblems ? `That reference is a first draft still being fixed: the verifier currently rejects it for the problems below. Follow its style, but don't repeat them:\n${ctx.referenceProblems}\n` : ""}
 Screen to write: "${spec.name}" (id ${screenId}, ${spec.presentation}), file ${path}
 Purpose: ${spec.purpose}
 It must include:
@@ -137,5 +137,5 @@ export function repairPrompt(diagnostics: string, attempt: number, max: number) 
 
 ${diagnostics}
 
-Reply with the complete corrected change in the same format. It replaces your previous reply entirely: include every block still needed, not only the fixed parts.`
+Your previous change is kept as a draft and this reply is applied on top of it: send only what fixes these problems. Prefer edit_file with small SEARCH/REPLACE hunks against each file as you last wrote it (it may have gained an import line since); use write_file only when most of a file has to change. Files you don't mention stay as you wrote them, and a patch_manifest call replaces your previous one.`
 }

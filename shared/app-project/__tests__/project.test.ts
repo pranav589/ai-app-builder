@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { autoImport, checkFile, screenPath } from "@app/shared/app-project/project"
+import { autoImport, checkFile, fixLibImports, fixSeedAccess, screenPath } from "@app/shared/app-project/project"
 
 describe("screenPath", () => {
   it("puts tab screens in the (tabs) group", () => {
@@ -85,6 +85,43 @@ export default function Home() {
   it("doesn't import a name already declared locally", () => {
     const code = `function useState() { return 1 }\nexport default function Home() {\n  return useState()\n}`
     expect(autoImport(code)).toBe(code)
+  })
+})
+
+describe("fixLibImports", () => {
+  const files = { "lib/nav.ts": "", "components/Card.tsx": "", "app/today.tsx": "" }
+
+  it("rewrites an unresolved @/X to @/lib/X when that exists", () => {
+    const code = `import { go } from "@/nav"
+import { Card } from "@/components/Card"`
+    expect(fixLibImports("app/today.tsx", code, files)).toBe(`import { go } from "@/lib/nav"
+import { Card } from "@/components/Card"`)
+  })
+
+  it("leaves imports that resolve, or that have no lib/ counterpart, alone", () => {
+    const code = `import { x } from "@/missing"
+import { go } from "@/lib/nav"`
+    expect(fixLibImports("app/today.tsx", code, files)).toBe(code)
+  })
+})
+
+describe("fixSeedAccess", () => {
+  const files = { "data/seed.json": JSON.stringify({ hash: "h", collections: { habits: [], logs: [] }, settings: {} }) }
+
+  it("reads collections through .collections, whatever the import is called", () => {
+    const code = `import data from "@/data/seed.json"
+const a = data.habits
+const b = data.collections.logs
+const c = data.settings`
+    expect(fixSeedAccess(code, files)).toBe(`import data from "@/data/seed.json"
+const a = data.collections.habits
+const b = data.collections.logs
+const c = data.settings`)
+  })
+
+  it("leaves files that don't import the seed alone", () => {
+    const code = "const a = data.habits"
+    expect(fixSeedAccess(code, files)).toBe(code)
   })
 })
 

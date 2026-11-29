@@ -147,7 +147,18 @@ Key properties of this flow:
   queue worker calls back into.
 - **Progress streams over SSE**, backed by an `agent_events` table rather than a raw
   in-memory stream, so a client reconnect (or a page it opens from a second tab)
-  can resume mid-run.
+  can resume mid-run. With the inline runner, a flush wakes the SSE follower in-process
+  instead of it waiting for its next poll.
+- **Phone builds stay warm.** Once a project has a device build, every run, repair or
+  canvas edit that commits a new version rebuilds it in the background
+  (`refreshDeviceBuild`, `lib/device/device.service.ts`), so the QR dialog opens on a
+  current build and Metro's per-project caches stay warm (a cold first export is ~60s,
+  a warm one a few seconds). A project that hasn't used the phone preview yet gets one
+  throwaway warm-up export after its first build instead (`warmDeviceExport`, one at a
+  time across the server). A build uploads only files whose hash changed since the
+  previous build; unchanged ones are served from where an earlier build put them
+  (`locations.json` beside `hashes.json`, read by `lib/device/manifest.ts`). Builds are
+  never deleted, which this relies on.
 
 ---
 
@@ -214,7 +225,12 @@ Supporting pieces:
   `useAnimatedProps` / `useAnimatedReaction` calls without one (`reanimated_deps`):
   otherwise the animation would freeze silently in the preview, past every other gate.
 - **`lib/verify/router.ts`** — a fast classifier that skips full planning for small
-  edits (e.g. "make the button blue"), routing straight to a targeted `ChangeSet`.
+  edits (e.g. "make the button blue"), routing straight to a targeted `ChangeSet`, and
+  for look-only requests (`theme` route) returns the color / corner-style change itself,
+  which `lib/agent/theme-edit.ts` applies to the theme package with no screen rebuilt.
+- **`@/lib/nav` import fix-up** — `applyChangeSet` rewrites an unresolved `@/X` import to
+  `@/lib/X` when that exists (`fixLibImports`, `shared/app-project/project.ts`) before the
+  gates run, alongside `autoImport`, so a dropped `lib/` segment never costs a model round.
 - **`lib/verify/codemod.ts`** — canvas tap-to-edit applies AST-level codemods with
   *no model call at all*, then still runs through the same gates.
 - **Phase status**: this is the only pipeline in the app as of 2026-11-18 (the legacy
@@ -573,6 +589,13 @@ because notifications sent while it was down are lost.
   gate type-checks generated code against, independent of this app's own dependencies.
 - **`scripts/migrate-to-verified.ts`** — one-off script used to migrate all existing
   projects onto the manifest/verified engine when the legacy engine was removed.
+- **Step timing logs** (`backend/src/services/timing.ts`, `logTiming`) — one
+  `[timing] <scope> <step> <ms>ms ...` line per measured step: every agent call
+  (with tokens / time to first token), each verify attempt (model vs. per-gate time,
+  verify-lock wait), router / planning / generation / edit phases and run totals,
+  foundation / shell / per-screen build, version commit, device build, session lookup.
+  `grep '\[timing\]'` the server log, or set `TIMING_LOG_FILE` to also append them
+  to a file.
 
 ---
 

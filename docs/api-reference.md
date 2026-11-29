@@ -276,7 +276,9 @@ connected yet (`{"error": "...", "reconnect": true}`), `404` unknown backend `pr
 
 **Notes**: `maxDuration = 800`. One run per project is enforced by a DB mutex
 (`lib/agent/run-store.ts`); dispatches to the job queue (`lib/jobs`, Cloudhike Jobs today) in production,
-runs inline in dev.
+runs inline in dev. The `409` "still working" answer is only for another *agent* run: when the project is
+held by a short runtime-crash repair or canvas edit, the request waits for it (up to 60s) and then starts
+normally, so a message sent right after an edit isn't dropped.
 
 ---
 

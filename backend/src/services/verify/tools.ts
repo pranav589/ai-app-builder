@@ -15,6 +15,7 @@ import { tool } from "@openai/agents"
 
 import type { ChangeSet, FileChange, JsonPatchOp } from "@app/shared/verify/types"
 import { ROUTES, type Route, type RouterReply } from "./router"
+import { THEME_COLOR_KEYS, type ThemeChange, type ThemeColorKey } from "@app/shared/app-runtime/theme"
 
 export type ToolCallLog = { name: string; args: unknown }[]
 
@@ -155,6 +156,13 @@ export const classifyParams = z.object({
   route: z.enum(ROUTES),
   targets: z.array(z.string()).optional().describe("Screen ids the message is about, for route \"edit\"."),
   answer: z.string().optional().describe("Required for \"question\", \"integration\" or \"unsupported\"; omitted otherwise."),
+  theme: z
+    .object({
+      colors: z.object(Object.fromEntries(THEME_COLOR_KEYS.map((k) => [k, z.string().optional()])) as Record<ThemeColorKey, z.ZodOptional<z.ZodString>>).optional(),
+      radius: z.enum(["sharp", "soft", "round"]).optional(),
+    })
+    .optional()
+    .describe("For route \"theme\" only: the colors that change (hex) and/or the corner style."),
 })
 export const classifyTool = tool({
   name: "classify",
@@ -166,6 +174,6 @@ export const classifyTool = tool({
 export function toolCallsToRouterReply(log: ToolCallLog): RouterReply | null {
   const call = log.find((c) => c.name === "classify")
   if (!call) return null
-  const a = call.args as { route: Route; targets?: string[]; answer?: string }
-  return { route: a.route, targets: a.targets ?? [], answer: a.answer }
+  const a = call.args as { route: Route; targets?: string[]; answer?: string; theme?: ThemeChange }
+  return { route: a.route, targets: a.targets ?? [], answer: a.answer, theme: a.theme }
 }

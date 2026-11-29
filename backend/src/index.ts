@@ -17,6 +17,7 @@ import { appFilesRouter } from "./routes/app-files.routes"
 import { deviceRouter } from "./routes/device.routes"
 import { imagekitRouter } from "./routes/imagekit.routes"
 import { publicRouter } from "./routes/public.routes"
+import { warmPool } from "@/db"
 import { errorHandler } from "./middleware/errorHandler"
 import { isAllowedOrigin } from "./middleware/origin"
 
@@ -84,5 +85,6 @@ const PORT = Number(process.env.PORT || 4000)
 if (process.env.NODE_ENV !== "test") {
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Backend server listening on port ${PORT}`)
+    warmPool().catch((e) => console.error("warming the database pool failed", e))
   })
 }

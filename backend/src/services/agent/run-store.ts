@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto"
+import { EventEmitter } from "node:events"
 import { and, asc, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm"
 
 import { agentEvents, agentRuns, db, type AgentRunRow, type AgentRunStatus } from "@/db"
@@ -67,7 +68,6 @@ export async function activeRun(projectId: string): Promise<AgentRunRow | null> 
  * active. Dead runs are cleared first, and old finished runs pruned.
  */
 export async function openRun(projectId: string, kind: "agent" | "repair" | "canvas-edit", input?: RunInput): Promise<AgentRunRow | null> {
-  await expireStaleRuns(projectId)
   db.delete(agentRuns)
     .where(
       and(
@@ -77,25 +77,33 @@ export async function openRun(projectId: string, kind: "agent" | "repair" | "can
       )
     )
     .catch((e) => console.error("pruning agent runs failed", e))
-  try {
-    const [row] = await db
-      .insert(agentRuns)
-      .values({
-        id: newId(),
-        projectId,
-        kind,
-        input: input ?? null,
-        // A repair or canvas edit runs right here, so it starts out running.
-        status: kind === "repair" || kind === "canvas-edit" ? "running" : "queued",
-        heartbeatAt: kind === "repair" || kind === "canvas-edit" ? new Date() : null,
-        startedAt: kind === "repair" || kind === "canvas-edit" ? new Date() : null,
-      })
-      .returning()
-    return row
-  } catch (e) {
-    if (isUniqueViolation(e)) return null
-    throw e
+  const insert = async () => {
+    try {
+      const [row] = await db
+        .insert(agentRuns)
+        .values({
+          id: newId(),
+          projectId,
+          kind,
+          input: input ?? null,
+          // A repair or canvas edit runs right here, so it starts out running.
+          status: kind === "repair" || kind === "canvas-edit" ? "running" : "queued",
+          heartbeatAt: kind === "repair" || kind === "canvas-edit" ? new Date() : null,
+          startedAt: kind === "repair" || kind === "canvas-edit" ? new Date() : null,
+        })
+        .returning()
+      return row
+    } catch (e) {
+      if (isUniqueViolation(e)) return null
+      throw e
+    }
   }
+  const row = await insert()
+  if (row) return row
+  // The slot is taken: it may belong to a dead run. Checking only now keeps the
+  // common, uncontended start to one round trip on the remote database.
+  await expireStaleRuns(projectId)
+  return insert()
 }
 
 export async function setJobId(runId: string, jobId: string) {
@@ -200,6 +208,26 @@ async function lastSeq(runId: string) {
 const FLUSH_MS = 120
 
 /**
+ * Same-process wakeups: when a run executes in this process (the inline
+ * runner), a flush tells its SSE followers to read now instead of waiting out
+ * their poll interval. The rows stay the source of truth; a follower in
+ * another process (queue runner) still finds them by polling.
+ */
+const flushed = new EventEmitter().setMaxListeners(0)
+
+function eventsOrTimeout(runId: string, ms: number) {
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      flushed.off(runId, done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    flushed.on(runId, done)
+  })
+}
+
+/**
  * The LiveRun the orchestrator emits into. Events are batched every
  * FLUSH_MS: consecutive text/code deltas are merged into one row and a status
  * line only keeps its latest value, so the stream carries what changed rather
@@ -235,6 +263,7 @@ export async function createEventSink(runId: string, projectId: string) {
       for (let attempt = 0; ; attempt++) {
         try {
           await db.insert(agentEvents).values(rows)
+          flushed.emit(runId)
           return
         } catch (e) {
           if (attempt >= 2) {
@@ -415,7 +444,7 @@ async function follow(runId: string, join: boolean, send: (e: AgentEvent) => voi
       }
     }
     // Poll quickly while the run is talking, slower while it is quiet.
-    await sleep(now - idleSince < 5000 ? 150 : 500)
+    await eventsOrTimeout(runId, now - idleSince < 5000 ? 150 : 500)
   }
 }
 

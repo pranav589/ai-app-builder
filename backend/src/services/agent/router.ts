@@ -10,6 +10,8 @@ import { describeElement, elementFile, parseElementRef } from "@app/shared/agent
 import { latestPlan, loadProject, saveMessage, setPhase } from "./history"
 import type { LiveRun } from "./registry"
 import { runVerifiedEdit } from "./verified-edit"
+import { runThemeEdit } from "./theme-edit"
+import { activeThemeOf } from "@app/shared/app-runtime/theme"
 
 /** Sent to the planner when a request turned out to need a new screen. */
 export const NEW_SCREEN_NUDGE =
@@ -25,30 +27,44 @@ export const NEW_SCREEN_NUDGE =
  * to the planner exactly as it did before this existed.
  */
 export async function routeMessage(run: LiveRun, projectId: string): Promise<{ handled: boolean }> {
-  const project = await loadProject(projectId)
+  // Independent reads against a remote DB: fetch them together, and hand them on to the edit so it doesn't fetch them again.
+  const [project, [lastUser], plan] = await Promise.all([
+    loadProject(projectId),
+    db
+      .select({ text: messages.text, pipelineData: messages.pipelineData })
+      .from(messages)
+      .where(and(eq(messages.projectId, projectId), eq(messages.sender, "user")))
+      .orderBy(desc(messages.createdAt))
+      .limit(1),
+    latestPlan(projectId),
+  ])
   const doc = readAppDoc(project.previewScreens)
   if (!doc.screens.some((s) => s.state === "ready")) return { handled: false }
-
-  const [lastUser] = await db
-    .select({ text: messages.text, pipelineData: messages.pipelineData })
-    .from(messages)
-    .where(and(eq(messages.projectId, projectId), eq(messages.sender, "user")))
-    .orderBy(desc(messages.createdAt))
-    .limit(1)
   if (!lastUser?.text) return { handled: false }
   // A selected element makes "this"/"it" mean something specific: both the
   // router and the coder are told which one, and the edit targets its file.
   const element = parseElementRef((lastUser.pipelineData as { element?: unknown } | null)?.element)
   const message = element ? `${describeElement(element)}\n${lastUser.text}` : lastUser.text
 
-  const manifest = ensureManifest(doc, await latestPlan(projectId))
+  const manifest = ensureManifest(doc, plan)
   if (!manifest) return { handled: false }
+
+  // "Edit with AI" on a screen, or a selected element, already says it's a
+  // change and where: skip the classification call and edit directly. One
+  // that turns out to need a new screen still escalates to the planner.
+  const screenId = (lastUser.pipelineData as { screenId?: unknown } | null)?.screenId
+  const picked = element ? elementFile(element) : typeof screenId === "string" && screenId ? screenId : undefined
+  if (picked) {
+    run.emit({ type: "run_state", state: "routed" })
+    const { needsPlan } = await runVerifiedEdit(run, projectId, { targets: [picked], instruction: message }, { loaded: { project, plan }, escalate: true })
+    return { handled: !needsPlan }
+  }
 
   run.emit({ type: "status", text: "Reading your message" })
   const { router } = getAgents()
   let toolCalls: Awaited<ReturnType<typeof runWithTools>>["toolCalls"]
   try {
-    ;({ toolCalls } = await runWithTools(router, routerPrompt(manifest, message)))
+    ;({ toolCalls } = await runWithTools(router, routerPrompt(manifest, message, activeThemeOf(doc.themes))))
   } catch (e) {
     console.warn("router call failed, falling back to the planner", e instanceof Error ? e.message : e)
     return { handled: false }
@@ -56,12 +72,21 @@ export async function routeMessage(run: LiveRun, projectId: string): Promise<{ h
   const reply = toolCallsToRouterReply(toolCalls)
   if (!reply || reply.route === "add_screen" || reply.route === "structure") return { handled: false }
 
+  if (reply.route === "theme") {
+    if (!plan || !reply.theme) return { handled: false }
+    run.emit({ type: "run_state", state: "routed" })
+    run.emit({ type: "status", text: "Updating the theme" })
+    return { handled: await runThemeEdit(run, projectId, project.userId, doc, plan, reply.theme) }
+  }
+
   if (reply.route === "edit") {
     run.emit({ type: "run_state", state: "routed" })
-    const { needsPlan } = await runVerifiedEdit(run, projectId, {
-      targets: element ? [...new Set([elementFile(element), ...reply.targets])] : reply.targets,
-      instruction: message,
-    })
+    const { needsPlan } = await runVerifiedEdit(
+      run,
+      projectId,
+      { targets: element ? [...new Set([elementFile(element), ...reply.targets])] : reply.targets, instruction: message },
+      { loaded: { project, plan } }
+    )
     return { handled: !needsPlan }
   }
 

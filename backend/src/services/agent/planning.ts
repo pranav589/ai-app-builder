@@ -9,7 +9,7 @@ import { getAgents, heartbeat, runWithTools, streamTextWithTools } from "./agent
 import { historyToInput } from "./history-to-input"
 import { latestPlan, loadProject, saveMessage, setPhase } from "./history"
 import { screenNamesInPlanJsonText } from "./protocol"
-import { toolCallsToFixedPlan, toolCallsToPlannerReply } from "./tools"
+import { planInProse, toolCallsToFixedPlan, toolCallsToPlannerReply } from "./tools"
 import type { LiveRun } from "./registry"
 import { NEW_SCREEN_NUDGE } from "./router"
 import type { AgentPhase, AppPlan } from "@app/shared/agent/types"
@@ -156,6 +156,15 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
   }
 
   let reply = toolCallsToPlannerReply(toolCalls)
+  if (!reply.plan && !reply.planInvalid && !reply.edit) {
+    const inline = planInProse(text)
+    if (inline) {
+      console.warn(`[planner] plan arrived as prose JSON, not a propose_plan call (${inline.plan ? "valid" : "needs fixing"})`)
+      text = inline.prose
+      reply = { ...reply, plan: inline.plan, planInvalid: !inline.plan }
+      toolCalls = [{ name: "propose_plan", args: { plan: inline.raw } }]
+    }
+  }
   // The editor can only change existing files, so a new screen sent as an
   // edit would be silently dropped. Ask once more for the plan instead.
   const lastUser = [...recent].reverse().find((m) => m.sender === "user")?.text ?? ""

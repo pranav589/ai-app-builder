@@ -36,7 +36,8 @@ import { PressableScale, useMotion } from "@/motion"
 
 // #region props
 export type IconName = React.ComponentProps<typeof Ionicons>["name"]
-export type Tone = "default" | "muted" | "primary" | "success" | "warning" | "danger"
+/** "onPrimary": text or icons sitting on a primary-filled surface (a floating add button, a selected chip); "primary" there would be invisible. */
+export type Tone = "default" | "muted" | "primary" | "onPrimary" | "success" | "warning" | "danger"
 export type Space = keyof Theme["spacing"]
 
 /** Page container. Put one at the root of every screen. Scrolls by default. */
@@ -68,6 +69,7 @@ function toneColor(tone: Tone | undefined, c: Theme["colors"]) {
   switch (tone) {
     case "muted": return c.textMuted
     case "primary": return c.primary
+    case "onPrimary": return c.onPrimary
     case "success": return c.success
     case "warning": return c.warning
     case "danger": return c.danger

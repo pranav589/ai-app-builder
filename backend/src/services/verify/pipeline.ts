@@ -6,6 +6,7 @@ import { parseGate } from "./gates/parse"
 import { policyGate } from "./gates/policy"
 import { typecheckGate } from "./gates/typecheck"
 import { renderGate } from "./gates/render"
+import { logTiming } from "../timing"
 
 export type Verdict = {
   ok: boolean
@@ -53,7 +54,12 @@ export async function verifyWorkspace(ws: Workspace, changed?: string[], key?: s
 let lock: Promise<unknown> = Promise.resolve()
 
 export function verifyChange(base: Workspace, cs: ChangeSet, key?: string, extraGates?: Gate[]): Promise<Verdict> {
-  const next = lock.then(() => verifyChangeNow(base, cs, key, extraGates))
+  const queued = performance.now()
+  const next = lock.then(() => {
+    // Parallel screen builds share this lock, so waiting here is real latency the gate times don't show.
+    logTiming(key ?? "verify", "verify-lock-wait", performance.now() - queued)
+    return verifyChangeNow(base, cs, key, extraGates)
+  })
   lock = next.catch(() => {})
   return next
 }

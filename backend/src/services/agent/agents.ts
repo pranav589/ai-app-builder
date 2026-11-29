@@ -12,6 +12,7 @@ import {
 import type { LiveRun } from "./registry"
 import { approveBuildTool, proposePlanTool, requestEditTool, setFoundationTool, submitFixTool } from "./tools"
 import { ToolCallStreamAccumulator } from "./tool-call-stream"
+import { logTiming } from "../timing"
 
 let agentsByMode: Map<ToolCallingMode, ReturnType<typeof buildAgents>> | null = null
 
@@ -88,7 +89,7 @@ function buildAgents(mode: ToolCallingMode) {
     name: "Router",
     instructions: ROUTER_INSTRUCTIONS,
     model: fast,
-    modelSettings: { maxTokens: 400, reasoning, providerData },
+    modelSettings: { maxTokens: 800, reasoning, providerData },
     ...withTools({ tools: [classifyTool], toolUseBehavior: stopAfterToolCalls }),
   })
   return { planner, planFixer, foundation, shell, fixer, router }
@@ -194,11 +195,14 @@ export async function streamText(
  */
 export async function runWithTools(agent: Agent, input: string | AgentInputItem[], onRetry?: (attempt: number) => void): Promise<{ text: string; toolCalls: ToolCallLog }> {
   let current = agent
+  const t0 = Date.now()
   for (let attempt = 1; ; attempt++) {
     const context: ToolCallLog = []
     try {
       const result = await runAgent(current, input, { maxTurns: 1, context })
       const text = typeof result.finalOutput === "string" ? result.finalOutput : ""
+      const usage = result.rawResponses.at(-1)?.usage
+      logTiming("agent", JSON.stringify(agent.name), Date.now() - t0, `attempts=${attempt} in=${usage?.inputTokens ?? "?"} out=${usage?.outputTokens ?? "?"}`)
       return { text, toolCalls: context }
     } catch (e) {
       if (attempt >= MAX_ATTEMPTS) throw e
@@ -237,6 +241,10 @@ export async function streamTextWithTools(
   onToolArgsDelta?: (partialJson: string) => void
 ): Promise<{ text: string; toolCalls: ToolCallLog }> {
   let current = agent
+  const t0 = Date.now()
+  let firstTokenMs: number | undefined
+  const done = (attempt: number) =>
+    logTiming("agent", JSON.stringify(agent.name), Date.now() - t0, `attempts=${attempt} first_token=${firstTokenMs ?? "none"}ms stream=true`)
   for (let attempt = 1; ; attempt++) {
     let text = ""
     const acc = new ToolCallStreamAccumulator()
@@ -244,6 +252,7 @@ export async function streamTextWithTools(
       const result = await runAgent(current, input, { stream: true, maxTurns: 1 })
       for await (const ev of result) {
         if (ev.type !== "raw_model_stream_event") continue
+        firstTokenMs ??= Date.now() - t0
         if (ev.data.type === "output_text_delta") {
           text += ev.data.delta
           onDelta(ev.data.delta)
@@ -258,6 +267,7 @@ export async function streamTextWithTools(
         text = result.finalOutput
         onDelta(text)
       }
+      done(attempt)
       return { text, toolCalls: acc.toToolCallLog() }
     } catch (e) {
       // A tool-calling reply makes the SDK throw while reassembling the
@@ -269,7 +279,10 @@ export async function streamTextWithTools(
       // raw-chunk accumulator already has everything it needs by the time
       // this happens, so once it has at least one call, this is not a
       // real failure.
-      if (acc.size) return { text, toolCalls: acc.toToolCallLog() }
+      if (acc.size) {
+        done(attempt)
+        return { text, toolCalls: acc.toToolCallLog() }
+      }
       if (text || attempt >= MAX_ATTEMPTS) throw e
       const msg = e instanceof Error ? e.message : String(e)
       console.warn(`agent call failed before output (attempt ${attempt}), retrying`, msg)

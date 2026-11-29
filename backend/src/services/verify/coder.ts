@@ -3,6 +3,7 @@ import { Agent, assistant, run as runAgent, user } from "@openai/agents"
 import { getCoderModel, reasoningEffort, reasoningProviderData, toolCallingMode, type ToolCallingMode } from "@/lib/agent/config"
 import { VERIFIED_CODER_INSTRUCTIONS } from "./prompts"
 import type { ModelAdapter, Turn } from "./run"
+import { logTiming } from "../timing"
 import { CODER_TOOLS, stopAfterToolCalls, type ToolCallLog } from "./tools"
 
 const agentsByMode = new Map<ToolCallingMode, Agent>()
@@ -52,6 +53,7 @@ export const coderAdapter: ModelAdapter = async (turns, onDelta) => {
         }
       }
       const usage = result.rawResponses.at(-1)?.usage
+      logTiming("agent", '"Verified coder"', Date.now() - t0, `attempts=${attempt} in=${usage?.inputTokens ?? "?"} out=${usage?.outputTokens ?? "?"} calls=${context.map((c) => c.name).join(",") || "none"}`)
       return { text, toolCalls: context, modelMs: Date.now() - t0, tokens: usage ? { prompt: usage.inputTokens, completion: usage.outputTokens } : undefined }
     } catch (e) {
       if (attempt >= 3) throw e

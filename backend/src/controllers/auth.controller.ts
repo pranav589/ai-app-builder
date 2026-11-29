@@ -3,6 +3,7 @@ import { identity, IdentityError } from "../services/identity"
 import { extractToken } from "../middleware/requireUser"
 import { SESSION_COOKIE, SESSION_COOKIE_OPTIONS } from "../services/session"
 import { ensureUser } from "../services/users"
+import { forgetSession } from "../services/current-user"
 import { validateCredentials } from "@app/shared/auth-validation"
 
 /** 4xx from the provider is the person's to fix; anything else upstream is our 502 (503 stays "try again"). */
@@ -99,6 +100,7 @@ export async function signUp(req: Request, res: Response, next: NextFunction) {
 export async function signOut(req: Request, res: Response, next: NextFunction) {
   const token = extractToken(req)
   if (token) {
+    forgetSession(token)
     await identity.signOut(token).catch(() => undefined)
   }
   res.clearCookie(SESSION_COOKIE, { path: "/" })

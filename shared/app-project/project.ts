@@ -246,6 +246,43 @@ export function resolveProjectImport(from: string, spec: string, files: ProjectF
   return null
 }
 
+/**
+ * Rewrites `@/X` imports that don't resolve to `@/lib/X` when that does
+ * (the model drops the `lib/` segment of generated modules such as
+ * `@/lib/nav`), so the slip never costs a whole model round at the policy gate.
+ */
+export function fixLibImports(from: string, code: string, files: ProjectFiles): string {
+  let out = code
+  for (const spec of importsOf(code)) {
+    if (!spec.startsWith("@/") || spec.startsWith("@/lib/") || resolveProjectImport(from, spec, files)) continue
+    const lib = "@/lib/" + spec.slice(2)
+    if (!resolveProjectImport(from, lib, files)) continue
+    out = out.replace(new RegExp(`(["'])${spec.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}\\1`, "g"), `$1${lib}$1`)
+  }
+  return out
+}
+
+/**
+ * Rewrites `seed.<collection>` to `seed.collections.<collection>` for the
+ * file's default import of "@/data/seed.json" (whatever it's named): the
+ * model's most common type error, and the right access is unambiguous from
+ * the seed file's own collection names.
+ */
+export function fixSeedAccess(code: string, files: ProjectFiles): string {
+  const alias = /import\s+(\w+)\s+from\s+["']@\/data\/seed(?:\.json)?["']/.exec(code)?.[1]
+  const seed = files["data/seed.json"]
+  if (!alias || !seed) return code
+  let names: string[]
+  try {
+    names = Object.keys((JSON.parse(seed) as { collections?: Record<string, unknown> }).collections ?? {})
+  } catch {
+    return code
+  }
+  if (!names.length) return code
+  const re = new RegExp(`\\b${alias}\\.(${names.map((n) => n.replace(/[$]/g, "\\$&")).join("|")})\\b`, "g")
+  return code.replace(re, `${alias}.collections.$1`)
+}
+
 /** Problems that would stop a file from running in the preview or on a device. */
 export function checkFile(path: string, code: string, files: ProjectFiles, opts: { screen?: boolean } = {}): string[] {
   const problems: string[] = []

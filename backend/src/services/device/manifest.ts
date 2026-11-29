@@ -14,7 +14,7 @@ import FormData from "form-data"
 
 import { slug as slugify } from "@app/shared/app-project/scaffold"
 import { SDK_RUNTIME_VERSION, SDK_VERSION } from "@/lib/device/export"
-import { getObjectText, signedDownloadUrl } from "@/lib/storage"
+import { getObjectJson, getObjectText, signedDownloadUrl } from "@/lib/storage"
 
 export type DeviceManifestPlatform = "ios" | "android"
 
@@ -49,11 +49,14 @@ export async function buildDeviceManifest(opts: {
 }): Promise<{ contentType: string; body: Buffer } | null> {
   const { s3Prefix, platform, projectId, projectName } = opts
 
-  const [metadataText, appJsonText, hashesText] = await Promise.all([
+  const [metadataText, appJsonText, hashesText, locations] = await Promise.all([
     getObjectText(`${s3Prefix}metadata.json`),
     getObjectText(`${s3Prefix}app.json`),
     getObjectText(`${s3Prefix}hashes.json`),
+    // Unchanged files stay where an earlier build uploaded them; builds made before this map existed have none.
+    getObjectJson<Record<string, string>>(`${s3Prefix}locations.json`),
   ])
+  const at = (relKey: string) => locations?.[relKey] ?? s3Prefix + relKey
   const metadata: ExportMetadata = JSON.parse(metadataText)
   const hashes: Record<string, string> = JSON.parse(hashesText)
   const fileMeta = metadata.fileMetadata[platform]
@@ -68,14 +71,14 @@ export async function buildDeviceManifest(opts: {
 
   const bundleRelKey = fileMeta.bundle.split("\\").join("/")
   const [launchAssetUrl, assets] = await Promise.all([
-    signedDownloadUrl(s3Prefix + bundleRelKey, SIGNED_URL_TTL_SECONDS),
+    signedDownloadUrl(at(bundleRelKey), SIGNED_URL_TTL_SECONDS),
     Promise.all(
       fileMeta.assets.map(async (a) => {
         const relKey = a.path.split("\\").join("/")
         return {
           key: assetKey(a.path),
           contentType: ASSET_CONTENT_TYPE[a.ext] ?? "application/octet-stream",
-          url: await signedDownloadUrl(s3Prefix + relKey, SIGNED_URL_TTL_SECONDS),
+          url: await signedDownloadUrl(at(relKey), SIGNED_URL_TTL_SECONDS),
           hash: hashes[relKey],
           // Optional in the spec, but Expo's reference server always sends it: the client names
           // the downloaded file key + fileExtension, and a font saved without ".ttf" never loads

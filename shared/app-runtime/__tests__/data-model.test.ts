@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { collectionTypeName, emptyDataModel, generateDataTypes, normalizeDataModel } from "@app/shared/app-runtime/data-model"
+import { collectionTypeName, emptyDataModel, generateDataTypes, normalizeDataModel, withSeeds } from "@app/shared/app-runtime/data-model"
 
 describe("collectionTypeName", () => {
   it("singularizes and pascal-cases a plural collection name", () => {
@@ -82,5 +82,23 @@ describe("normalizeDataModel category field", () => {
   it("omits category entirely when absent", () => {
     const out = normalizeDataModel({ collections: [{ name: "tags", label: "Tags", fields: [], seed: [] }] }, "h")
     expect(out.collections[0].category).toBeUndefined()
+  })
+})
+
+describe("withSeeds", () => {
+  const schema = normalizeDataModel(
+    { collections: [{ name: "habits", fields: [{ name: "title", type: "string" }], seed: [{ id: "h1", title: "Example" }] }, { name: "logs", fields: [], seed: [{ id: "l1" }] }] },
+    "h"
+  )
+
+  it("replaces the example seed of each collection the reply covers, with ids filled in", () => {
+    const next = withSeeds(schema, { collections: [{ name: "habits", seed: [{ title: "Read" }, { id: "h2", title: "Run" }] }] })
+    expect(next.collections[0].seed).toEqual([{ id: "habits-1", title: "Read" }, { id: "h2", title: "Run" }])
+    expect(next.collections[1].seed).toEqual([{ id: "l1" }])
+  })
+
+  it("keeps the existing seed when the reply is malformed or empty", () => {
+    expect(withSeeds(schema, null)).toEqual(schema)
+    expect(withSeeds(schema, { collections: [{ name: "habits", seed: [] }] }).collections[0].seed).toEqual(schema.collections[0].seed)
   })
 })

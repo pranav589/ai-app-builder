@@ -141,7 +141,22 @@ Data rules:
 - settings: the toggles and preferences the settings/profile screens show (notifications, reminders, units). Theme or dark mode is NOT a setting here.
 - Keep the whole JSON compact (well under 9000 characters).`
 
-export function foundationPrompt(plan: AppPlan, base: AppTheme, today: string, existing?: DataModel) {
+/**
+ * The foundation is asked for in parallel parts, so screens (which need the
+ * data schema and motion level, not the theme colors or the full seed data)
+ * can start as soon as possible: "schema" (collections and fields with one
+ * example record each, settings, user, motion), "seeds" (the full seed
+ * records for given collections) and "themes".
+ */
+export type FoundationPart = "schema" | "seeds" | "themes"
+
+const FOUNDATION_PART: Record<Exclude<FoundationPart, "seeds">, string> = {
+  schema: `This call: return only "data" and "motion" in set_foundation, with exactly ONE seed record per collection (an example showing realistic values for every field); a separate call writes the full seed data, so don't. Omit "themes"; a separate call writes them.`,
+  themes: `This call: return only "themes" (and "motion") in set_foundation. Omit "data"; a separate call writes it.`,
+}
+
+/** `existing`: for "schema", the collections to keep; for "seeds", the collections to write seed records for. */
+export function foundationPrompt(plan: AppPlan, base: AppTheme, today: string, part: FoundationPart, existing?: DataModel) {
   const keep = existing?.collections.length
     ? `\nThe app already has these data collections and its screens use them. Keep them exactly (same names and fields) and add only collections the screens above still need:\n${existing.collections
         .map((c) => `- ${c.name}: ${c.fields.map((f) => `${f.name}:${f.type}`).join(", ")}`)
@@ -157,8 +172,15 @@ Approved palette (theme 1 must keep it): ${THEME_COLOR_KEYS.map((k) => `${k} ${b
 
 Screens:
 ${plan.screens.map((s) => `- ${s.name} (${s.id}): ${s.purpose} Shows: ${s.keyElements.join("; ")}`).join("\n")}
-${keep}
+${part === "schema" ? keep : ""}
+${part === "seeds" ? seedsPart(existing) : FOUNDATION_PART[part]}
 Return the JSON object now.`
+}
+
+function seedsPart(schema?: DataModel) {
+  const cols = (schema?.collections ?? []).map((c) => `- ${c.name}: id, ${c.fields.map((f) => `${f.name}:${f.type}${f.options?.length ? `(${f.options.join("|")})` : ""}`).join(", ")}`).join("\n")
+  return `This call: return only "data" in set_foundation, as { "collections": [{ "name", "seed": [...] }] }: the full seed records (following the data rules) for exactly these collections, with these exact fields. Omit "themes", "motion", "settings", "user" and field definitions; other calls write them.
+${cols}`
 }
 
 // ---------------------------------------------------------------- React Native code
@@ -188,7 +210,7 @@ APP RULES
 - createStyles((t) => ({ ... })) must end with "as const" on the returned object: createStyles((t) => ({ title: { fontWeight: "600" } }) as const). Without it, TypeScript widens values like fontWeight, textAlign or flexDirection to plain string, and the strict type check rejects them against React Native's narrower style types (fontWeight only accepts "normal" | "bold" | "100".."900", not string).
 - Navigation: router.push("/screen-id"), router.push({ pathname: "/screen-id", params: { id } }), router.back(), router.replace(...) from "expo-router"; read params with useLocalSearchParams<{ id?: string }>(). Every screen id is a URL: "/" + id. Groups like (tabs) never appear in URLs.
 - State: no backend is connected yet, so there's nowhere to send a network call (no fetch/axios in app code) — everything lives in state.
-  - A piece of data several screens read or write (a shared list, a cart, settings), or that would otherwise mean passing props down more than ~2 levels: a Zustand store under "stores/<name>.ts" (e.g. stores/useTasksStore.ts), persisted with zustand/middleware's persist + createJSONStorage(() => AsyncStorage) so it survives a reload. Seed its initial state from "@/data/seed.json"; type records from "@/data/types".
+  - A piece of data several screens read or write (a shared list, a cart, settings), or that would otherwise mean passing props down more than ~2 levels: a Zustand store under "stores/<name>.ts" (e.g. stores/useTasksStore.ts), persisted with zustand/middleware's persist + createJSONStorage(() => AsyncStorage) so it survives a reload. Seed its initial state from "@/data/seed.json", whose shape is { collections: { <collection name>: record[] }, settings, user }: read \`seed.collections.habits\`, never \`seed.habits\`. Type records from "@/data/types".
   - Anything scoped to one screen (or cheaply passed one or two levels via props): plain useState in that screen, not a store.
   - Never build your own pub/sub, context-based store, or manual AsyncStorage read/write loop: Zustand's persist already does that.
 - Native features through Expo modules, but only the ones a screen's purpose actually calls for — each import pulls a real native capability and permission into the app, so reach for expo-image-picker, expo-location, expo-local-authentication, expo-notifications, expo-clipboard or expo-sharing only when a key element genuinely needs photo/file picking, location, biometric lock, push reminders, copy-to-clipboard or the OS share sheet, never speculatively "in case it's useful." expo-haptics is the one exception, light enough to use freely (light impact on key taps, selection on toggles and pickers, success notification after saving). Share from react-native and Alert.alert for confirmations (destructive ones with style "destructive") don't need an import decision either.

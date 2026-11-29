@@ -182,10 +182,10 @@ flowchart TD
 | `lib/verify/gates/typecheck.ts` | Gate 3: a **real** `tsc` LanguageService check against `vendor/type-bundle` (a pinned, isolated `node_modules`) |
 | `lib/verify/gates/render.ts` | Gate 4: headless **jsdom mount of the actual preview bundle** — not a mock, the same code that renders in the browser. `handleHttp` answers a connected screen's `@/lib/api` calls (the same `"http"` RPC the real preview host answers) from the same in-memory snapshot the legacy `db`/`kv` ops mutate |
 | `lib/verify/gates/bundle.ts` | A Metro-bundle-reachability gate, written but currently unused (would matter for a future "publish" feature) |
-| `lib/verify/run.ts` | `runChange` — the state machine: write → verify → repair (≤3 rounds) → commit |
+| `lib/verify/run.ts` | `runChange` — the state machine: write → verify → repair (≤3 rounds) → commit. A repair is applied on top of the previous attempt (`onDraft`: that attempt's files are carried over, then the repair's own operations run against them), so it can be a small `edit_file` patch rather than a whole-file rewrite |
 | `lib/agent/generation-guard.ts` | If a regeneration attempt fails entirely, keeps the previously-working version of that screen instead of leaving it broken. Also decides which extra files a screen keeps: new parts it was split into (`components/<screen-id>/…`, `lib/` helpers) and, on a rebuild, side files earlier builds and edits stored |
 | `lib/agent/repair-cap.ts` | Caps how many repair attempts a single runtime crash can trigger, project-wide |
-| `lib/versions/store.ts` | `commitSnapshot` — prunes `package.json`/`app.json` to what's actually imported (`shared/app-project/prune.ts` `pruneProject`), then on success writes a new `app_snapshots` row and updates `projects.preview_screens` / `current_version` |
+| `lib/versions/store.ts` | `commitSnapshot` — prunes `package.json`/`app.json` to what's actually imported (`shared/app-project/prune.ts` `pruneProject`), then writes a new `app_snapshots` row, updates `projects.preview_screens` / `current_version` and prunes to the newest 50 versions in ONE SQL statement (a `WITH` of data-modifying CTEs: one round trip to the remote DB, the doc uploaded once, a legacy project's doc committed as version 1 inside the same statement) |
 
 **How to explain it to someone technical**: "This is the single most important
 design decision in the codebase. Early on, the AI just wrote files directly and the
@@ -359,7 +359,6 @@ flowchart TD
 | `components/workspace/changes-view.tsx` | Diff viewer against a prior snapshot |
 | `components/workspace/versions-menu.tsx` | Version list + restore action |
 | `lib/versions/store.ts` | `commitSnapshot` / `listSnapshots` / `restoreSnapshot` over the `app_snapshots` table |
-| `lib/versions/plan.ts` | Version numbering and pruning logic |
 | `lib/versions/diff.ts` | A dependency-free LCS line-diff implementation used by the Changes tab |
 | `app/api/projects/[projectId]/versions/route.ts` | `GET` — list snapshots |
 | `app/api/projects/[projectId]/versions/[version]/restore/route.ts` | `POST` — restore a snapshot |
@@ -414,7 +413,7 @@ Expo Go only re-fetches the manifest on a fresh launch, not while already runnin
 | File | Role |
 |---|---|
 | `lib/device/export.ts` | `exportExpoProject` — writes a project's files out as a real Expo project under `.device/<id>/` |
-| `lib/device/build.ts` | Runs `expo export` for the one platform picked in the dialog (iPhone/Android, stored in `device_builds.platform`) and uploads its output to S3 in parallel, gzipping the JS bundle; logs prepare/export/upload timings; tracks status in the `device_builds` table |
+| `lib/device/build.ts` | Runs `expo export` for the one platform picked in the dialog (iPhone/Android, stored in `device_builds.platform`) and uploads its output to S3 in parallel, gzipping the JS bundle — only files whose hash changed since the previous build (`locations.json` maps the rest to where they already are); logs prepare/export/upload timings and how many files were reused; tracks status in the `device_builds` table. `warmDeviceExport` runs one throwaway export after a project's first build so its first QR code isn't a cold export |
 | `lib/device/manifest.ts` | Builds the Expo Updates protocol manifest (presigned S3 URLs) a ready build serves to Expo Go |
 | `app/api/projects/[projectId]/device-build/route.ts` | `GET`/`POST` — authenticated status/start for a project's build |
 | `app/api/device/[projectId]/manifest/route.ts` | **Public, unauthenticated** — what Expo Go actually fetches |
@@ -723,7 +722,7 @@ flowchart TD
 | `lib/identity/cloudhike.ts` | The CloudHike Auth implementation (sign-up/in/out, session lookup) |
 | `lib/session.ts` | Cookie get/set/clear helpers |
 | `lib/users.ts` | `ensureUser` — upserts a local `users` row mirroring the CloudHike-side user |
-| `lib/current-user.ts` | `getCurrentUser`-style helper every API route uses; throws a `ServiceUnavailableError` if there's no session |
+| `lib/current-user.ts` | `getCurrentUser`-style helper every API route uses; throws a `ServiceUnavailableError` if the identity provider can't be reached. Caches a confirmed session for 30s (the provider is a remote call on every request); `forgetSession` drops it on sign-out. The user row itself is read fresh each time |
 
 **How to explain it to someone technical**: "This app doesn't own its own user
 accounts — it mirrors CloudHike's. Every protected API route calls the same one
@@ -845,7 +844,7 @@ sequenceDiagram
     participant W as Worker (executeRun)
 
     C->>API: POST agent {action}
-    API->>RS: openRun(projectId)
+    API->>RS: wait out a repair / canvas-edit run (≤60s), then openRun(projectId)
     RS->>DB: expire stale runs, then INSERT agentRuns
     alt unique constraint collision (code 23505)
         DB-->>RS: insert fails
@@ -860,7 +859,7 @@ sequenceDiagram
         end
         W->>DB: buffered INSERT agent_events (seq++, every 120ms)
         C->>API: GET SSE stream
-        API->>DB: poll agent_events WHERE seq > cursor
+        API->>DB: read agent_events WHERE seq > cursor (woken by the flush in-process, else polled)
         API-->>C: data: {...event}
     end
 ```
@@ -882,8 +881,10 @@ sequenceDiagram
   ordering.
 - **Resuming a stream is "replay the log from your cursor," not "hope the socket
   stayed open."** A client that (re)connects sends its last-seen `seq`; the server
-  polls `agent_events WHERE seq > cursor` in a loop (150ms while actively streaming,
-  500ms once idle) and also separately polls the `agent_runs` row itself every 3s to
+  reads `agent_events WHERE seq > cursor` in a loop. When the run executes in the same
+  process (the inline runner), each flush wakes its followers immediately through an
+  in-memory `EventEmitter`; otherwise (a queue worker elsewhere) they poll every 150ms
+  while actively streaming, 500ms once idle. They also separately poll the `agent_runs` row itself every 3s to
   notice a run finishing without a trailing event. A brand-new joiner gets a
   synthetic `snapshot` event (the current folded state) instead of being forced to
   replay every delta from the beginning.
@@ -934,13 +935,13 @@ flowchart TD
 ```mermaid
 flowchart TD
     A["Compute 3 hashes from the plan:\ndata hash, shell/nav hash,\ncomponents hash"] --> B["Per screen: compare stored\nspecHash to decide\nreuse vs. rebuild"]
-    B --> C["Foundation (theme+data) build\nand Shell (nav/layout) build\nrun in PARALLEL via Promise.all"]
+    B --> C["Data model, theme package and\nShell (nav/layout) builds\nrun in PARALLEL; screens wait\nonly for data + shell"]
     C --> D["Shell's generated files are each\nindependently checked + auto-fixed\nin parallel (up to 2 fix attempts)"]
     D --> E["Manifest compiled deterministically\n(no AI) + platform files merged"]
     E --> F["Saved to DB immediately —\nnav shows in preview before\nany screen finishes"]
     F --> G["Worker pool pulls screens\nfrom a shared queue\n(default concurrency: 3)"]
-    G --> H["First screen built ALONE first\n(sets the visual reference\nfor consistency)"]
-    H --> I["Remaining screens built\nconcurrently by the pool"]
+    G --> H["First screen starts first\n(sets the visual reference\nfor consistency)"]
+    H --> I["At its first verdict, the rest start\n(its draft as reference, plus what\nthe verifier rejected in it, if any)"]
     I --> J["Each screen: runChange()\n— same gateway as a chat edit"]
     J --> K{"Did it verify?"}
     K -- "Yes" --> L["Use the new code"]
@@ -950,9 +951,16 @@ flowchart TD
     M --> O
 ```
 
-- Foundation and shell really do run in `Promise.all` together, not
-  sequential-but-labeled-parallel — and each is skipped entirely (no model call at
-  all) if its hash didn't change from the last build.
+- The foundation is parallel calls: `buildData` (a quick schema call — collections,
+  fields, one example record each, settings, user, motion level — then a seeds call for
+  the full seed records) and `buildThemes` (the theme package), running alongside the
+  shell; each is skipped (no model call) if its hash didn't change since the last build.
+  Screens only need the schema and motion level (they read colors through theme tokens),
+  so they start as soon as schema and shell are ready, on a provisional theme package (no
+  hash, so a build that dies early regenerates the themes). When the themes or the seeds
+  land mid-build the preview updates. The render gate runs screens against the seed data,
+  so each screen's verdict waits for the seeds; a collection still on its single example
+  record (a build that stopped early) gets its seeds on the next build.
 - The AI never writes an image URL itself (`lib/agent/prompts.ts`'s data rules: an
   `"image"` field is always `""` in the model's seed JSON). When a collection has an
   image field, the AI also sets that collection's `category` to its closest match from
@@ -1162,9 +1170,10 @@ flowchart TD
 flowchart TD
     A["Chat message arrives"] --> B{"Does the project already\nhave ready screens + a manifest?"}
     B -- "No" --> C["Skip the router entirely —\ngo straight to the full planner"]
-    B -- "Yes" --> D["One cheap, fast LLM call\n(maxTokens: 400,\ntagged-reply format)"]
+    B -- "Yes" --> D["One cheap, fast LLM call\n(maxTokens: 800,\ntagged-reply format)"]
     D --> E{"Classified as..."}
     E -- "question" --> F["Answer directly from\nproject structure —\nno file changes at all"]
+    E -- "theme" --> T["runThemeEdit(): apply the\nrouter's color/radius change\nto the theme package —\nno screen rebuilt, no approval"]
     E -- "edit" --> G["Route straight to\nrunVerifiedEdit() with the\nnamed target screens —\nskips the full planner"]
     E -- "add_screen / structure" --> H["Always falls through to\nthe full planner\n(router never attempts\nthese itself)"]
     E -- "integration" --> I["Explain the capability gap —\nno ChangeSet produced"]
@@ -1176,7 +1185,21 @@ deliberately conservative: the prompt instructs it that when confidence is low, 
 should default to `"structure"` (slow but correct — falls through to the full
 planner) rather than guess `"edit"` and risk mis-scoping a change. `add_screen` and
 `structure` are *always* handed to the full planner regardless of what the router
-decides, by design — the router's only real "win" cases are `question` and `edit`.
+decides, by design — the router's "win" cases are `question`, `edit` and `theme`.
+
+A message sent from "Edit with AI" on a screen, or with a selected element, skips the
+router call entirely: it is an edit of that screen by construction, so it goes straight to
+`runVerifiedEdit` (with `escalate`, so a request that needs a new screen still reaches the
+planner).
+
+`theme` covers look-only requests ("make the primary color deep teal", "pill-shaped
+buttons"): the router returns the changed colors (hex) and/or corner style in the same
+call, and `lib/agent/theme-edit.ts` applies them with `applyThemeChange`
+(`shared/app-runtime/theme.ts`: colors to the active theme, re-deriving dependent tokens
+such as `onPrimary`; the corner style to every theme), regenerates `theme/themes.json` /
+`app.json`, and commits one version. The package keeps its hash, so the next build doesn't
+treat it as a design change. Before this route existed such a request went through the
+planner and rebuilt every screen.
 
 ---
 

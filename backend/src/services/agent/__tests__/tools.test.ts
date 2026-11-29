@@ -4,6 +4,7 @@ import {
   proposePlanParams,
   requestEditParams,
   setFoundationParams,
+  planInProse,
   submitFixParams,
   toolCallsToFixedPlan,
   toolCallsToFoundation,
@@ -69,6 +70,27 @@ describe("toolCallsToPlannerReply", () => {
   it("reports approved only when approve_build was called", () => {
     expect(toolCallsToPlannerReply([{ name: "approve_build", args: {} }]).approved).toBe(true)
     expect(toolCallsToPlannerReply([]).approved).toBe(false)
+  })
+})
+
+describe("planInProse", () => {
+  it("pulls a plan written as JSON in the prose out, leaving the prose", () => {
+    const r = planInProse(`Adding a Settings screen now.
+${JSON.stringify(rawPlan)}`)
+    expect(r?.plan).toEqual(normalizePlan(rawPlan))
+    expect(r?.prose).toBe("Adding a Settings screen now.")
+  })
+
+  it("accepts a { plan } wrapper and hands an invalid plan back raw for the fixer", () => {
+    expect(planInProse(JSON.stringify({ plan: rawPlan }))?.plan).toEqual(normalizePlan(rawPlan))
+    const bad = planInProse(`{"screens": [], "appName": 3}`)
+    expect(bad?.plan).toBeNull()
+    expect(bad?.raw).toEqual({ screens: [], appName: 3 })
+  })
+
+  it("ignores prose without a plan-shaped object", () => {
+    expect(planInProse("Sure, I'll make the header bigger.")).toBeNull()
+    expect(planInProse(`Use {"id": 1} here.`)).toBeNull()
   })
 })
 

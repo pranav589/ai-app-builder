@@ -27,6 +27,15 @@ export async function getObjectText(key: string): Promise<string> {
   return res.Body!.transformToString();
 }
 
+/** The object parsed as JSON, or null when it doesn't exist or isn't JSON (e.g. a file older builds never wrote). */
+export async function getObjectJson<T>(key: string): Promise<T | null> {
+  try {
+    return JSON.parse(await getObjectText(key)) as T
+  } catch {
+    return null
+  }
+}
+
 export async function deleteObjects(keys: string[]) {
   if (!keys.length) return;
   await s3.send(
