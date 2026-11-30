@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { isGatewayError, retryDelayMs } from "../retry"
+import { isGatewayError, looksLikeCutoff, retryDelayMs } from "../retry"
 
 describe("isGatewayError", () => {
   it("recognizes 5xx and 429 by status or by message, and dropped connections", () => {
@@ -26,5 +26,24 @@ describe("retryDelayMs", () => {
   it("keeps two quick retries for anything else", () => {
     const other = new Error("Unexpected token")
     expect([1, 2, 3].map((a) => retryDelayMs(a, other))).toEqual([1000, 2000, null])
+  })
+})
+
+describe("looksLikeCutoff", () => {
+  const err500 = new Error("500 Internal Server Error")
+
+  it("is a 5xx that arrives near the gateway's 30s limit", () => {
+    expect(looksLikeCutoff(err500, 30_000)).toBe(true)
+    expect(looksLikeCutoff(err500, 26_000)).toBe(true)
+    expect(looksLikeCutoff(Object.assign(new Error("boom"), { status: 502 }), 31_000)).toBe(true)
+    // The SDK client retries once itself, so a failed call often reports two cut-off requests.
+    expect(looksLikeCutoff(err500, 62_000)).toBe(true)
+  })
+
+  it("is not a quick failure, a very slow one, a rate limit or a rejected request", () => {
+    expect(looksLikeCutoff(err500, 2_000)).toBe(false)
+    expect(looksLikeCutoff(err500, 120_000)).toBe(false)
+    expect(looksLikeCutoff(Object.assign(new Error("slow down"), { status: 429 }), 30_000)).toBe(false)
+    expect(looksLikeCutoff(Object.assign(new Error("bad"), { status: 400 }), 30_000)).toBe(false)
   })
 })

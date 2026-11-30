@@ -1,0 +1,62 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const { runAgent } = vi.hoisted(() => ({ runAgent: vi.fn() }))
+
+vi.mock("@openai/agents", async (importActual) => ({ ...(await importActual<typeof import("@openai/agents")>()), run: runAgent }))
+vi.mock("@/lib/agent/config", () => ({
+  getCoderModel: () => "test-model",
+  reasoningEffort: () => "low",
+  reasoningProviderData: () => ({}),
+  toolCallingMode: () => "off",
+}))
+
+const { coderAdapter } = await import("@/lib/verify/coder")
+const { COMPACT_NUDGE } = await import("@/lib/verify/retry")
+
+const ok = { finalOutput: "done", rawResponses: [] }
+const cutoff = () => {
+  vi.advanceTimersByTime(30_000)
+  return Promise.reject(new Error("500 Internal Server Error"))
+}
+const lastUserText = (call: number) => {
+  const input = runAgent.mock.calls[call][1] as { role: string; content: unknown }[]
+  return JSON.stringify(input.at(-1))
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  runAgent.mockReset()
+  vi.spyOn(console, "warn").mockImplementation(() => {})
+})
+afterEach(() => vi.useRealTimers())
+
+describe("coderAdapter cutoff handling", () => {
+  it("answers a 30s cutoff with a smaller rewrite right away, not the same request after a wait", async () => {
+    runAgent.mockImplementationOnce(cutoff).mockResolvedValueOnce(ok)
+
+    const reply = await coderAdapter([{ role: "user", content: "add an expenses screen" }])
+
+    expect(reply.text).toBe("done")
+    expect(runAgent).toHaveBeenCalledTimes(2)
+    expect(lastUserText(0)).not.toContain("cut off")
+    expect(lastUserText(1)).toContain(COMPACT_NUDGE.slice(0, 40))
+  })
+
+  it("makes at most two smaller rewrites before treating the failure like any other", async () => {
+    runAgent.mockImplementation(cutoff)
+    const result = coderAdapter([{ role: "user", content: "x" }]).catch((e: Error) => e)
+    await vi.runAllTimersAsync()
+    expect(await result).toBeInstanceOf(Error)
+    // 1 original + 2 compact + 3 plain retries before the gateway backoff gives up.
+    expect(runAgent.mock.calls.slice(1, 3).every((_, i) => lastUserText(i + 1).includes("cut off"))).toBe(true)
+    expect(lastUserText(3)).toContain("cut off")
+  })
+
+  it("leaves a quick failure on the usual retry path with the request unchanged", async () => {
+    runAgent.mockRejectedValueOnce(new Error("500 Internal Server Error")).mockResolvedValueOnce(ok)
+    const result = coderAdapter([{ role: "user", content: "x" }])
+    await vi.runAllTimersAsync()
+    await result
+    expect(lastUserText(1)).not.toContain("cut off")
+  })
+})

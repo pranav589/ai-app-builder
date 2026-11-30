@@ -22,6 +22,19 @@ describe("the data hooks in the coder's prompts", () => {
     expect(verifiedNewScreenPrompt(spec, "feed", "app/(tabs)/feed.tsx", { manifest, data, components: {}, motion: "subtle" })).not.toContain("Data hooks")
   })
 
+  it("hands a new screen the app's art direction and its layout archetype, and omits both for an older plan", () => {
+    const spec = { id: "feed", name: "Feed", purpose: "p", keyElements: [], navigatesTo: [], presentation: "tab" as const, layout: "hero-feed" as const }
+    const design = { style: "Warm editorial", typography: "Serif titles", signature: "tall rounded image cards", elevation: "lifted" as const }
+    const withBrief = verifiedNewScreenPrompt(spec, "feed", "app/(tabs)/feed.tsx", { manifest, data, components: {}, motion: "subtle", design })
+    expect(withBrief).toContain("tall rounded image cards")
+    expect(withBrief).toContain("Layout: hero-feed")
+    expect(withBrief).toContain("layered shadows")
+
+    const plain = verifiedNewScreenPrompt({ ...spec, layout: undefined }, "feed", "app/(tabs)/feed.tsx", { manifest, data, components: {}, motion: "subtle" })
+    expect(plain).not.toContain("art direction")
+    expect(plain).not.toContain("Layout:")
+  })
+
   it("keeps every screen the same width and gives pushed screens a way back", () => {
     expect(VERIFIED_CODER_INSTRUCTIONS).toContain("same content width")
     expect(VERIFIED_CODER_INSTRUCTIONS).toContain("padded={false}")

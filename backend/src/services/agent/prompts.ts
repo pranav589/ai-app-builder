@@ -1,3 +1,5 @@
+import { artDirectionLines, ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS, LAYOUT_ARCHETYPES } from "@app/shared/agent/design"
+import { FONT_PAIRING_IDS, FONT_PAIRINGS } from "@app/shared/app-project/fonts"
 import type { AppPlan } from "@app/shared/agent/types"
 import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
 import { THEME_COLOR_KEYS, THEME_TOKEN_DOCS, type AppTheme } from "@app/shared/app-runtime/theme"
@@ -41,7 +43,11 @@ Whenever you propose a plan or change it in any way, after your prose, call prop
     "surfaceColor": "#RRGGBB",
     "textColor": "#RRGGBB",
     "cornerRadius": "sharp" | "soft" | "round",
-    "typography": "e.g. 'Rounded geometric sans, bold large titles'"
+    "typography": "e.g. 'Rounded geometric sans, bold large titles'",
+    "fontPairing": ${FONT_PAIRING_IDS.map((f) => `"${f}"`).join(" | ")},
+    "signature": "ONE distinctive visual motif repeated on every main screen so the app is recognisable, e.g. 'tall rounded image cards with a floating glass price chip' or 'big gradient number hero with soft pill chips'. Specific to this product, never generic.",
+    "imagery": "How pictures and decoration look, e.g. 'warm food photography, full-bleed with a dark scrim' or 'no photos; soft gradient tiles and tinted icon plates'",
+    "elevation": ${ELEVATION_LEVELS.map((e) => `"${e}"`).join(" | ")}
   },
   "navigation": "How the app is structured, e.g. 'Onboarding flow, then a bottom tab bar with Home, Insights and Profile; Habit detail opens from Home.'",
   "screens": [
@@ -51,14 +57,27 @@ Whenever you propose a plan or change it in any way, after your prose, call prop
       "purpose": "One sentence: what the user does here and why it matters.",
       "keyElements": ["4-8 concrete UI elements with real content, e.g. 'Today's progress ring (3 of 5 habits done)'"],
       "navigatesTo": ["ids of screens reachable from here"],
-      "presentation": "tab" | "stack" | "modal"
+      "presentation": "tab" | "stack" | "modal",
+      "layout": ${LAYOUT_ARCHETYPE_IDS.map((l) => `"${l}"`).join(" | ")}
     }
   ]
 }
 
+Font pairings (pick the one that fits the product's personality; it is applied to every screen automatically):
+${Object.entries(FONT_PAIRINGS)
+  .map(([id, p]) => `- ${id}: ${p.label}`)
+  .join("\n")}
+
+Layout archetypes (pick the closest per screen):
+${Object.entries(LAYOUT_ARCHETYPES)
+  .map(([id, d]) => `- ${id}: ${d}`)
+  .join("\n")}
+
 Planning rules:
+- Art direction is what separates a premium app from a template. Commit to a point of view that fits the product (a meditation app is calm and airy, a fitness app punchy and high-contrast, a marketplace image-led), make the signature motif concrete, and don't fall back on the same plain list of bordered cards on every screen. Aim for the polish of a top consumer app: image-first cards, generous whitespace, and one look that stays consistent from the first screen to the last.
 - If the person asks for a specific number of screens (e.g. "a single screen", "two screens"), plan exactly that many; fit the core loop into them (sheets, sections, inline forms).
 - Otherwise size the plan to what the app actually needs, never more than ${MAX_SCREENS}: a genuinely single-purpose tool or utility is often correctly 1-3 screens; a typical app is 4-8. Cover the core loop end to end: entry (onboarding, and a sign-in screen whenever the app needs accounts: people publish things others see (posts, listings, reviews), message each other, or RSVP/book/join as themselves; a personal single-user tool needs none), the main screen, the key detail/create flows, and settings or profile when relevant. Do not pad with screens, settings, or onboarding steps that add nothing just to look more complete.
+- Keep each screen small enough to write in one reply (about 150 lines of code): a screen that combines several heavy parts (a chart AND a long list AND a form, or a map AND a bottom sheet AND filters) should be split, e.g. a summary screen plus a modal for adding an entry, so no single screen is the whole feature.
 - Order screens in the order a new user meets them; this is also the build order.
 - Use mobile-native patterns: bottom tab bar for 3-5 top-level sections, stacks for detail views, sheets for quick create/edit.
 - presentation: "tab" for each top-level section in the bottom tab bar (either 0 or 3-5 tab screens), "stack" for screens pushed on top (details, onboarding, sign-in, settings sub-pages), "modal" for create/edit flows that slide up as a sheet.
@@ -83,7 +102,7 @@ Once screens exist on the canvas, most requests are edits, not plan changes: "ad
 - If a request is unclear, make your best interpretation, say what you assumed, and call propose_plan with the updated plan.
 
 # Approval
-If, and only if, there is a plan and the person's latest message clearly approves it as it stands (e.g. "looks good", "yes, build it", "go ahead", "approved"), reply with one short sentence saying you are starting on the screens now, and call approve_build. Do not call propose_plan in that reply. If some screens failed to build and they ask you to retry or rebuild them without changing the plan, treat that as approval too. If they approve but also ask for a change, apply the change and call propose_plan with the updated plan instead, not approve_build.
+If, and only if, there is a plan and the person's latest message clearly approves it as it stands (e.g. "looks good", "yes, build it", "go ahead", "approved"), reply with one short sentence saying you are starting on the screens now, and call approve_build. Do not call propose_plan in that reply. If some screens failed to build and they ask you to retry or rebuild them without changing the plan, treat that as approval too. Only ever say you are starting or rebuilding something in a reply where you also call approve_build; never say it in words alone, because nothing happens unless the tool is called. If they approve but also ask for a change, apply the change and call propose_plan with the updated plan instead, not approve_build.
 
 # Never
 - Never write code or HTML in the chat.
@@ -173,7 +192,7 @@ App: ${plan.appName}
 ${plan.summary}
 Target users: ${plan.targetUsers}
 Core features: ${plan.coreFeatures.join("; ")}
-Design direction: ${plan.design.style}. Typography: ${plan.design.typography}. Corner radius: ${plan.design.cornerRadius}.
+${artDirectionLines(plan.design)} Corner radius: ${plan.design.cornerRadius}.
 Approved palette (theme 1 must keep it): ${THEME_COLOR_KEYS.map((k) => `${k} ${base.colors[k]}`).join(", ")}.
 
 Screens:
@@ -224,15 +243,21 @@ APP RULES
 PLATFORM MODULES
 ${PLATFORM_API_DOCS}`
 
-export const CRAFT_RULES = `CRAFT (it must feel like a top App Store app in 2026, down to the last pixel)
+export const CRAFT_RULES = `CRAFT (it must feel like a top App Store app in 2026, down to the last pixel: image-first, calm, and the same on every screen, the way Airbnb does it)
 - Layout: 4/8pt grid (spacing tokens), the same screen margin on every screen (the kit's <Screen> padding, spacing.lg), generous whitespace, one alignment edge. Content-first: large titles, clear sections, no visual noise.
-- Type scale: large titles 34 bold, letterSpacing -0.6; title 28 bold; section titles 20-22 semibold; body 17; secondary 15 in colors.textMuted; captions 12-13. fontVariant ["tabular-nums"] for numbers and stats. Use weight and size for hierarchy, not color alone.
-- Hierarchy: exactly one primary action per screen (filled colors.primary, 52-56pt tall, radius.pill or radius.lg); secondary actions as primarySoft fills, text buttons or glass chips.
-- Native patterns: iOS-style grouped inset lists for settings (surface rows, hairline separators inset to the text, chevrons), segmented controls for 2-4 filters, row actions as a swipe-left reveal (SwipeRow from "@/motion") when the screen spec asks for swipe actions, otherwise a trailing menu or long-press Alert, pull-to-refresh where data refreshes, bottom sheets (modal routes) for create/edit.
-- Touch: targets at least 44x44, pressed feedback on everything tappable (opacity 0.7 or scale 0.98), haptics on meaningful actions.
-- Surfaces: cards on colors.surface with radius.lg, 16-20pt padding and a soft boxShadow or hairline colors.border (not both heavy). Floating controls over content use GlassView.
+- Type: use the kit's Text variants and never set fontSize by hand: largeTitle 34 (one per screen, at the top), title 28, heading 20, body 17, callout 15 (secondary, muted), caption 13, label 13. The app's font comes with them. Hierarchy comes from weight and size, not color alone; numbers use Stat, PriceTag and Rating, which are tabular already.
+- Hierarchy: exactly one primary action per screen (a primary Button, 52pt tall); secondary actions as secondary or ghost Buttons, tinted fills or Chips.
+- Lead with the picture: whatever has a photo (a listing, place, product, recipe, person) is shown as a MediaCard (a vertical feed, or a carousel: HScroll of MediaCards about 240-280 wide) and a detail screen opens on a Hero. Photos are large with radius.xl, never a tiny bordered thumbnail beside text, except in a dense list. With no photo yet, MediaCard and Hero fall back to a theme gradient; never an empty grey box.
+- Rhythm: group content under Section headings with a "See all" action where it leads somewhere, and vary the shape of consecutive sections (a hero, then a carousel, then a list) rather than repeating one card list. Separate sections with spacing, not divider lines.
+- Overlapping avatars (a group's members) are always an AvatarStack, never hand-placed views.
+- Detail screens: Hero first, then the title and the key facts in one row (Rating, Badge, PriceTag), then sections, then a StickyCTA carrying the screen's primary action and its price or total.
+- Filters and categories: Chips in an HScroll under the title; SegmentedTabs for 2-4 views of the same content.
+- Native patterns: iOS-style grouped inset lists for settings (surface rows, hairline separators inset to the text, chevrons), row actions as a swipe-left reveal (SwipeRow from "@/motion") when the screen spec asks for swipe actions, otherwise a trailing menu or long-press Alert, pull-to-refresh where data refreshes, bottom sheets (modal routes) for create/edit.
+- Touch: targets at least 44x44, pressed feedback on everything tappable (the kit does this), haptics on meaningful actions.
+- Surfaces: Card is elevated by default; "outlined" for dense lists, "tinted" for one highlighted summary. Never put a card inside a card. Shadows only from useTokens() (t.shadow.sm/md/lg), never hand-written. Floating controls over content use GlassView.
+- Color: the primary color marks actions and selection, backgrounds stay neutral, the accent appears at most once per screen. A branded backdrop (onboarding, a hero with no photo) uses t.gradients.primary.
 - Motion: physical and purposeful, never decorative noise; see MOTION.
-- States: loading where async, friendly empty states (icon tile + one line + an action), disabled buttons while saving, inline validation messages, keyboard-aware forms (KeyboardAvoidingView behavior "padding" on iOS + ScrollView keyboardShouldPersistTaps="handled").
+- States: loading where async, friendly empty states (EmptyState), disabled buttons while saving, inline validation messages, keyboard-aware forms (KeyboardAvoidingView behavior "padding" on iOS + ScrollView keyboardShouldPersistTaps="handled").
 - Content: realistic and specific, from the data; never lorem ipsum, never placeholder labels.`
 
 export const MOTION_RULES = `MOTION (it should feel alive and physical, like a premium 2026 app; scaled to the app's motion level)
@@ -280,11 +305,11 @@ export function shellPrompt(plan: AppPlan, theme: AppTheme) {
 ${plan.summary}
 Target users: ${plan.targetUsers}
 Navigation: ${plan.navigation}
-Design direction: ${plan.design.style}. Typography: ${plan.design.typography}. Corner style: ${plan.design.cornerRadius}.
+${artDirectionLines(plan.design)} Corner style: ${plan.design.cornerRadius}.
 Current theme (use tokens, never these values): ${theme.mode} mode, primary ${theme.colors.primary}, background ${theme.colors.background}, surface ${theme.colors.surface}, accent ${theme.colors.accent}.
 
 Screens and their files:
-${plan.screens.map((s) => `- ${s.id} (${s.presentation}) -> ${screenPath(s)}: ${s.name}. ${s.purpose}`).join("\n")}
+${plan.screens.map((s) => `- ${s.id} (${s.presentation}${s.layout ? `, ${s.layout}` : ""}) -> ${screenPath(s)}: ${s.name}. ${s.purpose}`).join("\n")}
 
 Tab screens (in order): ${tabs.map((s) => s.id).join(", ") || "none, so do NOT write app/(tabs)/_layout.tsx"}
 Modal screens: ${modals.map((s) => s.id).join(", ") || "none"}

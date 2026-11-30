@@ -22,6 +22,7 @@ import { commitSnapshot } from "@/lib/versions/store"
 import { getAgents, heartbeat, runWithTools } from "./agents"
 import { regenOutcome, screenSideFiles, storedSideFiles, withAccountFeaturesIfSignIn } from "./generation-guard"
 import { latestPlan, loadProject, saveDoc, saveMessage, saveScreens, setPhase } from "./history"
+import { gatewayFailedIds } from "./retry-screens"
 import { fillSeedImages } from "./seed-images"
 import {
   fixPrompt,
@@ -317,7 +318,9 @@ async function buildShell(
 const STYLE_REF_LIMIT = 12_000
 
 /** Screens built at the same time after the first one (AI_SCREEN_CONCURRENCY to change). */
-const SCREEN_CONCURRENCY = Math.max(1, Math.min(6, Number(process.env.AI_SCREEN_CONCURRENCY) || 3))
+/** How long to let a gateway outage clear before the end-of-build second try at the screens it dropped. */
+const GATEWAY_RECOVERY_MS = 20_000
+const SCREEN_CONCURRENCY =Math.max(1, Math.min(6, Number(process.env.AI_SCREEN_CONCURRENCY) || 3))
 
 export async function runGeneration(run: LiveRun, projectId: string) {
   const plan = await latestPlan(projectId)
@@ -552,6 +555,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         referenceProblems,
         contracts,
         motion: themes.motion ?? "subtle",
+        design: plan.design,
       })
       const model: ModelAdapter = async (turns, onDelta) => {
         const reply = await coderAdapter(turns, onDelta)
@@ -639,6 +643,21 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // Each drain() takes its first screen synchronously, so this stops once the queue is spoken for.
   while (tasks.length < SCREEN_CONCURRENCY && queue.length) tasks.push(drain())
   await Promise.all(tasks)
+
+  // A gateway outage can sink several screens at once (a 500 or 429 through its whole backoff). Once the rest
+  // are done, give just those one more try after a pause: they never got a fair attempt, and a screen the
+  // verifier rejected would fail the same way again, so it is not retried here.
+  const lost = gatewayFailedIds(screens)
+  if (lost.length) {
+    run.emit({ type: "status", text: `The AI model dropped ${lost.length} ${lost.length === 1 ? "screen" : "screens"}, trying again` })
+    await new Promise((resolve) => setTimeout(resolve, GATEWAY_RECOVERY_MS))
+    failures -= lost.length
+    const again = lost.map((id) => [id, todo.indexOf(id)] as const)
+    const redo = async () => {
+      for (let next = again.shift(); next; next = again.shift()) await buildScreen(next[0], next[1])
+    }
+    await Promise.all(Array.from({ length: Math.min(SCREEN_CONCURRENCY, again.length) }, redo))
+  }
   await Promise.all([saveChain, themesLanded, seedsLanded])
   logTiming(projectId, "screens (all)", Date.now() - tBuild, `count=${todo.length} concurrency=${SCREEN_CONCURRENCY}`)
 

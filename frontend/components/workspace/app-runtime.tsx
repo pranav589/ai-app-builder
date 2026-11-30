@@ -5,6 +5,7 @@ import * as React from "react"
 import type { BackendConfig } from "@app/shared/app-runtime/app-doc"
 import { emptyDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
 import type { AppTheme } from "@app/shared/app-runtime/theme"
+import { previewFontCss } from "@app/shared/app-project/fonts"
 import { compileForPreview, projectExports, type ProjectFiles } from "@app/shared/app-project/project"
 import { BackendError, createBackend, type AppBackend } from "@/lib/backend"
 import {
@@ -426,7 +427,7 @@ function frameDocument(config: FrameConfig) {
     "media-src data: blob:",
   ].join("; ")
   const cfg = JSON.stringify(config).replace(/</g, "\\u003c")
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>@font-face{font-family:Ionicons;src:url(${origin}/preview/Ionicons.ttf) format("truetype");font-display:block}</style></head><body><div id="root"></div><script>window.__PREVIEW_CFG__=${cfg}</script><script src="${origin}/preview/runtime.js"></script></body></html>`
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>@font-face{font-family:Ionicons;src:url(${origin}/preview/Ionicons.ttf) format("truetype");font-display:block}${previewFontCss(`${origin}/preview/fonts`)}</style></head><body><div id="root"></div><script>window.__PREVIEW_CFG__=${cfg}</script><script src="${origin}/preview/runtime.js"></script></body></html>`
 }
 
 /**

@@ -33,6 +33,10 @@ import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-na
 import { Ionicons } from "@expo/vector-icons"
 import { useTheme, type Theme } from "@/theme"
 import { PressableScale, useMotion } from "@/motion"
+import { TYPE, useFontsReady, useTokens, weight } from "./tokens"
+
+export * from "./media"
+export { useTokens, type Tokens } from "./tokens"
 
 // #region props
 export type IconName = React.ComponentProps<typeof Ionicons>["name"]
@@ -40,15 +44,16 @@ export type IconName = React.ComponentProps<typeof Ionicons>["name"]
 export type Tone = "default" | "muted" | "primary" | "onPrimary" | "success" | "warning" | "danger"
 export type Space = keyof Theme["spacing"]
 
-/** Page container. Put one at the root of every screen. Scrolls by default. */
-export type ScreenProps = { children?: React.ReactNode; scroll?: boolean; padded?: boolean }
+/** Page container. Put one at the root of every screen. Scrolls by default. fab: the screen's one floating action (add, compose), drawn bottom-right on a primary circle (give text for an extended pill, e.g. "Sell"); the content gets bottom padding so nothing ends up under it, so never position a floating button yourself. */
+export type ScreenProps = { children?: React.ReactNode; scroll?: boolean; padded?: boolean; fab?: { icon: IconName; label: string; onPress: () => void; text?: string } }
 /** Vertical stack. */
 export type StackProps = { children?: React.ReactNode; gap?: Space; align?: "start" | "center" | "end" | "stretch" }
 /** Horizontal row. */
 export type RowProps = { children?: React.ReactNode; gap?: Space; align?: "start" | "center" | "end"; justify?: "start" | "center" | "end" | "between"; wrap?: boolean }
-export type TextProps = { children?: React.ReactNode; variant?: "title" | "heading" | "body" | "caption" | "label"; tone?: Tone; align?: "left" | "center" | "right"; numberOfLines?: number }
-/** Surface with padding and rounded corners. Pressable when onPress is set. */
-export type CardProps = { children?: React.ReactNode; onPress?: () => void; padding?: Space }
+/** largeTitle: a screen's one big title; title: a section-level title; heading: a block heading; body: 17pt text; callout: 15pt secondary text; caption: 13pt muted; label: 13pt semibold. */
+export type TextProps = { children?: React.ReactNode; variant?: "largeTitle" | "title" | "heading" | "body" | "callout" | "caption" | "label"; tone?: Tone; align?: "left" | "center" | "right"; numberOfLines?: number }
+/** Surface with padding and rounded corners. Pressable when onPress is set. variant: "elevated" (default, soft shadow), "outlined" (hairline border), "tinted" (soft primary fill, for a highlighted block). */
+export type CardProps = { children?: React.ReactNode; onPress?: () => void; padding?: Space; variant?: "elevated" | "outlined" | "tinted" }
 export type ButtonProps = { label: string; onPress: () => void; variant?: "primary" | "secondary" | "ghost" | "danger"; icon?: IconName; disabled?: boolean; fullWidth?: boolean }
 export type IconButtonProps = { icon: IconName; onPress: () => void; label: string; tone?: Tone }
 export type ListItemProps = { title: string; subtitle?: string; leading?: React.ReactNode; trailing?: React.ReactNode; onPress?: () => void }
@@ -77,16 +82,36 @@ function toneColor(tone: Tone | undefined, c: Theme["colors"]) {
   }
 }
 
-export function Screen({ children, scroll = true, padded = true, ...rest }: ScreenProps) {
+export function Screen({ children, scroll = true, padded = true, fab, ...rest }: ScreenProps) {
   const t = useTheme()
+  const k = useTokens()
   const insets = useSafeAreaInsets()
+  const fontsReady = useFontsReady()
   const base = padded ? t.spacing.lg : 0
-  const style = { paddingTop: base + insets.top, paddingBottom: base + insets.bottom, paddingHorizontal: base, gap: t.spacing.lg }
-  if (!scroll) return <View {...rest} style={[{ flex: 1, backgroundColor: t.colors.background }, style]}>{children}</View>
-  return (
+  // Room under the content for the floating action, so the last row stays reachable.
+  const style = { paddingTop: base + insets.top, paddingBottom: base + insets.bottom + (fab ? 88 : 0), paddingHorizontal: base, gap: t.spacing.lg }
+  // Hold the content back until the app's fonts are in, so no text flashes in the system font.
+  if (!fontsReady) return <View style={{ flex: 1, backgroundColor: t.colors.background }} />
+  const body = scroll ? (
     <ScrollView {...rest} style={{ flex: 1, backgroundColor: t.colors.background }} contentContainerStyle={style}>
       {children}
     </ScrollView>
+  ) : (
+    <View {...rest} style={[{ flex: 1, backgroundColor: t.colors.background }, style]}>{children}</View>
+  )
+  if (!fab) return body
+  return (
+    <View style={{ flex: 1 }}>
+      {body}
+      <PressableScale
+        onPress={fab.onPress}
+        accessibilityLabel={fab.label}
+        style={{ position: "absolute", right: t.spacing.lg, bottom: t.spacing.lg + insets.bottom, minWidth: 56, height: 56, paddingHorizontal: fab.text ? t.spacing.xl : 0, borderRadius: t.radius.pill, backgroundColor: t.colors.primary, boxShadow: k.shadow.lg, flexDirection: "row", gap: t.spacing.sm, alignItems: "center", justifyContent: "center" }}
+      >
+        <Ionicons name={fab.icon} size={24} color={t.colors.onPrimary} />
+        {fab.text ? <RNText style={[TYPE.body, { color: t.colors.onPrimary, ...weight("body", "600") }]}>{fab.text}</RNText> : null}
+      </PressableScale>
+    </View>
   )
 }
 
@@ -107,23 +132,23 @@ export function Row({ children, gap = "md", align = "center", justify = "start",
   )
 }
 
-const TEXT_VARIANT = {
-  title: { fontSize: 28, fontWeight: "700" },
-  heading: { fontSize: 18, fontWeight: "600" },
-  body: { fontSize: 16, fontWeight: "400" },
-  caption: { fontSize: 13, fontWeight: "400" },
-  label: { fontSize: 13, fontWeight: "600" },
-} as const
-
 export function Text({ children, variant = "body", tone, align = "left", numberOfLines, ...rest }: TextProps) {
   const t = useTheme()
   const color = toneColor(tone ?? (variant === "caption" ? "muted" : "default"), t.colors)
-  return <RNText {...rest} numberOfLines={numberOfLines} style={[TEXT_VARIANT[variant], { color, textAlign: align }]}>{children}</RNText>
+  return <RNText {...rest} numberOfLines={numberOfLines} style={[TYPE[variant], { color, textAlign: align }]}>{children}</RNText>
 }
 
-export function Card({ children, onPress, padding = "lg", ...rest }: CardProps) {
+export function Card({ children, onPress, padding = "lg", variant = "elevated", ...rest }: CardProps) {
   const t = useTheme()
-  const style = { backgroundColor: t.colors.surface, borderRadius: t.radius.lg, borderWidth: 1, borderColor: t.colors.border, padding: t.spacing[padding], gap: t.spacing.sm }
+  const k = useTokens()
+  // A shadow is invisible on a dark surface, so an elevated card keeps a hairline there.
+  const look =
+    variant === "tinted"
+      ? { backgroundColor: t.colors.primarySoft }
+      : variant === "outlined" || t.dark
+        ? { backgroundColor: t.colors.surface, borderWidth: 1, borderColor: t.colors.border }
+        : { backgroundColor: t.colors.surface, boxShadow: k.shadow.md }
+  const style = { ...look, borderRadius: t.radius.lg, padding: t.spacing[padding], gap: t.spacing.sm }
   if (onPress) return <PressableScale {...rest} haptic={false} onPress={onPress} style={style}>{children}</PressableScale>
   return <View {...rest} style={style}>{children}</View>
 }
@@ -141,9 +166,9 @@ export function Button({ label, onPress, variant = "primary", icon, disabled = f
       onPress={onPress}
       style={{
         backgroundColor: bg,
-        borderRadius: t.radius.md,
-        paddingVertical: t.spacing.md,
-        paddingHorizontal: t.spacing.lg,
+        borderRadius: t.radius.lg,
+        minHeight: 52,
+        paddingHorizontal: t.spacing.xl,
         borderWidth: variant === "secondary" ? 1 : 0,
         borderColor: t.colors.border,
         flexDirection: "row",
@@ -153,8 +178,8 @@ export function Button({ label, onPress, variant = "primary", icon, disabled = f
         alignSelf: fullWidth ? "stretch" : "flex-start",
       }}
     >
-      {icon ? <Ionicons name={icon} size={16} color={fg} /> : null}
-      <RNText style={{ color: fg, fontSize: 16, fontWeight: "600" }}>{label}</RNText>
+      {icon ? <Ionicons name={icon} size={18} color={fg} /> : null}
+      <RNText style={[TYPE.body, { color: fg, ...weight("body", "600") }]}>{label}</RNText>
     </PressableScale>
   )
 }
@@ -162,8 +187,8 @@ export function Button({ label, onPress, variant = "primary", icon, disabled = f
 export function IconButton({ icon, onPress, label, tone = "primary", ...rest }: IconButtonProps) {
   const t = useTheme()
   return (
-    <Pressable {...rest} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={{ padding: t.spacing.sm, borderRadius: t.radius.pill }}>
-      <Ionicons name={icon} size={20} color={toneColor(tone, t.colors)} />
+    <Pressable {...rest} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: t.radius.pill }}>
+      <Ionicons name={icon} size={22} color={toneColor(tone, t.colors)} />
     </Pressable>
   )
 }
@@ -174,13 +199,13 @@ export function ListItem({ title, subtitle, leading, trailing, onPress, ...rest 
     <>
       {leading}
       <View style={{ flex: 1, gap: 2 }}>
-        <RNText style={{ color: t.colors.text, fontSize: 16, fontWeight: "500" }}>{title}</RNText>
-        {subtitle ? <RNText style={{ color: t.colors.textMuted, fontSize: 13 }}>{subtitle}</RNText> : null}
+        <RNText style={[TYPE.body, { color: t.colors.text, ...weight("body", "500") }]}>{title}</RNText>
+        {subtitle ? <RNText style={[TYPE.callout, { color: t.colors.textMuted }]}>{subtitle}</RNText> : null}
       </View>
       {trailing ?? (onPress ? <Ionicons name="chevron-forward" size={20} color={t.colors.textMuted} /> : null)}
     </>
   )
-  const style = { flexDirection: "row" as const, alignItems: "center" as const, gap: t.spacing.md, paddingVertical: t.spacing.md, borderBottomWidth: 1, borderColor: t.colors.border }
+  const style = { flexDirection: "row" as const, alignItems: "center" as const, gap: t.spacing.md, paddingVertical: t.spacing.md, minHeight: 56, borderBottomWidth: 1, borderColor: t.colors.border }
   if (onPress) return <Pressable {...rest} accessibilityRole="button" onPress={onPress} style={style}>{body}</Pressable>
   return <View {...rest} style={style}>{body}</View>
 }
@@ -189,9 +214,9 @@ export function Stat({ label, value, caption, size = "sm", tone, ...rest }: Stat
   const t = useTheme()
   return (
     <View {...rest} style={{ gap: 2 }}>
-      <RNText style={{ color: t.colors.textMuted, fontSize: 13, fontWeight: "600" }}>{label}</RNText>
-      <RNText style={{ color: toneColor(tone, t.colors), fontSize: size === "lg" ? 34 : 22, fontWeight: "700" }}>{String(value)}</RNText>
-      {caption ? <RNText style={{ color: t.colors.textMuted, fontSize: 12 }}>{caption}</RNText> : null}
+      <RNText style={[TYPE.label, { color: t.colors.textMuted }]}>{label}</RNText>
+      <RNText style={[size === "lg" ? TYPE.largeTitle : TYPE.heading, { color: toneColor(tone, t.colors), fontVariant: ["tabular-nums"] }]}>{String(value)}</RNText>
+      {caption ? <RNText style={[TYPE.caption, { color: t.colors.textMuted }]}>{caption}</RNText> : null}
     </View>
   )
 }
@@ -219,7 +244,7 @@ export function TextField({ label, value, onChangeText, placeholder, keyboard = 
   const t = useTheme()
   return (
     <View {...rest} style={{ gap: t.spacing.xs }}>
-      <RNText style={{ color: t.colors.text, fontSize: 13, fontWeight: "600" }}>{label}</RNText>
+      <RNText style={[TYPE.label, { color: t.colors.text }]}>{label}</RNText>
       <TextInput
         accessibilityLabel={label}
         value={value}
@@ -227,7 +252,8 @@ export function TextField({ label, value, onChangeText, placeholder, keyboard = 
         placeholder={placeholder}
         multiline={multiline}
         keyboardType={keyboard === "number" ? "numeric" : keyboard === "email" ? "email-address" : "default"}
-        style={{ borderWidth: 1, borderColor: t.colors.border, borderRadius: t.radius.md, padding: t.spacing.md, color: t.colors.text, backgroundColor: t.colors.surface, minHeight: multiline ? 96 : undefined }}
+        placeholderTextColor={t.colors.textMuted}
+        style={[TYPE.body, { borderWidth: 1, borderColor: t.colors.border, borderRadius: t.radius.lg, paddingHorizontal: t.spacing.lg, paddingVertical: t.spacing.md, color: t.colors.text, backgroundColor: t.colors.surface, minHeight: multiline ? 112 : 52 }]}
       />
     </View>
   )
@@ -238,10 +264,10 @@ export function Toggle({ label, value, onValueChange, description, ...rest }: To
   return (
     <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.md }}>
       <View style={{ flex: 1 }}>
-        <RNText style={{ color: t.colors.text, fontSize: 16 }}>{label}</RNText>
-        {description ? <RNText style={{ color: t.colors.textMuted, fontSize: 13 }}>{description}</RNText> : null}
+        <RNText style={[TYPE.body, { color: t.colors.text }]}>{label}</RNText>
+        {description ? <RNText style={[TYPE.caption, { color: t.colors.textMuted }]}>{description}</RNText> : null}
       </View>
-      <Switch accessibilityLabel={label} value={value} onValueChange={onValueChange} />
+      <Switch accessibilityLabel={label} value={value} onValueChange={onValueChange} trackColor={{ false: t.colors.border, true: t.colors.primary }} thumbColor="#fff" />
     </View>
   )
 }
@@ -249,10 +275,12 @@ export function Toggle({ label, value, onValueChange, description, ...rest }: To
 export function EmptyState({ title, message, icon = "star-outline", action, ...rest }: EmptyStateProps) {
   const t = useTheme()
   return (
-    <View {...rest} style={{ alignItems: "center", gap: t.spacing.sm, paddingVertical: t.spacing.xl }}>
-      <Ionicons name={icon} size={32} color={t.colors.textMuted} />
-      <RNText style={{ color: t.colors.text, fontSize: 18, fontWeight: "600" }}>{title}</RNText>
-      {message ? <RNText style={{ color: t.colors.textMuted, fontSize: 14, textAlign: "center" }}>{message}</RNText> : null}
+    <View {...rest} style={{ alignItems: "center", gap: t.spacing.sm, paddingVertical: t.spacing.xxl }}>
+      <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: t.colors.primarySoft, alignItems: "center", justifyContent: "center", marginBottom: t.spacing.sm }}>
+        <Ionicons name={icon} size={32} color={t.colors.primary} />
+      </View>
+      <RNText style={[TYPE.heading, { color: t.colors.text }]}>{title}</RNText>
+      {message ? <RNText style={[TYPE.callout, { color: t.colors.textMuted, textAlign: "center" }]}>{message}</RNText> : null}
       {action ? <Button label={action.label} onPress={action.onPress} /> : null}
     </View>
   )
@@ -262,8 +290,8 @@ export function Badge({ label, tone = "primary", ...rest }: BadgeProps) {
   const t = useTheme()
   const c = toneColor(tone, t.colors)
   return (
-    <View {...rest} style={{ borderRadius: t.radius.pill, borderWidth: 1, borderColor: c, paddingHorizontal: t.spacing.sm, paddingVertical: 2, alignSelf: "flex-start" }}>
-      <RNText style={{ color: c, fontSize: 12, fontWeight: "600" }}>{label}</RNText>
+    <View {...rest} style={{ borderRadius: t.radius.pill, backgroundColor: tone === "primary" ? t.colors.primarySoft : t.colors.surfaceAlt, paddingHorizontal: t.spacing.md, paddingVertical: t.spacing.xxs + 2, alignSelf: "flex-start" }}>
+      <RNText style={[TYPE.label, { color: c }]}>{label}</RNText>
     </View>
   )
 }
@@ -278,7 +306,7 @@ export function Section({ title, children, action, ...rest }: SectionProps) {
   return (
     <View {...rest} style={{ gap: t.spacing.sm }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-        <RNText style={{ color: t.colors.text, fontSize: 18, fontWeight: "600" }}>{title}</RNText>
+        <RNText style={[TYPE.heading, { color: t.colors.text }]}>{title}</RNText>
         {action ? <Button label={action.label} onPress={action.onPress} variant="ghost" /> : null}
       </View>
       {children}

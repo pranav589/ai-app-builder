@@ -3,7 +3,8 @@ import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import { fallbackThemes } from "@app/shared/app-runtime/theme"
 import { platformFiles } from "@/lib/app-project/templates"
 import { KIT_PATH, KIT_SOURCE } from "@/lib/app-project/kit"
-import { KIT_EXPORTS, KIT_PROPS_REFERENCE, PLATFORM_KIT_FILES } from "@/lib/app-project/platform-kits"
+import { KIT_EXPORTS, KIT_PROPS_REFERENCE, PLATFORM_KIT_FILES, platformKitUpdates } from "@/lib/app-project/platform-kits"
+import { fontsSource } from "@app/shared/app-project/fonts"
 import { typecheckGate } from "@/lib/verify/gates/typecheck"
 import { renderGate } from "@/lib/verify/gates/render"
 import type { AppPlan } from "@app/shared/agent/types"
@@ -122,6 +123,81 @@ export default function Home() {
     const r = await renderGate(baseWorkspace(code), ["app/home.tsx"])
     expect(r.ok).toBe(true)
   }, 15000)
+
+  it("type-checks and mounts the image-led components and the design tokens", async () => {
+    const code = `import * as React from "react"
+import { View } from "react-native"
+import { Screen, Hero, MediaCard, Chip, HScroll, Avatar, AvatarStack, Rating, PriceTag, StickyCTA, Text, Card, useTokens } from "@/kit"
+
+export default function Home() {
+  const k = useTokens()
+  const [fav, setFav] = React.useState(false)
+  return (
+    <View style={{ flex: 1 }}>
+      <Screen>
+        <Hero title="Seaside loft" subtitle="Lisbon" onBack={() => {}} />
+        <AvatarStack people={[{ name: "Ana Silva" }, { name: "Bo Chen" }, { name: "Cy Dube" }]} max={2} />
+        <HScroll>
+          <Chip label="All" selected onPress={() => {}} />
+          <Chip label="Beach" icon="sunny-outline" />
+        </HScroll>
+        <MediaCard title="Loft" subtitle="2 beds" badge="Guest favourite" overlay="$340" favorite={fav} onToggleFavorite={() => setFav(!fav)} meta={<Rating value={4.8} count={120} />} onPress={() => {}} />
+        <Card variant="tinted"><Text variant="largeTitle">Hello</Text></Card>
+        <Avatar name="Ana Silva" />
+        <View style={{ boxShadow: k.shadow.lg }} />
+      </Screen>
+      <StickyCTA label="Reserve" onPress={() => {}} leading={<PriceTag amount={129} prefix="$" unit="night" />} />
+    </View>
+  )
+}
+`
+    const ws = baseWorkspace(code)
+    const r = typecheckGate(ws, undefined, "kit-test-media")
+    expect(r.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
+  }, 20000)
+
+  it("type-checks and mounts with a custom font pairing, and an older project without a fonts module still works", async () => {
+    const code = `import { Screen, Text, Button, MediaCard } from "@/kit"
+
+export default function Home() {
+  return (
+    <Screen>
+      <Text variant="largeTitle">Hello</Text>
+      <MediaCard title="Loft" subtitle="2 beds" />
+      <Button label="Go" onPress={() => {}} />
+    </Screen>
+  )
+}
+`
+    const withFonts = baseWorkspace(code)
+    withFonts.files["fonts/index.ts"] = fontsSource("editorial")
+    expect(typecheckGate(withFonts, undefined, "kit-test-fonts").diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await renderGate(withFonts, ["app/home.tsx"])).ok).toBe(true)
+
+    // A stored project built before fonts existed gets the system-font module from the kit resync.
+    const { "fonts/index.ts": _dropped, ...older } = withFonts.files
+    const resynced = { ...older, ...platformKitUpdates(older) }
+    expect(resynced["fonts/index.ts"]).toBe(fontsSource())
+  }, 25000)
+
+  it("type-checks and mounts a Screen with a floating action, and rejects a malformed one", async () => {
+    const ok = `import { Screen, Text } from "@/kit"
+
+export default function Home() {
+  return (
+    <Screen fab={{ icon: "add", label: "Add", text: "Sell", onPress: () => {} }}>
+      <Text>Hi</Text>
+    </Screen>
+  )
+}
+`
+    const ws = baseWorkspace(ok)
+    expect(typecheckGate(ws, undefined, "kit-test-fab").diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
+    const bad = ok.replace('icon: "add"', 'icon: "not-an-icon"')
+    expect(typecheckGate(baseWorkspace(bad), undefined, "kit-test-fab-bad").diagnostics.some((d) => d.severity === "error")).toBe(true)
+  }, 20000)
 
   it("rejects an unknown icon name and a wrong prop", () => {
     const code = `import { Screen, Button, Icon } from "@/kit"

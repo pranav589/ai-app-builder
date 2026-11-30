@@ -3,17 +3,15 @@
 // tasteful-placeholder fallback. Tries the curated ImageKit library first
 // (lib/image-library), hard-filtered to the collection's own `category` (the
 // AI's own best-guess from IMAGE_LIBRARY_CATEGORIES, lib/agent/prompts.ts)
-// when it has one, records misses for unmatched queries, and falls back to
-// Picsum (lib/stock-images) so a field is never blank. Only ever fills
-// blanks: an image a prior build or a manual edit already set is left untouched.
+// when it has one, and records misses for unmatched queries. A miss stays blank
+// on purpose: screens fall back to a themed gradient tile, which looks better
+// than a random unrelated photo (a railway track on a sofa listing). Only ever
+// fills blanks: an image a prior build or a manual edit already set is left untouched.
 import { findLibraryImage, recordMiss } from "@/lib/image-library"
-import { findStockImage } from "@/lib/stock-images"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
 import type { LiveRun } from "./registry"
 
-// Picsum has no documented rate limit, unlike the pollinations.ai generation
-// this replaced (1 image per 45s per IP), so a few lookups can run side by
-// side.
+// Lookups are database queries, so a few can run side by side.
 const CONCURRENCY = 4
 
 /** The seed record's own distinguishing text, for a short search query ("Merino Crew Sweater", not "r1a2b3 Clothing"). */
@@ -28,9 +26,9 @@ function subjectFor(record: Record<string, unknown>, collectionLabel: string): s
 /**
  * Looks up and fills one photo per blank "image" field across a data model's
  * seed records, in place of the AI's own "" placeholder convention.
- * Checks the curated image library first; on a miss, records the query and
- * falls back to free stock photos (Picsum). A record whose lookup fails or
- * comes up empty is logged and left blank; one bad record doesn't fail the build.
+ * Checks the curated image library; on a miss, records the query and leaves the
+ * field blank. A record whose lookup fails is logged and left blank too; one bad
+ * record doesn't fail the build.
  */
 export async function fillSeedImages(data: DataModel, run?: LiveRun): Promise<DataModel> {
   type Task = { ci: number; ri: number; field: string; query: string; subject: string; collectionLabel: string; category?: string }
@@ -64,17 +62,16 @@ export async function fillSeedImages(data: DataModel, run?: LiveRun): Promise<Da
     for (let task = queue.shift(); task; task = queue.shift()) {
       try {
         const match = await findLibraryImage(task.subject, task.collectionLabel, usedIds, task.category)
-        let url = match?.url
-        if (!url) {
+        if (match?.url) {
+          collections[task.ci].seed[task.ri][task.field] = match.url
+        } else {
           try {
             await recordMiss(task.query, task.collectionLabel, task.subject)
           } catch (e) {
             console.warn("recordMiss failed:", e instanceof Error ? e.message : e)
           }
-          url = (await findStockImage(task.query, task.ri)) ?? undefined
+          console.warn("seed image search found nothing, leaving blank:", task.query)
         }
-        if (url) collections[task.ci].seed[task.ri][task.field] = url
-        else console.warn("seed image search found nothing, leaving blank:", task.query)
       } catch (e) {
         console.warn("seed image search failed, leaving blank:", task.query, e instanceof Error ? e.message : e)
       } finally {

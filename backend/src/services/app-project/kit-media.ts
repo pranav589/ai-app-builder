@@ -1,0 +1,206 @@
+// Image-led primitives for the component kit ("kit/media.tsx"): the pieces that
+// make a screen read as a premium consumer app (hero headers, photo cards,
+// filter chips, a sticky call-to-action) instead of a stack of bordered boxes.
+// Re-exported from "@/kit", so screens import them from there.
+
+export const MEDIA_PATH = "kit/media.tsx"
+
+export const MEDIA_SOURCE = `// Platform module: image-led kit components. Import from "@/kit", never rewrite.
+import * as React from "react"
+import { ScrollView, Text as RNText, View } from "react-native"
+import { Image } from "expo-image"
+import { LinearGradient } from "expo-linear-gradient"
+import { useSafeAreaInsets } from "react-native-safe-area-context"
+import { Ionicons } from "@expo/vector-icons"
+import { useTheme } from "@/theme"
+import { PressableScale } from "@/motion"
+import { TYPE, useTokens, weight } from "./tokens"
+
+type IconName = React.ComponentProps<typeof Ionicons>["name"]
+
+// #region props
+/** Header block with a photo (or a theme gradient when image is empty), a dark scrim and the title over it. onBack adds a back button on a white circle in its top-left corner, readable on any photo: a stack screen's Hero always sets it, instead of a separate back IconButton. Pass image={record.photo}; children render under the title (a Badge row, a price). rounded={false} for an edge-to-edge hero (put it in a Screen with padded={false}). */
+export type HeroProps = { title: string; subtitle?: string; image?: string; height?: number; rounded?: boolean; onPress?: () => void; onBack?: () => void; children?: React.ReactNode }
+/** Photo-first card for listings, places, products, recipes: image on top (4:3), title, one muted line, optional trailing meta (a Rating or PriceTag). Heart button when onToggleFavorite is set; badge is a small label over the photo's top-left, overlay a bolder one at its bottom-left (the price: overlay="$340"). With no image it shows a tinted tile with the icon, so never hand-build a photo card or its empty state. No border, no box: the photo is the card. */
+export type MediaCardProps = { title: string; subtitle?: string; image?: string; icon?: IconName; badge?: string; overlay?: string; meta?: React.ReactNode; favorite?: boolean; onToggleFavorite?: () => void; onPress?: () => void; width?: number; aspectRatio?: number }
+/** A pill for filters and categories. selected fills it with the primary color. */
+export type ChipProps = { label: string; selected?: boolean; icon?: IconName; onPress?: () => void }
+/** A horizontal scroller for ChipRow-style filters or a carousel of MediaCards (give each card a width, e.g. 240). Edge-to-edge needs the Screen padded={false}. */
+export type HScrollProps = { children?: React.ReactNode; gap?: keyof ReturnType<typeof useTheme>["spacing"] }
+/** A round avatar: the photo when uri is set, else the name's initials on a soft primary tile. */
+export type AvatarProps = { name: string; uri?: string; size?: number }
+/** Overlapping round avatars with a ring so they stay separate, then "+N" when there are more than max (default 4): a group's members. Do not hand-build overlapping avatars. */
+export type AvatarStackProps = { people: { name: string; uri?: string }[]; size?: number; max?: number }
+/** A star and a number, e.g. 4.8 (120). */
+export type RatingProps = { value: number; count?: number }
+/** A bold amount with a muted unit: <PriceTag amount={129} prefix="$" unit="night" />. */
+export type PriceTagProps = { amount: number | string; prefix?: string; unit?: string }
+/** A bottom action bar with one primary button and an optional left block (a PriceTag, a total). It sits in normal flow below the content, so wrap the screen: <View style={{ flex: 1 }}><Screen>...</Screen><StickyCTA .../></View>. */
+export type StickyCTAProps = { label: string; onPress: () => void; disabled?: boolean; leading?: React.ReactNode }
+// #endregion props
+
+const WHITE = "#fff"
+const GLASS = "rgba(255,255,255,0.92)"
+
+function Backdrop({ image, icon, gradient }: { image?: string; icon?: IconName; gradient: readonly [string, string] }) {
+  const t = useTheme()
+  if (image) return <Image source={{ uri: image }} contentFit="cover" transition={200} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
+  return (
+    <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" }}>
+      {icon ? <Ionicons name={icon} size={44} color={t.colors.primary} /> : null}
+    </LinearGradient>
+  )
+}
+
+export function Hero({ title, subtitle, image, height = 280, rounded = true, onPress, onBack, children, ...rest }: HeroProps) {
+  const t = useTheme()
+  const k = useTokens()
+  // Over a photo the text is white on a dark scrim; over the plain brand gradient it is the color made for the primary fill.
+  const ink = image ? WHITE : t.colors.onPrimary
+  const inkSoft = image ? "rgba(255,255,255,0.85)" : t.colors.onPrimary
+  const box = { height, overflow: "hidden" as const, justifyContent: "flex-end" as const, borderRadius: rounded ? t.radius.xl : 0 }
+  const content = (
+    <>
+      <Backdrop image={image} gradient={k.gradients.primary} />
+      {image ? <LinearGradient colors={k.gradients.scrim} style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: "75%" }} /> : null}
+      {onBack ? (
+        <PressableScale onPress={onBack} accessibilityLabel="Back" style={{ position: "absolute", top: t.spacing.md, left: t.spacing.md, width: 44, height: 44, borderRadius: 22, backgroundColor: GLASS, alignItems: "center", justifyContent: "center" }}>
+          <Ionicons name="chevron-back" size={22} color="#111" />
+        </PressableScale>
+      ) : null}
+      <View style={{ padding: t.spacing.lg, gap: t.spacing.xs }}>
+        <RNText numberOfLines={2} style={[TYPE.title, { color: ink }]}>{title}</RNText>
+        {subtitle ? <RNText numberOfLines={2} style={[TYPE.callout, { color: inkSoft }]}>{subtitle}</RNText> : null}
+        {children}
+      </View>
+    </>
+  )
+  if (onPress) return <PressableScale {...rest} haptic={false} onPress={onPress} accessibilityLabel={title} style={box}>{content}</PressableScale>
+  return <View {...rest} style={box}>{content}</View>
+}
+
+export function MediaCard({ title, subtitle, image, icon = "image-outline", badge, overlay, meta, favorite = false, onToggleFavorite, onPress, width, aspectRatio = 4 / 3, ...rest }: MediaCardProps) {
+  const t = useTheme()
+  const k = useTokens()
+  return (
+    <PressableScale {...rest} haptic={false} onPress={onPress} accessibilityLabel={title} style={{ width, gap: t.spacing.sm }}>
+      <View style={{ aspectRatio, borderRadius: t.radius.xl, overflow: "hidden", backgroundColor: t.colors.surfaceAlt, boxShadow: k.shadow.sm }}>
+        <Backdrop image={image} icon={icon} gradient={k.gradients.soft} />
+        {badge ? (
+          <View style={{ position: "absolute", top: t.spacing.md, left: t.spacing.md, backgroundColor: GLASS, borderRadius: t.radius.pill, paddingHorizontal: t.spacing.md, paddingVertical: t.spacing.xs }}>
+            <RNText style={[TYPE.label, { color: "#111" }]}>{badge}</RNText>
+          </View>
+        ) : null}
+        {overlay ? (
+          <View style={{ position: "absolute", bottom: t.spacing.md, left: t.spacing.md, backgroundColor: t.colors.primary, borderRadius: t.radius.pill, paddingHorizontal: t.spacing.md, paddingVertical: t.spacing.xs }}>
+            <RNText style={[TYPE.body, { color: t.colors.onPrimary, ...weight("body", "700"), fontVariant: ["tabular-nums"] }]}>{overlay}</RNText>
+          </View>
+        ) : null}
+        {onToggleFavorite ? (
+          <PressableScale onPress={onToggleFavorite} accessibilityLabel={favorite ? "Remove from favorites" : "Add to favorites"} style={{ position: "absolute", top: t.spacing.sm, right: t.spacing.sm, width: 36, height: 36, borderRadius: 18, backgroundColor: GLASS, alignItems: "center", justifyContent: "center" }}>
+            <Ionicons name={favorite ? "heart" : "heart-outline"} size={20} color={favorite ? t.colors.danger : "#111"} />
+          </PressableScale>
+        ) : null}
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: t.spacing.sm }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <RNText numberOfLines={1} style={[TYPE.body, { color: t.colors.text, ...weight("body", "600") }]}>{title}</RNText>
+          {subtitle ? <RNText numberOfLines={1} style={[TYPE.callout, { color: t.colors.textMuted }]}>{subtitle}</RNText> : null}
+        </View>
+        {meta}
+      </View>
+    </PressableScale>
+  )
+}
+
+export function Chip({ label, selected = false, icon, onPress, ...rest }: ChipProps) {
+  const t = useTheme()
+  const fg = selected ? t.colors.onPrimary : t.colors.text
+  return (
+    <PressableScale
+      {...rest}
+      haptic={false}
+      onPress={onPress}
+      accessibilityLabel={label}
+      style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.xs, paddingHorizontal: t.spacing.md, minHeight: 40, borderRadius: t.radius.pill, backgroundColor: selected ? t.colors.primary : t.colors.surface, borderWidth: 1, borderColor: selected ? t.colors.primary : t.colors.border }}
+    >
+      {icon ? <Ionicons name={icon} size={16} color={fg} /> : null}
+      <RNText style={[TYPE.callout, { color: fg, ...weight("body", "500") }]}>{label}</RNText>
+    </PressableScale>
+  )
+}
+
+export function HScroll({ children, gap = "md", ...rest }: HScrollProps) {
+  const t = useTheme()
+  return (
+    <ScrollView {...rest} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: t.spacing[gap] }}>
+      {children}
+    </ScrollView>
+  )
+}
+
+export function Avatar({ name, uri, size = 40, ...rest }: AvatarProps) {
+  const t = useTheme()
+  const initials = name.trim().split(/\\s+/).slice(0, 2).map((w) => w.charAt(0).toUpperCase()).join("")
+  return (
+    <View {...rest} style={{ width: size, height: size, borderRadius: size / 2, overflow: "hidden", backgroundColor: t.colors.primarySoft, alignItems: "center", justifyContent: "center" }}>
+      {uri ? <Image source={{ uri }} contentFit="cover" transition={200} style={{ width: size, height: size }} /> : <RNText style={{ color: t.colors.primary, fontSize: size * 0.4, ...weight("body", "600") }}>{initials}</RNText>}
+    </View>
+  )
+}
+
+export function AvatarStack({ people, size = 36, max = 4, ...rest }: AvatarStackProps) {
+  const t = useTheme()
+  const shown = people.slice(0, max)
+  const extra = people.length - shown.length
+  const ring = { borderWidth: 2, borderColor: t.colors.surface, borderRadius: (size + 4) / 2 }
+  return (
+    <View {...rest} style={{ flexDirection: "row", alignItems: "center" }}>
+      {shown.map((p, i) => (
+        <View key={p.name + i} style={[ring, { marginLeft: i === 0 ? 0 : -Math.round(size * 0.3) }]}>
+          <Avatar name={p.name} uri={p.uri} size={size} />
+        </View>
+      ))}
+      {extra > 0 ? (
+        <View style={[ring, { marginLeft: -Math.round(size * 0.3), backgroundColor: t.colors.surfaceAlt, width: size + 4, height: size + 4, alignItems: "center", justifyContent: "center" }]}>
+          <RNText style={[TYPE.label, { color: t.colors.textMuted }]}>+{extra}</RNText>
+        </View>
+      ) : null}
+    </View>
+  )
+}
+
+export function Rating({ value, count, ...rest }: RatingProps) {
+  const t = useTheme()
+  return (
+    <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+      <Ionicons name="star" size={13} color={t.colors.text} />
+      <RNText style={[TYPE.callout, { color: t.colors.text, fontVariant: ["tabular-nums"] }]}>{value.toFixed(1)}</RNText>
+      {count !== undefined ? <RNText style={[TYPE.callout, { color: t.colors.textMuted }]}>({count})</RNText> : null}
+    </View>
+  )
+}
+
+export function PriceTag({ amount, prefix = "", unit, ...rest }: PriceTagProps) {
+  const t = useTheme()
+  return (
+    <View {...rest} style={{ flexDirection: "row", alignItems: "baseline", gap: 4 }}>
+      <RNText style={[TYPE.body, { color: t.colors.text, ...weight("body", "700"), fontVariant: ["tabular-nums"] }]}>{prefix}{String(amount)}</RNText>
+      {unit ? <RNText style={[TYPE.callout, { color: t.colors.textMuted }]}>{unit}</RNText> : null}
+    </View>
+  )
+}
+
+export function StickyCTA({ label, onPress, disabled = false, leading, ...rest }: StickyCTAProps) {
+  const t = useTheme()
+  const insets = useSafeAreaInsets()
+  return (
+    <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.lg, paddingHorizontal: t.spacing.lg, paddingTop: t.spacing.md, paddingBottom: t.spacing.md + insets.bottom, backgroundColor: t.colors.surface, borderTopWidth: 1, borderColor: t.colors.border }}>
+      {leading ? <View style={{ flex: 1 }}>{leading}</View> : null}
+      <PressableScale haptic={false} accessibilityLabel={label} disabled={disabled} onPress={onPress} style={{ flex: leading ? 1 : undefined, flexGrow: 1, minHeight: 52, borderRadius: t.radius.lg, backgroundColor: t.colors.primary, opacity: disabled ? 0.5 : 1, alignItems: "center", justifyContent: "center", paddingHorizontal: t.spacing.xl }}>
+        <RNText style={[TYPE.body, { color: t.colors.onPrimary, ...weight("body", "600") }]}>{label}</RNText>
+      </PressableScale>
+    </View>
+  )
+}
+`

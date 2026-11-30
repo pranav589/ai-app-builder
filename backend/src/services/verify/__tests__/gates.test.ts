@@ -80,12 +80,30 @@ describe("policyGate", () => {
     expect(r.diagnostics.some((d) => d.code === "file_too_long")).toBe(true)
   })
 
-  it("warns (but doesn't block) on more than two hard-coded colors", () => {
-    const code = `export default function Home() {\n  const a = "#ff0000"\n  const b = "#00ff00"\n  const c = "#0000ff"\n  return null\n}`
-    const r = policyGate(ws({ "app/home.tsx": code }))
-    const d = r.diagnostics.find((d) => d.code === "literal_color")
-    expect(d?.severity).toBe("warning")
-    expect(r.ok).toBe(true)
+  describe("hard-coded colors", () => {
+    const HEX = ["#ff0000", "#00ff00", "#0000ff", "#ff00ff"]
+    const colors = (n: number) => `export default function Home() {\n${HEX.slice(0, n).map((c, i) => `  const c${i} = "${c}"\n`).join("")}  return null\n}`
+
+    it("blocks a new file with more than two", () => {
+      const r = policyGate(ws({ "app/home.tsx": colors(3) }))
+      expect(r.diagnostics.find((d) => d.code === "literal_color")?.severity).toBe("error")
+      expect(r.ok).toBe(false)
+    })
+
+    it("allows two, and white/black/rgba scrims", () => {
+      expect(policyGate(ws({ "app/home.tsx": colors(2) })).diagnostics.some((d) => d.code === "literal_color")).toBe(false)
+      const scrims = `export default function Home() {\n  return ["#fff", "#000", "rgba(0,0,0,0.4)", "rgba(255,255,255,0.8)"]\n}`
+      expect(policyGate(ws({ "app/home.tsx": scrims })).diagnostics.some((d) => d.code === "literal_color")).toBe(false)
+    })
+
+    it("only warns for a file that already had them, unless the edit adds more", () => {
+      const base = ws({ "app/home.tsx": colors(3) })
+      const same = policyGate(ws({ "app/home.tsx": colors(3) + "// edited\n" }), ["app/home.tsx"], undefined, base)
+      expect(same.diagnostics.find((d) => d.code === "literal_color")?.severity).toBe("warning")
+      expect(same.ok).toBe(true)
+      const more = policyGate(ws({ "app/home.tsx": colors(4) }), ["app/home.tsx"], undefined, base)
+      expect(more.diagnostics.find((d) => d.code === "literal_color")?.severity).toBe("error")
+    })
   })
 
   describe("Reanimated dependency arrays", () => {

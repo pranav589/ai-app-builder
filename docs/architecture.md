@@ -86,7 +86,8 @@ The architecture is cleanly separated into three npm workspaces:
 | Agent orchestrator | `backend/src/services/agent/**` | Planning, screen/theme/data generation, run lifecycle, SSE streaming |
 | Verified-code gateway | `backend/src/services/verify/**` | `ChangeSet` application, gates, bounded repair, commit |
 | App manifest | `shared/manifest/**` | Zod-validated structural model (screens/nav/collections) compiled deterministically into layout/nav/type files |
-| Platform kit | `backend/src/services/app-project/kit.ts` | Typed component vocabulary (`@/kit`) the AI is restricted to |
+| Platform kit | `backend/src/services/app-project/kit.ts`, `kit-media.ts`, `kit-tokens.ts` | Typed component vocabulary (`@/kit`) the AI is restricted to: primitives, image-led components, and design tokens (type scale, shadows, gradients) |
+| Fonts | `shared/app-project/fonts.ts`, generated `fonts/index.ts` | Curated font pairings (`@expo-google-fonts/*`), chosen by the planner, loaded by the kit's type scale on device and via `@font-face` in the preview |
 | Motion kit | `backend/src/services/app-project/motion.ts`, `platform-kits.ts` | Animation primitives (`@/motion`) on Reanimated 4 + gesture-handler 3, scaled to a per-app motion level |
 | Preview runtime | `frontend/preview-runtime/` + `shared/preview/**` | Sandboxed iframe runtime: file-based router, RN/Expo shims, element inspector |
 | Device preview | `backend/src/services/device/**` | Exports a project as a real Expo project, runs a local Metro lane, QR-to-Expo-Go |

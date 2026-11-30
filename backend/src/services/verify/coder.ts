@@ -4,7 +4,7 @@ import { getCoderModel, reasoningEffort, reasoningProviderData, toolCallingMode,
 import { VERIFIED_CODER_INSTRUCTIONS } from "./prompts"
 import type { ModelAdapter, Turn } from "./run"
 import { logTiming } from "../timing"
-import { retryDelayMs } from "./retry"
+import { COMPACT_NUDGE, looksLikeCutoff, retryDelayMs } from "./retry"
 import { CODER_TOOLS, stopAfterToolCalls, type ToolCallLog } from "./tools"
 
 const agentsByMode = new Map<ToolCallingMode, Agent>()
@@ -41,12 +41,20 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
  * stream as readable code anyway); without it, the caller just gets the
  * final `ModelReply`.
  */
+// How many times a cutoff (retry.ts looksLikeCutoff) is answered with a smaller rewrite before giving up.
+const MAX_COMPACT_RETRIES = 2
+
 export const coderAdapter: ModelAdapter = async (turns, onDelta) => {
   const t0 = Date.now()
-  for (let attempt = 1; ; attempt++) {
+  let compact = 0
+  // Counts plain failures only, so a cutoff doesn't use up the longer waits meant for a real outage.
+  let failures = 0
+  for (;;) {
+    const started = Date.now()
     try {
       const context: ToolCallLog = []
-      const result = await runAgent(agent(), toInput(turns), { maxTurns: 1, context })
+      const input = toInput(compact ? [...turns, { role: "user", content: COMPACT_NUDGE }] : turns)
+      const result = await runAgent(agent(), input, { maxTurns: 1, context })
       const text = typeof result.finalOutput === "string" ? result.finalOutput : ""
       if (onDelta) {
         for (const call of context) {
@@ -54,12 +62,18 @@ export const coderAdapter: ModelAdapter = async (turns, onDelta) => {
         }
       }
       const usage = result.rawResponses.at(-1)?.usage
-      logTiming("agent", '"Verified coder"', Date.now() - t0, `attempts=${attempt} in=${usage?.inputTokens ?? "?"} out=${usage?.outputTokens ?? "?"} calls=${context.map((c) => c.name).join(",") || "none"}`)
+      logTiming("agent", '"Verified coder"', Date.now() - t0, `attempts=${failures + compact + 1}${compact ? ` compact=${compact}` : ""} in=${usage?.inputTokens ?? "?"} out=${usage?.outputTokens ?? "?"} calls=${context.map((c) => c.name).join(",") || "none"}`)
       return { text, toolCalls: context, modelMs: Date.now() - t0, tokens: usage ? { prompt: usage.inputTokens, completion: usage.outputTokens } : undefined }
     } catch (e) {
-      const delay = retryDelayMs(attempt, e)
+      if (compact < MAX_COMPACT_RETRIES && looksLikeCutoff(e, Date.now() - started)) {
+        compact++
+        console.warn(`verified coder call was cut off after ${Math.round((Date.now() - started) / 1000)}s, rewriting smaller (try ${compact} of ${MAX_COMPACT_RETRIES})`)
+        continue
+      }
+      failures++
+      const delay = retryDelayMs(failures, e)
       if (delay === null) throw e
-      console.warn(`verified coder call failed (attempt ${attempt}), retrying in ${delay / 1000}s`, e instanceof Error ? e.message : e)
+      console.warn(`verified coder call failed (attempt ${failures}), retrying in ${delay / 1000}s`, e instanceof Error ? e.message : e)
       await sleep(delay)
     }
   }
