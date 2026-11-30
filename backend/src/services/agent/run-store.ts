@@ -190,6 +190,25 @@ export async function failQueuedRun(runId: string, reason: string, message: stri
   return failRun(runId, reason, message, "queued")
 }
 
+/** A run is claimed within milliseconds of being opened, so one still queued this long was left behind by a server that stopped first. */
+const ORPHAN_QUEUED_S = 10
+
+/**
+ * Run at startup. Runs execute inside the server that opened them, so a restart strands any run that hadn't been
+ * claimed yet; without this a project keeps rejoining it ("Waiting for a free worker") until STALE_QUEUED_S passes.
+ */
+export async function failOrphanedQueuedRuns(): Promise<number> {
+  const orphans = await db
+    .select({ id: agentRuns.id })
+    .from(agentRuns)
+    .where(and(eq(agentRuns.status, "queued"), sql`${agentRuns.createdAt} < now() - make_interval(secs => ${ORPHAN_QUEUED_S})`))
+  let failed = 0
+  for (const r of orphans) {
+    if (await failRun(r.id, "orphaned: the server restarted before the run was claimed", "The server restarted while this was starting. Please retry.", "queued")) failed++
+  }
+  return failed
+}
+
 // ---------------------------------------------------------------- events
 
 async function lastSeq(runId: string) {

@@ -225,7 +225,7 @@ PLATFORM MODULES
 ${PLATFORM_API_DOCS}`
 
 export const CRAFT_RULES = `CRAFT (it must feel like a top App Store app in 2026, down to the last pixel)
-- Layout: 4/8pt grid (spacing tokens), 20pt screen margins, generous whitespace, one alignment edge. Content-first: large titles, clear sections, no visual noise.
+- Layout: 4/8pt grid (spacing tokens), the same screen margin on every screen (the kit's <Screen> padding, spacing.lg), generous whitespace, one alignment edge. Content-first: large titles, clear sections, no visual noise.
 - Type scale: large titles 34 bold, letterSpacing -0.6; title 28 bold; section titles 20-22 semibold; body 17; secondary 15 in colors.textMuted; captions 12-13. fontVariant ["tabular-nums"] for numbers and stats. Use weight and size for hierarchy, not color alone.
 - Hierarchy: exactly one primary action per screen (filled colors.primary, 52-56pt tall, radius.pill or radius.lg); secondary actions as primarySoft fills, text buttons or glass chips.
 - Native patterns: iOS-style grouped inset lists for settings (surface rows, hairline separators inset to the text, chevrons), segmented controls for 2-4 filters, row actions as a swipe-left reveal (SwipeRow from "@/motion") when the screen spec asks for swipe actions, otherwise a trailing menu or long-press Alert, pull-to-refresh where data refreshes, bottom sheets (modal routes) for create/edit.

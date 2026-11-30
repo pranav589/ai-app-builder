@@ -22,6 +22,15 @@ describe("the data hooks in the coder's prompts", () => {
     expect(verifiedNewScreenPrompt(spec, "feed", "app/(tabs)/feed.tsx", { manifest, data, components: {}, motion: "subtle" })).not.toContain("Data hooks")
   })
 
+  it("keeps every screen the same width and gives pushed screens a way back", () => {
+    expect(VERIFIED_CODER_INSTRUCTIONS).toContain("same content width")
+    expect(VERIFIED_CODER_INSTRUCTIONS).toContain("padded={false}")
+    expect(VERIFIED_CODER_INSTRUCTIONS).toContain('icon="chevron-back"')
+    expect(VERIFIED_CODER_INSTRUCTIONS).toContain("router.canGoBack()")
+    // The craft rules must not contradict the kit's own screen margin with a different number.
+    expect(VERIFIED_CODER_INSTRUCTIONS).not.toContain("20pt screen margins")
+  })
+
   it("warns that a possibly-missing field needs a fallback before it reaches a number prop", () => {
     expect(VERIFIED_CODER_INSTRUCTIONS).toContain("give it a fallback")
   })
