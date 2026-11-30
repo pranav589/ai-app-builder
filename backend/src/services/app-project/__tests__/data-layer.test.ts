@@ -52,7 +52,7 @@ import { useAuth } from "@/hooks/useAuth"
 
 export default function Feed() {
   const { items, isLoading, error, hasMore, loadMore, refresh, create, update, remove } = usePosts()
-  const { item } = usePost("s1")
+  const { item, isLoading: postLoading } = usePost("s1")
   const { toggle } = useLikes()
   const logs = useHabitLogs()
   const auth = useAuth()
@@ -71,7 +71,7 @@ export default function Feed() {
   refresh()
   return (
     <View>
-      <Text>{item?.author_?.handle}</Text>
+      <Text>{postLoading ? "…" : item?.author_?.handle}</Text>
       {items.map((p) => (
         <Text key={p.id}>{p.author_?.handle} {p.text} {p.likeCount ?? 0} {p.liked ? "liked" : ""} {p.ownerId === auth.user?.id ? "mine" : ""}</Text>
       ))}
@@ -154,7 +154,7 @@ describe("generated files against the real type checker", () => {
   for (const mode of ["local", "connected"] as const) {
     it(`${mode}: a screen misusing the contract is rejected, so the check above is not vacuous`, () => {
       const ws = workspace(mode)
-      ws.files["app/feed.tsx"] = SCREEN.replace('create({ author: "p1", text: "new" })', 'create({ author: 1, text: "new" })').replace("{item?.author_?.handle}", "{item?.author_?.nothing}")
+      ws.files["app/feed.tsx"] = SCREEN.replace('create({ author: "p1", text: "new" })', 'create({ author: 1, text: "new" })').replace("item?.author_?.handle", "item?.author_?.nothing")
       const tc = typecheckGate(ws, ["app/feed.tsx"])
       expect(tc.diagnostics.filter((d) => d.severity === "error").length).toBeGreaterThanOrEqual(2)
     })
