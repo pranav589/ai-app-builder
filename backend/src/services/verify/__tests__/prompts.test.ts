@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest"
+import { TECH_RULES } from "@/lib/agent/prompts"
+import { CONVERSION_INSTRUCTIONS, conversionPrompt } from "@/lib/verify/conversion-prompts"
+import { VERIFIED_CODER_INSTRUCTIONS, verifiedEditPrompt, verifiedNewScreenPrompt } from "@/lib/verify/prompts"
+import { emptyDataModel } from "@app/shared/app-runtime/data-model"
+import type { AppManifest } from "@app/shared/manifest/schema"
+
+const manifest: AppManifest = { schemaVersion: 1, app: { name: "A", slug: "a" }, screens: {}, navigation: { tabs: [], initial: "home" }, collections: {}, allowedPackages: [] }
+const data = emptyDataModel()
+const HOOKS = '- import { usePosts, usePost } from "@/hooks/usePosts": usePosts() -> { items }'
+
+describe("the data hooks in the coder's prompts", () => {
+  it("lists the app's hooks in an edit and in a new screen, and says nothing for an app with none", () => {
+    const edit = verifiedEditPrompt("x", [], { manifest, components: "", data, hooks: HOOKS })
+    expect(edit).toContain("Data hooks")
+    expect(edit).toContain('"@/hooks/usePosts"')
+    expect(verifiedEditPrompt("x", [], { manifest, components: "", data })).not.toContain("Data hooks")
+
+    const spec = { id: "feed", name: "Feed", purpose: "p", keyElements: [], navigatesTo: [], presentation: "tab" as const }
+    const screen = verifiedNewScreenPrompt(spec, "feed", "app/(tabs)/feed.tsx", { manifest, data, hooks: HOOKS, components: {}, motion: "subtle" })
+    expect(screen).toContain('"@/hooks/usePosts"')
+    expect(verifiedNewScreenPrompt(spec, "feed", "app/(tabs)/feed.tsx", { manifest, data, components: {}, motion: "subtle" })).not.toContain("Data hooks")
+  })
+
+  it("warns that a possibly-missing field needs a fallback before it reaches a number prop", () => {
+    expect(VERIFIED_CODER_INSTRUCTIONS).toContain("give it a fallback")
+  })
+
+  it("tells the model a hook is its own file to edit, and how to change the data, so a pin-style request has a way to be built", () => {
+    expect(VERIFIED_CODER_INSTRUCTIONS).toContain("you can and should edit them")
+    expect(VERIFIED_CODER_INSTRUCTIONS).toContain("Don't ask the user for permission")
+    expect(VERIFIED_CODER_INSTRUCTIONS).toContain("/collections/<name>/fields/<field>")
+    expect(VERIFIED_CODER_INSTRUCTIONS).toContain('"unique"')
+  })
+
+  it("keeps screens off stores, the seed file, the network client and React Query in the shared tech rules", () => {
+    expect(TECH_RULES).toContain('screens and components import only that hook ("@/hooks/use<Name>")')
+    expect(TECH_RULES).toContain('never a store, "@/data/seed.json", "@/lib/api", axios or React Query')
+  })
+})
+
+describe("conversion prompts", () => {
+  const targets = (path: string) => [{ path, code: "export {}" }]
+
+  it("teach the query route, and add the hook rules only when a hook is being converted", () => {
+    const hook = conversionPrompt("connect", targets("hooks/usePosts.ts"), data)
+    expect(hook).toContain("POST   /collections/:name/query")
+    expect(hook).toContain("never mutateAsync")
+    expect(hook).toContain("optimistic update")
+    expect(hook).toContain("useInfiniteQuery")
+    expect(conversionPrompt("connect", targets("app/home.tsx"), data)).not.toContain("never mutateAsync")
+    expect(conversionPrompt("disconnect", targets("hooks/usePosts.ts"), data)).toContain("hasMore false")
+  })
+
+  it("gives an edited hook the platform's own version to start from, so it keeps the real stores", () => {
+    const platform = [{ path: "hooks/usePosts.ts", code: 'import { usePostsStore } from "@/stores/usePostsStore"' }, { path: "stores/usePostsStore.ts", code: "export const usePostsStore = 1" }]
+    const p = conversionPrompt("disconnect", targets("hooks/usePosts.ts"), data, platform)
+    expect(p).toContain('<platform path="hooks/usePosts.ts">\nimport { usePostsStore } from "@/stores/usePostsStore"\n</platform>')
+    expect(p).toContain('<platform path="stores/usePostsStore.ts">')
+    expect(p).toContain("never create another store for a collection")
+    expect(conversionPrompt("disconnect", targets("hooks/usePosts.ts"), data)).not.toContain("<platform")
+  })
+
+  it("still forbids anything but a data-access rewrite", () => {
+    expect(CONVERSION_INSTRUCTIONS).toContain("EXACT SAME JSX structure")
+  })
+})

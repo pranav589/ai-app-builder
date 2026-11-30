@@ -4,8 +4,10 @@
 
 import { autoImport, fixLibImports, fixSeedAccess, projectExports, screenPath } from "@app/shared/app-project/project"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
-import { compileManifest } from "@app/shared/manifest/compile"
+import type { DataModel } from "@app/shared/app-runtime/data-model"
+import { compileManifest, dataFromManifest } from "@app/shared/manifest/compile"
 import { applyPatch, validateManifest, type AppManifest } from "@app/shared/manifest/schema"
+import { dataFiles } from "@/lib/app-project/templates"
 import { isAppOwned, isCompilerOwned, isPlatformOwned } from "@app/shared/verify/ownership"
 import type { ChangeSet, Diagnostic, FileMap, Workspace } from "@app/shared/verify/types"
 
@@ -40,8 +42,15 @@ export function docFromWorkspace(doc: AppDoc, ws: Workspace): AppDoc {
   }
   const allScreenPaths = new Set(screens.filter((s) => s.path).map((s) => s.path!))
   const files = Object.fromEntries(Object.entries(ws.files).filter(([p]) => !allScreenPaths.has(p)))
-  return { ...doc, screens, files, manifest }
+  // The runtime, data/seed.json and the backend's tables read the data model, not the manifest, so a
+  // manifest edit to a collection (a new field, relation or access rule) must reach it or it stays types-only.
+  const data = doc.data && manifest && manifest !== doc.manifest ? dataFromManifest(doc.data, manifest) : doc.data
+  if (data && data !== doc.data && shape(data) !== shape(doc.data)) Object.assign(files, dataFiles(data))
+  return { ...doc, screens, files, manifest, data: data && shape(data) === shape(doc.data) ? doc.data : data }
 }
+
+/** A data model's structure without its seed records, to tell "a collection changed" from "nothing did". */
+const shape = (d: DataModel | undefined) => JSON.stringify(d?.collections.map(({ seed: _seed, ...c }) => c))
 
 /** Finds `search` in `code`: exactly once, or once when comparing trimmed lines. */
 function locate(code: string, search: string): { start: number; end: number } | null {

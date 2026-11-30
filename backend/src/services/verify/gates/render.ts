@@ -21,8 +21,12 @@ import { JSDOM } from "jsdom"
 
 import { BRIDGE_TAG, type FrameMessage, type HostMessage } from "@app/shared/preview/protocol"
 import { compileForPreview, importsOf, isCodeFile, projectExports, resolveProjectImport } from "@app/shared/app-project/project"
+import type { DataModel } from "@app/shared/app-runtime/data-model-types"
+import { restToOp } from "@app/shared/app-runtime/rest-ops"
 import type { AppTheme } from "@app/shared/app-runtime/theme"
 import type { Diagnostic, GateResult, Workspace } from "@app/shared/verify/types"
+import { runAppOp } from "../../app-backend/app-ops"
+import { memoryServices } from "../../app-backend/memory"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const RUNTIME_JS_PATH = process.env.PREVIEW_RUNTIME_JS_PATH || path.resolve(HERE, "../../../../../frontend/public/preview/runtime.js")
@@ -139,54 +143,28 @@ function makeSnapshot(ws: Workspace): Snapshot {
   return { collections, settings, user }
 }
 
-/** Mutates `snap` and returns the RPC's result, mirroring lib/backend/index.ts's device semantics closely enough to exercise a screen's data flow. */
-/** Same convention as backend/src/routes/app-runtime.routes.ts and app-runtime.tsx's handleRpc. */
-function matchHttpPath(pattern: string, path: string): Record<string, string> | null {
-  const pParts = pattern.split("/").filter(Boolean)
-  const uParts = path.split("/").filter(Boolean)
-  if (pParts.length !== uParts.length) return null
-  const params: Record<string, string> = {}
-  for (let i = 0; i < pParts.length; i++) {
-    if (pParts[i].startsWith(":")) params[pParts[i].slice(1)] = decodeURIComponent(uParts[i])
-    else if (pParts[i] !== uParts[i]) return null
+/**
+ * The data model the screens were written against, read from the app's own data/schema.json. Access rules are
+ * dropped: this gate checks that screens render and run their data flow, not who may do what, and the sample
+ * user is signed in while seed rows have no owner, so owner rules would fail every edit of seed data.
+ */
+function gateModel(ws: Workspace): DataModel {
+  let collections: DataModel["collections"] = []
+  try {
+    const schema = JSON.parse(ws.files["data/schema.json"] ?? "[]") as Omit<DataModel["collections"][number], "seed">[]
+    collections = schema.map(({ access: _access, ...c }) => ({ ...c, seed: [] }))
+  } catch {
+    // No schema yet (a brand new app mid-build): no collections are declared.
   }
-  return params
+  return { collections, settings: {}, user: { name: "", email: "" }, hash: "" }
 }
 
-/** A connected screen's @/lib/api calls (axios -> "http" RPC, see shims/api.ts) answered from the same in-memory snapshot the legacy "db" and "kv" ops above mutate, so a mounted screen using useQuery/useMutation sees real (if fake) data instead of hanging forever. */
-function handleHttp(snap: Snapshot, method: string, args: Record<string, unknown>): unknown {
-  const httpMethod = String(args.method ?? "GET").toUpperCase()
-  const url = String(args.url ?? "")
-  const data = args.data as Record<string, unknown> | undefined
-  let p: Record<string, string> | null
-  if (httpMethod === "GET" && (p = matchHttpPath("/collections/:name", url))) return snap.collections[p.name] ?? []
-  if (httpMethod === "POST" && (p = matchHttpPath("/collections/:name", url))) {
-    const rec: Rec = { ...data, id: newId(), createdAt: new Date().toISOString() }
-    snap.collections[p.name] = [rec, ...(snap.collections[p.name] ?? [])]
-    return rec
-  }
-  if (httpMethod === "GET" && (p = matchHttpPath("/collections/:name/:id", url))) return (snap.collections[p.name] ?? []).find((r) => r.id === p!.id) ?? null
-  if (httpMethod === "PATCH" && (p = matchHttpPath("/collections/:name/:id", url))) {
-    const rows = snap.collections[p.name] ?? []
-    const i = rows.findIndex((r) => r.id === p!.id)
-    if (i === -1) throw new Error("That item no longer exists.")
-    rows[i] = { ...rows[i], ...data, id: p.id, updatedAt: new Date().toISOString() }
-    return rows[i]
-  }
-  if (httpMethod === "DELETE" && (p = matchHttpPath("/collections/:name/:id", url))) {
-    snap.collections[p.name] = (snap.collections[p.name] ?? []).filter((r) => r.id !== p!.id)
-    return null
-  }
-  if (httpMethod === "GET" && url === "/settings") return snap.settings
-  if (httpMethod === "PUT" && (p = matchHttpPath("/settings/:key", url))) {
-    snap.settings[p.key] = data?.value
-    return null
-  }
-  if (httpMethod === "GET" && url === "/auth/me") return snap.user
-  if (httpMethod === "POST" && (url === "/auth/sign-up" || url === "/auth/sign-in")) return { token: "render-gate", user: snap.user ?? { name: "Sample User", email: "sample@example.com" } }
-  if (httpMethod === "POST" && url === "/uploads") return { url: String(data?.dataUrl ?? "") }
-  // /auth/sign-out, /auth/reset-password: no-ops, same as auth.* below.
-  return null
+/** A connected screen's @/lib/api call (axios -> "http" RPC, see shims/api.ts), run through the real op dispatcher on an in-memory provider, so filters, pages, expanded relations and counts behave as they will against a database. */
+async function handleHttp(snap: Snapshot, model: DataModel, args: Record<string, unknown>): Promise<unknown> {
+  const op = restToOp(String(args.method ?? "GET"), String(args.url ?? ""), args.data)
+  // A route the server doesn't have used to answer null here; keep that, so an unsupported call doesn't block a mount.
+  if (!op) return null
+  return runAppOp({ services: memoryServices(snap, model), model, session: "render-gate", declaredOnly: false }, op)
 }
 
 function handleRpc(snap: Snapshot, method: string, args: Record<string, unknown>): unknown {
@@ -210,8 +188,6 @@ function handleRpc(snap: Snapshot, method: string, args: Record<string, unknown>
     case "kv.set":
       snap.settings[String(args.key)] = args.value
       return null
-    case "http":
-      return handleHttp(snap, method, args)
     default:
       // auth.*, storage.upload, theme.set, ui.*: no-ops. Not meaningful headless, and never block a mount.
       return null
@@ -337,6 +313,8 @@ async function check(ws: Workspace, changed?: string[]): Promise<GateResult> {
   env.post({ kind: "theme", theme, themes: [theme] })
 
   const seedBase = makeSnapshot(ws)
+  const model = gateModel(ws)
+  let askedServer = false
   let snap: Snapshot = { collections: structuredClone(seedBase.collections), settings: { ...seedBase.settings }, user: seedBase.user }
   const pushData = () => env.post({ kind: "data", data: { collections: snap.collections, settings: snap.settings, user: snap.user, signedIn: !!snap.user } })
   pushData()
@@ -355,15 +333,16 @@ async function check(ws: Workspace, changed?: string[]): Promise<GateResult> {
       onFrameMessage: (m) => {
         if (m.kind === "error") errors.push({ message: m.message, file: m.file })
         else if (m.kind === "rpc") {
-          let result: unknown = null
-          let error: string | undefined
-          try {
-            result = handleRpc(snap, m.method, m.args)
-          } catch (e) {
-            error = e instanceof Error ? e.message : String(e)
-          }
-          env.post({ kind: "rpc-result", id: m.id, result: result ?? null, error })
-          if (!error && /^(db\.|kv\.)/.test(m.method)) pushData()
+          // An "http" call goes through the real dispatcher, which is async; the legacy db./kv. calls are plain functions.
+          if (m.method === "http") askedServer = true
+          const run = m.method === "http" ? handleHttp(snap, model, m.args) : Promise.resolve().then(() => handleRpc(snap, m.method, m.args))
+          run.then(
+            (result) => {
+              env.post({ kind: "rpc-result", id: m.id, result: result ?? null })
+              if (/^(db\.|kv\.)/.test(m.method)) pushData()
+            },
+            (e) => env.post({ kind: "rpc-result", id: m.id, result: null, error: e instanceof Error ? e.message : String(e) })
+          )
         }
       },
     }
@@ -420,6 +399,11 @@ async function check(ws: Workspace, changed?: string[]): Promise<GateResult> {
     }
   }
 
+  // The app's React Query cache lives in the shared window and would answer the next check's queries with this one's data (a key like ["posts"] is common), so a window that made server calls is dropped.
+  if (askedServer) {
+    envPromise = null
+    env.win.close()
+  }
   const blocking = diagnostics.filter((d) => d.severity === "error")
   return { gate: "render", ok: blocking.length === 0, ms: performance.now() - t0, diagnostics }
 }

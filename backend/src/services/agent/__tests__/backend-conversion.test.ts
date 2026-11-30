@@ -15,6 +15,9 @@ vi.mock("../../app-project/with-backend", () => ({ builderUrl: m.builderUrl }))
 vi.mock("../../verify/run", () => ({ runChange: m.runChange }))
 vi.mock("../../versions/store", () => ({ commitSnapshot: m.commitSnapshot }))
 
+import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
+import { dataLayerFiles } from "../../app-project/data-layer"
+
 const { convertBackend, pickTargets } = await import("../backend-conversion")
 
 const manifest = { schemaVersion: 1, app: { name: "App", slug: "app" }, screens: {}, navigation: { tabs: [], initial: "home" }, collections: {}, allowedPackages: [] }
@@ -46,6 +49,15 @@ describe("pickTargets", () => {
       "app/unrelated.tsx": `export default function Y() { return null }`,
     }
     expect(pickTargets(files, "disconnect")).toEqual(["app/home.tsx"])
+  })
+
+  it("disconnect: a store is not a target (disconnecting is what creates them); a hook that calls the api is", () => {
+    const files = {
+      "stores/useTasksStore.ts": "export const useTasksStore = () => {}",
+      "hooks/useTasks.ts": `import { api } from "@/lib/api"
+export const useTasks = () => api`,
+    }
+    expect(pickTargets(files, "disconnect")).toEqual(["hooks/useTasks.ts"])
   })
 
   it("ignores platform-owned files even if they happen to mention a store import", () => {
@@ -135,5 +147,66 @@ describe("convertBackend", () => {
     const result = await convertBackend(null, "p1", "connect")
     expect(result.converted).toBe(false)
     expect(m.commitSnapshot).not.toHaveBeenCalled()
+  })
+})
+
+describe("convertBackend with a data-hook layer", () => {
+  const data = normalizeDataModel(
+    {
+      collections: [
+        { name: "profiles", label: "Profiles", fields: [{ name: "handle", type: "string" }], seed: [] },
+        { name: "posts", label: "Posts", fields: [{ name: "author", type: "relation", to: "profiles" }, { name: "text", type: "text" }], seed: [] },
+      ],
+      settings: {},
+      user: { name: "A", email: "a@b.c" },
+    },
+    "h"
+  )
+  const screen = `import { usePosts } from "@/hooks/usePosts"\nexport default function Home() { const { items } = usePosts(); return null }`
+  const docWith = (mode: "local" | "connected", extra: Record<string, string> = {}) => ({
+    v: 2 as const,
+    screens: [{ id: "home", name: "Home", state: "ready" as const, path: "app/home.tsx", code: screen }],
+    files: { ...dataLayerFiles(data, mode, "p1"), ...(mode === "connected" ? { "lib/api.ts": "export const api = {}", "lib/api-config.ts": "" } : {}), ...extra },
+    data,
+    manifest: { ...manifest, screens: { home: { title: "Home" } } },
+    backend: { provider: mode === "local" ? ("local" as const) : ("cloudhike" as const), projectRef: "ref1" },
+  })
+
+  it("connect: swaps untouched hooks for their connected versions and deletes their stores, with no model call", async () => {
+    m.loadProject.mockResolvedValue({ id: "p1", previewScreens: docWith("local") })
+    const result = await convertBackend(null, "p1", "connect")
+    expect(result.converted).toBe(true)
+    expect(m.runChange).not.toHaveBeenCalled()
+    const files = m.commitSnapshot.mock.calls[0][1].files
+    expect(files["hooks/usePosts.ts"]).toContain("useInfiniteQuery")
+    expect(files["stores/usePostsStore.ts"]).toBeUndefined()
+    expect(files["stores/useProfilesStore.ts"]).toBeUndefined()
+    // The screen was never touched.
+    expect(m.commitSnapshot.mock.calls[0][1].screens[0].code).toBe(screen)
+  })
+
+  it("disconnect: puts the local hooks and their stores back, with no model call", async () => {
+    m.loadProject.mockResolvedValue({ id: "p1", previewScreens: docWith("connected") })
+    await convertBackend(null, "p1", "disconnect")
+    expect(m.runChange).not.toHaveBeenCalled()
+    const files = m.commitSnapshot.mock.calls[0][1].files
+    expect(files["hooks/usePosts.ts"]).toContain("usePostsStore")
+    expect(files["stores/usePostsStore.ts"]).toContain("persist")
+    expect(files["lib/api.ts"]).toBeUndefined()
+  })
+
+  it("connect: an edited hook, and the store it still imports, go to the model; the screen does not", async () => {
+    const edited = `${dataLayerFiles(data, "local", "p1")["hooks/usePosts.ts"]}\nexport const pinned = 1\n`
+    m.loadProject.mockResolvedValue({ id: "p1", previewScreens: docWith("local", { "hooks/usePosts.ts": edited }) })
+    m.runChange.mockResolvedValue({ state: "needs_user", reason: "exhausted", message: "still failing", attempts: [] })
+    await convertBackend(null, "p1", "connect")
+    const prompt = m.runChange.mock.calls[0][1] as string
+    expect(prompt).toContain('<current path="hooks/usePosts.ts">')
+    expect(prompt).toContain("mutateAsync")
+    expect(prompt).not.toContain('<current path="app/home.tsx">')
+    // The untouched profiles hook was swapped; its store is kept only because the edited hook still reads it.
+    const files = m.commitSnapshot.mock.calls[0][1].files
+    expect(files["hooks/useProfiles.ts"]).toContain("useInfiniteQuery")
+    expect(files["stores/useProfilesStore.ts"]).toBeDefined()
   })
 })

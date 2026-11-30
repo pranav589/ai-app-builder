@@ -39,6 +39,10 @@ export const TASKS: Task[] = [
   { category: "motion", text: "Add an All / Active / Done filter with a selection pill that slides between the options." },
   { category: "motion", text: "While the list is loading, show shimmering placeholder rows shaped like the real ones." },
   { category: "motion", text: "Add a bottom sheet that springs up from the main screen to create a new item, and closes when dragged down." },
+  // Appended, so the numbers of the tasks above stay put. These need a stored field AND a data action, the edit that
+  // asked a question instead of building in the first hook-layer generation test (docs/relational-data-design.md §10.7.2).
+  { category: "data", text: "Let me pin an item: a stored 'pinned' flag, a pin toggle on each row, and pinned items shown first in the list." },
+  { category: "data", text: "Add a favorite toggle (a heart) on each row that is remembered, and a filter on the main screen that shows only the favorites." },
 ]
 
 /** Requests the platform can't fully do yet. Good outcomes: a sensible fallback that passes, or a clear question. */

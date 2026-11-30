@@ -14,7 +14,8 @@ import { providerInfo, type BackendProviderId } from "@app/shared/app-backend/pr
 import type { DataModel } from "@app/shared/app-runtime/data-model"
 import { apiClient, getApiErrorData, isApiNetworkError } from "@/lib/api-client"
 import { compressImage } from "./local-backend"
-import { BackendError, type AppBackend, type AppRecord, type AppUser, type BackendChange } from "./types"
+import type { QueryRequest } from "@app/shared/app-runtime/query"
+import { BackendError, type AppBackend, type AppRecord, type AppUser, type BackendChange, type QueryPage } from "./types"
 
 export class ServerBackend implements AppBackend {
   private listeners = new Set<(c: BackendChange) => void>()
@@ -114,6 +115,7 @@ export class ServerBackend implements AppBackend {
   db = {
     list: (collection: string) => this.list(collection),
     get: (collection: string, id: string) => this.call<AppRecord | null>("get", { collection, id }),
+    query: (collection: string, request: QueryRequest) => this.call<QueryPage>("query", { ...request, collection }),
     insert: async (collection: string, values: Record<string, unknown>) => {
       this.lists.delete(collection)
       const r = await this.call<AppRecord>("insert", { collection, values })

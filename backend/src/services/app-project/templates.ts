@@ -164,6 +164,19 @@ export function useThemeSwitcher() {
 `
 }
 
+/** The data model as files the app reads: its seed records, and its collections' structure. Rewritten whenever the data model changes. */
+export function dataFiles(data: DataModel): ProjectFiles {
+  return {
+    "data/seed.json": json({
+      hash: data.hash,
+      collections: Object.fromEntries(data.collections.map((c) => [c.name, c.seed])),
+      settings: data.settings,
+      user: data.user,
+    }),
+    "data/schema.json": json(data.collections.map(({ seed: _seed, ...c }) => c)),
+  }
+}
+
 /** The platform files for an app. Regenerated whenever the plan, themes or data change. */
 export function platformFiles(plan: AppPlan, themes: ThemePackage, data: DataModel): ProjectFiles {
   const first = plan.screens[0]
@@ -176,13 +189,7 @@ export function platformFiles(plan: AppPlan, themes: ThemePackage, data: DataMod
     "theme/themes.json": json({ activeId: themes.activeId, themes: themes.themes }),
     "theme/index.tsx": themeDevice(appSlug),
     [MOTION_LEVEL_PATH]: motionLevelSource(themes.motion ?? "subtle"),
-    "data/seed.json": json({
-      hash: data.hash,
-      collections: Object.fromEntries(data.collections.map((c) => [c.name, c.seed])),
-      settings: data.settings,
-      user: data.user,
-    }),
-    "data/schema.json": json(data.collections.map(({ seed: _seed, ...c }) => c)),
+    ...dataFiles(data),
     "data/types.ts": generateDataTypes(data),
   }
 }

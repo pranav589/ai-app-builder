@@ -15,7 +15,8 @@
     "db:studio": "drizzle-kit studio",
     "db:sql": "node --env-file=.env scripts/migrate-sql.mjs",
     "db:diff": "node scripts/schema-diff.mjs",
-    "device:deps": "node --import tsx scripts/device-deps.ts"
+    "device:deps": "node --import tsx scripts/device-deps.ts",
+    "eval:apps": "node --env-file=.env --import tsx scripts/eval-apps.ts"
   },
   "dependencies": {
     "@app/shared": "*",

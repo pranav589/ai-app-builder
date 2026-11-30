@@ -26,7 +26,14 @@ Routes:
 
 When you are not confident between "edit" and "structure", or not confident at all, choose "structure": it goes through full planning, which is always correct, just slower.`
 
-export function routerPrompt(manifest: AppManifest, message: string, theme?: AppTheme | null): string {
+// Without this, "real accounts" or "save it to the database" reads as a live network integration the builder can't do.
+const BACKEND_LINE = {
+  local:
+    "Backend: none connected yet. Data lives on the device and sign-in is local until the user connects one (the Connect Backend button); building sign-in, accounts or saved data is an ordinary edit, not an integration.",
+  connected: "Backend: connected (database, sign-in and file storage are live). Real accounts and synced data are built in, so asking for them is an ordinary edit, not an integration.",
+}
+
+export function routerPrompt(manifest: AppManifest, message: string, theme?: AppTheme | null, backend: "local" | "connected" = "local"): string {
   const screens = Object.entries(manifest.screens)
     .map(([id, s]) => `- ${id} (${s.presentation}${s.collection ? `, about "${s.collection}"` : ""}): ${s.title}`)
     .join("\n")
@@ -34,7 +41,8 @@ export function routerPrompt(manifest: AppManifest, message: string, theme?: App
 Screens:
 ${screens || "(none yet)"}
 Tabs: ${manifest.navigation.tabs.join(", ") || "none"}
-${theme ? `Current theme "${theme.name}" (${theme.mode}, radius ${theme.radius}): ${JSON.stringify(theme.colors)}\n` : ""}
+${theme ? `Current theme "${theme.name}" (${theme.mode}, radius ${theme.radius}): ${JSON.stringify(theme.colors)}\n` : ""}${BACKEND_LINE[backend]}
+
 User's latest message:
 ${message}
 
@@ -57,4 +65,26 @@ export function parseRouterReply(raw: string): RouterReply | null {
   const answerMatch = /<answer>([\s\S]*?)<\/answer>/i.exec(raw)
   const answer = answerMatch?.[1].trim()
   return { route: parsed.data, targets, answer: answer || undefined }
+}
+
+/** An edit that stopped to ask the person something, saved on that question's message so their answer can resume it. */
+export type PendingEdit = { instruction: string; targets: string[] }
+
+export function pendingEditOf(meta: unknown): PendingEdit | null {
+  const p = (meta as { pendingEdit?: unknown } | null)?.pendingEdit as Partial<PendingEdit> | undefined
+  if (!p || typeof p.instruction !== "string" || !Array.isArray(p.targets) || !p.targets.every((t) => typeof t === "string")) return null
+  return { instruction: p.instruction, targets: p.targets }
+}
+
+// The answer alone ("(b)", "yes, do that") means nothing to an edit that never saw the question.
+export function resumedInstruction(pending: PendingEdit, question: string, answer: string): string {
+  return `${pending.instruction}
+
+Before changing anything you asked the person:
+${question}
+
+They answered:
+${answer}
+
+Make the change now, following their answer.`
 }

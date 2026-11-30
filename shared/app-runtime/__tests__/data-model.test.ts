@@ -93,8 +93,16 @@ describe("withSeeds", () => {
 
   it("replaces the example seed of each collection the reply covers, with ids filled in", () => {
     const next = withSeeds(schema, { collections: [{ name: "habits", seed: [{ title: "Read" }, { id: "h2", title: "Run" }] }] })
-    expect(next.collections[0].seed).toEqual([{ id: "habits-1", title: "Read" }, { id: "h2", title: "Run" }])
-    expect(next.collections[1].seed).toEqual([{ id: "l1" }])
+    const at = expect.any(String)
+    expect(next.collections[0].seed).toEqual([{ id: "habits-1", title: "Read", createdAt: at }, { id: "h2", title: "Run", createdAt: at }])
+    expect(next.collections[1].seed).toEqual([{ id: "l1", createdAt: at }])
+  })
+
+  it("gives seed records a createdAt, newest first, keeping one the model wrote", () => {
+    const next = withSeeds(schema, { collections: [{ name: "habits", seed: [{ title: "a" }, { title: "b" }, { title: "c", createdAt: "2026-01-01T00:00:00.000Z" }] }] })
+    const [a, b, c] = next.collections[0].seed.map((r) => String(r.createdAt))
+    expect(Date.parse(a)).toBeGreaterThan(Date.parse(b))
+    expect(c).toBe("2026-01-01T00:00:00.000Z")
   })
 
   it("keeps the existing seed when the reply is malformed or empty", () => {

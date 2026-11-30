@@ -3,7 +3,7 @@ import { and, desc, eq } from "drizzle-orm"
 import { db, messages } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { ensureManifest } from "@app/shared/manifest/migrate"
-import { routerPrompt } from "@/lib/verify/router"
+import { pendingEditOf, resumedInstruction, routerPrompt } from "@/lib/verify/router"
 import { toolCallsToRouterReply } from "@/lib/verify/tools"
 import { getAgents, runWithTools } from "./agents"
 import { describeElement, elementFile, parseElementRef } from "@app/shared/agent/element-context"
@@ -28,7 +28,7 @@ export const NEW_SCREEN_NUDGE =
  */
 export async function routeMessage(run: LiveRun, projectId: string): Promise<{ handled: boolean }> {
   // Independent reads against a remote DB: fetch them together, and hand them on to the edit so it doesn't fetch them again.
-  const [project, [lastUser], plan] = await Promise.all([
+  const [project, [lastUser], [, before], plan] = await Promise.all([
     loadProject(projectId),
     db
       .select({ text: messages.text, pipelineData: messages.pipelineData })
@@ -36,6 +36,13 @@ export async function routeMessage(run: LiveRun, projectId: string): Promise<{ h
       .where(and(eq(messages.projectId, projectId), eq(messages.sender, "user")))
       .orderBy(desc(messages.createdAt))
       .limit(1),
+    // The message just before the latest one: a question an edit stopped on, if the person is answering it.
+    db
+      .select({ sender: messages.sender, text: messages.text, pipelineData: messages.pipelineData })
+      .from(messages)
+      .where(eq(messages.projectId, projectId))
+      .orderBy(desc(messages.createdAt))
+      .limit(2),
     latestPlan(projectId),
   ])
   const doc = readAppDoc(project.previewScreens)
@@ -60,11 +67,25 @@ export async function routeMessage(run: LiveRun, projectId: string): Promise<{ h
     return { handled: !needsPlan }
   }
 
+  // An answer to the question an edit stopped on goes back to that edit, with the request and the question it lacks
+  // on its own, instead of being classified as if it were a new request.
+  const pending = before?.sender === "assistant" ? pendingEditOf(before.pipelineData) : null
+  if (pending) {
+    run.emit({ type: "run_state", state: "routed" })
+    const { needsPlan } = await runVerifiedEdit(
+      run,
+      projectId,
+      { targets: pending.targets, instruction: resumedInstruction(pending, before!.text, message) },
+      { loaded: { project, plan }, escalate: true }
+    )
+    return { handled: !needsPlan }
+  }
+
   run.emit({ type: "status", text: "Reading your message" })
   const { router } = getAgents()
   let toolCalls: Awaited<ReturnType<typeof runWithTools>>["toolCalls"]
   try {
-    ;({ toolCalls } = await runWithTools(router, routerPrompt(manifest, message, activeThemeOf(doc.themes))))
+    ;({ toolCalls } = await runWithTools(router, routerPrompt(manifest, message, activeThemeOf(doc.themes), doc.backend.provider === "local" ? "local" : "connected")))
   } catch (e) {
     console.warn("router call failed, falling back to the planner", e instanceof Error ? e.message : e)
     return { handled: false }

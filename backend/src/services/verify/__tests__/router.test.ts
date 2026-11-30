@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { parseRouterReply, routerPrompt } from "@/lib/verify/router"
+import { parseRouterReply, pendingEditOf, resumedInstruction, routerPrompt } from "@/lib/verify/router"
 import type { AppManifest } from "@app/shared/manifest/schema"
 
 const manifest: AppManifest = {
@@ -51,5 +51,28 @@ describe("routerPrompt", () => {
     expect(p).toContain(`habit-detail (stack, about "habits"): Habit Detail`)
     expect(p).toContain("Tabs: home, profile")
     expect(p).toContain("make the home tab title bigger")
+  })
+
+  it("says whether a backend is connected, so asking for real accounts isn't routed as an integration", () => {
+    expect(routerPrompt(manifest, "x")).toContain("Backend: none connected yet")
+    expect(routerPrompt(manifest, "x", null, "connected")).toContain("Backend: connected")
+  })
+})
+
+describe("resuming an edit that asked a question", () => {
+  const pending = { instruction: "Make the feed read posts from the store", targets: ["app/feed.tsx"] }
+
+  it("reads the pending edit saved on the question's message, and nothing else", () => {
+    expect(pendingEditOf({ pendingEdit: pending, version: 3 })).toEqual(pending)
+    expect(pendingEditOf({ version: 3 })).toBeNull()
+    expect(pendingEditOf(null)).toBeNull()
+    expect(pendingEditOf({ pendingEdit: { instruction: "x", targets: [1] } })).toBeNull()
+  })
+
+  it("gives the edit the original request, the question and the answer, since the answer alone means nothing", () => {
+    const text = resumedInstruction(pending, "Do you want (a) the hook or (b) the store?", "(b)")
+    expect(text.indexOf("Make the feed read posts from the store")).toBeLessThan(text.indexOf("(a) the hook or (b) the store"))
+    expect(text.indexOf("(a) the hook or (b) the store")).toBeLessThan(text.lastIndexOf("(b)"))
+    expect(text).toContain("They answered:\n(b)")
   })
 })

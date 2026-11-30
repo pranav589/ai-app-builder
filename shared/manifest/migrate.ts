@@ -67,8 +67,15 @@ export function fromLegacy(plan: AppPlan, doc: AppDoc): AppManifest {
   const collections: AppManifest["collections"] = {}
   for (const c of doc.data?.collections ?? []) {
     const fields: AppManifest["collections"][string]["fields"] = {}
-    for (const f of c.fields) fields[f.name] = { type: f.type, label: f.label, options: f.options }
-    collections[c.name] = { label: c.label, fields, seed: c.seed }
+    for (const f of c.fields) fields[f.name] = { type: f.type, label: f.label, options: f.options, ...(f.to ? { to: f.to } : {}), ...(f.onDelete ? { onDelete: f.onDelete } : {}) }
+    collections[c.name] = {
+      label: c.label,
+      fields,
+      seed: c.seed,
+      ...(c.access ? { access: c.access } : {}),
+      ...(c.unique ? { unique: c.unique } : {}),
+      ...(c.derived ? { derived: c.derived } : {}),
+    }
   }
 
   return {

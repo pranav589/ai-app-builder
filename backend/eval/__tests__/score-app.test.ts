@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest"
+
+import type { AppPlan } from "@app/shared/agent/types"
+import type { AppDoc } from "@app/shared/app-runtime/app-doc"
+import type { DataCollection } from "@app/shared/app-runtime/data-model"
+import { scoreApp } from "../score-app"
+
+const plan = { screens: [{ id: "a" }, { id: "b" }] } as AppPlan
+const col = (name: string, extra: Partial<DataCollection> = {}): DataCollection => ({ name, label: name, fields: [], seed: [], ...extra })
+const doc = (collections: DataCollection[], ready = 2): AppDoc => ({
+  v: 2,
+  backend: { provider: "local" },
+  screens: [{ id: "a", name: "A", state: ready > 0 ? "ready" : "pending" }, { id: "b", name: "B", state: ready > 1 ? "ready" : "pending" }],
+  data: { collections, settings: {}, user: { name: "x", email: "x" }, hash: "" },
+})
+const expects = { minCollections: 2, minScreens: 2, relations: true, sharedData: true }
+
+describe("scoreApp", () => {
+  it("passes an app that meets every expectation", () => {
+    const posts = col("posts", { access: "shared" })
+    const comments = col("comments", { fields: [{ name: "post", type: "relation", to: "posts" }] })
+    expect(scoreApp(plan, doc([posts, comments]), expects).misses).toEqual([])
+  })
+
+  it("reports each miss: unbuilt screens, no relation, open-only data", () => {
+    const { misses } = scoreApp(plan, doc([col("posts"), col("comments")], 1), expects)
+    expect(misses).toEqual(["1 of 2 planned screens did not build", "no relation field between collections", "no collection shared between users (publicly readable, owner-editable)"])
+  })
+
+  it("fails everything it can when there is no plan", () => {
+    expect(scoreApp(null, doc([]), { minCollections: 1, minScreens: 1 }).misses).toContain("no plan was produced")
+  })
+})
+
+describe("scoreApp gateway errors", () => {
+  it("does not count a screen lost to a gateway error as the app's miss, but reports it", () => {
+    const d = doc([col("a"), col("b")], 1)
+    d.screens[1] = { id: "b", name: "B", state: "error", error: "500 Internal Server Error" }
+    const s = scoreApp(plan, d, { minCollections: 2, minScreens: 2 })
+    expect(s.misses).toEqual([])
+    expect(s.gatewayLost).toEqual(["b"])
+  })
+
+  it("still counts a screen that failed for another reason", () => {
+    const d = doc([col("a"), col("b")], 1)
+    d.screens[1] = { id: "b", name: "B", state: "error", error: "Didn't pass the verified engine's checks" }
+    expect(scoreApp(plan, d, { minCollections: 2, minScreens: 2 }).misses).toEqual(["1 of 2 planned screens did not build"])
+  })
+})

@@ -14,6 +14,7 @@ import { compileManifest } from "@app/shared/manifest/compile"
 import type { AppManifest } from "@app/shared/manifest/schema"
 import type { Workspace } from "@app/shared/verify/types"
 import { apiClientFiles, API_CONFIG_PATH, API_PATH, withApiClientDeps } from "@/lib/app-project/api-client"
+import { platformVersions, swapDataLayer } from "@/lib/app-project/data-layer"
 import { builderUrl } from "@/lib/app-project/with-backend"
 import { ensureAppKey, getBackend } from "@/lib/app-backend/app-backend"
 import { conversionPrompt, type ConversionDirection } from "@/lib/verify/conversion-prompts"
@@ -27,13 +28,14 @@ import type { LiveRun } from "./registry"
 
 const say = (run: LiveRun | null, text: string) => run?.emit({ type: "status", text })
 
-/** `stores/**` plus every app-owned file importing a store or "@/data/seed.json" (connect), or "@/lib/api" (disconnect). Exported for its own test coverage. */
+/** `stores/**` plus every app-owned file importing a store or "@/data/seed.json" (connect), or "@/lib/api" (disconnect): hooks wrapping a store, and in an older app the screens that read one directly. Screens that only use hooks are never targets. Exported for its own test coverage. */
 export function pickTargets(files: Record<string, string>, direction: ConversionDirection): string[] {
   const targets = new Set<string>()
   for (const [path, code] of Object.entries(files)) {
     if (!isCodeFile(path) || !code) continue
     if (path.startsWith("stores/")) {
-      targets.add(path)
+      // Disconnecting is what creates stores, so there is nothing in one to convert.
+      if (direction === "connect") targets.add(path)
       continue
     }
     if (!isAppOwned(path)) continue
@@ -78,13 +80,19 @@ export async function convertBackend(run: LiveRun | null, projectId: string, dir
   // wrapping it in QueryClientProvider, the same as the real app will.
   for (const [path, code] of Object.entries(compileManifest(doc.manifest as AppManifest, { connected: direction === "connect" }))) files[path] = code
 
+  // Hooks still exactly as the data layer wrote them are swapped with no model call; only edited ones (an added
+  // action) and an older app's screens are left for the model below.
+  files = swapDataLayer(files, doc.data ?? emptyDataModel(), direction, projectId)
+
   const targets = pickTargets(files, direction)
   let message: string | undefined
   if (targets.length) {
     say(run, direction === "connect" ? "Switching the app's screens to the connected backend" : "Switching the app's screens back to local storage")
     const ws: Workspace = { files, manifest: doc.manifest, connected: direction === "connect" }
     const targetFiles = targets.map((path) => ({ path, code: files[path] }))
-    const prompt = conversionPrompt(direction, targetFiles, doc.data ?? emptyDataModel())
+    const data = doc.data ?? emptyDataModel()
+    const platform = platformVersions(targets, data, direction === "connect" ? "connected" : "local", projectId)
+    const prompt = conversionPrompt(direction, targetFiles, data, Object.entries(platform).map(([path, code]) => ({ path, code })))
 
     const result = await runChange(ws, prompt, conversionCoderAdapter, { extraGates: [uiFreezeGate], projectKey: `${projectId}:conversion` })
     if (result.state === "needs_user") {

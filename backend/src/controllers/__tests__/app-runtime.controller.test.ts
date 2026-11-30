@@ -130,6 +130,15 @@ describe("REST routes", () => {
     expect(runAppOp.mock.calls[0][1]).toMatchObject({ op: "insert", collection: "tasks", values: { title: "New" } })
   })
 
+  it("POST /collections/:name/query -> op query, with the body as the query and no way to override the op", async () => {
+    ready2("rl2q")
+    runAppOp.mockResolvedValue({ items: [{ id: "t1" }] })
+    const res = await request(app).post("/api/app-runtime/rl2q/collections/tasks/query").set(headers).send({ where: { done: false }, limit: 5, op: "remove", collection: "secrets" })
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ items: [{ id: "t1" }] })
+    expect(runAppOp.mock.calls[0][1]).toEqual({ where: { done: false }, limit: 5, op: "query", collection: "tasks" })
+  })
+
   it("GET /collections/:name/:id -> op get", async () => {
     ready2("rl3")
     runAppOp.mockResolvedValue({ id: "t1" })

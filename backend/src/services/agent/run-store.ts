@@ -57,7 +57,9 @@ export async function activeRun(projectId: string): Promise<AgentRunRow | null> 
   const [row] = await db
     .select()
     .from(agentRuns)
-    .where(and(eq(agentRuns.projectId, projectId), inArray(agentRuns.status, ACTIVE)))
+    // A run whose worker died is still marked active until something expires it; counting it here would turn the
+    // project away ("still working") forever, since openRun is what clears it and openRun is never reached.
+    .where(and(eq(agentRuns.projectId, projectId), inArray(agentRuns.status, ACTIVE), sql`not ${staleCondition}`))
     .limit(1)
   return row ?? null
 }

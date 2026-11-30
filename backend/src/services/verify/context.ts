@@ -26,15 +26,38 @@ export function selectFiles(ws: Workspace, targetPaths: string[]): { path: strin
       .map(([path, code]) => ({ path, code }))
 
   const picked = new Set<string>()
-  for (const target of targetPaths) {
-    if (ws.files[target] === undefined) continue
-    picked.add(target)
-    for (const spec of importsOf(ws.files[target])) {
-      if (!spec.startsWith("@/components/") && !spec.startsWith("@/lib/") && !spec.startsWith("@/stores/")) continue
+  const follow = (code: string, specs: string[]) => {
+    for (const spec of importsOf(code)) {
+      if (!specs.some((s) => spec.startsWith(s))) continue
       const p = spec.slice(2)
       for (const f of [p, `${p}.tsx`, `${p}.ts`]) if (ws.files[f] !== undefined) picked.add(f)
     }
   }
+  for (const target of targetPaths) {
+    if (ws.files[target] === undefined) continue
+    picked.add(target)
+    follow(ws.files[target], ["@/components/", "@/hooks/", "@/lib/", "@/stores/"])
+  }
+  // A hook is the one file a screen reaches its data through, so an edit to the data also needs the store behind it (one level further).
+  for (const p of [...picked]) if (p.startsWith("hooks/")) follow(ws.files[p], ["@/stores/"])
   if (!picked.size) return everyAppFile()
   return [...picked].sort().map((path) => ({ path, code: ws.files[path] }))
+}
+
+/**
+ * One line per store in the app: its path, exported store and state fields. An edit only gets the stores its target
+ * files import, so without this a hook that should read another collection's store (or a hook importing the wrong
+ * one) can't see the right one exists, and the model asks or writes a duplicate.
+ */
+export function describeStores(files: Record<string, string>): string {
+  return Object.entries(files)
+    .filter(([p]) => p.startsWith("stores/") && /\.tsx?$/.test(p))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([path, code]) => {
+      const store = /export const (\w+)\s*=/.exec(code)?.[1] ?? "?"
+      const state = /type State = \{([\s\S]*?)\n\}/.exec(code)?.[1] ?? ""
+      const fields = [...state.matchAll(/^\s+(\w+)\??:/gm)].map((m) => m[1])
+      return `- ${path}: ${store}${fields.length ? ` { ${fields.join(", ")} }` : ""} (import { ${store} } from "@/${path.replace(/\.tsx?$/, "")}")`
+    })
+    .join("\n")
 }

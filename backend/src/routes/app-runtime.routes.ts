@@ -37,6 +37,7 @@ appRuntimeRouter.post("/:projectId/data", json, appRuntimeController.postRuntime
 // declaredOnly behave identically to the legacy route above.
 appRuntimeRouter.get("/:projectId/collections/:name", appRuntimeController.listCollection)
 appRuntimeRouter.post("/:projectId/collections/:name", json, appRuntimeController.insertRecord)
+appRuntimeRouter.post("/:projectId/collections/:name/query", json, appRuntimeController.queryCollection)
 appRuntimeRouter.get("/:projectId/collections/:name/:id", appRuntimeController.getRecord)
 appRuntimeRouter.patch("/:projectId/collections/:name/:id", json, appRuntimeController.updateRecord)
 appRuntimeRouter.delete("/:projectId/collections/:name/:id", appRuntimeController.removeRecord)

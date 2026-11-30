@@ -1,0 +1,41 @@
+// One line per live eval run in eval/history.jsonl (committed), so pass rate and first-attempt rate can be tracked
+// across prompt and pipeline changes. Pure: the runner supplies the rows and the commit.
+
+import type { AppScore } from "./score-app"
+
+export type Row = { id: string; score: AppScore; stats: { ms: number; attempts: number; firstPassScreens: number } }
+
+export type AppResult = "pass" | "fail" | "inconclusive"
+
+export type RunSummary = {
+  at: string
+  /** Short commit the run was made on; `dirty` when the working tree had changes, which the commit alone doesn't capture. */
+  commit: string
+  dirty: boolean
+  apps: { id: string; result: AppResult; screensReady: number; screensPlanned: number; firstPassScreens: number; ms: number }[]
+}
+
+export const resultOf = (s: AppScore): AppResult => (s.misses.length ? "fail" : s.gatewayLost.length ? "inconclusive" : "pass")
+
+export function summarize(rows: Row[], meta: { at: string; commit: string; dirty: boolean }): RunSummary {
+  return {
+    ...meta,
+    apps: rows.map((r) => ({ id: r.id, result: resultOf(r.score), screensReady: r.score.screensReady, screensPlanned: r.score.screensPlanned, firstPassScreens: r.stats.firstPassScreens, ms: r.stats.ms })),
+  }
+}
+
+const pct = (n: number, of: number) => (of ? `${Math.round((n / of) * 100)}%` : "-")
+
+/** One row per run, oldest first: when, on what, and the three numbers worth watching. */
+export function formatHistory(runs: RunSummary[]): string {
+  const lines = runs.map((r) => {
+    const decided = r.apps.filter((a) => a.result !== "inconclusive")
+    const passed = decided.filter((a) => a.result === "pass").length
+    const planned = r.apps.reduce((s, a) => s + a.screensPlanned, 0)
+    const first = r.apps.reduce((s, a) => s + a.firstPassScreens, 0)
+    const built = r.apps.reduce((s, a) => s + a.screensReady, 0)
+    const bad = r.apps.filter((a) => a.result === "fail").map((a) => a.id)
+    return `${r.at.slice(0, 16).replace("T", " ")}  ${(r.commit + (r.dirty ? "*" : "")).padEnd(9)} apps ${passed}/${decided.length}  built ${pct(built, planned)}  first-pass ${pct(first, planned)}${bad.length ? `  failing: ${bad.join(", ")}` : ""}`
+  })
+  return lines.join("\n") || "No runs recorded yet."
+}

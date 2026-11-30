@@ -1,14 +1,36 @@
 // Types only, with no imports: the exported self-host server copies this file as-is
 // (lib/app-project/self-host.ts), so it must not pull in the rest of the data model.
 
-export type FieldType = "string" | "text" | "number" | "boolean" | "date" | "image" | "enum"
+export type FieldType = "string" | "text" | "number" | "boolean" | "date" | "image" | "enum" | "relation"
+
+/** What happens to a record when the record a relation field points at is deleted. */
+export type OnDelete = "cascade" | "setNull" | "restrict"
 
 export type DataField = {
   name: string
   type: FieldType
   label?: string
   options?: string[]
+  /** "relation" fields only: the collection whose record id this field holds. */
+  to?: string
+  /** "relation" fields only; defaults to "setNull". */
+  onDelete?: OnDelete
 }
+
+/**
+ * A read-only value computed from other records, returned with every read of its collection:
+ * `count`: how many records in `"<collection>.<relation field>"` point at this one;
+ * `exists`: whether the calling user created such a record (`by: "owner"`).
+ */
+export type DerivedField = { count: string } | { exists: string; by: "owner" }
+
+/** Who may do something with a record: anyone, any signed-in end user, only the record's creator, or nobody. */
+export type AccessRule = "public" | "signedIn" | "owner" | "none"
+
+export type CollectionAccess = { read: AccessRule; create: AccessRule; update: AccessRule; delete: AccessRule }
+
+/** A preset name, or the four rules spelled out. A collection without one is "open" (everyone may do everything), which is how every app behaved before access rules existed. */
+export type AccessSetting = "open" | "shared" | "private" | CollectionAccess
 
 export type DataCollection = {
   /** camelCase or kebab identifier used in data-list="..." etc. */
@@ -16,6 +38,10 @@ export type DataCollection = {
   label: string
   fields: DataField[]
   seed: Record<string, unknown>[]
+  access?: AccessSetting
+  /** Field-name sets that must be unique together (a field may also be "ownerId"), e.g. [["post", "ownerId"]] so a user can like a post once. */
+  unique?: string[][]
+  derived?: Record<string, DerivedField>
   /** Closest match from IMAGE_LIBRARY_CATEGORIES, when this collection has an "image" field; hard-filters its seed image lookup. Omitted when nothing fits. */
   category?: string
 }

@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm"
 import { appBackends, db, projects, type AppBackendRow } from "@/db"
 import type { BackendProviderStatus } from "@app/shared/app-backend/providers"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
+import { modelSchemaHash } from "@app/shared/app-runtime/data-model"
 import { convertBackend } from "../agent/backend-conversion"
 import { activeRun } from "../agent/run-store"
 import { backendInfo, getBackend, readEnv, setDocBackend } from "./app-backend"
@@ -65,7 +66,7 @@ async function runOp(row: AppBackendRow, projectId: string, body: unknown, sessi
 
     // The builder's preview asks for this on load, so new collections exist before the first write.
     if (op === "init" && !declaredOnly) {
-      if (model && model.hash !== row.schemaHash) await provider.syncSchema(env, model)
+      if (model && modelSchemaHash(model) !== row.schemaHash) await provider.syncSchema(env, model)
       return { result: null }
     }
 
@@ -76,7 +77,7 @@ async function runOp(row: AppBackendRow, projectId: string, body: unknown, sessi
       fileUrl: (key) => `${appUrl}/api/app-files/${encodeURIComponent(projectId)}/${key}`,
       resetRedirect: `${appUrl}/`,
     })
-    const result = await runAppOp({ services, model, session, declaredOnly }, body && typeof body === "object" ? (body as Record<string, unknown>) : null)
+    const result = await runAppOp({ services, model, session, declaredOnly, appId: projectId }, body && typeof body === "object" ? (body as Record<string, unknown>) : null)
     return { result }
   } catch (e) {
     const failure = appOpFailure(e, `${projectId} ${op}`)
@@ -114,9 +115,11 @@ export async function syncBackendSchema(projectId: string) {
     const row = await getBackend(projectId)
     if (!row || row.status !== "ready" || !row.envEnc) return
     const data = await currentModel(projectId)
-    if (!data || data.hash === row.schemaHash) return
+    // The structure's own hash, not the plan's: an edit that adds a field must sync, a re-seed must not.
+    const schemaHash = data && modelSchemaHash(data)
+    if (!data || schemaHash === row.schemaHash) return
     await providerFor(row).syncSchema(readEnv(row), data)
-    await db.update(appBackends).set({ schemaHash: data.hash, updatedAt: new Date() }).where(eq(appBackends.projectId, projectId))
+    await db.update(appBackends).set({ schemaHash, updatedAt: new Date() }).where(eq(appBackends.projectId, projectId))
   } catch (e) {
     console.error("syncing the app's backend tables failed", projectId, e)
   }

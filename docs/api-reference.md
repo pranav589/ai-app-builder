@@ -549,6 +549,26 @@ content-type: application/json
 row, which revokes the key), `404` unknown collection, `429` rate limited, `503` database waking
 up. Responses never include internal error details.
 
+**Access rules and record owners** (apply to this route, the REST routes below, and the builder's
+own preview route alike). A collection in the data model may carry an `access` setting:
+`"open"` (the default when absent: everyone may do everything, exactly the behaviour before rules
+existed), `"shared"` (anyone reads; a signed-in end user creates; only the creator updates or
+deletes) or `"private"` (only the creator reads, updates or deletes), or four explicit rules
+(`read`/`create`/`update`/`delete`, each `public | signedIn | owner | none`). The caller is the
+end user behind `x-app-session`.
+
+- Every record carries `ownerId`: the end user who created it, `null` for seed rows and for records
+  created without rules or without a session. The server sets it; an `ownerId` sent in a body is ignored.
+- `401 Sign in to continue.` when a rule needs a signed-in user and there is no valid session.
+- `403 You can't do that.` when a rule is `none`.
+- `404` for a record that exists but isn't the caller's under an `owner` rule (same as a missing
+  one, so ids don't leak); `get` answers `null` and `list` simply omits it. Seed rows have no owner,
+  so under `owner` rules nobody can change or delete them.
+- A `snapshot` returns `[]` for a collection the caller may not read, so one private collection
+  never fails an app's whole load.
+- A session lookup is cached for 30 s per app, so signing out on another device can take up to that
+  long to take effect on collections with rules.
+
 ---
 
 ### REST routes (built app, same auth as the route above)
@@ -562,6 +582,7 @@ the bare resource, not an `{ "result": ... }` envelope.
 |---|---|---|---|
 | `GET /api/app-runtime/[projectId]/collections/:name` | `list` | — | `Record[]` |
 | `POST /api/app-runtime/[projectId]/collections/:name` | `insert` | the record's fields | the created `Record` |
+| `POST /api/app-runtime/[projectId]/collections/:name/query` | `query` | `{ where?, sort?, limit?, cursor?, expand? }` (see below) | `{ items: Record[], nextCursor? }` |
 | `GET /api/app-runtime/[projectId]/collections/:name/:id` | `get` | — | `Record \| null` |
 | `PATCH /api/app-runtime/[projectId]/collections/:name/:id` | `update` | the patch | the updated `Record` |
 | `DELETE /api/app-runtime/[projectId]/collections/:name/:id` | `remove` | — | `null` |
@@ -573,6 +594,60 @@ the bare resource, not an `{ "result": ... }` envelope.
 | `POST /api/app-runtime/[projectId]/auth/reset-password` | `auth.resetPassword` | `{ email }` | `null` |
 | `GET /api/app-runtime/[projectId]/auth/me` | `auth.current` | — | `AppUser \| null` |
 | `POST /api/app-runtime/[projectId]/uploads` | `upload` | `{ dataUrl, name? }` | `{ url }` |
+
+**Queries** (`POST .../collections/:name/query`, or `{ "op": "query", "collection": ..., ... }` on the
+`/data` route). `GET .../collections/:name` stays as it was: every record, newest first, at most
+1000. A query reads a collection the same way under the same access rules, but filtered, sorted and
+paged. Every field, operator and size is checked against the data model; the first problem is
+answered as `400` with a message that names it.
+
+```jsonc
+{
+  "where": { "author": "u1", "score": { "gte": 5 }, "text": { "contains": "pasta" }, "ownerId": "$me" },
+  "sort": [{ "field": "score", "dir": "desc" }],   // createdAt, updatedAt, or a number/date field; at most 2; default createdAt desc
+  "limit": 30,                                     // 1-100, default 30
+  "cursor": "<nextCursor of the previous page>",
+  "expand": ["author"]                             // relation fields, at most 3
+}
+```
+
+- **Filters are ANDed** (at most 6). A bare value means equals. Operators: `eq`, `ne` (also matches
+  rows where the field is empty), `gt`/`gte`/`lt`/`lte` (numbers and dates), `in` (1-50 values),
+  `contains` (text fields, case-insensitive), `isNull`. Fields: the declared ones, plus `id`,
+  `ownerId`, `createdAt`, `updatedAt`. `"$me"` is valid only for `ownerId` and means the signed-in
+  user (`401` when nobody is signed in).
+- **Paging is by cursor, not offset**, so rows added while someone scrolls are never skipped or
+  repeated. Rows come ordered by the sort keys (empty values last) and then by `id`. `nextCursor` is
+  absent on the last page. A cursor only works with the `sort` it came from (`400` otherwise).
+- **`expand`** adds, under `<field>_`, the record each item's relation field points at (`null` when
+  it points at nothing or the caller may not read that collection).
+- **Derived fields** declared on a collection (`likeCount`, `liked`, see `docs/architecture.md`) come
+  back on every read of it: `list`, `get` and `query`. They are not part of a write's response.
+- **Relations** (`type: "relation"` fields) hold the id of a record in another collection. Writing an
+  id that doesn't exist answers `400 That refers to an item that doesn't exist.`; a unique set broken
+  (a second like by the same person) answers `409 That already exists.`; deleting a record other
+  records still point at, when their relation is `restrict`, answers `409 That can't be deleted because
+  other items still use it.` (`cascade` deletes the dependants; the default `setNull` clears the
+  pointer).
+
+**Sample request — query**
+```http
+POST /api/app-runtime/p_123/collections/posts/query
+x-app-key: <app key>
+x-app-session: <end-user token>
+content-type: application/json
+
+{ "where": { "author": "u1" }, "limit": 2, "expand": ["author"] }
+```
+**Response 200**
+```json
+{
+  "items": [
+    { "id": "r1", "text": "hi", "author": "u1", "author_": { "id": "u1", "handle": "ann", "ownerId": null }, "likeCount": 3, "liked": true, "ownerId": "ua", "createdAt": "2026-11-29T10:00:00.000Z" }
+  ],
+  "nextCursor": "eyJzIjoiY3JlYXRlZEF0OmRlc2MiLC..."
+}
+```
 
 **Sample request — insert**
 ```http

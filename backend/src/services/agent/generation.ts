@@ -9,6 +9,7 @@ import { undefinedNames } from "@/lib/app-project/analyze"
 import { applyHunks } from "@/lib/app-project/patch"
 import { ICONS } from "@app/shared/app-project/icons"
 import { platformFiles } from "@/lib/app-project/templates"
+import { describeExistingDataLayer, missingDataLayer } from "@/lib/app-project/data-layer"
 import { PLATFORM_KIT_FILES } from "@/lib/app-project/platform-kits"
 import { withApiClientDeps } from "@/lib/app-project/api-client"
 import { compileManifest } from "@app/shared/manifest/compile"
@@ -19,7 +20,7 @@ import { verifiedNewScreenPrompt } from "@/lib/verify/prompts"
 import { toolCallsToFileMap, type ToolCallLog } from "@/lib/verify/tools"
 import { commitSnapshot } from "@/lib/versions/store"
 import { getAgents, heartbeat, runWithTools } from "./agents"
-import { regenOutcome, screenSideFiles, storedSideFiles } from "./generation-guard"
+import { regenOutcome, screenSideFiles, storedSideFiles, withAccountFeaturesIfSignIn } from "./generation-guard"
 import { latestPlan, loadProject, saveDoc, saveMessage, saveScreens, setPhase } from "./history"
 import { fillSeedImages } from "./seed-images"
 import {
@@ -77,7 +78,7 @@ async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc): Promise<{ da
     data = doc.data
   } else {
     const parsed = await foundationCall(run, plan, "schema", doc.data)
-    const fresh = parsed?.data ? normalizeDataModel(parsed.data, dHash) : emptyDataModel(dHash)
+    const fresh = parsed?.data ? withAccountFeaturesIfSignIn(plan, normalizeDataModel(parsed.data, dHash)) : emptyDataModel(dHash)
     data = doc.data ? mergeDataModels(doc.data, fresh, dHash) : fresh
     motion = parsed?.motion ? asMotionLevel(parsed.motion) : undefined
   }
@@ -449,7 +450,15 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   let platform = platformFor(themes)
   const manifest = syncManifest({ ...doc, data }, plan)
   const generated = compileManifest(manifest, { connected: doc.backend.provider !== "local" })
-  let sideFiles = storedSideFiles(doc.files ?? {}, (p) => SHELL_PATH.test(p))
+  // The data layer (a hook per collection, with a store behind it until a backend is connected) is written from the
+  // data model, so every screen below is told the same hooks. A new app gets all of them; an app that has some gets
+  // the missing ones; an older app that reads its stores directly keeps doing so.
+  const dataMode = doc.backend.provider === "local" ? "local" : "connected"
+  const freshApp = ![...previous.values()].some((s) => s.code)
+  let sideFiles = {
+    ...storedSideFiles(doc.files ?? {}, (p) => SHELL_PATH.test(p)),
+    ...missingDataLayer(doc.files ?? {}, data, dataMode, projectId, freshApp),
+  }
   let files: ProjectFiles = { ...platform, ...shellFiles, ...generated, ...sideFiles }
   await saveDoc(projectId, { ...doc, screens, themes, data, files, manifest, shellHash: sHash, componentsHash: cHash })
   run.emit({ type: "files", files })
@@ -537,6 +546,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
       const prompt = verifiedNewScreenPrompt(spec, screenId, path, {
         manifest,
         data,
+        hooks: describeExistingDataLayer(allFiles, data),
         components: components(),
         styleReference: reference?.slice(0, STYLE_REF_LIMIT),
         referenceProblems,

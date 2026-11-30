@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { regenOutcome, screenSideFiles, storedSideFiles } from "@/lib/agent/generation-guard"
-import type { GeneratedScreen } from "@app/shared/agent/types"
+import { regenOutcome, screenSideFiles, storedSideFiles, withAccountFeaturesIfSignIn } from "@/lib/agent/generation-guard"
+import type { AppPlan, GeneratedScreen } from "@app/shared/agent/types"
+import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 
 const readyScreen: GeneratedScreen = { id: "home", name: "Home", state: "ready", path: "app/home.tsx", code: "old code" }
 
@@ -58,5 +59,30 @@ describe("storedSideFiles", () => {
   it("keeps helper files through a rebuild, but not screens, shell or platform files", () => {
     const files = { "components/home/HabitRow.tsx": "row", "lib/streaks.ts": "helper", "components/Button.tsx": "shell", "app/home.tsx": "screen", "kit/index.tsx": "kit" }
     expect(storedSideFiles(files, (p) => /^components\/[\w-]+\.tsx?$/.test(p))).toEqual({ "components/home/HabitRow.tsx": "row", "lib/streaks.ts": "helper" })
+  })
+})
+
+describe("withAccountFeaturesIfSignIn", () => {
+  const screen = (id: string, name: string, purpose = "Does a thing.") => ({ id, name, purpose, keyElements: [], navigatesTo: [], presentation: "stack" as const })
+  const plan = (...screens: ReturnType<typeof screen>[]) => ({ screens }) as unknown as AppPlan
+  const data: DataModel = {
+    collections: [
+      { name: "posts", label: "Posts", fields: [], seed: [], access: "shared", unique: [["ownerId"]], derived: { n: { count: "likes.post" } } },
+      { name: "catalog", label: "Catalog", fields: [], seed: [] },
+    ],
+    settings: {},
+    user: { name: "A", email: "a@b.c" },
+    hash: "h",
+  }
+
+  it("keeps the AI's access, derived and unique choices when the plan has a sign-in screen", () => {
+    expect(withAccountFeaturesIfSignIn(plan(screen("sign-in", "Sign in")), data)).toBe(data)
+    expect(withAccountFeaturesIfSignIn(plan(screen("welcome", "Welcome", "Log in or create an account.")), data)).toBe(data)
+  })
+
+  it("drops them when nothing in the plan lets anyone sign in, so the app can still create its own records", () => {
+    const out = withAccountFeaturesIfSignIn(plan(screen("feed", "Feed"), screen("profile", "Profile")), data)
+    expect(out.collections.every((c) => !("access" in c) && !("derived" in c) && !("unique" in c))).toBe(true)
+    expect(out.collections.map((c) => c.name)).toEqual(["posts", "catalog"])
   })
 })

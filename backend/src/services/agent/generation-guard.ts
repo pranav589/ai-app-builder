@@ -1,7 +1,8 @@
 // Pure decision logic for lib/agent/orchestrator.ts's screen build loop, kept
 // separate so it can be unit tested without the rest of the agent's imports.
 
-import type { GeneratedScreen } from "@app/shared/agent/types"
+import type { AppPlan, GeneratedScreen } from "@app/shared/agent/types"
+import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import { isAppOwned } from "@app/shared/verify/ownership"
 
 export type RegenOutcome = {
@@ -41,4 +42,18 @@ export function screenSideFiles(screenPath: string, before: Record<string, strin
 /** The stored project's side files (see screenSideFiles, and helpers later edits added): not screens, not shell files. Screens that survive a rebuild still import them. */
 export function storedSideFiles(files: Record<string, string>, isShellFile: (path: string) => boolean): Record<string, string> {
   return Object.fromEntries(Object.entries(files).filter(([p]) => !p.startsWith("app/") && isAppOwned(p) && !isShellFile(p)))
+}
+
+
+/**
+ * Access rules, per-user derived fields and "unique per owner" sets (data-model-types.ts) all need a
+ * signed-in creator, which breaks (or silently shows nothing in) an app with no way to sign in. So the
+ * AI's choice is kept only when the plan has a sign-in or sign-up screen; otherwise every collection
+ * stays open and plain, as before these existed.
+ */
+const SIGN_IN = /\b(sign[- ]?in|sign[- ]?up|log[- ]?in|register|create (an )?account|authenticat)/i
+
+export function withAccountFeaturesIfSignIn(plan: AppPlan, data: DataModel): DataModel {
+  if (plan.screens.some((s) => SIGN_IN.test(`${s.id} ${s.name} ${s.purpose}`))) return data
+  return { ...data, collections: data.collections.map(({ access: _a, derived: _d, unique: _u, ...rest }) => rest) }
 }
