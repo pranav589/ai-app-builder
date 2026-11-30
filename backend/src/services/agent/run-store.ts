@@ -57,7 +57,9 @@ export async function activeRun(projectId: string): Promise<AgentRunRow | null> 
   const [row] = await db
     .select()
     .from(agentRuns)
-    .where(and(eq(agentRuns.projectId, projectId), inArray(agentRuns.status, ACTIVE)))
+    // A run whose worker died is still marked active until something expires it; counting it here would turn the
+    // project away ("still working") forever, since openRun is what clears it and openRun is never reached.
+    .where(and(eq(agentRuns.projectId, projectId), inArray(agentRuns.status, ACTIVE), sql`not ${staleCondition}`))
     .limit(1)
   return row ?? null
 }
@@ -186,6 +188,25 @@ async function expireStaleRuns(projectId: string) {
 
 export async function failQueuedRun(runId: string, reason: string, message: string) {
   return failRun(runId, reason, message, "queued")
+}
+
+/** A run is claimed within milliseconds of being opened, so one still queued this long was left behind by a server that stopped first. */
+const ORPHAN_QUEUED_S = 10
+
+/**
+ * Run at startup. Runs execute inside the server that opened them, so a restart strands any run that hadn't been
+ * claimed yet; without this a project keeps rejoining it ("Waiting for a free worker") until STALE_QUEUED_S passes.
+ */
+export async function failOrphanedQueuedRuns(): Promise<number> {
+  const orphans = await db
+    .select({ id: agentRuns.id })
+    .from(agentRuns)
+    .where(and(eq(agentRuns.status, "queued"), sql`${agentRuns.createdAt} < now() - make_interval(secs => ${ORPHAN_QUEUED_S})`))
+  let failed = 0
+  for (const r of orphans) {
+    if (await failRun(r.id, "orphaned: the server restarted before the run was claimed", "The server restarted while this was starting. Please retry.", "queued")) failed++
+  }
+  return failed
 }
 
 // ---------------------------------------------------------------- events

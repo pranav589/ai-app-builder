@@ -53,6 +53,7 @@ describe("selfHostFiles", () => {
     const mappings: [string, string][] = [
       [`match("/collections/:name", url.pathname))) opBody = { op: "list"`, "GET /collections/:name -> list"],
       [`match("/collections/:name", url.pathname))) opBody = { op: "insert"`, "POST /collections/:name -> insert"],
+      [`match("/collections/:name/query", url.pathname))) opBody = { ...body, op: "query"`, "POST /collections/:name/query -> query"],
       [`match("/collections/:name/:id", url.pathname))) opBody = { op: "get"`, "GET /collections/:name/:id -> get"],
       [`match("/collections/:name/:id", url.pathname))) opBody = { op: "update"`, "PATCH /collections/:name/:id -> update"],
       [`match("/collections/:name/:id", url.pathname))) opBody = { op: "remove"`, "DELETE /collections/:name/:id -> remove"],

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import { applyChangeSet, docFromWorkspace, workspaceFromDoc } from "@/lib/verify/workspace"
 import type { ChangeSet, Workspace } from "@app/shared/verify/types"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
@@ -170,5 +171,43 @@ describe("docFromWorkspace with a manifest", () => {
     const withoutHome: AppManifest = { ...manifest, screens: { profile: manifest.screens.profile }, navigation: { tabs: ["profile"], initial: "profile" } }
     const next = docFromWorkspace(doc, { manifest: withoutHome, files: { "app/profile.tsx": "x" } })
     expect(next.screens.find((s) => s.id === "home")).toBeUndefined()
+  })
+})
+
+describe("docFromWorkspace and the data model", () => {
+  const data = normalizeDataModel({ collections: [{ name: "tasks", label: "Tasks", fields: [{ name: "title", type: "string" }], seed: [{ id: "t1", title: "kept" }] }], settings: { dark: true }, user: { name: "A", email: "a@b.c" } }, "plan-hash")
+  const withManifest = (collections: AppManifest["collections"]): AppManifest => ({ ...manifest, collections })
+  const doc: AppDoc = {
+    v: 2,
+    backend: { provider: "local" },
+    screens: [],
+    data,
+    manifest: withManifest({ tasks: { label: "Tasks", fields: { title: { type: "string" } }, seed: [] } }),
+    files: { "data/seed.json": "stale" },
+  }
+
+  it("carries a field or access rule added by a manifest edit into the data model, and rewrites seed.json and schema.json", () => {
+    const edited = withManifest({ tasks: { label: "Tasks", fields: { title: { type: "string" }, pinned: { type: "boolean" } }, seed: [], access: "private" } })
+    const next = docFromWorkspace(doc, { manifest: edited, files: {} })
+    expect(next.data?.collections[0].fields.map((f) => f.name)).toEqual(["title", "pinned"])
+    expect(next.data?.collections[0].access).toBe("private")
+    const kept = [{ id: "t1", title: "kept", createdAt: expect.any(String) }]
+    expect(next.data?.collections[0].seed).toEqual(kept)
+    expect(next.data?.hash).toBe("plan-hash")
+    expect(next.data?.settings).toEqual({ dark: true })
+    expect(JSON.parse(next.files!["data/seed.json"]).collections.tasks).toEqual(kept)
+    expect(JSON.parse(next.files!["data/schema.json"])[0].fields.map((f: { name: string }) => f.name)).toEqual(["title", "pinned"])
+  })
+
+  it("leaves the data model, and the same object, alone when the manifest's collections didn't change", () => {
+    const touched = { ...doc.manifest!, screens: { ...doc.manifest!.screens } }
+    const next = docFromWorkspace(doc, { manifest: touched, files: {} })
+    expect(next.data).toBe(doc.data)
+    expect(next.files?.["data/seed.json"]).toBeUndefined()
+  })
+
+  it("doesn't invent a data model for a project that has none", () => {
+    const bare: AppDoc = { ...doc, data: undefined }
+    expect(docFromWorkspace(bare, { manifest: withManifest({}), files: {} }).data).toBeUndefined()
   })
 })

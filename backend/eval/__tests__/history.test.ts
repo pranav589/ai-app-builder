@@ -1,0 +1,26 @@
+import { describe, expect, it } from "vitest"
+
+import { formatHistory, summarize, type Row } from "../history"
+
+const row = (id: string, misses: string[], gatewayLost: string[], ready = 4, planned = 4, firstPass = 2): Row => ({
+  id,
+  score: { screensPlanned: planned, screensReady: ready, gatewayLost, misses },
+  stats: { ms: 1000, attempts: 5, firstPassScreens: firstPass },
+})
+const meta = { at: "2026-11-30T11:30:00.000Z", commit: "abc1234", dirty: true }
+
+describe("run history", () => {
+  it("classifies each app as pass, fail or inconclusive", () => {
+    const s = summarize([row("a", [], []), row("b", ["no relation"], []), row("c", [], ["x"], 3)], meta)
+    expect(s.apps.map((a) => a.result)).toEqual(["pass", "fail", "inconclusive"])
+  })
+
+  it("formats one line per run, leaving inconclusive apps out of the pass rate and naming the failing ones", () => {
+    const run = summarize([row("a", [], []), row("b", ["no relation"], []), row("c", [], ["x"], 3)], meta)
+    expect(formatHistory([run])).toBe("2026-11-30 11:30  abc1234*  apps 1/2  built 92%  first-pass 50%  failing: b")
+  })
+
+  it("says so when nothing has been recorded", () => {
+    expect(formatHistory([])).toBe("No runs recorded yet.")
+  })
+})

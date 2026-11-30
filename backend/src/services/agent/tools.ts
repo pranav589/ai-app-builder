@@ -150,8 +150,31 @@ export const setFoundationTool = tool({
   execute: record("set_foundation"),
 })
 
+/**
+ * The foundation fields are z.unknown(), so the model sometimes sends an object as a JSON string, and sometimes
+ * with a stray closing brace after it. Left as a string it normalizes to nothing: an app with no data model,
+ * silently. So a string is parsed, keeping the valid JSON before any trailing characters.
+ */
+function parseJsonField(v: unknown): unknown {
+  if (typeof v !== "string") return v
+  try {
+    return JSON.parse(v)
+  } catch (e) {
+    const end = /after JSON at position (\d+)/.exec(e instanceof Error ? e.message : "")?.[1]
+    if (end) {
+      try {
+        return JSON.parse(v.slice(0, Number(end)))
+      } catch {
+        return v
+      }
+    }
+    return v
+  }
+}
+
 export function toolCallsToFoundation(log: ToolCallLog): { themes?: unknown; motion?: unknown; data?: unknown } | null {
   const call = log.find((c) => c.name === "set_foundation")
   if (!call) return null
-  return call.args as { themes?: unknown; motion?: unknown; data?: unknown }
+  const args = call.args as { themes?: unknown; motion?: unknown; data?: unknown }
+  return { themes: parseJsonField(args.themes), motion: args.motion, data: parseJsonField(args.data) }
 }

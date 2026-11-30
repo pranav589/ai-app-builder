@@ -3,9 +3,11 @@ import { emptyDataModel } from "@app/shared/app-runtime/data-model"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { projectExports } from "@app/shared/app-project/project"
 import { ensureManifest } from "@app/shared/manifest/migrate"
+import { describeExistingDataLayer, missingAuthLayer } from "@/lib/app-project/data-layer"
 import { coderAdapter } from "@/lib/verify/coder"
-import { selectFiles } from "@/lib/verify/context"
+import { describeStores, selectFiles } from "@/lib/verify/context"
 import { verifiedEditPrompt } from "@/lib/verify/prompts"
+import type { PendingEdit } from "@/lib/verify/router"
 import { runChange } from "@/lib/verify/run"
 import { docFromWorkspace, workspaceFromDoc } from "@/lib/verify/workspace"
 import { commitSnapshot } from "@/lib/versions/store"
@@ -39,7 +41,9 @@ export async function runVerifiedEdit(
   const ready = doc.screens.filter((s) => s.state === "ready" && s.code && s.path)
   const manifest = ensureManifest(doc, plan)
   if (!manifest) return { needsPlan: true }
-  const ws = withCurrentPlatform(workspaceFromDoc({ ...doc, manifest }))
+  const current = withCurrentPlatform(workspaceFromDoc({ ...doc, manifest }))
+  const mode = doc.backend.provider === "local" ? "local" : "connected"
+  const ws = { ...current, files: { ...missingAuthLayer(current.files, doc.data ?? emptyDataModel(), mode, projectId), ...current.files } }
 
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "")
   const targetPaths = new Set<string>()
@@ -63,6 +67,8 @@ export async function runVerifiedEdit(
       manifest,
       components: Object.entries(projectExports(ws.files)).map(([n, e]) => `${n} (${e.module})`).join(", "),
       data: doc.data ?? emptyDataModel(),
+      hooks: describeExistingDataLayer(ws.files, doc.data ?? emptyDataModel()),
+      stores: describeStores(ws.files),
     }
   )
 
@@ -80,7 +86,9 @@ export async function runVerifiedEdit(
   logTiming(projectId, "edit-change", Date.now() - tChange, `attempts=${result.attempts.length} state=${result.state}`)
 
   if (result.state === "needs_user") {
-    const msg = await saveMessage(projectId, { sender: "assistant", kind: "standard", text: result.message })
+    // The person's reply is an answer to this, not a new request: the router resumes the edit from it.
+    const pendingEdit: PendingEdit = { instruction: edit.instruction, targets: [...targetPaths] }
+    const msg = await saveMessage(projectId, { sender: "assistant", kind: "standard", text: result.message, meta: { pendingEdit } })
     run.emit({ type: "message_done", message: msg })
     await setPhase(projectId, "ready")
     run.emit({ type: "phase", phase: "ready" })

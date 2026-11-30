@@ -16,11 +16,16 @@ const COPIED: [string, string][] = [
   ["src/services/app-backend/app-ops.ts", "server/app-ops.ts"],
   ["src/services/app-backend/contract.ts", "server/contract.ts"],
   ["../shared/app-runtime/data-model-types.ts", "server/data-model-types.ts"],
+  ["../shared/app-runtime/access.ts", "server/access.ts"],
+  ["../shared/app-runtime/query.ts", "server/query.ts"],
+  ["src/services/app-backend/cloudhike/query-sql.ts", "server/query-sql.ts"],
 ]
 
 // The imports a copied file has that don't resolve once flattened into server/.
 const REWRITES: [string, string][] = [
   ['"@app/shared/app-runtime/data-model-types"', '"./data-model-types"'],
+  ['"@app/shared/app-runtime/access"', '"./access"'],
+  ['"@app/shared/app-runtime/query"', '"./query"'],
   ['"../contract"', '"./contract"'],
 ]
 const flatten = (text: string) => REWRITES.reduce((t, [from, to]) => t.replaceAll(from, to), text)
@@ -142,6 +147,7 @@ async function callOp(req: IncomingMessage, body: Record<string, unknown> | null
         model,
         session: String(req.headers["x-app-session"] || ""),
         declaredOnly: true,
+        appId: "app",
       },
       body
     )
@@ -175,6 +181,7 @@ const server = createServer(async (req, res) => {
   let opBody: Record<string, unknown> | null = null
   if (method === "GET" && (p = match("/collections/:name", url.pathname))) opBody = { op: "list", collection: p.name }
   else if (method === "POST" && (p = match("/collections/:name", url.pathname))) opBody = { op: "insert", collection: p.name, values: body }
+  else if (method === "POST" && (p = match("/collections/:name/query", url.pathname))) opBody = { ...body, op: "query", collection: p.name }
   else if (method === "GET" && (p = match("/collections/:name/:id", url.pathname))) opBody = { op: "get", collection: p.name, id: p.id }
   else if (method === "PATCH" && (p = match("/collections/:name/:id", url.pathname))) opBody = { op: "update", collection: p.name, id: p.id, patch: body }
   else if (method === "DELETE" && (p = match("/collections/:name/:id", url.pathname))) opBody = { op: "remove", collection: p.name, id: p.id }

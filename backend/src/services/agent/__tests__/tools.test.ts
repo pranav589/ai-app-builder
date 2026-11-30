@@ -114,6 +114,22 @@ describe("toolCallsToFoundation", () => {
     expect(fromTool).toEqual(fromJson)
   })
 
+  it("parses themes and data the model sent as JSON strings", () => {
+    const data = { collections: [{ name: "posts" }] }
+    const out = toolCallsToFoundation([{ name: "set_foundation", args: { themes: JSON.stringify([{ id: "a" }]), data: JSON.stringify(data) } }])
+    expect(out).toMatchObject({ themes: [{ id: "a" }], data })
+  })
+
+  it("keeps the JSON before a stray closing brace", () => {
+    const data = { collections: [{ name: "posts" }], user: { name: "A" } }
+    const out = toolCallsToFoundation([{ name: "set_foundation", args: { data: `${JSON.stringify(data)}}` } }])
+    expect(out).toMatchObject({ data })
+  })
+
+  it("leaves a string that is not JSON as it is", () => {
+    expect(toolCallsToFoundation([{ name: "set_foundation", args: { data: "not json" } }])).toMatchObject({ data: "not json" })
+  })
+
   it("returns null without a set_foundation call", () => {
     expect(toolCallsToFoundation([])).toBeNull()
   })

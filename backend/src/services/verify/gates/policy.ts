@@ -6,6 +6,7 @@
 import { ALLOWED_PACKAGES, PLATFORM_MODULES, importsOf, resolveProjectImport } from "@app/shared/app-project/project"
 import { isAppOwned } from "@app/shared/verify/ownership"
 import type { Diagnostic, GateResult, Workspace } from "@app/shared/verify/types"
+import { dataBoundaryDiagnostics, dataLayerOf } from "./data-boundary"
 
 const MAX_LINES = 300
 
@@ -95,6 +96,7 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
   const t0 = performance.now()
   const diagnostics: Diagnostic[] = []
   const scope = changed ? new Set(changed) : null
+  const layer = dataLayerOf(ws)
 
   for (const [file, code] of Object.entries(ws.files)) {
     if (!isAppOwned(file)) continue
@@ -122,6 +124,8 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
         })
       }
     }
+
+    diagnostics.push(...dataBoundaryDiagnostics(file, code, layer, base?.files[file]))
 
     if (file.startsWith("app/") && !/export\s+default\b/.test(code))
       diagnostics.push({ gate: "policy", code: "missing_default_export", severity: "error", file, message: "The file must have a default export (the screen component)." })

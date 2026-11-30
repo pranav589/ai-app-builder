@@ -5,6 +5,7 @@ import { platformFiles } from "@/lib/app-project/templates"
 import { fallbackThemes } from "@app/shared/app-runtime/theme"
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import type { AppPlan } from "@app/shared/agent/types"
+import { dataLayerFiles } from "@/lib/app-project/data-layer"
 import { compileManifest } from "@app/shared/manifest/compile"
 import type { AppManifest } from "@app/shared/manifest/schema"
 
@@ -298,5 +299,111 @@ export default function Home() {
       env.VERIFY_DEBUG_INJECT = prevInject
       env.NODE_ENV = prevEnv
     }
+  }, 15000)
+})
+
+describe("renderGate with relations, counts and queries", () => {
+  const social = normalizeDataModel(
+    {
+      collections: [
+        { name: "profiles", label: "Profiles", fields: [{ name: "handle", type: "string" }], seed: [{ id: "p1", handle: "ann" }] },
+        {
+          name: "posts",
+          label: "Posts",
+          fields: [{ name: "author", type: "relation", to: "profiles" }, { name: "text", type: "text" }],
+          derived: { likeCount: { count: "likes.post" } },
+          seed: [{ id: "s1", author: "p1", text: "hello" }],
+        },
+        { name: "likes", label: "Likes", fields: [{ name: "post", type: "relation", to: "posts" }], unique: [["post", "ownerId"]], seed: [{ id: "l1", post: "s1" }] },
+      ],
+      settings: {},
+      user: { name: "Alex", email: "alex@example.com" },
+    },
+    "social-hash"
+  )
+  const connectedFiles = (screen: string): Workspace => {
+    const manifest: AppManifest = {
+      schemaVersion: 1,
+      app: { name: plan.appName, slug: "render-test-app" },
+      screens: { home: { title: "Home", presentation: "tab", icon: "home-outline" } },
+      navigation: { tabs: ["home"], initial: "home" },
+      collections: {},
+      allowedPackages: [],
+    }
+    const files = platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, social)
+    return { files: { ...files, ...compileManifest(manifest, { connected: true }), "app/home.tsx": screen } }
+  }
+  // Throws while rendering when the data isn't what the real server would answer, so a wrong fake fails the gate.
+  const screen = (check: string) => `import { Text, View } from "react-native"
+import { useQuery } from "@tanstack/react-query"
+import { api } from "@/lib/api"
+export default function Home() {
+  const { data } = useQuery({
+    queryKey: ["posts"],
+    queryFn: () => api.post("/collections/posts/query", { where: { author: "p1" }, expand: ["author"], limit: 5 }).then((r) => r.data),
+  })
+  const first = data?.items?.[0]
+  ${check}
+  return (
+    <View>
+      <Text>{first ? first.text : "loading"}</Text>
+    </View>
+  )
+}
+`
+
+  it("answers a query with the filtered page, the expanded parent and the derived count", async () => {
+    const check = `if (first && (first.author_?.handle !== "ann" || first.likeCount !== 1 || data.items.length !== 1)) throw new Error("the fake answered " + JSON.stringify(first))`
+    const r = await renderGate(connectedFiles(screen(check)), ["app/home.tsx"])
+    expect(r.diagnostics.map((d) => d.message)).toEqual([])
+    expect(r.ok).toBe(true)
+  }, 15000)
+
+  // The generated data layer (app-project/data-layer.ts) run for real, in both modes, under a screen that uses only the hooks.
+  const withHooks = (mode: "local" | "connected", screenCode: string): Workspace => {
+    const ws = mode === "connected" ? connectedFiles(screenCode) : baseWorkspace(screenCode)
+    const base = mode === "connected" ? ws.files : { ...platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, social), "app/home.tsx": screenCode }
+    return { files: { ...base, ...dataLayerFiles(social, mode, "p1") } }
+  }
+  // Reports what it ends up showing by throwing, so the gate's diagnostic carries the final state: "final:<likeCount>" once the like was toggled.
+  const hookScreen = `import { useEffect, useState } from "react"
+import { Text, View } from "react-native"
+import { useLikes } from "@/hooks/useLikes"
+import { usePosts } from "@/hooks/usePosts"
+export default function Home() {
+  const { items } = usePosts()
+  const { toggle } = useLikes()
+  const [toggled, setToggled] = useState(false)
+  const post = items[0]
+  useEffect(() => {
+    if (post && !toggled) {
+      toggle("s1")
+      setToggled(true)
+    }
+  }, [post, toggled, toggle])
+  if (post && post.author_?.handle !== "ann") throw new Error("wrong parent " + JSON.stringify(post))
+  if (post && toggled && post.likeCount !== 1) throw new Error("final:" + post.likeCount)
+  return (
+    <View>
+      <Text>{post?.text ?? "loading"}</Text>
+    </View>
+  )
+}
+`
+  // The seed has one like on the post, someone else's. In both modes the current user has no like yet, so the toggle adds one.
+  for (const [mode, final] of [["local", "final:2"], ["connected", "final:2"]] as const) {
+    it(`${mode}: the generated hooks join the parent, count likes and toggle a like (${final})`, async () => {
+      const r = await renderGate(withHooks(mode, hookScreen), ["app/home.tsx"])
+      const said = r.diagnostics.map((d) => d.message).join(" | ")
+      expect(said).toContain(final)
+      expect(said).not.toContain("wrong parent")
+    }, 20000)
+  }
+
+  it("still catches a screen that reads an expanded parent it never asked for", async () => {
+    const code = screen(`if (first) console.log(first.author_.handle)`).replace(`expand: ["author"], `, "")
+    const r = await renderGate(connectedFiles(code), ["app/home.tsx"])
+    expect(r.ok).toBe(false)
+    expect(r.diagnostics[0]).toMatchObject({ code: "render_error" })
   }, 15000)
 })

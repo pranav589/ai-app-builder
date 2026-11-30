@@ -7,6 +7,7 @@ import { getFastModel, reasoningEffort, reasoningProviderData } from "@/lib/agen
 import type { LiveRun } from "@/lib/agent/registry"
 import { BACKEND_SERVICE_INFO, type BackendService } from "@app/shared/app-backend/providers"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
+import { modelSchemaHash } from "@app/shared/app-runtime/data-model"
 import { backendInfo, getBackend, saveBackend, sealEnv, setDocBackend } from "../app-backend"
 import type { AppEnv } from "../contract"
 import { convertBackend } from "@/lib/agent/backend-conversion"
@@ -281,7 +282,7 @@ export async function runBackendSetup(run: LiveRun, projectId: string, userId: s
       externalProjectId: result.done.projectId,
       externalProjectName: result.done.projectName ?? project.name,
       envEnc: sealEnv(result.env),
-      schemaHash: doc.data?.hash ?? null,
+      schemaHash: doc.data ? modelSchemaHash(doc.data) : null,
       error: null,
       connectedAt: previous?.connectedAt ?? new Date(),
     })

@@ -297,6 +297,12 @@ export function AppRuntimeProvider({
             collections.current.add(p.name)
             return backend.db.list(p.name)
           }
+          if (httpMethod === "POST" && (p = matchHttpPath("/collections/:name/query", url))) {
+            collections.current.add(p.name)
+            // The request is the app's; it can't choose the op or the collection.
+            const { op: _op, collection: _collection, ...request } = obj(data)
+            return backend.db.query(p.name, request)
+          }
           if (httpMethod === "POST" && (p = matchHttpPath("/collections/:name", url))) {
             collections.current.add(p.name)
             return backend.db.insert(p.name, await persistMedia(obj(data)))

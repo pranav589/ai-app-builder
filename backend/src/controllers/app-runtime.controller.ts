@@ -41,6 +41,8 @@ function handle(toBody: (req: Request) => Record<string, unknown>) {
 
 export const listCollection = handle((req) => ({ op: "list", collection: req.params.name }))
 export const insertRecord = handle((req) => ({ op: "insert", collection: req.params.name, values: req.body }))
+// A query's filters travel in a POST body; spread first so a body can never override the op or collection.
+export const queryCollection = handle((req) => ({ ...req.body, op: "query", collection: req.params.name }))
 export const getRecord = handle((req) => ({ op: "get", collection: req.params.name, id: req.params.id }))
 export const updateRecord = handle((req) => ({ op: "update", collection: req.params.name, id: req.params.id, patch: req.body }))
 export const removeRecord = handle((req) => ({ op: "remove", collection: req.params.name, id: req.params.id }))

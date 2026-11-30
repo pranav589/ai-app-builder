@@ -1,0 +1,143 @@
+// Whole-app eval: runs the real planner and generation pipeline on each prompt in eval/apps.ts against a throwaway
+// project row (deleted afterwards), then scores the result (eval/score-app.ts). LIVE runs spend model credits;
+// --replay re-scores a saved run for free.
+//
+// Usage:
+//   node --env-file=.env --import tsx scripts/eval-apps.ts [--only social-feed,group-chat] [--concurrency 2]
+//   node --env-file=.env --import tsx scripts/eval-apps.ts --replay eval/runs/apps-<timestamp>
+//   node --env-file=.env --import tsx scripts/eval-apps.ts --history      (the trend across live runs, free)
+
+import { execFileSync } from "node:child_process"
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import path from "node:path"
+
+import { eq } from "drizzle-orm"
+
+import { db, projects } from "@/db"
+import { readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
+import type { AgentEvent, AppPlan } from "@app/shared/agent/types"
+import { latestPlan, loadProject, saveUserMessage } from "@/lib/agent/history"
+import { runGeneration } from "@/lib/agent/generation"
+import { runPlanning } from "@/lib/agent/planning"
+import { APP_PROMPTS, type AppPrompt } from "../eval/apps"
+import { formatHistory, summarize, type RunSummary } from "../eval/history"
+import { scoreApp, type AppScore } from "../eval/score-app"
+
+type Saved = { prompt: AppPrompt; plan: AppPlan | null; doc: AppDoc; stats: Stats }
+type Stats = { ms: number; attempts: number; firstPassScreens: number; errors: string[]; failures?: { n: number; failedAt?: string; diagnostics?: string }[] }
+type Row = { id: string; family: string; score: AppScore; stats: Stats }
+
+const args = process.argv.slice(2)
+const arg = (name: string) => {
+  const i = args.indexOf(name)
+  return i >= 0 ? args[i + 1] : undefined
+}
+const HISTORY_FILE = path.join(process.cwd(), "eval", "history.jsonl")
+const git = (...a: string[]) => execFileSync("git", a, { encoding: "utf8" }).trim()
+
+function recordRun(rows: Row[]) {
+  let commit = "unknown"
+  let dirty = false
+  try {
+    commit = git("rev-parse", "--short", "HEAD")
+    dirty = git("status", "--porcelain").length > 0
+  } catch {
+    // Not a git checkout: the run is still worth recording.
+  }
+  appendFileSync(HISTORY_FILE, JSON.stringify(summarize(rows, { at: new Date().toISOString(), commit, dirty })) + "\n")
+}
+
+const secs = (ms: number) => `${(ms / 1000).toFixed(0)}s`
+
+async function runLive(app: AppPrompt): Promise<Saved> {
+  const id = `eval-${app.id}-${Date.now().toString(36)}`
+  const events: AgentEvent[] = []
+  const run = { projectId: id, emit: (e: AgentEvent) => void events.push(e) }
+  const t0 = Date.now()
+  await db.insert(projects).values({ id, userId: null, name: app.id, prompt: app.prompt, description: app.prompt.slice(0, 280), status: "draft", engine: "verified" })
+  try {
+    await saveUserMessage(id, app.prompt)
+    await runPlanning(run, id, { first: true })
+    const plan = await latestPlan(id)
+    if (plan) await runGeneration(run, id)
+    const doc = readAppDoc((await loadProject(id)).previewScreens)
+    const attempts = events.filter((e): e is Extract<AgentEvent, { type: "attempt" }> => e.type === "attempt")
+    const errors = events.flatMap((e) => (e.type === "error" ? [e.message] : []))
+    // Kept so a screen that fails its repair budget can be diagnosed from the saved run, without paying for another one.
+    const failures = attempts.filter((a) => !a.ok).map((a) => ({ n: a.n, failedAt: a.failedAt, diagnostics: a.diagnostics }))
+    return { prompt: app, plan, doc, stats: { ms: Date.now() - t0, attempts: attempts.length, firstPassScreens: attempts.filter((a) => a.n === 1 && a.ok).length, errors, failures } }
+  } finally {
+    // Cascades to the project's messages, runs and snapshots.
+    await db.delete(projects).where(eq(projects.id, id))
+  }
+}
+
+function report(rows: Row[]) {
+  // An app that lost a screen to the gateway can't be judged on it, so it is neither a pass nor a fail.
+  const inconclusive = rows.filter((r) => !r.score.misses.length && r.score.gatewayLost.length).length
+  const passed = rows.filter((r) => !r.score.misses.length && !r.score.gatewayLost.length).length
+  console.log(`\nApps meeting every expectation   ${passed}/${rows.length - inconclusive}${inconclusive ? ` (+${inconclusive} inconclusive: screen lost to a gateway error)` : ""}`)
+  const built = rows.reduce((s, r) => s + r.score.screensReady, 0)
+  const planned = rows.reduce((s, r) => s + r.score.screensPlanned, 0)
+  const first = rows.reduce((s, r) => s + r.stats.firstPassScreens, 0)
+  console.log(`Screens built                    ${built}/${planned}`)
+  console.log(`Screens passing on first attempt ${first}/${planned}`)
+  console.log(`Total verified model calls       ${rows.reduce((s, r) => s + r.stats.attempts, 0)}\n`)
+  for (const r of rows) {
+    const mark = r.score.misses.length ? "✗" : r.score.gatewayLost.length ? "?" : "✓"
+    console.log(`${mark} ${r.id.padEnd(18)} ${r.family.padEnd(12)} screens ${r.score.screensReady}/${r.score.screensPlanned} · ${secs(r.stats.ms)}`)
+    const lost = r.score.gatewayLost.map((id) => `gateway error: screen "${id}" not built`)
+    for (const m of [...r.score.misses, ...lost, ...r.stats.errors]) console.log(`    - ${m}`)
+  }
+}
+
+async function main() {
+  if (args.includes("--history")) {
+    const runs = existsSync(HISTORY_FILE) ? readFileSync(HISTORY_FILE, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as RunSummary) : []
+    console.log(formatHistory(runs))
+    return
+  }
+  const replay = arg("--replay")
+  if (replay) {
+    const dir = path.resolve(replay)
+    const rows = readdirSync(dir)
+      .filter((f) => f.endsWith(".json"))
+      .map((f) => JSON.parse(readFileSync(path.join(dir, f), "utf8")) as Saved)
+      .map((s): Row => ({ id: s.prompt.id, family: s.prompt.family, score: scoreApp(s.plan, s.doc, APP_PROMPTS.find((p) => p.id === s.prompt.id)?.expects ?? s.prompt.expects), stats: s.stats }))
+    report(rows)
+    return
+  }
+
+  const only = arg("--only")?.split(",")
+  const queue = APP_PROMPTS.filter((p) => !only || only.includes(p.id))
+  if (!queue.length) throw new Error(`No prompt matches --only ${only?.join(",")}`)
+  const outDir = path.join(process.cwd(), "eval", "runs", `apps-${Date.now()}`)
+  mkdirSync(outDir, { recursive: true })
+  const concurrency = Math.max(1, Number(arg("--concurrency") ?? 2))
+  console.log(`${queue.length} app(s) · concurrency ${concurrency} · saving to ${outDir}`)
+
+  const rows: Row[] = []
+  const worker = async () => {
+    for (let app = queue.shift(); app; app = queue.shift()) {
+      try {
+        const saved = await runLive(app)
+        writeFileSync(path.join(outDir, `${app.id}.json`), JSON.stringify(saved))
+        rows.push({ id: app.id, family: app.family, score: scoreApp(saved.plan, saved.doc, app.expects), stats: saved.stats })
+        console.log(`done ${app.id}`)
+      } catch (e) {
+        console.error(`${app.id} failed:`, e instanceof Error ? e.message : e)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker))
+  rows.sort((a, b) => a.id.localeCompare(b.id))
+  report(rows)
+  if (rows.length) recordRun(rows)
+}
+
+void main()
+  .then(() => process.exit(0))
+  .catch((e) => {
+    console.error(e)
+    process.exit(1)
+  })

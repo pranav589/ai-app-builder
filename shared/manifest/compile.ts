@@ -12,7 +12,7 @@
 
 import { ICONS } from "@app/shared/app-project/icons"
 import { screenHref } from "@app/shared/app-project/project"
-import { generateDataTypes, type DataModel } from "@app/shared/app-runtime/data-model"
+import { generateDataTypes, repairRelations, type DataCollection, type DataModel } from "@app/shared/app-runtime/data-model"
 import type { FileMap } from "@app/shared/verify/types"
 import type { AppManifest, ManifestScreen } from "./schema"
 
@@ -139,18 +139,40 @@ export default function Index() {
 
 // ---------------------------------------------------------------- data/types.ts
 
+const toCollection = (name: string, c: AppManifest["collections"][string], fields: [string, AppManifest["collections"][string]["fields"][string]][]): DataCollection => ({
+  name,
+  label: c.label,
+  fields: fields.map(([fname, f]) => ({ name: fname, ...f })),
+  seed: c.seed,
+  ...(c.access ? { access: c.access } : {}),
+  ...(c.unique ? { unique: c.unique } : {}),
+  ...(c.derived ? { derived: c.derived } : {}),
+})
+
 function toDataModel(m: AppManifest): DataModel {
   return {
     hash: "",
     settings: {},
     user: { name: "", email: "" },
-    collections: sortedEntries(m.collections).map(([name, c]) => ({
-      name,
-      label: c.label,
-      fields: sortedEntries(c.fields).map(([fname, f]) => ({ name: fname, type: f.type, label: f.label, options: f.options })),
-      seed: c.seed,
-    })),
+    collections: sortedEntries(m.collections).map(([name, c]) => toCollection(name, c, sortedEntries(c.fields))),
   }
+}
+
+/**
+ * The app's runtime data model after the manifest's collections changed (an edit added a field, or a
+ * collection, or changed its access rules). The runtime, `data/seed.json` and the backend's tables read
+ * the data model, not the manifest, so without this an edit changes `data/types.ts` and nothing else.
+ * A collection that already existed keeps its seed (images were filled in after the manifest was made);
+ * a new one brings the manifest's. Settings, the demo user and the hash are kept, so local data isn't reseeded.
+ */
+export function dataFromManifest(prev: DataModel | undefined, m: AppManifest): DataModel {
+  const before = new Map((prev?.collections ?? []).map((c) => [c.name, c]))
+  const collections = Object.entries(m.collections).map(([name, c]) => {
+    const old = before.get(name)
+    const col = toCollection(name, c, Object.entries(c.fields))
+    return { ...col, seed: old ? old.seed : col.seed, ...(old?.category ? { category: old.category } : {}) }
+  })
+  return { collections: repairRelations(collections), settings: prev?.settings ?? {}, user: prev?.user ?? { name: "", email: "" }, hash: prev?.hash ?? "" }
 }
 
 // ---------------------------------------------------------------- entry point

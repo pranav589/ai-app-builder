@@ -2,6 +2,7 @@ import { Agent, assistant, run as runAgent, user } from "@openai/agents"
 
 import { getFastModel, reasoningEffort, reasoningProviderData } from "@/lib/agent/config"
 import { CONVERSION_INSTRUCTIONS } from "./conversion-prompts"
+import { retryDelayMs } from "./retry"
 import type { ModelAdapter, Turn } from "./run"
 
 // A separate Agent from the verified coder's (coder.ts): the backend
@@ -35,9 +36,10 @@ export const conversionCoderAdapter: ModelAdapter = async (turns) => {
       const usage = result.rawResponses.at(-1)?.usage
       return { text, modelMs: Date.now() - t0, tokens: usage ? { prompt: usage.inputTokens, completion: usage.outputTokens } : undefined }
     } catch (e) {
-      if (attempt >= 3) throw e
-      console.warn(`backend conversion coder call failed (attempt ${attempt}), retrying`, e instanceof Error ? e.message : e)
-      await sleep(1000 * attempt)
+      const delay = retryDelayMs(attempt, e)
+      if (delay === null) throw e
+      console.warn(`backend conversion coder call failed (attempt ${attempt}), retrying in ${delay / 1000}s`, e instanceof Error ? e.message : e)
+      await sleep(delay)
     }
   }
 }

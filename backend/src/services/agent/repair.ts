@@ -3,8 +3,9 @@ import { emptyDataModel } from "@app/shared/app-runtime/data-model"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { projectExports } from "@app/shared/app-project/project"
 import { ensureManifest } from "@app/shared/manifest/migrate"
+import { describeExistingDataLayer } from "@/lib/app-project/data-layer"
 import { coderAdapter } from "@/lib/verify/coder"
-import { selectFiles } from "@/lib/verify/context"
+import { describeStores, selectFiles } from "@/lib/verify/context"
 import { verifiedEditPrompt } from "@/lib/verify/prompts"
 import { runChange } from "@/lib/verify/run"
 import { docFromWorkspace, workspaceFromDoc } from "@/lib/verify/workspace"
@@ -37,6 +38,8 @@ export async function repairFile(run: LiveRun, projectId: string, path: string, 
     manifest,
     components: Object.entries(exports).map(([n, e]) => `${n} (${e.module})`).join(", "),
     data: doc.data ?? emptyDataModel(),
+    hooks: describeExistingDataLayer(ws.files, doc.data ?? emptyDataModel()),
+    stores: describeStores(ws.files),
   })
   const result = await runChange(ws, prompt, coderAdapter, {
     debugFail: verifyDebugFail(),

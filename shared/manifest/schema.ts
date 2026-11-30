@@ -21,7 +21,7 @@ const ICON_NAMES = new Set(ICONS.map((i) => i.ion))
 
 const screenId = z.string().regex(SCREEN_ID, "must be kebab-case, starting with a lowercase letter")
 const paramType = z.enum(["string", "number"])
-const fieldType = z.enum(["string", "text", "number", "boolean", "date", "image", "enum"])
+const fieldType = z.enum(["string", "text", "number", "boolean", "date", "image", "enum", "relation"])
 
 export const manifestScreenSchema = z
   .object({
@@ -40,14 +40,28 @@ export const manifestFieldSchema = z
     type: fieldType,
     label: z.string().max(40).optional(),
     options: z.array(z.string()).max(12).optional(),
+    /** "relation" fields: the collection whose record id this field holds, and what deleting that record does (default setNull). */
+    to: z.string().optional(),
+    onDelete: z.enum(["cascade", "setNull", "restrict"]).optional(),
   })
   .strict()
+
+const derivedField = z.union([z.object({ count: z.string() }).strict(), z.object({ exists: z.string(), by: z.literal("owner") }).strict()])
+
+const accessRule = z.enum(["public", "signedIn", "owner", "none"])
+const accessSetting = z.union([
+  z.enum(["open", "shared", "private"]),
+  z.object({ read: accessRule, create: accessRule, update: accessRule, delete: accessRule }).strict(),
+])
 
 export const manifestCollectionSchema = z
   .object({
     label: z.string().min(1).max(40),
     fields: z.record(z.string(), manifestFieldSchema),
     seed: z.array(z.record(z.string(), z.unknown())).max(50).default([]),
+    access: accessSetting.optional(),
+    unique: z.array(z.array(z.string()).min(1).max(3)).max(4).optional(),
+    derived: z.record(z.string(), derivedField).optional(),
   })
   .strict()
 
@@ -107,7 +121,7 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
 
   for (const [name, c] of Object.entries(m.collections)) {
     for (const f of Object.keys(c.fields)) {
-      if (f === "id" || f === "createdAt" || f === "updatedAt") out.push(issue(`/collections/${name}/fields/${f}`, "reserved_field", `"${f}" is added automatically; remove it from the manifest.`))
+      if (f === "id" || f === "createdAt" || f === "updatedAt" || f === "ownerId") out.push(issue(`/collections/${name}/fields/${f}`, "reserved_field", `"${f}" is added automatically; remove it from the manifest.`))
     }
     c.seed.forEach((row, i) => {
       for (const k of Object.keys(row)) {
@@ -115,7 +129,77 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
       }
     })
   }
+  out.push(...relationIssues(m))
   return { manifest: out.length ? undefined : m, diagnostics: out }
+}
+
+/** Relations, unique sets and derived fields: every reference must resolve, with messages the AI can act on. */
+function relationIssues(m: AppManifest): Diagnostic[] {
+  const out: Diagnostic[] = []
+  const collections = m.collections
+  const names = Object.keys(collections)
+  const known = names.join(", ") || "none"
+  const seedIds = Object.fromEntries(names.map((n) => [n, new Set(collections[n].seed.map((r) => String(r.id)))]))
+  const edges = new Map<string, string[]>()
+
+  for (const [name, c] of Object.entries(collections)) {
+    for (const [fname, f] of Object.entries(c.fields)) {
+      const at = `/collections/${name}/fields/${fname}`
+      if (f.type !== "relation") {
+        if (f.to || f.onDelete) out.push(issue(at, "relation_only", `"to" and "onDelete" only apply to fields of type "relation".`))
+        continue
+      }
+      if (!f.to) out.push(issue(at, "relation_target", `A relation field needs "to": the collection it points at. Collections: ${known}.`))
+      else if (!collections[f.to]) out.push(issue(at, "relation_target", `Relation "${fname}" points at "${f.to}", which is not a collection. Collections: ${known}.`))
+      else if (f.to === name) out.push(issue(at, "relation_self", `"${name}.${fname}" points at its own collection, which is not supported.`))
+      else {
+        edges.set(name, [...(edges.get(name) ?? []), f.to])
+        c.seed.forEach((row, i) => {
+          const v = row[fname]
+          if (v !== undefined && v !== null && v !== "" && !seedIds[f.to!].has(String(v)))
+            out.push(issue(`/collections/${name}/seed/${i}/${fname}`, "dangling_relation", `Seed row ${i} of "${name}" sets ${fname} to "${String(v)}", but "${f.to}" has no seed record with that id.`))
+        })
+      }
+    }
+    for (const set of c.unique ?? []) {
+      for (const n of set) if (n !== "ownerId" && !c.fields[n]) out.push(issue(`/collections/${name}/unique`, "unknown_field", `Unique set [${set.join(", ")}] names "${n}", which "${name}" does not declare.`))
+    }
+    const derived = Object.entries(c.derived ?? {})
+    if (derived.length > 4) out.push(issue(`/collections/${name}/derived`, "too_many_derived", `At most 4 derived fields per collection; "${name}" has ${derived.length}.`))
+    for (const [dname, d] of derived) {
+      const at = `/collections/${name}/derived/${dname}`
+      if (c.fields[dname] || dname === "id" || dname === "ownerId" || dname === "createdAt" || dname === "updatedAt") out.push(issue(at, "derived_name", `"${dname}" is already a field name.`))
+      const ref = "count" in d ? d.count : d.exists
+      const [coll, field] = ref.split(".")
+      const target = collections[coll]?.fields[field]
+      if (!target || target.type !== "relation" || target.to !== name)
+        out.push(issue(at, "derived_source", `"${ref}" must be "<collection>.<relation field>" where that field is a relation pointing at "${name}".`))
+    }
+  }
+
+  // A relation cycle can't be created or seeded parents-first.
+  const state = new Map<string, "open" | "done">()
+  const visit = (n: string): string | null => {
+    state.set(n, "open")
+    for (const to of edges.get(n) ?? []) {
+      if (state.get(to) === "open") return `${n} -> ${to}`
+      if (!state.has(to)) {
+        const hit = visit(to)
+        if (hit) return hit
+      }
+    }
+    state.set(n, "done")
+    return null
+  }
+  for (const n of names) {
+    if (state.has(n)) continue
+    const cycle = visit(n)
+    if (cycle) {
+      out.push(issue("/collections", "relation_cycle", `Collections point at each other in a cycle (${cycle}), which is not supported. Break it by removing one of the relation fields.`))
+      break
+    }
+  }
+  return out
 }
 
 // ---------------------------------------------------------------- JSON Patch (RFC 6902 subset)

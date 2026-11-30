@@ -19,5 +19,5 @@ export function isCompilerOwned(path: string): boolean {
 /** Screen files under app/ (other than compiler-owned layouts), components/**, lib/**, stores/** except platform/compiler paths. */
 export function isAppOwned(path: string): boolean {
   if (isPlatformOwned(path) || isCompilerOwned(path)) return false
-  return path.startsWith("app/") || path.startsWith("components/") || path.startsWith("lib/") || path.startsWith("stores/")
+  return path.startsWith("app/") || path.startsWith("components/") || path.startsWith("hooks/") || path.startsWith("lib/") || path.startsWith("stores/")
 }

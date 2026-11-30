@@ -123,6 +123,10 @@ export class LocalBackend implements AppBackend {
   db = {
     list: async (collection: string) => [...this.rows(collection)],
     get: async (collection: string, id: string) => this.rows(collection).find((r) => r.id === id) ?? null,
+    // This on-device backend only serves apps from before queries existed; a query needs the server's data model and rules.
+    query: async (): Promise<never> => {
+      throw new BackendError("Queries need a connected backend.")
+    },
     insert: async (collection: string, values: Record<string, unknown>) => {
       const rec: AppRecord = { ...values, id: newRecordId(), createdAt: now() }
       // Newest first, like a feed.

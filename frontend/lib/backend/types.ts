@@ -7,8 +7,12 @@
 
 import type { BackendProviderId } from "@app/shared/app-backend/providers"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
+import type { QueryRequest } from "@app/shared/app-runtime/query"
 
 export type AppRecord = Record<string, unknown> & { id: string; createdAt: string; updatedAt?: string }
+
+/** One page of a query: the records, and the cursor for the next page when there is one. */
+export type QueryPage = { items: AppRecord[]; nextCursor?: string }
 
 export type AppUser = { id: string; name: string; email: string; avatar?: string }
 
@@ -24,6 +28,8 @@ export interface AppDatabase {
   insert(collection: string, values: Record<string, unknown>): Promise<AppRecord>
   update(collection: string, id: string, patch: Record<string, unknown>): Promise<AppRecord>
   remove(collection: string, id: string): Promise<void>
+  /** Filtered, sorted, paged read; only a connected backend can answer it (shared/app-runtime/query.ts is the request shape). */
+  query(collection: string, request: QueryRequest): Promise<QueryPage>
 }
 
 /** Small app-wide values: settings toggles, preferences, onboarding flags. */
