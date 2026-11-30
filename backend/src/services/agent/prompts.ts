@@ -1,4 +1,5 @@
-import { artDirectionLines, ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS, LAYOUT_ARCHETYPES } from "@app/shared/agent/design"
+import { designDocBlock } from "@app/shared/agent/default-design"
+import { artDirectionLines,ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS, LAYOUT_ARCHETYPES } from "@app/shared/agent/design"
 import { FONT_PAIRING_IDS, FONT_PAIRINGS } from "@app/shared/app-project/fonts"
 import type { AppPlan } from "@app/shared/agent/types"
 import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
@@ -181,7 +182,7 @@ const FOUNDATION_PART: Record<Exclude<FoundationPart, "seeds">, string> = {
 }
 
 /** `existing`: for "schema", the collections to keep; for "seeds", the collections to write seed records for. */
-export function foundationPrompt(plan: AppPlan, base: AppTheme, today: string, part: FoundationPart, existing?: DataModel) {
+export function foundationPrompt(plan: AppPlan, base: AppTheme, today: string, part: FoundationPart, existing?: DataModel, designDoc?: string | null) {
   const keep = existing?.collections.length
     ? `\nThe app already has these data collections and its screens use them. Keep them exactly (same names and fields) and add only collections the screens above still need:\n${existing.collections
         .map((c) => `- ${c.name}: ${c.fields.map((f) => `${f.name}:${f.type}`).join(", ")}`)
@@ -194,7 +195,7 @@ Target users: ${plan.targetUsers}
 Core features: ${plan.coreFeatures.join("; ")}
 ${artDirectionLines(plan.design)} Corner radius: ${plan.design.cornerRadius}.
 Approved palette (theme 1 must keep it): ${THEME_COLOR_KEYS.map((k) => `${k} ${base.colors[k]}`).join(", ")}.
-
+${designDoc?.trim() ? `\n${designDocBlock(designDoc)}\n` : ""}
 Screens:
 ${plan.screens.map((s) => `- ${s.name} (${s.id}): ${s.purpose} Shows: ${s.keyElements.join("; ")}`).join("\n")}
 ${part === "schema" ? keep : ""}
@@ -226,7 +227,7 @@ MODERN API CHOICES (use these, avoid the legacy ones)
 - Lists: FlatList/SectionList with keyExtractor for data lists; ScrollView only for short, fixed content. contentInsetAdjustmentBehavior="automatic" on the main scroll view.
 - Deferred work: requestIdleCallback or setTimeout (InteractionManager is removed). No deep imports from react-native/Libraries/*.
 - Accessibility: role and aria-label / accessibilityLabel on icon-only buttons; text never below 11pt; respect Dynamic Type (no fixed-height text containers).
-- Liquid Glass (iOS 26+): GlassView from "expo-glass-effect" for floating controls, toolbars and chips over content (fall back gracefully; it renders as a translucent surface elsewhere). BlurView from "expo-blur" for frosted headers.
+- Floating controls, toolbars and chips over content (a mini player, a filter bar) use Glass from "@/kit": Liquid Glass on iOS 26+, a solid themed surface elsewhere. Never import GlassView from "expo-glass-effect" yourself: on Android and older iOS it has no background, so the control is invisible. BlurView from "expo-blur" for frosted headers.
 - Icons: Ionicons from "@expo/vector-icons" inside screens and components (valid Ionicons v7 names: "home", "home-outline", "add", "chevron-forward", "settings-outline"...). SymbolView from "expo-symbols" is also fine for SF Symbol names from the tab icon list.
 - Images: never write a URL literal in code. An "image"-typed data field may hold a real photo URL at runtime (filled in separately, never by you) — bind <Image source={{ uri: record.<field> }} /> straight to that field when a screen shows one, with a graceful fallback (a tinted icon tile, matching CRAFT's empty-state look) while the field is empty or still loading. For anything that isn't a data-bound photo, use expo-linear-gradient gradients built from theme colors, initials avatars, or images the user picked (stored data).
 
@@ -243,19 +244,17 @@ APP RULES
 PLATFORM MODULES
 ${PLATFORM_API_DOCS}`
 
-export const CRAFT_RULES = `CRAFT (it must feel like a top App Store app in 2026, down to the last pixel: image-first, calm, and the same on every screen, the way Airbnb does it)
-- Layout: 4/8pt grid (spacing tokens), the same screen margin on every screen (the kit's <Screen> padding, spacing.lg), generous whitespace, one alignment edge. Content-first: large titles, clear sections, no visual noise.
-- Type: use the kit's Text variants and never set fontSize by hand: largeTitle 34 (one per screen, at the top), title 28, heading 20, body 17, callout 15 (secondary, muted), caption 13, label 13. The app's font comes with them. Hierarchy comes from weight and size, not color alone; numbers use Stat, PriceTag and Rating, which are tabular already.
-- Hierarchy: exactly one primary action per screen (a primary Button, 52pt tall); secondary actions as secondary or ghost Buttons, tinted fills or Chips.
-- Lead with the picture: whatever has a photo (a listing, place, product, recipe, person) is shown as a MediaCard (a vertical feed, or a carousel: HScroll of MediaCards about 240-280 wide) and a detail screen opens on a Hero. Photos are large with radius.xl, never a tiny bordered thumbnail beside text, except in a dense list. With no photo yet, MediaCard and Hero fall back to a theme gradient; never an empty grey box.
-- Rhythm: group content under Section headings with a "See all" action where it leads somewhere, and vary the shape of consecutive sections (a hero, then a carousel, then a list) rather than repeating one card list. Separate sections with spacing, not divider lines.
+export const CRAFT_RULES = `CRAFT (it must feel like a top App Store app in 2026, down to the last pixel, and the same on every screen. The app's look and feel comes from its design system, given with each request; these rules keep it correct and native)
+- Layout: the same screen margin on every screen (the kit's <Screen> padding, spacing.lg); spacing from the spacing tokens.
+- Type: use the kit's Text variants and never set fontSize by hand (largeTitle, title, heading, body, callout, caption, label). The app's font comes with them. Numbers use Stat, PriceTag and Rating, which are tabular already.
+- Photos: whatever has a photo (a listing, place, product, recipe, person) is shown as a MediaCard (a vertical feed, or a carousel: HScroll of MediaCards about 240-280 wide) and a detail screen opens on a Hero. With no photo yet, MediaCard and Hero fall back to a theme gradient; never an empty grey box.
+- Persistent bars (a mini audio player, a now-playing or cart bar) that several main screens show are ONE shared component in components/, never a copy per screen. Each screen passes it to the Screen: <Screen dock={<MiniPlayer />}>. Screen docks it just above the tab bar with the screen margin on both sides and pads the content, so the component is laid out in normal flow and has no position, left, right or bottom of its own (remove them if an existing one has them), and no tab-bar height anywhere. To move or restyle it, change that one component; to move it relative to the tab bar there is nothing to change.
 - Overlapping avatars (a group's members) are always an AvatarStack, never hand-placed views.
 - Detail screens: Hero first, then the title and the key facts in one row (Rating, Badge, PriceTag), then sections, then a StickyCTA carrying the screen's primary action and its price or total.
 - Filters and categories: Chips in an HScroll under the title; SegmentedTabs for 2-4 views of the same content.
 - Native patterns: iOS-style grouped inset lists for settings (surface rows, hairline separators inset to the text, chevrons), row actions as a swipe-left reveal (SwipeRow from "@/motion") when the screen spec asks for swipe actions, otherwise a trailing menu or long-press Alert, pull-to-refresh where data refreshes, bottom sheets (modal routes) for create/edit.
 - Touch: targets at least 44x44, pressed feedback on everything tappable (the kit does this), haptics on meaningful actions.
-- Surfaces: Card is elevated by default; "outlined" for dense lists, "tinted" for one highlighted summary. Never put a card inside a card. Shadows only from useTokens() (t.shadow.sm/md/lg), never hand-written. Floating controls over content use GlassView.
-- Color: the primary color marks actions and selection, backgrounds stay neutral, the accent appears at most once per screen. A branded backdrop (onboarding, a hero with no photo) uses t.gradients.primary.
+- Surfaces: Card for grouped content. Shadows only from useTokens() (t.shadow.sm/md/lg), never hand-written. Floating controls over content use Glass. Colors from the theme only.
 - Motion: physical and purposeful, never decorative noise; see MOTION.
 - States: loading where async, friendly empty states (EmptyState), disabled buttons while saving, inline validation messages, keyboard-aware forms (KeyboardAvoidingView behavior "padding" on iOS + ScrollView keyboardShouldPersistTaps="handled").
 - Content: realistic and specific, from the data; never lorem ipsum, never placeholder labels.`
@@ -295,10 +294,10 @@ Call write_file once per file, no prose. What to write:
      </NativeTabs.Trigger>
    </NativeTabs>
    One Trigger per tab screen, in plan order. Choose icons ONLY from this list of "sf (sf selected) / md" names: ${ICON_VOCABULARY}.
-3. components/*.tsx: only components that earn their place — something at least two screens will reuse, or a bespoke primitive "@/kit" (above) has no equivalent for (e.g. a branded TopBar, a domain-specific card). A screen that's well served by Screen, Button, Card, ListItem, TextField, Toggle, EmptyState, Stat, Badge and the rest of "@/kit" needs no new component at all. For a small, simple app this can be 0-3 files; for a larger one with real shared patterns (a custom TopBar, a grouped-list row style, a domain card), up to around 6-8. Each file has named exports, typed props, and styles from createStyles. Keep each file focused and compact. Build tappable components on PressableScale and moving ones on the "@/motion" primitives (a SegmentedControl can wrap SegmentedTabs) so every screen inherits the motion.
+3. components/*.tsx: only components that earn their place — something at least two screens will reuse, or a bespoke primitive "@/kit" (above) has no equivalent for (e.g. a branded TopBar, a domain-specific card). A screen that's well served by Screen, Button, Card, ListItem, TextField, Toggle, EmptyState, Stat, Badge and the rest of "@/kit" needs no new component at all. A persistent bar several tab screens show (a mini player) is one of these shared components, written to be passed to Screen's dock prop. For a small, simple app this can be 0-3 files; for a larger one with real shared patterns (a custom TopBar, a grouped-list row style, a domain card), up to around 6-8. Each file has named exports, typed props, and styles from createStyles. Keep each file focused and compact. Build tappable components on PressableScale and moving ones on the "@/motion" primitives (a SegmentedControl can wrap SegmentedTabs) so every screen inherits the motion.
 Don't write screens, app/index.tsx, theme or backend files: they exist already.`
 
-export function shellPrompt(plan: AppPlan, theme: AppTheme) {
+export function shellPrompt(plan: AppPlan, theme: AppTheme, designDoc?: string | null) {
   const tabs = plan.screens.filter((s) => s.presentation === "tab")
   const modals = plan.screens.filter((s) => s.presentation === "modal")
   return `App: ${plan.appName}
@@ -307,6 +306,8 @@ Target users: ${plan.targetUsers}
 Navigation: ${plan.navigation}
 ${artDirectionLines(plan.design)} Corner style: ${plan.design.cornerRadius}.
 Current theme (use tokens, never these values): ${theme.mode} mode, primary ${theme.colors.primary}, background ${theme.colors.background}, surface ${theme.colors.surface}, accent ${theme.colors.accent}.
+
+${designDocBlock(designDoc)}
 
 Screens and their files:
 ${plan.screens.map((s) => `- ${s.id} (${s.presentation}${s.layout ? `, ${s.layout}` : ""}) -> ${screenPath(s)}: ${s.name}. ${s.purpose}`).join("\n")}
@@ -322,13 +323,13 @@ Write the app shell files now.`
  * exactly as they are (the built screens use them), and only the layouts
  * are rewritten for the new tab/modal structure.
  */
-export function layoutsPrompt(plan: AppPlan, theme: AppTheme, layouts: Record<string, string>, components: Record<string, string>) {
+export function layoutsPrompt(plan: AppPlan, theme: AppTheme, layouts: Record<string, string>, components: Record<string, string>, designDoc?: string | null) {
   const hasTabs = plan.screens.some((s) => s.presentation === "tab")
   const exportsOf = (code: string) => [...code.matchAll(/export\s+(?:default\s+)?(?:function|const|class)\s+(\w+)/g)].map((m) => m[1])
   const current = Object.entries(layouts)
     .map(([path, code]) => `<current path="${path}">\n${code.trim()}\n</current>`)
     .join("\n")
-  return `${shellPrompt(plan, theme).replace(/\n*Write the app shell files now\.$/, "")}
+  return `${shellPrompt(plan, theme, designDoc).replace(/\n*Write the app shell files now\.$/, "")}
 
 The app's shared components already exist and stay exactly as they are (the built screens use them); do not write any components:
 ${Object.entries(components).map(([path, code]) => `- ${path}: ${exportsOf(code).join(", ") || "(no named exports)"}`).join("\n") || "(none)"}

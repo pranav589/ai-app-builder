@@ -207,6 +207,8 @@ export interface WorkspaceResponse {
     backendProviders: BackendProviderStatus[]
     isPublic: boolean
     publicSlug: string | null
+    /** The creator's uploaded design.md, or null while the built-in default applies. */
+    designDoc: string | null
   }
   messages: unknown[]
 }

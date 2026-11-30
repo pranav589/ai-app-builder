@@ -19,11 +19,12 @@ export const projectsRouter = Router()
 
 // Project lifecycle
 projectsRouter.get("/", requireUser, projectsController.list)
-projectsRouter.post("/", requireUser, requireTrustedOrigin, upload.array("assets"), projectsController.create)
+projectsRouter.post("/", requireUser, requireTrustedOrigin, upload.fields([{ name: "assets" }, { name: "designDoc", maxCount: 1 }]), projectsController.create)
 projectsRouter.patch("/:projectId", requireUser, requireTrustedOriginJson, projectsController.rename)
 projectsRouter.delete("/:projectId", requireUser, requireTrustedOrigin, projectsController.deleteProject)
 projectsRouter.post("/:projectId/duplicate", requireUser, requireTrustedOrigin, projectsController.duplicate)
 projectsRouter.patch("/:projectId/visibility", requireUser, requireTrustedOriginJson, projectsController.setVisibility)
+projectsRouter.put("/:projectId/design", requireUser, requireTrustedOriginJson, projectsController.setDesignDoc)
 projectsRouter.get("/:projectId/workspace", requireUser, projectsController.getWorkspace)
 projectsRouter.get("/:projectId/export/zip", requireUser, exportController.exportZip)
 

@@ -8,6 +8,7 @@ import { toolCallsToRouterReply } from "@/lib/verify/tools"
 import { getAgents, runWithTools } from "./agents"
 import { describeElement, elementFile, parseElementRef } from "@app/shared/agent/element-context"
 import { latestPlan, loadProject, saveMessage, setPhase } from "./history"
+import { loadRecentChat } from "./recent-chat"
 import type { LiveRun } from "./registry"
 import { runVerifiedEdit } from "./verified-edit"
 import { runThemeEdit } from "./theme-edit"
@@ -28,7 +29,7 @@ export const NEW_SCREEN_NUDGE =
  */
 export async function routeMessage(run: LiveRun, projectId: string): Promise<{ handled: boolean }> {
   // Independent reads against a remote DB: fetch them together, and hand them on to the edit so it doesn't fetch them again.
-  const [project, [lastUser], [, before], plan] = await Promise.all([
+  const [project, [lastUser], [, before], plan, chat] = await Promise.all([
     loadProject(projectId),
     db
       .select({ text: messages.text, pipelineData: messages.pipelineData })
@@ -44,6 +45,7 @@ export async function routeMessage(run: LiveRun, projectId: string): Promise<{ h
       .orderBy(desc(messages.createdAt))
       .limit(2),
     latestPlan(projectId),
+    loadRecentChat(projectId),
   ])
   const doc = readAppDoc(project.previewScreens)
   if (!doc.screens.some((s) => s.state === "ready")) return { handled: false }
@@ -63,7 +65,9 @@ export async function routeMessage(run: LiveRun, projectId: string): Promise<{ h
   const picked = element ? elementFile(element) : typeof screenId === "string" && screenId ? screenId : undefined
   if (picked) {
     run.emit({ type: "run_state", state: "routed" })
-    const { needsPlan } = await runVerifiedEdit(run, projectId, { targets: [picked], instruction: message }, { loaded: { project, plan }, escalate: true })
+    // A follow-up on a screen ("more", "still the same") is usually about what the last edit changed, which may be a shared component.
+    const targets = [...new Set([picked, ...chat.lastEditTargets])]
+    const { needsPlan } = await runVerifiedEdit(run, projectId, { targets, instruction: message }, { loaded: { project, plan }, chat, escalate: true })
     return { handled: !needsPlan }
   }
 
@@ -76,7 +80,7 @@ export async function routeMessage(run: LiveRun, projectId: string): Promise<{ h
       run,
       projectId,
       { targets: pending.targets, instruction: resumedInstruction(pending, before!.text, message) },
-      { loaded: { project, plan }, escalate: true }
+      { loaded: { project, plan }, chat, escalate: true }
     )
     return { handled: !needsPlan }
   }
@@ -85,7 +89,7 @@ export async function routeMessage(run: LiveRun, projectId: string): Promise<{ h
   const { router } = getAgents()
   let toolCalls: Awaited<ReturnType<typeof runWithTools>>["toolCalls"]
   try {
-    ;({ toolCalls } = await runWithTools(router, routerPrompt(manifest, message, activeThemeOf(doc.themes), doc.backend.provider === "local" ? "local" : "connected")))
+    ;({ toolCalls } = await runWithTools(router, routerPrompt(manifest, message, activeThemeOf(doc.themes), doc.backend.provider === "local" ? "local" : "connected", chat.block)))
   } catch (e) {
     console.warn("router call failed, falling back to the planner", e instanceof Error ? e.message : e)
     return { handled: false }
@@ -106,7 +110,7 @@ export async function routeMessage(run: LiveRun, projectId: string): Promise<{ h
       run,
       projectId,
       { targets: element ? [...new Set([elementFile(element), ...reply.targets])] : reply.targets, instruction: message },
-      { loaded: { project, plan } }
+      { loaded: { project, plan }, chat }
     )
     return { handled: !needsPlan }
   }

@@ -15,7 +15,7 @@ import * as ReactQuery from "@tanstack/react-query"
 import Axios from "axios"
 
 import { isPlatformOwned } from "@app/shared/verify/ownership"
-import { dataStore, moduleStore } from "./bridge"
+import { config, dataStore, moduleStore } from "./bridge"
 import * as api from "./shims/api"
 import * as backend from "./shims/backend"
 import * as native from "./shims/native"
@@ -47,7 +47,7 @@ const PACKAGES: Record<string, () => unknown> = {
   "expo-router/native-tabs": () => lateModules["expo-router/native-tabs"],
   "expo-router/unstable-native-tabs": () => lateModules["expo-router/unstable-native-tabs"],
   "expo-symbols": () => withDefault({ SymbolView: ui.SymbolView }),
-  "expo-glass-effect": () => withDefault({ GlassView: ui.GlassView, GlassContainer: ui.GlassContainer, isLiquidGlassAvailable: () => true, isGlassEffectAPIAvailable: () => true }),
+  "expo-glass-effect": () => withDefault({ GlassView: ui.GlassView, GlassContainer: ui.GlassContainer, isLiquidGlassAvailable: () => config.platform === "ios", isGlassEffectAPIAvailable: () => config.platform === "ios" }),
   "expo-status-bar": () => withDefault({ StatusBar: ui.StatusBar, setStatusBarStyle() {}, setStatusBarHidden() {} }),
   "react-native-safe-area-context": () => withDefault(ui.safeArea),
   "@expo/vector-icons": () => withDefault(ui.icons),

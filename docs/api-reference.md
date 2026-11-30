@@ -34,7 +34,8 @@ Assembles all project data required for workspace SSR loading and initial hydrat
     "themeColor": "#8b5cf6",
     "previewScreens": { "v": 2, "screens": ["..."] },
     "isPublic": false,
-    "publicSlug": null
+    "publicSlug": null,
+    "designDoc": null
   },
   "initialMessages": [],
   "signedAssetUrls": {},
@@ -125,6 +126,25 @@ owned by the same user.
 
 ---
 
+### `PUT /api/projects/[projectId]/design`
+Sets the project's own `design.md` (Markdown text), or clears it. Every
+generation and edit after this follows the document instead of the built-in
+default design. Screens already built are not rewritten.
+
+- **Auth**: required; must own the project (404 otherwise)
+- **Request**: `{ "designDoc": string | null }` — `null` goes back to the default.
+  The text must be non-empty, free of binary content and at most 40 KB.
+
+**Response 200**
+```json
+{ "designDoc": "# Brand
+Primary #FF3300. Fraunces titles. Sharp corners." }
+```
+
+**Error 400**: `{ "error": "The design file must be under 40 KB." }`
+
+---
+
 ### `PATCH /api/projects/[projectId]/visibility`
 Turns public sharing on or off. A public project appears in the signed-out
 homepage gallery and is viewable (read-only preview data) via its public slug,
@@ -193,7 +213,9 @@ prompt box submits to.
 
 - **Auth**: required
 - **Request**: `multipart/form-data` (not JSON) — `prompt` (string), `assets`
-  (repeatable file fields, bounded by count and total size)
+  (repeatable file fields, bounded by count and total size), and an optional
+  single `designDoc` file (a `.md` / `.txt` design system the app will follow;
+  stored as text on the project, not as an asset; 400 if empty or over 40 KB)
 
 **Sample request** (form fields)
 ```
@@ -782,8 +804,22 @@ above (usually `{"status": "building"}` on the first response) -- follow `GET` (
 opens (`exp://<host>/api/device/[projectId]/manifest`). Reads the `expo-platform` request header
 (`ios` or `android`, defaulting to `android`) and returns an Expo Updates protocol manifest
 (`multipart/mixed`, a `manifest` JSON part and an empty `extensions` part) pointing at presigned
-S3 URLs for that platform's bundle and assets. 404s (plain text, not a manifest) when the
-project has no ready build yet, or the ready build was made for the other platform.
+S3 URLs for that platform's bundle and assets, or, after a hot update, for a bundle served by
+`GET /api/device/[projectId]/bundle/[hash]` below. The app's `extra.deviceLive` carries the live
+socket's URL and the running bundle's hash. A rebuild in progress keeps serving the previous
+build. 404s (plain text, not a manifest) when the project has no build yet, or the build was made
+for the other platform.
+
+### `GET /api/device/[projectId]/bundle/[hash]`
+**Public, unauthenticated.** The hot-update JS bundle named by a manifest, gzipped
+(`Content-Encoding: gzip`, `application/javascript`, immutable cache). 404 once a newer hot bundle
+has replaced it, or after a full build took over.
+
+### `WS /api/device/[projectId]/live`
+**Public, unauthenticated** WebSocket the phone's device entry connects to (query `hash` = the bundle
+it is running). The server sends `{"type": "update", "hash": "<bundle hash>"}` when a newer hot bundle
+is ready, including right after connect if the phone missed one. It carries nothing the manifest
+doesn't. Connecting also starts that project's Metro, so the first edit finds it warm.
 
 ---
 

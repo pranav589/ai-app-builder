@@ -23,6 +23,7 @@ import { uiFreezeGate } from "@/lib/verify/gates/ui-freeze"
 import { runChange } from "@/lib/verify/run"
 import { docFromWorkspace } from "@/lib/verify/workspace"
 import { commitSnapshot } from "@/lib/versions/store"
+import { refreshDeviceBuild } from "../device/device.service"
 import { loadProject } from "./history"
 import type { LiveRun } from "./registry"
 
@@ -109,6 +110,7 @@ export async function convertBackend(run: LiveRun | null, projectId: string, dir
   // unchanged -- this never sets it itself.
   const updatedDoc = docFromWorkspace(doc, { files, manifest: doc.manifest })
   const { doc: committedDoc } = await commitSnapshot(projectId, updatedDoc, { intent: direction === "connect" ? "Connected backend" : "Disconnected backend" })
+  refreshDeviceBuild(projectId)
 
   // The client builds its preview and code tab from the event stream, not a
   // fresh read of the commit, so without these it keeps the pre-conversion

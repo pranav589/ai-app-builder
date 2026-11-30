@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   FileIcon,
   ImageIcon,
+  Palette,
   Paperclip,
   Sparkles,
   X,
@@ -21,9 +22,11 @@ import {
   ASSET_ACCEPT,
   MAX_ASSETS,
   MAX_PROMPT_LENGTH,
+  DESIGN_DOC_ACCEPT,
   MAX_TOTAL_BYTES,
   formatBytes,
   validateAsset,
+  validateDesignDoc,
 } from "@app/shared/project-rules"
 import { Textarea } from "@/components/ui/textarea"
 import { Button } from "@/components/ui/button"
@@ -63,7 +66,9 @@ export function PromptBox() {
   const [phase, setPhase] = React.useState<Phase>("idle")
   const [progress, setProgress] = React.useState(0)
   const [error, setError] = React.useState<string | null>(null)
+  const [designFile, setDesignFile] = React.useState<File | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement>(null)
+  const designInputRef = React.useRef<HTMLInputElement>(null)
   const filesRef = React.useRef(files)
   filesRef.current = files
 
@@ -102,6 +107,14 @@ export function PromptBox() {
     if (accepted.length) setFiles((prev) => [...prev, ...accepted])
   }
 
+  const addDesignFile = async (file: File | undefined) => {
+    if (!file || busy) return
+    const text = await file.text()
+    const problem = validateDesignDoc(text)
+    setError(problem ?? null)
+    if (!problem) setDesignFile(file)
+  }
+
   const removeFile = (id: string) => {
     if (busy) return
     setFiles((prev) => {
@@ -131,7 +144,7 @@ export function PromptBox() {
   })
 
   // Nothing is uploaded or saved until this runs, i.e. until the user presses Send.
-  const createProject = async (prompt: string, attached: PendingFile[]) => {
+  const createProject = async (prompt: string, attached: PendingFile[], design: File | null) => {
     setError(null)
     setProgress(0)
     setPhase(attached.length ? "uploading" : "creating")
@@ -139,6 +152,7 @@ export function PromptBox() {
     const form = new FormData()
     form.append("prompt", prompt)
     attached.forEach((f) => form.append("assets", f.file, f.file.name))
+    if (design) form.append("designDoc", design, design.name)
 
     const fail = (message: string) => {
       setPhase("idle")
@@ -163,7 +177,7 @@ export function PromptBox() {
       if (getApiErrorStatus(err) === 401) {
         // Session expired while the page was open: sign in again, then retry.
         setPhase("idle")
-        openAuthDialog({ mode: "sign-in", onSuccess: () => createProject(prompt, attached) })
+        openAuthDialog({ mode: "sign-in", onSuccess: () => createProject(prompt, attached, design) })
         return
       }
       fail(getApiErrorMessage(err, "We couldn't create your project. Please try again."))
@@ -178,10 +192,10 @@ export function PromptBox() {
     if (!user) {
       // The prompt and files stay in this component's state while the dialog is
       // open, so nothing is lost; the project is created right after signing in.
-      openAuthDialog({ mode: "sign-up", onSuccess: () => createProject(prompt, files) })
+      openAuthDialog({ mode: "sign-up", onSuccess: () => createProject(prompt, files, designFile) })
       return
     }
-    createProject(prompt, files)
+    createProject(prompt, files, designFile)
   }
 
   const statusText =
@@ -250,6 +264,22 @@ export function PromptBox() {
           </AttachmentGroup>
         )}
 
+        {designFile && (
+          <div className="flex items-center gap-2 px-1 pb-1 text-sm text-muted-foreground">
+            <Palette className="size-4 shrink-0" />
+            <span className="truncate">Design: {designFile.name}</span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setDesignFile(null)}
+              className="flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-muted hover:text-foreground disabled:opacity-40"
+              aria-label="Remove design file"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
+
         <div className="flex items-center justify-between px-1 pt-1">
           <input
             ref={fileInputRef}
@@ -262,15 +292,37 @@ export function PromptBox() {
               e.target.value = ""
             }}
           />
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            className="h-10 gap-2 rounded-xl px-3.5 text-sm text-muted-foreground"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Paperclip /> Attach
-          </Button>
+          <input
+            ref={designInputRef}
+            type="file"
+            accept={DESIGN_DOC_ACCEPT}
+            className="hidden"
+            onChange={(e) => {
+              void addDesignFile(e.target.files?.[0])
+              e.target.value = ""
+            }}
+          />
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              className="h-10 gap-2 rounded-xl px-3.5 text-sm text-muted-foreground"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Paperclip /> Attach
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              className="h-10 gap-2 rounded-xl px-3.5 text-sm text-muted-foreground"
+              title="Upload a design.md the app will follow"
+              onClick={() => designInputRef.current?.click()}
+            >
+              <Palette /> Design
+            </Button>
+          </div>
 
           <Button
             type="button"

@@ -24,6 +24,8 @@ Routes:
 - integration: the request needs a capability this app builder can't do yet (a live map, push notifications, camera, payments, a live network integration, a package outside the allowed list). Explain in "answer" what's missing, and suggest the closest smaller version if there is one.
 - unsupported: the request is unrelated to building this app, or too vague to act on ("make it better", "make it nicer", "surprise me"). Ask in "answer" for specifics; offer 2 or 3 concrete directions when you can think of good ones.
 
+The conversation so far may be given. Read the latest message in light of it: "more", "again", "it", "that one", "the other screens", or "it's still the same, nothing changed" refer to the previous request, so route them like that request (usually "edit", with the same targets, including component files such as components/home/MiniPlayer.tsx when the earlier edit changed them). A follow-up like that is never "too vague".
+
 When you are not confident between "edit" and "structure", or not confident at all, choose "structure": it goes through full planning, which is always correct, just slower.`
 
 // Without this, "real accounts" or "save it to the database" reads as a live network integration the builder can't do.
@@ -33,7 +35,7 @@ const BACKEND_LINE = {
   connected: "Backend: connected (database, sign-in and file storage are live). Real accounts and synced data are built in, so asking for them is an ordinary edit, not an integration.",
 }
 
-export function routerPrompt(manifest: AppManifest, message: string, theme?: AppTheme | null, backend: "local" | "connected" = "local"): string {
+export function routerPrompt(manifest: AppManifest, message: string, theme?: AppTheme | null, backend: "local" | "connected" = "local", history = ""): string {
   const screens = Object.entries(manifest.screens)
     .map(([id, s]) => `- ${id} (${s.presentation}${s.collection ? `, about "${s.collection}"` : ""}): ${s.title}`)
     .join("\n")
@@ -43,7 +45,9 @@ ${screens || "(none yet)"}
 Tabs: ${manifest.navigation.tabs.join(", ") || "none"}
 ${theme ? `Current theme "${theme.name}" (${theme.mode}, radius ${theme.radius}): ${JSON.stringify(theme.colors)}\n` : ""}${BACKEND_LINE[backend]}
 
-User's latest message:
+${history ? `${history}
+
+` : ""}User's latest message:
 ${message}
 
 Classify it now.`

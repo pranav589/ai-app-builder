@@ -35,6 +35,20 @@ describe("the data hooks in the coder's prompts", () => {
     expect(plain).not.toContain("Layout:")
   })
 
+  it("gives edits and new screens the default design, or the creator's design.md instead of it", () => {
+    const spec = { id: "feed", name: "Feed", purpose: "p", keyElements: [], navigatesTo: [], presentation: "tab" as const }
+    const custom = "# Brand\nUse sharp corners and #FF3300."
+    const prompts = (designDoc?: string) => [
+      verifiedEditPrompt("x", [], { manifest, components: "", data, designDoc }),
+      verifiedNewScreenPrompt(spec, "feed", "app/(tabs)/feed.tsx", { manifest, data, components: {}, motion: "subtle", designDoc }),
+    ]
+    for (const p of prompts()) expect(p).toContain("Design system (default)")
+    for (const p of prompts(custom)) {
+      expect(p).toContain("#FF3300")
+      expect(p).not.toContain("Design system (default)")
+    }
+  })
+
   it("keeps every screen the same width and gives pushed screens a way back", () => {
     expect(VERIFIED_CODER_INSTRUCTIONS).toContain("same content width")
     expect(VERIFIED_CODER_INSTRUCTIONS).toContain("padded={false}")

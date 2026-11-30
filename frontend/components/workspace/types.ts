@@ -31,6 +31,7 @@ export type WorkspaceProject = {
   backendProviders: BackendProviderStatus[]
   isPublic: boolean
   publicSlug: string | null
+  designDoc: string | null
 }
 
 export type ChatMessage = StoredMessage & {

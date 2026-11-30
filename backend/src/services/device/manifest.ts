@@ -46,8 +46,12 @@ export async function buildDeviceManifest(opts: {
   platform: DeviceManifestPlatform
   projectId: string
   projectName: string
-}): Promise<{ contentType: string; body: Buffer } | null> {
-  const { s3Prefix, platform, projectId, projectName } = opts
+  /** A newer bundle than the build's, served by this server; its assets are still the build's. */
+  hot?: { hash: string; url: string }
+  /** Where the phone's live-update client (live-entry.ts) connects. */
+  liveUrl: string
+}): Promise<{ contentType: string; body: Buffer; launchHash: string; hot: boolean } | null> {
+  const { s3Prefix, platform, projectId, projectName, hot, liveUrl } = opts
 
   const [metadataText, appJsonText, hashesText, locations] = await Promise.all([
     getObjectText(`${s3Prefix}metadata.json`),
@@ -71,7 +75,7 @@ export async function buildDeviceManifest(opts: {
 
   const bundleRelKey = fileMeta.bundle.split("\\").join("/")
   const [launchAssetUrl, assets] = await Promise.all([
-    signedDownloadUrl(at(bundleRelKey), SIGNED_URL_TTL_SECONDS),
+    hot ? hot.url : signedDownloadUrl(at(bundleRelKey), SIGNED_URL_TTL_SECONDS),
     Promise.all(
       fileMeta.assets.map(async (a) => {
         const relKey = a.path.split("\\").join("/")
@@ -89,6 +93,10 @@ export async function buildDeviceManifest(opts: {
     ),
   ])
 
+  const launchHash = hot ? hot.hash : hashes[bundleRelKey]
+  // The app's own config is what Expo Go hands the running app as Constants.expoConfig; the
+  // running bundle's hash lets the live-reload client tell "newer" from "what I'm already running".
+  const expoClientWithLive = { ...expoClient, extra: { ...expoClient.extra, deviceLive: { url: liveUrl, hash: launchHash } } }
   const manifest = {
     id: randomUUID(),
     createdAt: new Date().toISOString(),
@@ -97,22 +105,22 @@ export async function buildDeviceManifest(opts: {
     // when it already has that key, so a fixed key made it run whichever bundle it fetched first
     // (another project's, or a stale build). expo export's filename embeds a content hash.
     launchAsset: {
-      key: path.posix.basename(bundleRelKey, path.posix.extname(bundleRelKey)),
+      key: hot ? `hot-${hot.hash}` : path.posix.basename(bundleRelKey, path.posix.extname(bundleRelKey)),
       contentType: "application/javascript",
       url: launchAssetUrl,
-      hash: hashes[bundleRelKey],
+      hash: launchHash,
     },
     assets,
     metadata: {},
     extra: {
-      expoClient,
+      expoClient: expoClientWithLive,
       // Stable across rebuilds of the same project, so Expo Go's "recently opened" list treats
       // repeat builds as the same app rather than creating a new entry each time.
       scopeKey: `@anonymous/${slug}-${projectId}`,
     },
   }
 
-  return encodeManifestMultipart(manifest)
+  return { ...encodeManifestMultipart(manifest), launchHash, hot: Boolean(hot) }
 }
 
 function encodeManifestMultipart(manifest: unknown): { contentType: string; body: Buffer } {

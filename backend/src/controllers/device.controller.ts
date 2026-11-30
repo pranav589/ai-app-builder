@@ -2,12 +2,14 @@ import type { Request, Response, NextFunction } from "express"
 import {
   getDeviceBuildStatus,
   stopDeviceBuild,
+  getHotBundleFile,
   getMetroLaneStatus,
   getPublicDeviceManifest,
   startMetroLane,
   stopMetroLane,
   triggerDeviceBuild,
 } from "../services/device/device.service"
+import { logTiming } from "@/lib/timing"
 import type { DeviceManifestPlatform } from "../services/device/manifest"
 
 function parsePlatform(req: Request): DeviceManifestPlatform {
@@ -91,12 +93,13 @@ export async function getManifest(req: Request, res: Response, next: NextFunctio
   try {
     const projectId = String(req.params.projectId || "")
     const platform = parsePlatform(req)
-    const manifest = await getPublicDeviceManifest(projectId, platform)
+    const manifest = await getPublicDeviceManifest(projectId, platform, req.headers.host)
     if (!manifest) {
       res.status(404).send("Not found.")
       return
     }
 
+    logTiming(projectId, `device-manifest ${platform}`, 0, `launch=${manifest.launchHash.slice(0, 8)} hot=${manifest.hot}`)
     res.setHeader("expo-protocol-version", "0")
     res.setHeader("expo-sfv-version", "0")
     res.setHeader("cache-control", "private, max-age=0")
@@ -107,6 +110,18 @@ export async function getManifest(req: Request, res: Response, next: NextFunctio
   }
 }
 
+export function getHotBundle(req: Request, res: Response) {
+  const gz = getHotBundleFile(String(req.params.projectId || ""), String(req.params.hash || ""))
+  if (!gz) {
+    res.status(404).send("Not found.")
+    return
+  }
+  // The hash names the content, so a phone may keep it forever; Expo Go verifies it against the manifest's own copy.
+  res.setHeader("content-type", "application/javascript")
+  res.setHeader("content-encoding", "gzip")
+  res.setHeader("cache-control", "public, max-age=31536000, immutable")
+  res.send(gz)
+}
 
 export async function deleteDeviceBuild(req: Request, res: Response, next: NextFunction) {
   try {

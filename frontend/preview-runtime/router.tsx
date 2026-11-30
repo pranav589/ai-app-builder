@@ -466,11 +466,18 @@ function TabsScreen(props: { name?: string; options?: unknown }) {
   return <StackScreen {...props} />
 }
 
+/** A tab screen's body ends where the tab bar starts, and the bar already carries the home-indicator inset, so a screen sees none below it (as on a device). */
+function useTabBodyInsets() {
+  const insets = React.useContext(InsetsContext)
+  return React.useMemo(() => ({ ...insets, bottom: 0 }), [insets])
+}
+
 export function Tabs({ screenOptions, children }: { screenOptions?: unknown; children?: React.ReactNode; tabBar?: unknown }) {
   const level = React.useContext(LevelContext)
   const ctx = useEntry()
   useModulesVersion()
   const t = useTheme()
+  const bodyInsets = useTabBodyInsets()
   const [dynamic, setDynamic] = React.useState<ScreenOptions>({})
   const setOptions = React.useCallback((o: ScreenOptions) => setDynamic((d) => ({ ...d, ...o })), [])
   const m = ctx ? match(ctx.entry.pathname) : null
@@ -496,7 +503,9 @@ export function Tabs({ screenOptions, children }: { screenOptions?: unknown; chi
       <OptionsContext.Provider value={setOptions}>
         {active.headerShown !== false && <Header opts={active} name={activeName} canGoBack={false} tabs />}
         <RN.View style={{ flex: 1 }} testID="pv-screen-body">
-          <ErrorBoundary resetKey={`${ctx.entry.pathname}:${moduleStore.get().version}`} file={m.route.file}>{renderBelow(m.route, level + 1, ctx.entry)}</ErrorBoundary>
+          <InsetsContext.Provider value={bodyInsets}>
+            <ErrorBoundary resetKey={`${ctx.entry.pathname}:${moduleStore.get().version}`} file={m.route.file}>{renderBelow(m.route, level + 1, ctx.entry)}</ErrorBoundary>
+          </InsetsContext.Provider>
         </RN.View>
       </OptionsContext.Provider>
       {barStyle?.display !== "none" && tabs.length > 0 && (
@@ -612,6 +621,7 @@ export function NativeTabs({
   const ctx = useEntry()
   useModulesVersion()
   const t = useTheme()
+  const bodyInsets = useTabBodyInsets()
   const m = ctx ? match(ctx.entry.pathname) : null
   const myLayout = m?.route.layouts[level]?.file
   if (myLayout) tabLayouts.add(myLayout)
@@ -691,9 +701,11 @@ export function NativeTabs({
   return (
     <RN.View style={{ flex: 1 }}>
       <RN.View style={{ flex: 1 }} testID="pv-screen-body">
-        <ErrorBoundary resetKey={`${ctx.entry.pathname}:${moduleStore.get().version}`} file={m.route.file}>
-          {renderBelow(m.route, level + 1, ctx.entry)}
-        </ErrorBoundary>
+        <InsetsContext.Provider value={bodyInsets}>
+          <ErrorBoundary resetKey={`${ctx.entry.pathname}:${moduleStore.get().version}`} file={m.route.file}>
+            {renderBelow(m.route, level + 1, ctx.entry)}
+          </ErrorBoundary>
+        </InsetsContext.Provider>
       </RN.View>
       <RN.View style={{ paddingBottom: ios ? INSETS.bottom - 8 : INSETS.bottom - 14, paddingTop: ios ? 6 : 0, backgroundColor: ios ? "transparent" : (backgroundColor ?? t.colors.surface) }}>{bar}</RN.View>
     </RN.View>

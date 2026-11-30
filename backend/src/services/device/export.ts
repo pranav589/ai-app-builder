@@ -18,6 +18,7 @@ import { withApiClientDeps } from "@/lib/app-project/api-client"
 import { packageJson } from "@/lib/app-project/templates"
 import { scaffoldFiles } from "@app/shared/app-project/scaffold"
 import type { FileMap } from "@app/shared/verify/types"
+import { DEVICE_ENTRY, liveEntrySource } from "./live-entry"
 
 // The backend runs from backend/, but the exports and the shared Expo install live at the repo root (gitignored there).
 export const DEVICE_ROOT = path.resolve(process.cwd(), "..", ".device")
@@ -60,6 +61,37 @@ function writeFile(file: string, content: string) {
  * once. `deviceRoot` defaults to DEVICE_ROOT; tests pass a temp directory.
  */
 export function exportExpoProject(projectId: string, files: FileMap, deviceRoot = DEVICE_ROOT): string {
+  return syncExpoProject(projectId, files, deviceRoot).dir
+}
+
+/** Top-level entries that aren't project files: the shared install's link, Metro's own state (and the types Expo generates), the lane's state file. */
+const NOT_PROJECT_FILES = new Set(["node_modules", ".expo", "expo-env.d.ts", "device-lane.json"])
+
+/** Expo's CLI rewrites these on every start (adds .expo to .gitignore, tweaks tsconfig include), so once written they're left alone: comparing would call them changed every time. Neither affects the bundle. */
+const EXPO_EDITED = new Set([".gitignore", "tsconfig.json"])
+
+function listProjectFiles(dir: string, rel = ""): string[] {
+  return fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).flatMap((e) => {
+    const p = rel ? `${rel}/${e.name}` : e.name
+    if (!rel && NOT_PROJECT_FILES.has(e.name)) return []
+    return e.isDirectory() ? listProjectFiles(dir, p) : [p]
+  })
+}
+
+/** The device build's entry: loads the live-reload client, then the app's own router entry. */
+function withDeviceEntry(files: FileMap): FileMap {
+  const pkg = files["package.json"]
+  if (!pkg) return files
+  return { ...files, "package.json": JSON.stringify({ ...JSON.parse(pkg), main: DEVICE_ENTRY }, null, 2) + "\n", [DEVICE_ENTRY]: liveEntrySource }
+}
+
+/**
+ * Like exportExpoProject, but also says which files actually changed. Only changed
+ * files are written and only vanished ones removed: a running Metro watches this
+ * directory, so wiping and rewriting it would make every edit look like a rebuild
+ * of the whole app.
+ */
+export function syncExpoProject(projectId: string, files: FileMap, deviceRoot = DEVICE_ROOT): { dir: string; changed: string[] } {
   const sdkDepsDir = path.join(deviceRoot, "_deps", "sdk-58")
   if (!fs.existsSync(path.join(sdkDepsDir, "node_modules"))) throw new DeviceDepsMissingError()
   // The install only changes when device:deps reruns. Exporting against a stale
@@ -73,22 +105,35 @@ export function exportExpoProject(projectId: string, files: FileMap, deviceRoot 
   // stops the build from tracing (and bundling) the whole project just
   // because the path is dynamic.
   const outDir = path.join(/*turbopackIgnore: true*/ deviceRoot, projectId)
+  const next = { ...withDeviceEntry(files), ...scaffoldFiles(projectId) }
+  const changed: string[] = []
+  for (const [p, content] of Object.entries(next)) {
+    const file = path.join(/*turbopackIgnore: true*/ outDir, p)
+    if (fs.existsSync(file) && (EXPO_EDITED.has(p) || fs.readFileSync(file, "utf8") === content)) continue
+    writeFile(file, content)
+    changed.push(p)
+  }
   // A screen the AI has since deleted must not linger in a stale export.
-  fs.rmSync(outDir, { force: true, recursive: true })
-  for (const [p, content] of Object.entries(files)) writeFile(path.join(/*turbopackIgnore: true*/ outDir, p), content)
-  const scaffold = scaffoldFiles(projectId)
-  for (const [p, content] of Object.entries(scaffold)) writeFile(path.join(outDir, p), content)
-
-  const nodeModules = path.join(outDir, "node_modules")
-  fs.rmSync(nodeModules, { force: true, recursive: true })
-  // "junction" needs no elevated privileges on Windows; ignored (a plain symlink) elsewhere.
-  try {
-    fs.symlinkSync(path.join(sdkDepsDir, "node_modules"), nodeModules, "junction")
-  } catch {
-    fs.cpSync(path.join(sdkDepsDir, "node_modules"), nodeModules, { recursive: true })
+  if (fs.existsSync(outDir)) {
+    for (const p of listProjectFiles(outDir)) {
+      if (p in next) continue
+      fs.rmSync(path.join(outDir, p), { force: true })
+      changed.push(p)
+    }
   }
 
-  return outDir
+  const nodeModules = path.join(outDir, "node_modules")
+  if (!fs.existsSync(path.join(nodeModules, "expo"))) {
+    fs.rmSync(nodeModules, { force: true, recursive: true })
+    // "junction" needs no elevated privileges on Windows; ignored (a plain symlink) elsewhere.
+    try {
+      fs.symlinkSync(path.join(sdkDepsDir, "node_modules"), nodeModules, "junction")
+    } catch {
+      fs.cpSync(path.join(sdkDepsDir, "node_modules"), nodeModules, { recursive: true })
+    }
+  }
+
+  return { dir: outDir, changed }
 }
 
 // ---------------------------------------------------------------- device-lane state

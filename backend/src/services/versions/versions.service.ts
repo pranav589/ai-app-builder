@@ -5,6 +5,7 @@ import { getSnapshot, listSnapshots, restoreSnapshot } from "./store"
 import { diffWorkspaces } from "./diff"
 import { workspaceFromDoc } from "../verify/workspace"
 import { activeRun } from "../agent/run-store"
+import { refreshDeviceBuild } from "../device/device.service"
 
 export class VersionNotFoundError extends Error {
   status = 404
@@ -71,6 +72,7 @@ export async function restoreProjectVersion(userId: string, projectId: string, v
 
   const result = await restoreSnapshot(projectId, version, { author: userId })
   if (!result) throw new VersionNotFoundError("That version doesn't exist.")
+  refreshDeviceBuild(projectId)
 
   return { version: result.version }
 }

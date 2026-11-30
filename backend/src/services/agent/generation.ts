@@ -49,12 +49,12 @@ import { logTiming } from "../timing"
 // ---------------------------------------------------------------- foundation
 
 /** One foundation call; never throws (a broken AI answer means the caller uses its fallback). */
-async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart, existing?: DataModel) {
+async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart, designDoc: string | null, existing?: DataModel) {
   const { foundation } = getAgents()
   const hb = heartbeat(run, () => "Creating the theme package and app data")
   try {
     const base = fallbackThemes(plan)[0]
-    const { toolCalls } = await runWithTools(foundation, foundationPrompt(plan, base, new Date().toISOString().slice(0, 10), part, existing))
+    const { toolCalls } = await runWithTools(foundation, foundationPrompt(plan, base, new Date().toISOString().slice(0, 10), part, existing, designDoc))
     return toolCallsToFoundation(toolCalls)
   } catch (e) {
     console.warn(`foundation (${part}) generation failed, using fallbacks`, e instanceof Error ? e.message : e)
@@ -71,14 +71,14 @@ async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart,
  * don't wait for the seeds. Never fails: a broken schema answer falls back to
  * an empty data model, a broken seeds answer to the one example record each.
  */
-async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc): Promise<{ data: DataModel; motion?: MotionLevel; seeded: Promise<DataModel> }> {
+async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null): Promise<{ data: DataModel; motion?: MotionLevel; seeded: Promise<DataModel> }> {
   const dHash = dataHash(plan)
   let data: DataModel
   let motion: MotionLevel | undefined
   if (doc.data?.hash === dHash) {
     data = doc.data
   } else {
-    const parsed = await foundationCall(run, plan, "schema", doc.data)
+    const parsed = await foundationCall(run, plan, "schema", designDoc, doc.data)
     const fresh = parsed?.data ? withAccountFeaturesIfSignIn(plan, normalizeDataModel(parsed.data, dHash)) : emptyDataModel(dHash)
     data = doc.data ? mergeDataModels(doc.data, fresh, dHash) : fresh
     motion = parsed?.motion ? asMotionLevel(parsed.motion) : undefined
@@ -87,7 +87,7 @@ async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc): Promise<{ da
   // by a build that stopped before its seeds landed) get their full seed data.
   const thin = data.collections.filter((c) => c.seed.length <= 1)
   const schema = data
-  const seeded = thin.length ? foundationCall(run, plan, "seeds", { ...schema, collections: thin }).then((r) => withSeeds(schema, r?.data)) : Promise.resolve(schema)
+  const seeded = thin.length ? foundationCall(run, plan, "seeds", designDoc, { ...schema, collections: thin }).then((r) => withSeeds(schema, r?.data)) : Promise.resolve(schema)
   return { data, motion, seeded }
 }
 
@@ -96,10 +96,10 @@ async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc): Promise<{ da
  * doesn't touch the design keeps the creator's chosen theme). Never fails:
  * falls back to themes derived from the plan.
  */
-async function buildThemes(run: LiveRun, plan: AppPlan, doc: AppDoc): Promise<ThemePackage> {
+async function buildThemes(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null): Promise<ThemePackage> {
   const tHash = themeHash(plan)
   if (doc.themes?.hash === tHash && doc.themes.themes.length) return doc.themes
-  const parsed = await foundationCall(run, plan, "themes")
+  const parsed = await foundationCall(run, plan, "themes", designDoc)
   const list = parsed?.themes ? normalizeThemes(parsed.themes, plan) : fallbackThemes(plan)
   const keep = doc.themes?.activeId
   return { themes: list, activeId: list.some((t) => t.id === keep) ? keep! : list[0].id, hash: tHash, motion: parsed?.motion ? asMotionLevel(parsed.motion) : undefined }
@@ -276,6 +276,7 @@ async function buildShell(
   theme: AppTheme,
   platform: ProjectFiles,
   plannedPaths: string[],
+  designDoc: string | null,
   keep?: { components: ProjectFiles; layouts: ProjectFiles }
 ): Promise<ProjectFiles> {
   const templates = templateShell(plan)
@@ -283,7 +284,7 @@ async function buildShell(
   const hb = heartbeat(run, () => (keep ? "Updating navigation" : "Setting up navigation and components"))
   let toolCalls: ToolCallLog = []
   try {
-    ;({ toolCalls } = await runWithTools(shell, keep ? layoutsPrompt(plan, theme, keep.layouts, keep.components) : shellPrompt(plan, theme)))
+    ;({ toolCalls } = await runWithTools(shell, keep ? layoutsPrompt(plan, theme, keep.layouts, keep.components, designDoc) : shellPrompt(plan, theme, designDoc)))
   } catch (e) {
     console.warn("shell generation failed", e instanceof Error ? e.message : e)
   } finally {
@@ -378,12 +379,12 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     type: "status",
     text: keepShell ? "Creating the theme package and app data" : keepComponents ? "Updating navigation, themes and data" : "Setting up themes, data and navigation",
   })
-  const themesReady = buildThemes(run, plan, doc).then((t) => {
+  const themesReady = buildThemes(run, plan, doc, project.designDoc).then((t) => {
     logTiming(projectId, "foundation themes", Date.now() - t0)
     return t
   })
   const [{ data: schemaData, motion: dataMotion, seeded }, shellFiles] = await Promise.all([
-    buildData(run, plan, doc).then((r) => {
+    buildData(run, plan, doc, project.designDoc).then((r) => {
       logTiming(projectId, "foundation schema", Date.now() - t0)
       const seeded = r.seeded.then(async (full) => {
         logTiming(projectId, "foundation seeds", Date.now() - t0)
@@ -403,6 +404,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
           // Only the file paths matter for checking the shell's imports.
           { ...platformFiles(plan, { themes: [designTheme], activeId: designTheme.id, hash: "" }, doc.data ?? emptyDataModel()), ...PLATFORM_KIT_FILES },
           screens.map((s) => s.path!),
+          project.designDoc,
           // Same design: keep the components (screens are built on them) and redo only the layouts.
           keepComponents
             ? { components: oldComponents, layouts: Object.fromEntries(Object.entries(doc.files ?? {}).filter(([p]) => LAYOUT_PATH.test(p))) }
@@ -556,6 +558,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         contracts,
         motion: themes.motion ?? "subtle",
         design: plan.design,
+        designDoc: project.designDoc,
       })
       const model: ModelAdapter = async (turns, onDelta) => {
         const reply = await coderAdapter(turns, onDelta)

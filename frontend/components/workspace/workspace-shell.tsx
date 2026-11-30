@@ -371,6 +371,7 @@ export function WorkspaceShell({
         onRefreshBackend={agent.refreshBackend}
         initialIsPublic={project.isPublic}
         initialPublicSlug={project.publicSlug}
+        initialDesignDoc={project.designDoc}
       />
 
       {isDesktop ? (

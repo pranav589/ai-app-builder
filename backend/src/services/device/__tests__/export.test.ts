@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { DeviceDepsMissingError, exportExpoProject, sharedDepsPackageJson } from "@/lib/device/export"
+import { DeviceDepsMissingError, exportExpoProject, sharedDepsPackageJson, syncExpoProject } from "@/lib/device/export"
 
 let tmp: string
 
@@ -73,5 +73,39 @@ describe("exportExpoProject", () => {
     const deps = JSON.parse(sharedDepsPackageJson()).dependencies
     expect(deps).toHaveProperty("axios")
     expect(deps).toHaveProperty("@tanstack/react-query")
+  })
+})
+
+describe("syncExpoProject", () => {
+  const home = "export default function Home() {}\n"
+
+  it("reports only the files that changed, so a running Metro sees only the edit", () => {
+    installSharedDeps()
+    const files = { "app/home.tsx": home, "app/other.tsx": "// other\n", "package.json": "{}\n" }
+    expect(syncExpoProject("proj1", files, tmp).changed).toContain("app/home.tsx")
+
+    expect(syncExpoProject("proj1", files, tmp).changed).toEqual([])
+    expect(syncExpoProject("proj1", { ...files, "app/home.tsx": home + "// edited\n" }, tmp).changed).toEqual(["app/home.tsx"])
+  })
+
+  it("reports a removed file as changed and deletes it", () => {
+    installSharedDeps()
+    const { dir } = syncExpoProject("proj1", { "app/a.tsx": "", "app/b.tsx": "" }, tmp)
+    expect(syncExpoProject("proj1", { "app/a.tsx": "" }, tmp).changed).toEqual(["app/b.tsx"])
+    expect(fs.existsSync(path.join(dir, "app/b.tsx"))).toBe(false)
+  })
+
+  it("leaves files Expo's CLI rewrites alone, so they never count as an edit", () => {
+    installSharedDeps()
+    const { dir } = syncExpoProject("proj1", { "app/home.tsx": home }, tmp)
+    fs.appendFileSync(path.join(dir, ".gitignore"), ".expo/\n")
+    expect(syncExpoProject("proj1", { "app/home.tsx": home }, tmp).changed).toEqual([])
+  })
+
+  it("points the device build's entry at the live-reload client, which loads the app's own entry", () => {
+    installSharedDeps()
+    const { dir } = syncExpoProject("proj1", { "package.json": JSON.stringify({ main: "expo-router/entry" }) }, tmp)
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).main).toBe("device-entry.js")
+    expect(fs.readFileSync(path.join(dir, "device-entry.js"), "utf8")).toContain(`import "expo-router/entry"`)
   })
 })

@@ -4,6 +4,7 @@ import * as React from "react"
 import * as RN from "react-native-web"
 import glyphs from "react-native-vector-icons/glyphmaps/Ionicons.json"
 import { previewIcon } from "@app/shared/app-project/icons"
+import { config } from "../bridge"
 
 // The device draws its status bar and home indicator over the app.
 export const INSETS = { top: 54, bottom: 34, left: 0, right: 0 }
@@ -177,6 +178,8 @@ export function SymbolView({
 
 /** expo-glass-effect: iOS Liquid Glass, approximated with blur and a light rim. */
 export function GlassView({ glassEffectStyle, tintColor, isInteractive: _i, style, children, ...rest }: { glassEffectStyle?: string; tintColor?: string; isInteractive?: boolean; style?: unknown; children?: React.ReactNode; [k: string]: unknown }) {
+  // Like the device: no glass off iOS, just an unstyled view, so an app that relies on it shows up broken here too.
+  if (config.platform !== "ios") return <RN.View {...rest} style={style}>{children}</RN.View>
   const clear = glassEffectStyle === "clear"
   return (
     <RN.View {...rest} style={[style, { overflow: "hidden" }]}>
