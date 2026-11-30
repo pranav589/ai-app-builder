@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { bigserial, boolean, customType, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 // `id` is the identity provider's user id (a Supabase Auth id).
 export const users = pgTable("users", {
@@ -117,6 +117,30 @@ export const agentEvents = pgTable(
 );
 
 export type AgentRunRow = typeof agentRuns.$inferSelect;
+
+// One row per model call, tagged with the run and build step that made it
+// (lib/usage). No foreign keys: spend history outlives a deleted project.
+// Created by db/sql/llm-usage.sql (npm run db:sql).
+export const llmUsage = pgTable(
+  "llm_usage",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    runId: text("run_id"),
+    projectId: text("project_id"),
+    step: text("step"),
+    screenId: text("screen_id"),
+    agent: text("agent").notNull(),
+    model: text("model").notNull(),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    cachedTokens: integer("cached_tokens").notNull().default(0),
+    reasoningTokens: integer("reasoning_tokens").notNull().default(0),
+    costInr: doublePrecision("cost_inr"),
+    ms: integer("ms"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("llm_usage_project_created").on(t.projectId, t.createdAt), index("llm_usage_run").on(t.runId)]
+);
 
 // ---------------------------------------------------------------- app snapshots
 // Every committed version of a project's app document (lib/app-runtime/app-doc.ts).

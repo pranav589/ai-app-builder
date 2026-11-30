@@ -77,9 +77,17 @@ export function toolCallingMode(): ToolCallingMode {
   return process.env.AI_TOOL_CALLING?.trim().toLowerCase() === "off" ? "off" : "on"
 }
 
+// The SDK's model object hides its model id; usage records need it.
+const modelNames = new WeakMap<object, string>()
+function named(m: OpenAIChatCompletionsModel, name: string) {
+  modelNames.set(m, name)
+  return m
+}
+export const modelNameOf = (m: unknown): string => (typeof m === "string" ? m : modelNames.get(m as object)) ?? "unknown"
+
 /** The main model: planning conversations, the app shell and screens. */
 export function getModel() {
-  model ??= new OpenAIChatCompletionsModel(getClient(), process.env.AI_MODEL!)
+  model ??= named(new OpenAIChatCompletionsModel(getClient(), process.env.AI_MODEL!), process.env.AI_MODEL!)
   return model
 }
 
@@ -90,7 +98,7 @@ export function getModel() {
 export function getFastModel() {
   const name = process.env.AI_MODEL_FAST?.trim()
   if (!name) return getModel()
-  fastModel ??= new OpenAIChatCompletionsModel(getClient(), name)
+  fastModel ??= named(new OpenAIChatCompletionsModel(getClient(), name), name)
   return fastModel
 }
 
@@ -102,6 +110,6 @@ export function getFastModel() {
 export function getCoderModel() {
   const name = process.env.AI_MODEL_CODER?.trim()
   if (!name) return getModel()
-  coderModel ??= new OpenAIChatCompletionsModel(getClient(), name)
+  coderModel ??= named(new OpenAIChatCompletionsModel(getClient(), name), name)
   return coderModel
 }

@@ -13,6 +13,7 @@ import type { AgentPhase } from "@app/shared/agent/types"
 import type { EditRequest } from "./protocol"
 import type { LiveRun } from "./registry"
 import { logTiming } from "../timing"
+import { withUsageContext } from "../usage/context"
 import { refreshDeviceBuild } from "../device/device.service"
 
 export function friendlyError(e: unknown) {
@@ -48,7 +49,7 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
   const step = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
     const s = Date.now()
     try {
-      return await fn()
+      return await withUsageContext({ runId, projectId, step: name }, fn)
     } finally {
       logTiming(projectId, name, Date.now() - s)
     }

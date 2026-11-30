@@ -4,6 +4,7 @@ import { getCoderModel, reasoningEffort, reasoningProviderData, toolCallingMode,
 import { VERIFIED_CODER_INSTRUCTIONS } from "./prompts"
 import type { ModelAdapter, Turn } from "./run"
 import { logTiming } from "../timing"
+import { rawUsageOf, recordModelCall } from "../usage/record"
 import { COMPACT_NUDGE, looksLikeCutoff, retryDelayMs } from "./retry"
 import { CODER_TOOLS, stopAfterToolCalls, type ToolCallLog } from "./tools"
 
@@ -61,6 +62,7 @@ export const coderAdapter: ModelAdapter = async (turns, onDelta) => {
           if (call.name === "write_file") onDelta((call.args as { content: string }).content)
         }
       }
+      recordModelCall(agent(), rawUsageOf(result), Date.now() - started)
       const usage = result.rawResponses.at(-1)?.usage
       logTiming("agent", '"Verified coder"', Date.now() - t0, `attempts=${failures + compact + 1}${compact ? ` compact=${compact}` : ""} in=${usage?.inputTokens ?? "?"} out=${usage?.outputTokens ?? "?"} calls=${context.map((c) => c.name).join(",") || "none"}`)
       return { text, toolCalls: context, modelMs: Date.now() - t0, tokens: usage ? { prompt: usage.inputTokens, completion: usage.outputTokens } : undefined }

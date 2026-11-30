@@ -45,6 +45,7 @@ import type { LiveRun } from "./registry"
 import type { AppPlan, BuildProgress, GeneratedScreen } from "@app/shared/agent/types"
 import { emitAttempts, verifyDebugFail } from "./verify-glue"
 import { logTiming } from "../timing"
+import { withUsageContext } from "../usage/context"
 
 // ---------------------------------------------------------------- foundation
 
@@ -54,7 +55,7 @@ async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart,
   const hb = heartbeat(run, () => "Creating the theme package and app data")
   try {
     const base = fallbackThemes(plan)[0]
-    const { toolCalls } = await runWithTools(foundation, foundationPrompt(plan, base, new Date().toISOString().slice(0, 10), part, existing, designDoc))
+    const { toolCalls } = await withUsageContext({ step: `foundation:${part}` }, () => runWithTools(foundation, foundationPrompt(plan, base, new Date().toISOString().slice(0, 10), part, existing, designDoc)))
     return toolCallsToFoundation(toolCalls)
   } catch (e) {
     console.warn(`foundation (${part}) generation failed, using fallbacks`, e instanceof Error ? e.message : e)
@@ -175,7 +176,7 @@ async function checkAndFix(
     const whole = attempt === MAX_FIXES - 1
     console.warn(`[fix] ${path} attempt ${attempt + 1} (${whole ? "whole file" : "patch"}):`, blocking(problems))
     try {
-      const { toolCalls } = await runWithTools(fixer, fixPrompt(path, current, problems, whole ? "file" : "patch"))
+      const { toolCalls } = await withUsageContext({ step: "shell-fix" }, () => runWithTools(fixer, fixPrompt(path, current, problems, whole ? "file" : "patch")))
       let candidate: string | null = null
       const matchesPath = (p: string) => p === path || p.endsWith(path.split("/").pop()!)
       for (const call of toolCalls) {
@@ -284,7 +285,7 @@ async function buildShell(
   const hb = heartbeat(run, () => (keep ? "Updating navigation" : "Setting up navigation and components"))
   let toolCalls: ToolCallLog = []
   try {
-    ;({ toolCalls } = await runWithTools(shell, keep ? layoutsPrompt(plan, theme, keep.layouts, keep.components, designDoc) : shellPrompt(plan, theme, designDoc)))
+    ;({ toolCalls } = await withUsageContext({ step: "shell" }, () => runWithTools(shell, keep ? layoutsPrompt(plan, theme, keep.layouts, keep.components, designDoc) : shellPrompt(plan, theme, designDoc))))
   } catch (e) {
     console.warn("shell generation failed", e instanceof Error ? e.message : e)
   } finally {
@@ -521,7 +522,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   let releaseLead = () => {}
   const leadReady = new Promise<void>((resolve) => (releaseLead = resolve))
 
-  const buildScreen = async (screenId: string, n: number, isLead = false) => {
+  const buildScreenBody = async (screenId: string, n: number, isLead = false) => {
     const spec = plan.screens.find((s) => s.id === screenId)!
     const path = screenPath(spec)
     // A finished screen keeps the rest consistent; before one exists, the lead's draft does.
@@ -631,6 +632,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // verified: a draft that failed goes along with the verifier's complaints,
   // so they learn from its mistakes instead of waiting out its repairs.
   const tBuild = Date.now()
+  const buildScreen = (screenId: string, n: number, isLead = false) => withUsageContext({ step: "screen", screenId }, () => buildScreenBody(screenId, n, isLead))
   const queue = todo.map((id, n) => [id, n] as const)
   const drain = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) await buildScreen(next[0], next[1])

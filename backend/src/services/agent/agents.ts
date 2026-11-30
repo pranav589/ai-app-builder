@@ -13,6 +13,7 @@ import type { LiveRun } from "./registry"
 import { approveBuildTool, proposePlanTool, requestEditTool, setFoundationTool, submitFixTool } from "./tools"
 import { ToolCallStreamAccumulator } from "./tool-call-stream"
 import { logTiming } from "../timing"
+import { rawUsageOf, recordModelCall, type RawUsage } from "../usage/record"
 
 let agentsByMode: Map<ToolCallingMode, ReturnType<typeof buildAgents>> | null = null
 
@@ -151,6 +152,8 @@ export async function streamText(
   let current = agent
   for (let attempt = 1; ; attempt++) {
     let text = ""
+    let usage: RawUsage | undefined
+    const started = Date.now()
     try {
       const result = await runAgent(current, input, { stream: true, maxTurns: 1 })
       for await (const ev of result) {
@@ -158,12 +161,15 @@ export async function streamText(
         if (ev.data.type === "output_text_delta") {
           text += ev.data.delta
           onDelta(ev.data.delta)
-        } else if (ev.data.type === "model" && info) {
-          const reason = (ev.data.event as { choices?: { finish_reason?: string | null }[] })?.choices?.[0]?.finish_reason
-          if (reason) info.finishReason = reason
+        } else if (ev.data.type === "model") {
+          const chunk = ev.data.event as { choices?: { finish_reason?: string | null }[]; usage?: RawUsage }
+          usage = chunk?.usage ?? usage
+          const reason = chunk?.choices?.[0]?.finish_reason
+          if (reason && info) info.finishReason = reason
         }
       }
       await result.completed
+      recordModelCall(current, usage, Date.now() - started)
       if (result.error) throw result.error
       // Some providers only deliver the final text.
       if (!text && typeof result.finalOutput === "string") {
@@ -198,9 +204,11 @@ export async function runWithTools(agent: Agent, input: string | AgentInputItem[
   const t0 = Date.now()
   for (let attempt = 1; ; attempt++) {
     const context: ToolCallLog = []
+    const started = Date.now()
     try {
       const result = await runAgent(current, input, { maxTurns: 1, context })
       const text = typeof result.finalOutput === "string" ? result.finalOutput : ""
+      recordModelCall(current, rawUsageOf(result), Date.now() - started)
       const usage = result.rawResponses.at(-1)?.usage
       logTiming("agent", JSON.stringify(agent.name), Date.now() - t0, `attempts=${attempt} in=${usage?.inputTokens ?? "?"} out=${usage?.outputTokens ?? "?"}`)
       return { text, toolCalls: context }
@@ -247,7 +255,11 @@ export async function streamTextWithTools(
     logTiming("agent", JSON.stringify(agent.name), Date.now() - t0, `attempts=${attempt} first_token=${firstTokenMs ?? "none"}ms stream=true`)
   for (let attempt = 1; ; attempt++) {
     let text = ""
+    let usage: RawUsage | undefined
+    const started = Date.now()
     const acc = new ToolCallStreamAccumulator()
+    // A tool-calling reply makes the SDK throw (below), so the call is recorded here, not at the return.
+    const record = () => recordModelCall(current, usage, Date.now() - started)
     try {
       const result = await runAgent(current, input, { stream: true, maxTurns: 1 })
       for await (const ev of result) {
@@ -258,6 +270,7 @@ export async function streamTextWithTools(
           onDelta(ev.data.delta)
         } else if (ev.data.type === "model") {
           acc.push(ev.data.event)
+          usage = (ev.data.event as { usage?: RawUsage })?.usage ?? usage
           onToolArgsDelta?.(acc.partialArgsJson(0))
         }
       }
@@ -267,6 +280,7 @@ export async function streamTextWithTools(
         text = result.finalOutput
         onDelta(text)
       }
+      record()
       done(attempt)
       return { text, toolCalls: acc.toToolCallLog() }
     } catch (e) {
@@ -280,6 +294,7 @@ export async function streamTextWithTools(
       // this happens, so once it has at least one call, this is not a
       // real failure.
       if (acc.size) {
+        record()
         done(attempt)
         return { text, toolCalls: acc.toToolCallLog() }
       }

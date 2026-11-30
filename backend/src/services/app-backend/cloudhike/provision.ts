@@ -11,6 +11,7 @@ import { modelSchemaHash } from "@app/shared/app-runtime/data-model"
 import { backendInfo, getBackend, saveBackend, sealEnv, setDocBackend } from "../app-backend"
 import type { AppEnv } from "../contract"
 import { convertBackend } from "@/lib/agent/backend-conversion"
+import { rawUsageOf, recordModelCall } from "@/lib/usage/record"
 import { syncSchema } from "./app-data"
 import { getAccess, markRevoked, type CloudHikeAccess } from "./connect"
 import { CloudHikeRateLimitError, CloudHikeRevokedError, parseEnv, withMcp, type McpSession, type McpTool } from "./mcp"
@@ -73,8 +74,10 @@ function backendAgent() {
 
 async function complete(input: AgentInputItem[]) {
   for (let attempt = 1; ; attempt++) {
+    const started = Date.now()
     try {
       const result = await runAgent(backendAgent(), input, { maxTurns: 1 })
+      recordModelCall(backendAgent(), rawUsageOf(result), Date.now() - started)
       return typeof result.finalOutput === "string" ? result.finalOutput : ""
     } catch (e) {
       if (attempt >= 3) throw e

@@ -24,6 +24,7 @@ import { claimRepairAttempt } from "./repair-cap"
 import { AgentConfigError } from "./config"
 import type { ElementEdit } from "@app/shared/preview/protocol"
 import { logTiming } from "../timing"
+import { withUsageContext } from "../usage/context"
 import { refreshDeviceBuild } from "../device/device.service"
 
 export type AgentActionInput = {
@@ -217,7 +218,7 @@ export async function handleRepairFile(userId: string, projectId: string, path: 
   const release = holdRun(lock.id)
   let ok = false
   try {
-    const result = await repairFile(silentRun(projectId, lock.id), projectId, path, message)
+    const result = await withUsageContext({ runId: lock.id, projectId, step: "repair" }, () => repairFile(silentRun(projectId, lock.id), projectId, path, message))
     ok = true
     if (!result) return { status: 200, body: { fixed: false } }
     return { status: 200, body: { fixed: true, ...result } }
