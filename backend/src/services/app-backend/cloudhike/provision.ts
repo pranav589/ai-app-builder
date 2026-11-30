@@ -1,18 +1,12 @@
-import { randomBytes } from "node:crypto"
 import { Agent, assistant, run as runAgent, system, user, type AgentInputItem } from "@openai/agents"
-import { eq } from "drizzle-orm"
 
-import { db, messages, projects } from "@/db"
 import { getFastModel, reasoningEffort, reasoningProviderData } from "@/lib/agent/config"
 import type { LiveRun } from "@/lib/agent/registry"
 import { BACKEND_SERVICE_INFO, type BackendService } from "@app/shared/app-backend/providers"
-import { readAppDoc } from "@app/shared/app-runtime/app-doc"
-import { modelSchemaHash } from "@app/shared/app-runtime/data-model"
-import { backendInfo, getBackend, saveBackend, sealEnv, setDocBackend } from "../app-backend"
 import type { AppEnv } from "../contract"
-import { convertBackend } from "@/lib/agent/backend-conversion"
 import { rawUsageOf, recordModelCall } from "@/lib/usage/record"
-import { syncSchema } from "./app-data"
+import { syncSchema } from "../postgres-data/data"
+import { ProvisionError, runProvisionSession } from "../provision-session"
 import { getAccess, markRevoked, type CloudHikeAccess } from "./connect"
 import { CloudHikeRateLimitError, CloudHikeRevokedError, parseEnv, withMcp, type McpSession, type McpTool } from "./mcp"
 
@@ -59,7 +53,6 @@ Rules:
 - Never ask the creator questions. Never write code.`
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const msgId = () => `msg-${Date.now()}-${randomBytes(3).toString("hex")}`
 
 let engineer: Agent | null = null
 function backendAgent() {
@@ -205,116 +198,46 @@ function missingEnv(env: AppEnv, services: BackendService[]) {
   return services.flatMap((s) => REQUIRED_ENV[s].filter((k) => !env[k]).map((k) => `${BACKEND_SERVICE_INFO[s].label} (${k})`))
 }
 
-const saveRow = (projectId: string, patch: Parameters<typeof saveBackend>[2]) => saveBackend(projectId, "cloudhike", patch)
-
 /**
  * Sets up (or repairs) the CloudHike backend of an app: project, services,
- * credentials, tables, seed data. Streams its progress into the chat as one
- * assistant message. Safe to run again: everything it does is idempotent.
+ * credentials. Safe to run again: everything it does is idempotent.
  */
 export async function runBackendSetup(run: LiveRun, projectId: string, userId: string, services: BackendService[]) {
-  const [project] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1)
-  if (!project) throw new Error("project not found")
-  const previous = await getBackend(projectId)
+  await runProvisionSession({
+    providerId: "cloudhike",
+    label: "CloudHike",
+    run,
+    projectId,
+    services,
+    syncSchema,
+    setup: async ({ appName, previous, say, remember }) => {
+      const access = await getAccess(userId)
+      if (!access) throw new ProvisionError("I couldn't reach your CloudHike account. Connect it again from **Connect Backend**, then I'll finish the setup.", true)
+      try {
+        return await withMcp(access, async (session) => {
+          const done = await agentLoop(session, { appName, existingId: previous?.externalProjectId ?? null, services }, say)
+          await remember(done.projectId, done.projectName ?? appName)
 
-  const emitInfo = async (row: Awaited<ReturnType<typeof getBackend>>) => {
-    const info = backendInfo(row)
-    if (info) run.emit({ type: "backend", backend: info })
-  }
-
-  const messageId = msgId()
-  let text = ""
-  let lastLine = ""
-  const say = (line: string) => {
-    const clean = line.replace(/[<>]/g, "").trim()
-    if (!clean || clean === lastLine) return
-    lastLine = clean
-    const delta = `${text ? "\n" : ""}- ${clean}`
-    text += delta
-    run.emit({ type: "text", id: messageId, delta })
-    run.emit({ type: "status", text: clean })
-  }
-  const finish = async (final: string) => {
-    const body = `${final}${text ? `\n\n${text}` : ""}`
-    const [row] = await db
-      .insert(messages)
-      .values({ id: messageId, projectId, sender: "assistant", text: body, type: "standard", pipelineData: { backend: true } })
-      .returning()
-    run.emit({
-      type: "message_done",
-      message: { id: row.id, sender: "assistant", kind: "standard", text: row.text, createdAt: row.createdAt.toISOString() },
-    })
-  }
-
-  await emitInfo(await saveRow(projectId, { status: "provisioning", services, error: null }))
-  run.emit({ type: "message_start", id: messageId })
-  run.emit({ type: "status", text: "Connecting to CloudHike" })
-
-  const access = await getAccess(userId)
-  if (!access) {
-    await emitInfo(await saveRow(projectId, { status: "error", error: "reconnect" }))
-    await finish("I couldn't reach your CloudHike account. Connect it again from **Connect Backend**, then I'll finish the setup.")
-    return
-  }
-
-  try {
-    const result = await withMcp(access, async (session) => {
-      const done = await agentLoop(session, { appName: project.name, existingId: previous?.externalProjectId ?? null, services }, say)
-      await saveRow(projectId, { externalProjectId: done.projectId, externalProjectName: done.projectName ?? project.name })
-
-      // Variables appear once each service is ready; give slow ones a little longer.
-      say("Collecting the project's connection settings")
-      let env: AppEnv = {}
-      for (let i = 0; i < 4; i++) {
-        env = await fetchEnv(access, session, done)
-        if (!missingEnv(env, services).length) break
-        await sleep(8000)
+          // Variables appear once each service is ready; give slow ones a little longer.
+          say("Collecting the project's connection settings")
+          let env: AppEnv = {}
+          for (let i = 0; i < 4; i++) {
+            env = await fetchEnv(access, session, done)
+            if (!missingEnv(env, services).length) break
+            await sleep(8000)
+          }
+          const missing = missingEnv(env, services)
+          if (missing.length) throw new SetupFailed(`These services aren't ready on CloudHike yet: ${missing.join(", ")}. Try again in a minute.`)
+          return { externalProjectId: done.projectId, externalProjectName: done.projectName ?? appName, env }
+        })
+      } catch (e) {
+        if (e instanceof CloudHikeRevokedError) {
+          await markRevoked(userId)
+          throw new ProvisionError("CloudHike no longer accepts this connection (it may have been disconnected in your CloudHike settings). Connect your account again to finish the setup.", true)
+        }
+        if (e instanceof SetupFailed || e instanceof CloudHikeRateLimitError) throw new ProvisionError(e.message)
+        throw e
       }
-      const missing = missingEnv(env, services)
-      if (missing.length) throw new SetupFailed(`These services aren't ready on CloudHike yet: ${missing.join(", ")}. Try again in a minute.`)
-      return { done, env }
-    })
-
-    // Tables for the app's data model, seeded once.
-    const doc = readAppDoc(project.previewScreens)
-    say("Creating the app's tables and sample data")
-    if (doc.data) await syncSchema(result.env, doc.data)
-
-    const row = await saveRow(projectId, {
-      status: "ready",
-      externalProjectId: result.done.projectId,
-      externalProjectName: result.done.projectName ?? project.name,
-      envEnc: sealEnv(result.env),
-      schemaHash: doc.data ? modelSchemaHash(doc.data) : null,
-      error: null,
-      connectedAt: previous?.connectedAt ?? new Date(),
-    })
-    // The app now runs on CloudHike in the preview (and in exports).
-    await setDocBackend(projectId, { provider: "cloudhike", projectRef: result.done.projectId })
-    await emitInfo(row)
-
-    const conversion = await convertBackend(run, projectId, "connect").catch((e) => {
-      console.error("backend-conversion (connect) failed", projectId, e)
-      return { converted: false, message: undefined }
-    })
-
-    await finish(
-      `Your app is connected to **CloudHike**. ${services.map((s) => BACKEND_SERVICE_INFO[s].label).join(", ")} ${services.length === 1 ? "is" : "are"} live in the project **${result.done.projectName ?? project.name}**, and the preview now stores, loads and syncs real data there.${conversion.message ? ` ${conversion.message}` : ""}`
-    )
-  } catch (e) {
-    let reason: string
-    if (e instanceof CloudHikeRevokedError) {
-      await markRevoked(userId)
-      reason = "reconnect"
-      await finish("CloudHike no longer accepts this connection (it may have been disconnected in your CloudHike settings). Connect your account again to finish the setup.")
-    } else if (e instanceof SetupFailed || e instanceof CloudHikeRateLimitError) {
-      reason = e.message
-      await finish(`I couldn't finish the CloudHike setup. ${e.message}`)
-    } else {
-      console.error("backend setup failed", projectId, e)
-      reason = "Something went wrong while setting up CloudHike. Please try again."
-      await finish(`I couldn't finish the CloudHike setup. ${reason}`)
-    }
-    await emitInfo(await saveRow(projectId, { status: previous?.status === "ready" ? "ready" : "error", error: reason }))
-  }
+    },
+  })
 }

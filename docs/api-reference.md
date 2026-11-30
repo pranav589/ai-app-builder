@@ -446,8 +446,8 @@ never conflicts with a concurrent build writing screens.
 
 ## Backend (pluggable providers)
 
-An app's backend runs on a **provider** (`shared/app-backend/providers.ts`; only `cloudhike`
-today). The routes below are the same for every provider: the server looks up which provider
+An app's backend runs on a **provider** (`shared/app-backend/providers.ts`: `cloudhike` and
+`supabase`). The routes below are the same for every provider: the server looks up which provider
 the app is on and hands the work to that provider's adapter.
 
 ### `GET /api/projects/[projectId]/backend`
@@ -687,12 +687,12 @@ content-type: application/json
 
 **Errors**: same shape as `POST /data` above (`{ "error": "..." }`), same status codes. A
 ZIP/GitHub export's self-host server (`server/index.ts`) answers the identical routes, mapped by
-hand (no Express there) in `cloudhike/self-host.ts` `SERVER_INDEX`.
+hand (no Express there) in `self-host-files.ts` `SERVER_INDEX`.
 
 ---
 
 ### `GET /api/backend-providers/:provider/connect`
-Start linking the creator's account on `provider` (e.g. `cloudhike`), an OAuth-like flow.
+Start linking the creator's account on `provider` (`cloudhike` or `supabase`), an OAuth-like flow.
 **Always a redirect**, not JSON. (Was `GET /api/cloudhike/connect`.)
 
 - **Request**: query params `projectId` (required), `services` (comma list), `reconnect` ("1")
@@ -837,7 +837,7 @@ Download the full project as a standalone, runnable Expo project in a `.zip` arc
   `lib/api.ts`/`lib/api-config.ts` and screens calling the REST routes above (connecting a backend
   converts them -- see `docs/architecture.md` §6), so the zip just contains those files as stored;
   nothing is swapped at export time. It still includes the provider's self-host files: `server/`
-  (a self-host server answering the same REST routes, `cloudhike/self-host.ts`), `server/.env.example`,
+  (a self-host server answering the same REST routes, `self-host-files.ts`), `server/.env.example`,
   `.env.example` and a README section with step-by-step instructions for running either way.
 - **Connected apps generated before the redesign**: if the project still carries a legacy
   `lib/backend/index.ts` and its backend is connected (any provider), `lib/backend/index.ts` is

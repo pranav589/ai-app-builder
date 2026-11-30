@@ -15,5 +15,6 @@ describe("backend provider registry", () => {
 
   it("answers the provider a stored row was set up with", () => {
     expect(providerFor({ provider: "cloudhike" }).id).toBe("cloudhike")
+    expect(providerFor({ provider: "supabase" }).id).toBe("supabase")
   })
 })

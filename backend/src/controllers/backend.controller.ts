@@ -70,7 +70,7 @@ export async function callback(req: Request, res: Response, next: NextFunction) 
     }
 
     try {
-      await provider.connect.complete(req.user.id, code)
+      await provider.connect.complete(req.user.id, code, String(req.query.state))
     } catch (e) {
       console.error(`${provider.id} connect failed`, e instanceof ConnectError ? e.code : e)
       const code = e instanceof ConnectError ? e.code : ""

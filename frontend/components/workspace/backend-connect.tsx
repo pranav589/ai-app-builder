@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Timer,
   Unplug,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "cn";
@@ -112,15 +113,22 @@ function ServiceList({
   );
 }
 
-function ProviderMark({ className }: { className?: string }) {
+// One entry per provider: the compiler flags a new provider id until it has a mark here.
+const PROVIDER_MARKS: Record<BackendProviderId, { icon: LucideIcon; tone: string }> = {
+  cloudhike: { icon: Cloud, tone: "bg-sky-500/10 text-sky-600 dark:text-sky-400" },
+  supabase: { icon: Zap, tone: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" },
+};
+
+function ProviderMark({ provider }: { provider: BackendProviderId }) {
+  const { icon: Icon, tone } = PROVIDER_MARKS[provider];
   return (
     <span
       className={cn(
-        "flex size-9 shrink-0 items-center justify-center rounded-(--r-sm) bg-sky-500/10 text-sky-600 dark:text-sky-400",
-        className,
+        "flex size-9 shrink-0 items-center justify-center rounded-(--r-sm)",
+        tone,
       )}
     >
-      <Cloud className="size-4.5" />
+      <Icon className="size-4.5" />
     </span>
   );
 }
@@ -229,7 +237,7 @@ function ConnectDialog({
                       : "border-border hover:bg-muted/60",
                   )}
                 >
-                  <ProviderMark />
+                  <ProviderMark provider={id} />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2 text-sm font-medium">
                       {p.label}
@@ -401,7 +409,7 @@ function ConnectedPopover({
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 gap-3 p-3.5">
         <div className="flex items-center gap-3">
-          <ProviderMark />
+          <ProviderMark provider={backend.provider} />
           <div className="min-w-0 flex-1">
             <p className="text-sm font-medium">{label} backend</p>
             <p className="truncate text-xs text-muted-foreground">

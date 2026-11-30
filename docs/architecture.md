@@ -493,7 +493,7 @@ flowchart LR
     Hosted --> Ops["lib/app-backend/app-ops.ts\n(shared op dispatcher, provider-neutral)"]
     Self --> Ops
     Preview["Builder preview\n/api/projects/[id]/backend/data"] --> Ops
-    Ops --> Data["provider AppServices\n(CloudHike: lib/app-backend/cloudhike/app-data.ts:\nPostgres, S3, CloudHike Auth)"]
+    Ops --> Data["provider AppServices\n(shared Postgres data plane +\nthe provider's auth and storage)"]
 ```
 
 **Who may touch which record.** A key that ships inside every built app can't be a credential, so the
@@ -515,7 +515,7 @@ is checked), tables are created parents-first and seeded parents-first, and a co
 sets (a unique index, e.g. `[["post", "ownerId"]]` so a person likes a post once). Declared `derived` fields
 (`{ count: "likes.post" }`, `{ exists: "likes.post", by: "owner" }`) are computed in SQL on every read, never
 stored; a count ignores the child collection's read rule (it exposes no rows). The `query` op
-(`shared/app-runtime/query.ts` validates and normalises it, `cloudhike/query-sql.ts` compiles it) filters
+(`shared/app-runtime/query.ts` validates and normalises it, `postgres-data/query-sql.ts` compiles it) filters
 (AND only), sorts by up to two keys and pages by keyset cursor (compared at millisecond precision, the
 precision a cursor carries); relation expansion happens in the dispatcher by querying the parent collection
 through the same access rules. `relation` is added in one place per layer (the field-type lists in
@@ -530,7 +530,7 @@ user and the hash so local data isn't reseeded) and rewrites the two data files.
 keyed on `modelSchemaHash` (fields, relations and unique sets only), not on the plan hash, so an edit that adds
 a field syncs and a re-seed doesn't. Without this an edit changed `data/types.ts` and nothing else.
 
-`app-ops.ts`, `contract.ts`, the provider's data plane (CloudHike: `cloudhike/app-data.ts`),
+`app-ops.ts`, `contract.ts`, the shared Postgres data plane (`postgres-data/`) and the provider's `services.ts`,
 `shared/app-runtime/data-model-types.ts` and `shared/app-runtime/access.ts` have no builder-only imports on purpose: the provider's
 `selfHost()` (CloudHike: `cloudhike/self-host.ts`) copies them verbatim into a ZIP/GitHub export's `server/`,
 so the self-hosted server runs the exact logic the preview does. Credentials stay encrypted in
@@ -544,7 +544,7 @@ so moving to another vendor (or our own system) means a new adapter, not edits a
 | Seam | Interface | Picked in | Today |
 |---|---|---|---|
 | Builder sign-in | `IdentityProvider` (`lib/identity/types.ts`): `signUp`, `signIn`, `getSessionUser`, `signOut` | `lib/identity/index.ts` (`identity`) | Supabase Auth for the password check + our own `user_sessions` (`identity/supabase.ts`, `identity/sessions.ts`) |
-| Creators' app backends | `BackendProvider` (`lib/app-backend/types.ts`): `connect`, `provision`, `syncSchema`, `runtime` → `AppServices`, `readFile`, `selfHost` | `lib/app-backend/registry.ts`, per app via `app_backends.provider` | CloudHike (`app-backend/cloudhike/`) |
+| Creators' app backends | `BackendProvider` (`lib/app-backend/types.ts`): `connect`, `provision`, `syncSchema`, `runtime` → `AppServices`, `readFile`, `selfHost` | `lib/app-backend/registry.ts`, per app via `app_backends.provider` | CloudHike (`app-backend/cloudhike/`), Supabase (`app-backend/supabase/`) |
 
 Notes on each:
 
@@ -563,15 +563,40 @@ Notes on each:
   op protocol (`app-ops.ts`) only ever sees `AppServices` (`contract.ts`), so generated app code and
   exports never change per provider.
 
-**Adding a backend provider (e.g. Supabase):**
+**Shared pieces a provider composes** (all in `backend/src/services/app-backend/`, none names a provider):
+
+| Piece | What it gives a provider |
+|---|---|
+| `connections.ts` + `provider_connections` table | Where the creator's account link is stored, encrypted, one row per user and provider (access token, optional refresh token and expiry, non-secret `meta`) |
+| `postgres-data/` | The whole Postgres data plane (tables, queries, schema sync, pools) for any provider that hands out a connection string |
+| `compose-services.ts`, `uploads.ts` | `composeServices({ authApi, uploadFile })` builds the provider's `AppServices`; `uploads.ts` holds the file type/size rules and key format every provider shares |
+| `provision-session.ts` | `runProvisionSession`: the `app_backends` row, chat progress, table sync, pointing the app at the backend, code conversion and failure handling. A provider only supplies `setup()` and throws `ProvisionError` for things the creator can act on |
+| `self-host-files.ts`, `backend-readme.ts` | The export's `server/` and README section; a provider names its own files, env keys and packages |
+
+**Adding a backend provider** (Supabase was added this way):
 1. Add an entry to `BACKEND_PROVIDERS` in `shared/app-backend/providers.ts` (label, tagline, dashboard
    URL, billing note, offered/required services). The Connect dialog renders it from there.
-2. Add `backend/src/services/app-backend/<id>/` with an `index.ts` exporting a `BackendProvider`:
-   account link (authorize URL + code exchange; its callback is `/api/backend-providers/<id>/callback`),
-   provisioning (save the row with `saveBackend(projectId, "<id>", …)` and `setDocBackend`),
-   `runtime()` implementing `AppServices`, `readFile`, `syncSchema` and `selfHost()`.
-3. Add one line to `PROVIDERS` in `lib/app-backend/registry.ts` (the registry test fails until
-   every catalogue entry has an adapter).
+2. Add `backend/src/services/app-backend/<id>/` exporting a `BackendProvider` from `index.ts`. Write
+   only what is the provider's own: `connect.ts` (authorize URL + code exchange, tokens kept with
+   `connections.ts`; the callback is `/api/backend-providers/<id>/callback`), `provision.ts`
+   (`setup()` for `runProvisionSession`), `auth.ts` and `storage.ts` (end-user sign-in and files), and
+   `services.ts` (`composeServices` + `readFile`, which `self-host.ts` copies into exports). Data,
+   schema sync, the op protocol and uploads rules are reused.
+3. Add one line to `PROVIDERS` in `app-backend/registry.ts` (the registry test fails until every
+   catalogue entry has an adapter) and one entry to `PROVIDER_MARKS` in
+   `frontend/components/workspace/backend-connect.tsx` (a `Record` over the provider ids, so it fails
+   to compile until added).
+4. Document its env variables in `.env.example` (an unconfigured provider reports
+   `isConfigured() === false` and the Connect dialog disables it).
+
+**Supabase as a backend provider** differs from CloudHike in how it is set up, not in what the app
+sees: OAuth against the Management API (access tokens expire hourly, so `getAccessToken` refreshes and
+rotates them), then fixed steps instead of an AI agent: create a project in the creator's first
+organization, wait for `ACTIVE_HEALTHY`, read the `anon`/`service_role` keys and the pooler
+host, enable email autoconfirm, create a private `uploads` bucket. The database password only exists at
+creation, so it is stored with the project credentials as soon as the project exists and a retry
+reuses it. End users sign in through Supabase Auth (GoTrue) REST and files go through Storage REST with
+the service-role key, which never leaves the server.
 
 ---
 
@@ -709,7 +734,7 @@ use it to check a new database against a live one before moving data.
 
 - **Drizzle-managed**: `user_sessions` (builder sign-in sessions; hashed token, 30-day expiry; named to stay
   apart from Supabase's own `auth.sessions`), `agent_runs` / `agent_events` (run mutex + SSE log),
-  `app_snapshots` (version history), `cloudhike_connections` / `app_backends`
+  `app_snapshots` (version history), `provider_connections` / `app_backends`
   (backend-connect feature, secrets encrypted via `lib/crypto/secret-box.ts`),
   `github_connections` / `project_github_links` (GitHub export tokens and repository links),
   `builds` / `project_app_identities` / `expo_connections` / `web_deployments` (Publish / EAS builds and web hosting subsystem,

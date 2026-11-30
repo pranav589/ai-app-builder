@@ -40,11 +40,11 @@ export type FrameHandlers = {
   onElementRect?: (eid: string, rect: SelectedElement["rect"]) => void
 }
 
-type Entry = { handlers: React.RefObject<FrameHandlers> }
+type Entry = { handlers: React.RefObject<FrameHandlers>; mode: PreviewMode }
 
 type RuntimeContextValue = {
   theme: AppTheme | null
-  register: (win: Window, handlers: React.RefObject<FrameHandlers>) => () => void
+  register: (win: Window, handlers: React.RefObject<FrameHandlers>, mode: PreviewMode) => () => void
   post: (win: Window, msg: HostMessage) => void
   /** Latest values, sent to a frame when it starts. */
   latest: React.RefObject<{ modules: Record<string, string>; planned: PlannedRoute[]; snapshot: RuntimeSnapshot; theme: AppTheme | null; themes: AppTheme[] }>
@@ -336,7 +336,13 @@ export function AppRuntimeProvider({
             await backend.auth.resetPassword({ email: str(obj(data).email) })
             return null
           }
-          if (httpMethod === "GET" && url === "/auth/me") return backend.auth.current()
+          if (httpMethod === "GET" && url === "/auth/me") {
+            const user = await backend.auth.current()
+            // Canvas screens are for designing, so they show the app's sample user rather than the
+            // sign-in page every protected screen redirects a signed-out visitor to. The phone preview
+            // (interactive) still behaves like the real app.
+            return user ?? (entry.mode === "static" ? { id: "sample-user", ...model.user } : null)
+          }
           if (httpMethod === "POST" && url === "/uploads") return backend.storage.upload({ dataUrl: str(obj(data).dataUrl), name: str(obj(data).name) || undefined })
           throw new BackendError(`That request isn't supported yet (${httpMethod} ${url}).`)
         }
@@ -347,7 +353,7 @@ export function AppRuntimeProvider({
           throw new BackendError("That action isn't supported yet.")
       }
     },
-    [backend, persistMedia]
+    [backend, model, persistMedia]
   )
 
   React.useEffect(() => {
@@ -398,8 +404,8 @@ export function AppRuntimeProvider({
     return () => window.removeEventListener("message", onMessage)
   }, [handleRpc, post, sendTheme])
 
-  const register = React.useCallback((win: Window, handlers: React.RefObject<FrameHandlers>) => {
-    frames.current.set(win, { handlers })
+  const register = React.useCallback((win: Window, handlers: React.RefObject<FrameHandlers>, mode: PreviewMode) => {
+    frames.current.set(win, { handlers, mode })
     return () => {
       if (frames.current.get(win)?.handlers === handlers) frames.current.delete(win)
     }
@@ -479,7 +485,7 @@ export function RuntimeFrame({
   React.useEffect(() => {
     const win = ref.current?.contentWindow
     if (!win) return
-    return register(win, handlersRef)
+    return register(win, handlersRef, initial.current.mode)
   }, [register, doc])
 
   const first = React.useRef(true)

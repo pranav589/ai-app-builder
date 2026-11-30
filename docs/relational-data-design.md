@@ -17,7 +17,7 @@ accounts). Three gaps block those apps:
    (`shared/app-runtime/data-model.ts:12`). A comment's post, a like's user, a follow's target are all faked
    as strings.
 2. **No queries.** `AppDataApi.list(collection)` takes no arguments (`backend/src/services/app-backend/contract.ts:25`).
-   CloudHike's implementation returns the newest 1000 rows (`cloudhike/app-data.ts:282`) and `snapshot`
+   CloudHike's implementation returns the newest 1000 rows (`postgres-data/data.ts`) and `snapshot`
    loads every collection whole (`app-ops.ts:36`). No filter, sort, pagination or joins.
 3. **No ownership.** The server never looks at who is calling a data op. `ctx.session` is only used by `auth.*`
    ops (`app-ops.ts:41,72-78`). The per-project app key ships inside every built app, so today **anyone holding
@@ -39,7 +39,7 @@ a user-written rule language, computed fields beyond count/exists.
 - **Declarative and small.** The AI picks from a short fixed vocabulary; the platform validates it with the
   manifest validator and enforces it in exactly one place. No expression language.
 - **One semantics, many runtimes.** Today the same list/insert/update/remove behaviour is written separately in
-  `cloudhike/app-data.ts` (Postgres), `frontend/lib/backend/local-backend.ts` (localStorage),
+  `postgres-data/data.ts` (Postgres), `frontend/lib/backend/local-backend.ts` (localStorage),
   `verify/gates/render.ts` `handleHttp` (in-memory), and copied into self-host exports. Adding filters,
   rules and relations to each by hand would drift. So the semantics live in a **pure shared module**
   and each runtime is a thin adapter (§6).
@@ -126,7 +126,7 @@ Exactly one place: `runAppOp` in `app-ops.ts`, using a pure `checkAccess(rule, u
 module (§6) so the local backend applies the same logic.
 
 - Resolve the caller once per request: `auth.current(ctx.session)`.
-  **Verify:** the CloudHike implementation is a remote HTTP call (`cloudhike/app-data.ts:466`, `/get-session`).
+  **Verify:** the CloudHike implementation is a remote HTTP call (`cloudhike/auth.ts`, `/get-session`).
   A per-request round trip on every data op is a latency cost; add a short in-process cache keyed by token
   (suggest 30-60 s, and evict on `signOut`). I have not confirmed the token format; if it is a verifiable JWT,
   local verification would remove the call entirely.

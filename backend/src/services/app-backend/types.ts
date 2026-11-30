@@ -30,8 +30,8 @@ export interface BackendProvider {
     isConfigured(): boolean
     /** Where to send the browser; the provider redirects back to its callback route with `state` and a code. */
     authorizeUrl(state: string): string
-    /** Exchanges the code and stores the creator's access. Throws ConnectError. */
-    complete(userId: string, code: string): Promise<void>
+    /** Exchanges the code and stores the creator's access. `state` is the nonce `authorizeUrl` was given (for providers that bind it, e.g. PKCE). Throws ConnectError. */
+    complete(userId: string, code: string, state: string): Promise<void>
     hasConnection(userId: string): Promise<boolean>
     /** Forgets the stored access here (the creator may also revoke it on the provider's side). */
     forget(userId: string): Promise<void>

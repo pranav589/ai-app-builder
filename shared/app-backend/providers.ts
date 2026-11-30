@@ -36,6 +36,14 @@ export const BACKEND_PROVIDERS = {
     services: ["postgres", "auth", "storage", "email", "jobs"],
     required: ["postgres", "auth", "storage"],
   },
+  supabase: {
+    label: "Supabase",
+    tagline: "A new Supabase project with Postgres, Auth and Storage, in your own Supabase organization.",
+    dashboardUrl: "https://supabase.com/dashboard",
+    billing: "Usage is billed to your Supabase organization. A free organization can only keep two active projects.",
+    services: ["postgres", "auth", "storage"],
+    required: ["postgres", "auth", "storage"],
+  },
 } as const satisfies Record<string, ProviderInfo>
 
 export type BackendProviderId = keyof typeof BACKEND_PROVIDERS
