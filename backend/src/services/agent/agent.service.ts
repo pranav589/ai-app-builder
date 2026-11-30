@@ -183,7 +183,7 @@ export async function handleCanvasEdits(
     await finishRun(lock.id, ok ? "succeeded" : "failed").catch((e) =>
       console.error("releasing canvas-edit lock failed", e)
     )
-    if (ok) void refreshDeviceBuild(projectId)
+    if (ok) refreshDeviceBuild(projectId)
   }
 }
 
@@ -196,6 +196,7 @@ export async function handleThemeSwitch(userId: string, projectId: string, theme
   if (!targetTheme) return { status: 404, body: { error: "That theme doesn't exist." } }
 
   await dbUpdateTheme(projectId, userId, themeId, targetTheme.colors.primary)
+  refreshDeviceBuild(projectId)
   return { status: 200, body: { ok: true, themeId } }
 }
 
@@ -236,7 +237,7 @@ export async function handleRepairFile(userId: string, projectId: string, path: 
     await finishRun(lock.id, ok ? "succeeded" : "failed").catch((e) =>
       console.error("releasing repair lock failed", e)
     )
-    if (ok) void refreshDeviceBuild(projectId)
+    if (ok) refreshDeviceBuild(projectId)
   }
 }
 

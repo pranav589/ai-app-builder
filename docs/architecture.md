@@ -156,16 +156,31 @@ Key properties of this flow:
   in-memory stream, so a client reconnect (or a page it opens from a second tab)
   can resume mid-run. With the inline runner, a flush wakes the SSE follower in-process
   instead of it waiting for its next poll.
-- **Phone builds stay warm.** Once a project has a device build, every run, repair or
-  canvas edit that commits a new version rebuilds it in the background
-  (`refreshDeviceBuild`, `lib/device/device.service.ts`), so the QR dialog opens on a
-  current build and Metro's per-project caches stay warm (a cold first export is ~60s,
-  a warm one a few seconds). A project that hasn't used the phone preview yet gets one
-  throwaway warm-up export after its first build instead (`warmDeviceExport`, one at a
-  time across the server). A build uploads only files whose hash changed since the
-  previous build; unchanged ones are served from where an earlier build put them
-  (`locations.json` beside `hashes.json`, read by `lib/device/manifest.ts`). Builds are
-  never deleted, which this relies on.
+- **Phone builds stay warm, and the phone is told.** Anything that changes a project's files (a run,
+  repair, canvas edit, theme switch, version restore, backend connect/disconnect) calls
+  `refreshDeviceBuild` (`services/device/device.service.ts`), debounced so a burst is one update.
+  - **A phone that is following the project** (its live socket is connected) gets a *hot update*:
+    a long-lived Metro per active project (`hot.ts`, at most 3, least-recently-used evicted, idle ones
+    stopped) re-bundles in well under a second, the bundle is served from memory by this server
+    (`GET /api/device/:id/bundle/:hash`) and every connected phone is told over a WebSocket
+    (`live-socket.ts`) that an update is ready. No polling: the phone's device entry (`live-entry.ts`,
+    injected as the build's `main` by `export.ts`, never part of the stored project) only waits for the
+    signal and shows an "Update ready" notice. **The person must close and reopen the project in Expo Go
+    to apply it**: tested on a real phone, Expo Go gives a running production app no way to fetch a new
+    manifest (`DevSettings.reload()` is empty, `ExpoUpdates.reload()` restarts from the cache,
+    `fetchUpdateAsync()` is refused, reopening the project's own link does nothing). Reopening fetches
+    the manifest, which now names the hot bundle. Hands-off updates would need Fast Refresh over a dev
+    bundle, or a custom development build instead of Expo Go.
+  - **Otherwise** the full build is refreshed in the background (`expo export`, ~9 s warm, ~60 s cold),
+    and a project that has never used phone preview gets a first build once it has screens, so its first
+    QR is already there. A hot update that has settled is followed 20 s later by a full build, so the
+    durable (S3) state catches up and survives a restart; when it lands it replaces the hot bundle.
+  - A change to anything but code (fonts, images, `app.json`) skips the hot path, because the hot update
+    carries only a new JS bundle and takes assets from the last full build.
+  - `exportExpoProject` only writes files that changed (`syncExpoProject`), because the running Metro
+    watches that directory. A build uploads only files whose hash changed since the previous build
+    (`locations.json` beside `hashes.json`, read by `manifest.ts`). Builds are never deleted, which this relies on.
+  - Hot bundles, Metro processes and sockets live in one process, like agent runs.
 
 ---
 

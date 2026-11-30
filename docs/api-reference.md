@@ -782,8 +782,22 @@ above (usually `{"status": "building"}` on the first response) -- follow `GET` (
 opens (`exp://<host>/api/device/[projectId]/manifest`). Reads the `expo-platform` request header
 (`ios` or `android`, defaulting to `android`) and returns an Expo Updates protocol manifest
 (`multipart/mixed`, a `manifest` JSON part and an empty `extensions` part) pointing at presigned
-S3 URLs for that platform's bundle and assets. 404s (plain text, not a manifest) when the
-project has no ready build yet, or the ready build was made for the other platform.
+S3 URLs for that platform's bundle and assets, or, after a hot update, for a bundle served by
+`GET /api/device/[projectId]/bundle/[hash]` below. The app's `extra.deviceLive` carries the live
+socket's URL and the running bundle's hash. A rebuild in progress keeps serving the previous
+build. 404s (plain text, not a manifest) when the project has no build yet, or the build was made
+for the other platform.
+
+### `GET /api/device/[projectId]/bundle/[hash]`
+**Public, unauthenticated.** The hot-update JS bundle named by a manifest, gzipped
+(`Content-Encoding: gzip`, `application/javascript`, immutable cache). 404 once a newer hot bundle
+has replaced it, or after a full build took over.
+
+### `WS /api/device/[projectId]/live`
+**Public, unauthenticated** WebSocket the phone's device entry connects to (query `hash` = the bundle
+it is running). The server sends `{"type": "update", "hash": "<bundle hash>"}` when a newer hot bundle
+is ready, including right after connect if the phone missed one. It carries nothing the manifest
+doesn't. Connecting also starts that project's Metro, so the first edit finds it warm.
 
 ---
 

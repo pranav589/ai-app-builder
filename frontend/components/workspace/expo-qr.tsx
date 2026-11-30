@@ -76,6 +76,7 @@ function useDeviceBuild(projectId: string, active: boolean) {
 
   return {
     build,
+    loaded: buildQuery.isSuccess,
     busy: startMutation.isPending,
     stopping: stopMutation.isPending,
     stop: () => {
@@ -99,12 +100,23 @@ export function ExpoQrDialog({
   onOpenChange: (open: boolean) => void
   projectId: string
 }) {
-  const { build, busy, stopping, stop, error, start } = useDeviceBuild(projectId, open)
+  const { build, loaded, busy, stopping, stop, error, start } = useDeviceBuild(projectId, open)
   const building = build.status === "building"
   // A build holds one platform only, so a phone of the other kind needs its own build.
   const [platform, setPlatform] = React.useState<BuildPlatform>("android")
   const url = build.status === "ready" && build.platform === platform ? build.manifestUrl ?? null : null
   const [copied, setCopied] = React.useState(false)
+
+  // Opening the dialog is the request for a QR: show the phone's existing build, or start one,
+  // instead of waiting for a button press. A failed build isn't retried on its own (it would fail the same way).
+  const checked = React.useRef(false)
+  React.useEffect(() => {
+    if (!open) checked.current = false
+    if (!open || !loaded || checked.current) return
+    checked.current = true
+    if (build.platform) setPlatform(build.platform)
+    if (build.status === "none" || (build.status === "ready" && build.stale)) start(build.platform ?? platform)
+  }, [open, loaded, build, platform, start])
 
   React.useEffect(() => {
     if (!copied) return
@@ -116,10 +128,10 @@ export function ExpoQrDialog({
     ? [
         "Install Expo Go from the App Store or Google Play.",
         'Open Expo Go, tap "Enter URL manually", and paste the link below.',
-        "Made more changes? Press Rebuild, then force-close and reopen the app on your phone.",
+        "Made changes? The app on your phone tells you when they are ready. Then close it and reopen it from Expo Go.",
       ]
     : [
-        "Press Build for phone. The first build takes a little while.",
+        "Your phone build is starting now. The first one takes a little while.",
         "Install Expo Go from the App Store or Google Play.",
         'Open Expo Go, tap "Enter URL manually", and paste the link once it\'s ready.',
       ]
@@ -142,7 +154,10 @@ export function ExpoQrDialog({
               size="sm"
               variant={platform === p ? "secondary" : "ghost"}
               disabled={building}
-              onClick={() => setPlatform(p)}
+              onClick={() => {
+                setPlatform(p)
+                if (build.platform !== p) start(p)
+              }}
             >
               {p === "ios" ? "iPhone" : "Android"}
             </Button>

@@ -22,6 +22,8 @@ import { and, eq } from "drizzle-orm"
 import { db, deviceBuilds } from "@/db"
 import { withBackend } from "@/lib/app-project/with-backend"
 import { DEVICE_ROOT, DeviceDepsMissingError, exportExpoProject } from "@/lib/device/export"
+import { clearHot } from "./hot"
+import { killTree } from "./kill-tree"
 import { getObjectJson, putObject } from "@/lib/storage"
 import { logTiming } from "@/lib/timing"
 import type { BuildPlatform } from "@app/shared/api-types"
@@ -80,12 +82,6 @@ async function mapConcurrent<T>(items: T[], limit: number, fn: (item: T) => Prom
 type Run = { child?: ChildProcess }
 const runs = new Map<string, Run>()
 
-function killTree(child: ChildProcess) {
-  // Metro spawns worker processes; on Windows child.kill() would leave them running.
-  if (process.platform === "win32" && child.pid) spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true })
-  else child.kill()
-}
-
 function runExportCli(cwd: string, outDir: string, platform: BuildPlatform, run: Run): Promise<void> {
   return new Promise((resolve, reject) => {
     const env = { ...process.env }
@@ -138,11 +134,6 @@ export async function startDeviceBuild(opts: {
   // `node --watch` restarts on every backend edit): no process will ever
   // finish it, so it must not block a new build.
   if (isDeviceBuildRunning(projectId)) return
-  // A warm-up of this project uses the same export directory: drop it if it hasn't started, else let it finish (it's what makes this build fast).
-  const warm = warming.get(projectId)
-  if (warm && !warm.started) warm.cancelled = true
-  else if (warm) await warm.done
-
   await db
     .insert(deviceBuilds)
     .values({ projectId, userId, status: "building", platform })
@@ -153,38 +144,6 @@ export async function startDeviceBuild(opts: {
   runBuild(projectId, files, currentVersion, platform, run).catch(() => {
     // Failures are already recorded on the row inside runBuild; nothing more to do here.
   })
-}
-
-/** Warm-up exports queued or running, by project (see warmDeviceExport). */
-const warming = new Map<string, { started: boolean; cancelled: boolean; done: Promise<void> }>()
-let warmChain: Promise<void> = Promise.resolve()
-
-/**
- * One throwaway `expo export`, so Metro's caches for this project are warm
- * before anyone opens the QR dialog: a project's first export takes ~60 s,
- * a warm one a few seconds. CPU-heavy, so warm-ups run one at a time across
- * the server; skipped when the shared device deps aren't installed.
- */
-export function warmDeviceExport(projectId: string, files: FileMap, platform: BuildPlatform = "android") {
-  if (warming.has(projectId) || isDeviceBuildRunning(projectId)) return
-  const state = { started: false, cancelled: false, done: Promise.resolve() }
-  state.done = warmChain.then(async () => {
-    if (state.cancelled || isDeviceBuildRunning(projectId)) return
-    state.started = true
-    const outDir = path.join(EXPORT_ROOT, projectId, `warm-${Date.now()}`)
-    try {
-      const t0 = Date.now()
-      const projectDir = exportExpoProject(projectId, (await withBackend(projectId, files)).files)
-      await runExportCli(projectDir, outDir, platform, {})
-      logTiming(projectId, `device-warm ${platform}`, Date.now() - t0)
-    } catch (e) {
-      if (!(e instanceof DeviceDepsMissingError)) console.warn("device warm-up failed", projectId, e instanceof Error ? e.message.split("\n")[0] : e)
-    } finally {
-      fs.rmSync(outDir, { force: true, recursive: true })
-    }
-  }).finally(() => warming.delete(projectId))
-  warmChain = state.done
-  warming.set(projectId, state)
 }
 
 /**
@@ -256,6 +215,8 @@ async function runBuild(projectId: string, files: FileMap, currentVersion: numbe
 
     if (runs.get(projectId) !== run) return
     runs.delete(projectId)
+    // This build now covers everything the hot bundle did; a stale hot one would shadow it in the manifest.
+    clearHot(projectId, currentVersion)
     await db
       .update(deviceBuilds)
       .set({ status: "ready", s3Prefix, builtVersion: currentVersion, error: null, updatedAt: new Date(), finishedAt: new Date() })

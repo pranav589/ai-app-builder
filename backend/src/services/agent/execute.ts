@@ -108,7 +108,7 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
     run.emit({ type: "done" })
     await run.close()
     logTiming(projectId, `run total (task=${input.task} action=${input.action})`, Date.now() - t0, ok ? "ok" : "failed")
-    if (ok) void refreshDeviceBuild(projectId)
+    if (ok) refreshDeviceBuild(projectId)
   }
   return { taken: true, ok }
 }

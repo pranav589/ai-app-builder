@@ -402,16 +402,32 @@ flowchart TD
 6. Expo Go fetches the manifest, which hands back pre-signed S3 links for the bundle and every asset; it downloads those and runs your actual app, same as it would for any published app.
 
 Each project builds independently (its own S3 prefix, its own manifest route), so two people
-can build and preview two different projects at the same time — unlike the Metro lane below,
-which can only run one project's bundler at once. The tradeoff: no hot reload. After an edit,
-you press "Rebuild", then have to force-close and reopen the app on the phone to pick it up —
-Expo Go only re-fetches the manifest on a fresh launch, not while already running.
+can build and preview two different projects at the same time.
+
+**Live updates (the phone is told, you reopen).** Once the app is open on the phone, it is told
+within a few seconds of a change that a new version is ready:
+
+1. The app's device entry (`device-entry.js`, added only to the exported project) opens a WebSocket to
+   `/api/device/<id>/live` and waits. It reconnects on its own and, on reconnect, says which bundle it runs.
+2. When a project's files change, `refreshDeviceBuild` runs a *hot update*: a long-lived Metro for that
+   project (started when the phone connects) bundles the change in about a second and the new bundle is
+   kept in memory.
+3. The server sends `{type: "update", hash}` to every connected phone, and the entry shows an
+   "Update ready" alert. Expo Go can't reload a running app with a fresh manifest (see
+   `docs/architecture.md`), so you close and reopen the project in Expo Go; its manifest now points at the
+   hot bundle on this server instead of S3.
+4. Shortly after edits stop, a normal full build runs so S3 and `built_version` catch up.
+
+Changing a font, image or `app.json` isn't a hot update; it triggers a full build instead.
 
 **Files involved**:
 
 | File | Role |
 |---|---|
-| `lib/device/export.ts` | `exportExpoProject` — writes a project's files out as a real Expo project under `.device/<id>/` |
+| `lib/device/export.ts` | `syncExpoProject` / `exportExpoProject` — writes only the changed files of a project out as a real Expo project under `.device/<id>/`, with the live-reload entry as its `main` |
+| `lib/device/hot.ts` | Per-project warm Metro (capped, idle-reaped), the in-memory hot bundle, and the list of connected phones to signal |
+| `lib/device/live-socket.ts`, `lib/device/live-entry.ts` | The public WebSocket the phone connects to, and the tiny client the phone runs |
+| `lib/device/device.service.ts` | `refreshDeviceBuild` (debounced, hot vs full), the manifest/bundle serving rules |
 | `lib/device/build.ts` | Runs `expo export` for the one platform picked in the dialog (iPhone/Android, stored in `device_builds.platform`) and uploads its output to S3 in parallel, gzipping the JS bundle — only files whose hash changed since the previous build (`locations.json` maps the rest to where they already are); logs prepare/export/upload timings and how many files were reused; tracks status in the `device_builds` table. `warmDeviceExport` runs one throwaway export after a project's first build so its first QR code isn't a cold export |
 | `lib/device/manifest.ts` | Builds the Expo Updates protocol manifest (presigned S3 URLs) a ready build serves to Expo Go |
 | `app/api/projects/[projectId]/device-build/route.ts` | `GET`/`POST` — authenticated status/start for a project's build |
@@ -421,10 +437,10 @@ Expo Go only re-fetches the manifest on a fresh launch, not while already runnin
 **Still around, not currently reachable from the dialog**: `lib/device/lane.ts` (a local
 Metro/`expo start` child process per project), `scripts/device-preview.ts` (its CLI entry
 point), and `app/api/projects/[projectId]/device/route.ts` (dev-only status/start/stop for it).
-This was the original mechanism — same Wi-Fi, live Metro, instant reload — and is the intended
-fast dev-loop path long-term; the hosted flow above currently stands in for it everywhere while
-it's being proven out. See `docs/verified-code-plan.md` Phase 10b for the full history
-(including why Snack and a shared-Metro tunnel were ruled out) and what's still open.
+This was the original mechanism: same Wi-Fi, live Metro, Fast Refresh with no reload. It works
+on a real phone (verified 2026-11-30) but is dev-only and one project at a time (it owns port
+8081), so the hosted flow above is what the dialog offers. See
+`docs/verified-code-plan.md` Phase 10b for the full history (including why Snack and a shared-Metro tunnel were ruled out) and what's still open.
 
 ---
 
