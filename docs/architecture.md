@@ -720,7 +720,19 @@ use it to check a new database against a live one before moving data.
   and `image_library_misses` (gap tracker for unmatched image queries with upsert
   hit counter), `cloudhike.sql`, and `github.sql` (schema definitions for GitHub connections
   and project links), and `platform-parity.sql` (the unique index on `users.email` and the
-  indexes on `projects.user_id` / `messages.project_id`, which the migrations don't create).
+  indexes on `projects.user_id` / `messages.project_id`, which the migrations don't create),
+  and `llm-usage.sql` (`llm_usage`, see below).
+- **Model-call usage** (`llm_usage`, `backend/src/services/usage/`): every model call stores one row with its
+  tokens (input, output, cached, reasoning), the cost the AI gateway reports (`usage.cost`, INR), the agent,
+  the model and the latency. The agents SDK drops the gateway's cost field, so `recordModelCall` reads the raw
+  usage itself: from the reply's `providerData` for non-streaming calls (`runWithTools`, the coders,
+  backend provisioning) and from the last raw chunk for streaming ones (the planner). The run, project, build
+  step and screen come from an `AsyncLocalStorage` context (`usage/context.ts`) that `executeRun`'s `step()`,
+  `buildScreen`, the foundation/shell/fixer calls and the repair endpoint set, so the adapters never need
+  those ids passed in. Recording is fire-and-forget and never throws. Only successful calls are recorded: a
+  call that errors (including a cut-off reply) returns no usage. The table has no foreign keys on purpose, so
+  spend history survives a deleted project; `agent_runs` rows are pruned after two days, so per-run views group
+  by `run_id` in this table instead.
 - **Mirrored, not generated**: `users`, `projects` (holds `prompt`,
   `preview_screens` as the whole `AppDoc` JSON, `current_version`, `assets`) and
   `messages` (chat history + plan/pipeline data). The first migration (`0000`) creates them on an

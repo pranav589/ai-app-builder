@@ -4,6 +4,7 @@ import { getFastModel, reasoningEffort, reasoningProviderData } from "@/lib/agen
 import { CONVERSION_INSTRUCTIONS } from "./conversion-prompts"
 import { retryDelayMs } from "./retry"
 import type { ModelAdapter, Turn } from "./run"
+import { rawUsageOf, recordModelCall } from "../usage/record"
 
 // A separate Agent from the verified coder's (coder.ts): the backend
 // conversion needs a much narrower system prompt (CONVERSION_INSTRUCTIONS),
@@ -30,9 +31,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 export const conversionCoderAdapter: ModelAdapter = async (turns) => {
   const t0 = Date.now()
   for (let attempt = 1; ; attempt++) {
+    const started = Date.now()
     try {
       const result = await runAgent(agent(), toInput(turns), { maxTurns: 1 })
       const text = typeof result.finalOutput === "string" ? result.finalOutput : ""
+      recordModelCall(agent(), rawUsageOf(result), Date.now() - started)
       const usage = result.rawResponses.at(-1)?.usage
       return { text, modelMs: Date.now() - t0, tokens: usage ? { prompt: usage.inputTokens, completion: usage.outputTokens } : undefined }
     } catch (e) {
