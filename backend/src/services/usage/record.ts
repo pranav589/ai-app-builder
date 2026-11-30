@@ -11,6 +11,7 @@ export type RawUsage = {
   prompt_tokens_details?: { cached_tokens?: number } | null
   completion_tokens_details?: { reasoning_tokens?: number } | null
   cost?: number
+  cost_details?: { prompt_cost_inr?: number; completion_cost_inr?: number } | null
 }
 
 type CallMeta = { agent: string; model: string; ms?: number }
@@ -29,6 +30,8 @@ export function usageRow(raw: RawUsage, meta: CallMeta): typeof llmUsage.$inferI
     cachedTokens: raw.prompt_tokens_details?.cached_tokens ?? 0,
     reasoningTokens: raw.completion_tokens_details?.reasoning_tokens ?? 0,
     costInr: typeof raw.cost === "number" ? raw.cost : null,
+    promptCostInr: raw.cost_details?.prompt_cost_inr ?? null,
+    completionCostInr: raw.cost_details?.completion_cost_inr ?? null,
     ms: meta.ms === undefined ? null : Math.round(meta.ms),
   }
 }

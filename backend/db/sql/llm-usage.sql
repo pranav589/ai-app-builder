@@ -13,8 +13,14 @@ create table if not exists llm_usage (
   cached_tokens integer not null default 0,
   reasoning_tokens integer not null default 0,
   cost_inr double precision,
+  prompt_cost_inr double precision,
+  completion_cost_inr double precision,
   ms integer,
   created_at timestamptz not null default now()
 );
 create index if not exists llm_usage_project_created on llm_usage (project_id, created_at);
 create index if not exists llm_usage_run on llm_usage (run_id);
+
+-- The table first shipped without the split of cost_inr into its input and output parts.
+alter table llm_usage add column if not exists prompt_cost_inr double precision;
+alter table llm_usage add column if not exists completion_cost_inr double precision;

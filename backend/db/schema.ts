@@ -136,6 +136,8 @@ export const llmUsage = pgTable(
     cachedTokens: integer("cached_tokens").notNull().default(0),
     reasoningTokens: integer("reasoning_tokens").notNull().default(0),
     costInr: doublePrecision("cost_inr"),
+    promptCostInr: doublePrecision("prompt_cost_inr"),
+    completionCostInr: doublePrecision("completion_cost_inr"),
     ms: integer("ms"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },

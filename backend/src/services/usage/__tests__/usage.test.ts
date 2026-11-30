@@ -29,15 +29,15 @@ describe("usageRow", () => {
   it("maps the gateway's usage, including cached and reasoning tokens and cost", () => {
     const row = withUsageContext({ runId: "r1", projectId: "p1", step: "shell" }, () =>
       usageRow(
-        { prompt_tokens: 100, completion_tokens: 40, prompt_tokens_details: { cached_tokens: 30 }, completion_tokens_details: { reasoning_tokens: 12 }, cost: 0.5 },
+        { prompt_tokens: 100, completion_tokens: 40, prompt_tokens_details: { cached_tokens: 30 }, completion_tokens_details: { reasoning_tokens: 12 }, cost: 0.5, cost_details: { prompt_cost_inr: 0.2, completion_cost_inr: 0.3 } },
         { agent: "Shell", model: "m", ms: 1234.6 }
       )
     )
-    expect(row).toMatchObject({ runId: "r1", projectId: "p1", step: "shell", agent: "Shell", model: "m", inputTokens: 100, outputTokens: 40, cachedTokens: 30, reasoningTokens: 12, costInr: 0.5, ms: 1235 })
+    expect(row).toMatchObject({ runId: "r1", projectId: "p1", step: "shell", agent: "Shell", model: "m", inputTokens: 100, outputTokens: 40, cachedTokens: 30, reasoningTokens: 12, costInr: 0.5, promptCostInr: 0.2, completionCostInr: 0.3, ms: 1235 })
   })
 
   it("leaves cost null when the gateway sends none", () => {
-    expect(usageRow({ prompt_tokens: 1, completion_tokens: 1 }, { agent: "a", model: "m" })).toMatchObject({ costInr: null, ms: null, cachedTokens: 0 })
+    expect(usageRow({ prompt_tokens: 1, completion_tokens: 1 }, { agent: "a", model: "m" })).toMatchObject({ costInr: null, promptCostInr: null, completionCostInr: null, ms: null, cachedTokens: 0 })
   })
 })
 

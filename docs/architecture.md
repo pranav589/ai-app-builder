@@ -723,7 +723,8 @@ use it to check a new database against a live one before moving data.
   indexes on `projects.user_id` / `messages.project_id`, which the migrations don't create),
   and `llm-usage.sql` (`llm_usage`, see below).
 - **Model-call usage** (`llm_usage`, `backend/src/services/usage/`): every model call stores one row with its
-  tokens (input, output, cached, reasoning), the cost the AI gateway reports (`usage.cost`, INR), the agent,
+  tokens (input, output, cached, reasoning), the cost the AI gateway reports (`usage.cost`, INR, plus its
+  input and output parts from `cost_details`), the agent,
   the model and the latency. The agents SDK drops the gateway's cost field, so `recordModelCall` reads the raw
   usage itself: from the reply's `providerData` for non-streaming calls (`runWithTools`, the coders,
   backend provisioning) and from the last raw chunk for streaming ones (the planner). The run, project, build
