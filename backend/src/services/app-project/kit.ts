@@ -27,10 +27,11 @@ export const KIT_SOURCE = `// Platform module: the screen component kit. Screens
 // from these instead of raw View/Text boilerplate, so spacing, color and
 // type scale stay consistent across the whole app. Import, never rewrite.
 import * as React from "react"
-import { Pressable, ScrollView, Switch, Text as RNText, TextInput, View } from "react-native"
+import { Pressable, ScrollView, Switch, Text as RNText, TextInput, useWindowDimensions, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated"
 import { Ionicons } from "@expo/vector-icons"
+import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect"
 import { useTheme, type Theme } from "@/theme"
 import { PressableScale, useMotion } from "@/motion"
 import { TYPE, useFontsReady, useTokens, weight } from "./tokens"
@@ -44,8 +45,8 @@ export type IconName = React.ComponentProps<typeof Ionicons>["name"]
 export type Tone = "default" | "muted" | "primary" | "onPrimary" | "success" | "warning" | "danger"
 export type Space = keyof Theme["spacing"]
 
-/** Page container. Put one at the root of every screen. Scrolls by default. fab: the screen's one floating action (add, compose), drawn bottom-right on a primary circle (give text for an extended pill, e.g. "Sell"); the content gets bottom padding so nothing ends up under it, so never position a floating button yourself. */
-export type ScreenProps = { children?: React.ReactNode; scroll?: boolean; padded?: boolean; fab?: { icon: IconName; label: string; onPress: () => void; text?: string } }
+/** Page container. Put one at the root of every screen. Scrolls by default. fab: the screen's one floating action (add, compose), drawn bottom-right on a primary circle (give text for an extended pill, e.g. "Sell"); the content gets bottom padding so nothing ends up under it, so never position a floating button yourself. dock: a persistent bar shared by the main screens (a mini audio player, a now-playing or cart bar); Screen docks it just above the tab bar with the screen margin on both sides and pads the content so nothing hides under it, so pass the element here and never position it yourself: the element is laid out in normal flow, so it has no position, left, right or bottom of its own (remove them if the component had any). */
+export type ScreenProps = { children?: React.ReactNode; scroll?: boolean; padded?: boolean; fab?: { icon: IconName; label: string; onPress: () => void; text?: string }; dock?: React.ReactNode }
 /** Vertical stack. */
 export type StackProps = { children?: React.ReactNode; gap?: Space; align?: "start" | "center" | "end" | "stretch" }
 /** Horizontal row. */
@@ -54,6 +55,8 @@ export type RowProps = { children?: React.ReactNode; gap?: Space; align?: "start
 export type TextProps = { children?: React.ReactNode; variant?: "largeTitle" | "title" | "heading" | "body" | "callout" | "caption" | "label"; tone?: Tone; align?: "left" | "center" | "right"; numberOfLines?: number }
 /** Surface with padding and rounded corners. Pressable when onPress is set. variant: "elevated" (default, soft shadow), "outlined" (hairline border), "tinted" (soft primary fill, for a highlighted block). */
 export type CardProps = { children?: React.ReactNode; onPress?: () => void; padding?: Space; variant?: "elevated" | "outlined" | "tinted" }
+/** A floating surface over content (a mini player, a toolbar, a chip bar): Liquid Glass on iOS 26+, a solid themed surface with a hairline border everywhere else. Always use this instead of GlassView, which has no background on Android and older iOS, so the control would be invisible there. radius: "pill" for a capsule. Its children stack in a column; put a Row inside for a horizontal bar. */
+export type GlassProps = { children?: React.ReactNode; padding?: Space; radius?: "md" | "lg" | "xl" | "pill" }
 export type ButtonProps = { label: string; onPress: () => void; variant?: "primary" | "secondary" | "ghost" | "danger"; icon?: IconName; disabled?: boolean; fullWidth?: boolean }
 export type IconButtonProps = { icon: IconName; onPress: () => void; label: string; tone?: Tone }
 export type ListItemProps = { title: string; subtitle?: string; leading?: React.ReactNode; trailing?: React.ReactNode; onPress?: () => void }
@@ -82,14 +85,23 @@ function toneColor(tone: Tone | undefined, c: Theme["colors"]) {
   }
 }
 
-export function Screen({ children, scroll = true, padded = true, fab, ...rest }: ScreenProps) {
+export function Screen({ children, scroll = true, padded = true, fab, dock, ...rest }: ScreenProps) {
   const t = useTheme()
   const k = useTokens()
   const insets = useSafeAreaInsets()
+  const [dockHeight, setDockHeight] = React.useState(0)
+  // How far the screen's bottom edge sits above the window's: the tab bar when the content stops where it starts, 0 when the content runs under it.
+  const rootRef = React.useRef<React.ComponentRef<typeof View>>(null)
+  const { height: windowHeight } = useWindowDimensions()
+  const [below, setBelow] = React.useState(0)
+  const measureBelow = () => rootRef.current?.measureInWindow((_x, y, _w, h) => setBelow(Math.max(0, windowHeight - (y + h))))
   const fontsReady = useFontsReady()
   const base = padded ? t.spacing.lg : 0
-  // Room under the content for the floating action, so the last row stays reachable.
-  const style = { paddingTop: base + insets.top, paddingBottom: base + insets.bottom + (fab ? 88 : 0), paddingHorizontal: base, gap: t.spacing.lg }
+  // The dock clears the tab bar by the inset the screen shares with it, wherever the platform puts the bar: some end the content above it (nothing to add), some run the content under it (the whole inset).
+  // minHeight on the dock: a component that still positions itself absolutely has no height in flow, and would sit outside its parent where touches never reach it.
+  // Room under the content for the dock and the floating action, so the last row stays reachable.
+  const dockSpace = dock ? dockHeight + t.spacing.sm : 0
+  const style = { paddingTop: base + insets.top, paddingBottom: base + insets.bottom + (fab ? 88 : 0) + dockSpace, paddingHorizontal: base, gap: t.spacing.lg }
   // Hold the content back until the app's fonts are in, so no text flashes in the system font.
   if (!fontsReady) return <View style={{ flex: 1, backgroundColor: t.colors.background }} />
   const body = scroll ? (
@@ -99,18 +111,25 @@ export function Screen({ children, scroll = true, padded = true, fab, ...rest }:
   ) : (
     <View {...rest} style={[{ flex: 1, backgroundColor: t.colors.background }, style]}>{children}</View>
   )
-  if (!fab) return body
+  if (!fab && !dock) return body
   return (
-    <View style={{ flex: 1 }}>
+    <View ref={rootRef} onLayout={measureBelow} style={{ flex: 1 }}>
       {body}
-      <PressableScale
-        onPress={fab.onPress}
-        accessibilityLabel={fab.label}
-        style={{ position: "absolute", right: t.spacing.lg, bottom: t.spacing.lg + insets.bottom, minWidth: 56, height: 56, paddingHorizontal: fab.text ? t.spacing.xl : 0, borderRadius: t.radius.pill, backgroundColor: t.colors.primary, boxShadow: k.shadow.lg, flexDirection: "row", gap: t.spacing.sm, alignItems: "center", justifyContent: "center" }}
-      >
-        <Ionicons name={fab.icon} size={24} color={t.colors.onPrimary} />
-        {fab.text ? <RNText style={[TYPE.body, { color: t.colors.onPrimary, ...weight("body", "600") }]}>{fab.text}</RNText> : null}
-      </PressableScale>
+      {dock ? (
+        <View onLayout={(e) => setDockHeight(e.nativeEvent.layout.height)} style={{ position: "absolute", left: t.spacing.lg, right: t.spacing.lg, bottom: t.spacing.sm + Math.max(0, insets.bottom - below), minHeight: 64 }}>
+          {dock}
+        </View>
+      ) : null}
+      {fab ? (
+        <PressableScale
+          onPress={fab.onPress}
+          accessibilityLabel={fab.label}
+          style={{ position: "absolute", right: t.spacing.lg, bottom: t.spacing.lg + insets.bottom + dockSpace, minWidth: 56, height: 56, paddingHorizontal: fab.text ? t.spacing.xl : 0, borderRadius: t.radius.pill, backgroundColor: t.colors.primary, boxShadow: k.shadow.lg, flexDirection: "row", gap: t.spacing.sm, alignItems: "center", justifyContent: "center" }}
+        >
+          <Ionicons name={fab.icon} size={24} color={t.colors.onPrimary} />
+          {fab.text ? <RNText style={[TYPE.body, { color: t.colors.onPrimary, ...weight("body", "600") }]}>{fab.text}</RNText> : null}
+        </PressableScale>
+      ) : null}
     </View>
   )
 }
@@ -151,6 +170,14 @@ export function Card({ children, onPress, padding = "lg", variant = "elevated", 
   const style = { ...look, borderRadius: t.radius.lg, padding: t.spacing[padding], gap: t.spacing.sm }
   if (onPress) return <PressableScale {...rest} haptic={false} onPress={onPress} style={style}>{children}</PressableScale>
   return <View {...rest} style={style}>{children}</View>
+}
+
+export function Glass({ children, padding = "sm", radius = "lg", ...rest }: GlassProps) {
+  const t = useTheme()
+  const k = useTokens()
+  const base = { borderRadius: t.radius[radius], padding: t.spacing[padding], overflow: "hidden", boxShadow: k.shadow.lg } as const
+  if (isLiquidGlassAvailable()) return <GlassView {...rest} style={base}>{children}</GlassView>
+  return <View {...rest} style={{ ...base, backgroundColor: t.colors.surface, borderWidth: 1, borderColor: t.colors.border }}>{children}</View>
 }
 
 export function Button({ label, onPress, variant = "primary", icon, disabled = false, fullWidth = false, ...rest }: ButtonProps) {

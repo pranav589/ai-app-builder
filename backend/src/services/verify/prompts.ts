@@ -7,6 +7,7 @@ import { MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
 import { CRAFT_RULES, MOTION_RULES, TECH_RULES } from "@/lib/agent/prompts"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
+import { designDocBlock } from "@app/shared/agent/default-design"
 import { artDirectionLines, LAYOUT_ARCHETYPES, type ArtDirection } from "@app/shared/agent/design"
 import type { PlanScreen } from "@app/shared/agent/types"
 import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
@@ -104,12 +105,16 @@ const hooksBlock = (hooks?: string) =>
     ? `\nData hooks (use these for the app's data; each is a file you can edit, e.g. to add an action):\n${hooks}\n`
     : ""
 
-export function verifiedEditPrompt(instruction: string, files: { path: string; code: string }[], ctx: { manifest: AppManifest; components: string; data: DataModel; hooks?: string; stores?: string }) {
+export function verifiedEditPrompt(instruction: string, files: { path: string; code: string }[], ctx: { manifest: AppManifest; components: string; data: DataModel; hooks?: string; stores?: string; designDoc?: string | null; history?: string }) {
   const { manifest } = ctx
   const screens = Object.entries(manifest.screens)
     .map(([id, s]) => `- ${id} (${s.presentation}${s.params ? `, params: ${JSON.stringify(s.params)}` : ""}${s.collection ? `, about "${s.collection}"` : ""}): ${s.title}`)
     .join("\n")
-  return `Change request:
+  return `${ctx.history ? `${ctx.history}
+
+The change request below may refer back to that conversation ("more", "it", "still the same"): resolve it from there, and make the change the person actually means.
+
+` : ""}Change request:
 ${instruction}
 
 # Manifest
@@ -123,6 +128,8 @@ Shared components available: ${ctx.components || "none"}
 Data collections:
 ${describeDataModel(ctx.data)}
 ${hooksBlock(ctx.hooks)}${storesBlock(ctx.stores)}
+${designDocBlock(ctx.designDoc)}
+
 Current files to change:
 ${files.map((f) => `<current path="${f.path}">\n${f.code.trimEnd()}\n</current>`).join("\n\n")}
 
@@ -139,7 +146,7 @@ export function verifiedNewScreenPrompt(
   spec: PlanScreen,
   screenId: string,
   path: string,
-  ctx: { manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel; design?: ArtDirection }
+  ctx: { manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel; design?: ArtDirection; designDoc?: string | null }
 ) {
   const { manifest } = ctx
   const screens = Object.entries(manifest.screens)
@@ -167,6 +174,8 @@ ${ctx.contracts}
 The app's shared components (import them from "@/components/..."):
 ${componentsText || "(none)"}
 ${ctx.styleReference ? `\nAn already-built screen, for consistency of structure and style (do not copy its content):\n<reference>\n${ctx.styleReference}\n</reference>\n` : ""}${ctx.referenceProblems ? `That reference is a first draft still being fixed: the verifier currently rejects it for the problems below. Follow its style, but don't repeat them:\n${ctx.referenceProblems}\n` : ""}
+${designDocBlock(ctx.designDoc)}
+
 Screen to write: "${spec.name}" (id ${screenId}, ${spec.presentation}), file ${path}
 Purpose: ${spec.purpose}
 ${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${spec.layout ? `Layout: ${spec.layout} -- ${LAYOUT_ARCHETYPES[spec.layout]}\n` : ""}It must include:

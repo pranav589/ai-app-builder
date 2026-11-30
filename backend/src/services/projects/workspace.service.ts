@@ -63,6 +63,7 @@ export async function getWorkspaceData(userId: string, projectId: string) {
     backendProviders,
     isPublic: project.isPublic,
     publicSlug: project.publicSlug,
+    designDoc: project.designDoc,
   }
 
   const firstUser = history.findIndex((m) => m.sender === "user")

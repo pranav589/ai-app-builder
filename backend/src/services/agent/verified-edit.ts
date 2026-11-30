@@ -12,6 +12,7 @@ import { runChange } from "@/lib/verify/run"
 import { docFromWorkspace, workspaceFromDoc } from "@/lib/verify/workspace"
 import { commitSnapshot } from "@/lib/versions/store"
 import { latestPlan, loadProject, saveMessage, setPhase } from "./history"
+import { loadRecentChat, type RecentChat } from "./recent-chat"
 import type { EditRequest } from "./protocol"
 import type { LiveRun } from "./registry"
 import { emitAttempts, verifyDebugFail, withCurrentPlatform } from "./verify-glue"
@@ -32,11 +33,12 @@ export async function runVerifiedEdit(
   run: LiveRun,
   projectId: string,
   edit: EditRequest,
-  opts: { escalate?: boolean; loaded?: { project: Awaited<ReturnType<typeof loadProject>>; plan: Awaited<ReturnType<typeof latestPlan>> } } = {}
+  opts: { escalate?: boolean; chat?: RecentChat; loaded?: { project: Awaited<ReturnType<typeof loadProject>>; plan: Awaited<ReturnType<typeof latestPlan>> } } = {}
 ): Promise<{ needsPlan: boolean }> {
   const t0 = Date.now()
   // The router already read these in this run; nothing writes them in between.
   const [project, plan] = opts.loaded ? [opts.loaded.project, opts.loaded.plan] : await Promise.all([loadProject(projectId), latestPlan(projectId)])
+  const chat = opts.chat ?? (await loadRecentChat(projectId))
   const doc = readAppDoc(project.previewScreens)
   const ready = doc.screens.filter((s) => s.state === "ready" && s.code && s.path)
   const manifest = ensureManifest(doc, plan)
@@ -69,6 +71,8 @@ export async function runVerifiedEdit(
       data: doc.data ?? emptyDataModel(),
       hooks: describeExistingDataLayer(ws.files, doc.data ?? emptyDataModel()),
       stores: describeStores(ws.files),
+      designDoc: project.designDoc,
+      history: chat.block,
     }
   )
 

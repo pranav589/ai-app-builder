@@ -199,6 +199,40 @@ export default function Home() {
     expect(typecheckGate(baseWorkspace(bad), undefined, "kit-test-fab-bad").diagnostics.some((d) => d.severity === "error")).toBe(true)
   }, 20000)
 
+  it("type-checks and mounts a Screen with a docked bar, with or without a floating action", async () => {
+    const ok = `import { Screen, Text } from "@/kit"
+
+export default function Home() {
+  return (
+    <Screen dock={<Text>Now playing</Text>} fab={{ icon: "add", label: "Add", onPress: () => {} }}>
+      <Text>Hi</Text>
+    </Screen>
+  )
+}
+`
+    const ws = baseWorkspace(ok)
+    expect(typecheckGate(ws, undefined, "kit-test-dock").diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
+    expect((await renderGate(baseWorkspace(ok.replace(/ fab=\{\{[^}]*\}\}/, "")), ["app/home.tsx"])).ok).toBe(true)
+  }, 20000)
+
+  it("type-checks and mounts a Glass surface, and rejects a malformed one", async () => {
+    const ok = `import { Glass, Row, Text } from "@/kit"
+
+export default function Home() {
+  return (
+    <Glass radius="pill" padding="md">
+      <Row><Text>Now playing</Text></Row>
+    </Glass>
+  )
+}
+`
+    const ws = baseWorkspace(ok)
+    expect(typecheckGate(ws, undefined, "kit-test-glass").diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
+    expect(typecheckGate(baseWorkspace(ok.replace('radius="pill"', 'radius="huge"')), undefined, "kit-test-glass-bad").diagnostics.some((d) => d.severity === "error")).toBe(true)
+  }, 20000)
+
   it("rejects an unknown icon name and a wrong prop", () => {
     const code = `import { Screen, Button, Icon } from "@/kit"
 

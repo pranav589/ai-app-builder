@@ -46,6 +46,8 @@ export const projects = pgTable("projects", {
   // Created by db/sql/project-visibility.sql (npm run db:sql).
   isPublic: boolean("is_public").notNull().default(false),
   publicSlug: text("public_slug").unique(),
+  // Created by db/sql/project-design-doc.sql (npm run db:sql). Null = the built-in default design.
+  designDoc: text("design_doc"),
 });
 
 // Mirrors the live `messages` table (the project's chat history).

@@ -4,6 +4,8 @@ export const MAX_ASSETS = 8;
 export const MAX_ASSET_BYTES = 10 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 25 * 1024 * 1024;
 
+export const MAX_DESIGN_DOC_BYTES = 40 * 1024;
+
 export const ALLOWED_ASSET_TYPES: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -30,6 +32,16 @@ export function resolveAssetType(name: string, reported: string) {
   if (reported in ALLOWED_ASSET_TYPES) return reported;
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   return !reported || reported === "application/octet-stream" ? EXT_TYPES[ext] : undefined;
+}
+
+export const DESIGN_DOC_ACCEPT = ".md,.markdown,.txt,text/markdown,text/plain";
+
+export function validateDesignDoc(text: string) {
+  if (!text.trim()) return "The design file is empty.";
+  if (text.includes("\u0000")) return "The design file must be a text or Markdown file.";
+  if (new TextEncoder().encode(text).length > MAX_DESIGN_DOC_BYTES)
+    return `The design file must be under ${formatBytes(MAX_DESIGN_DOC_BYTES)}.`;
+  return undefined;
 }
 
 export function validateAsset(file: { name: string; size: number; type: string }) {

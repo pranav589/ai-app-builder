@@ -32,6 +32,7 @@ import type { BackendProviderId, BackendProviderStatus } from "@app/shared/app-b
 import { apiClient, getApiErrorMessage } from "@/lib/api-client"
 import { slug } from "@app/shared/app-project/scaffold"
 import { BackendControl, type DisconnectResult } from "./backend-connect"
+import { DesignDialog } from "./design-dialog"
 import { ExpoConnectDialog } from "./expo-connect-dialog"
 import { GithubPushDialog } from "./github-push-dialog"
 import { PublishDialog } from "./publish-dialog"
@@ -64,10 +65,12 @@ function ProjectTitle({
   name,
   status,
   onRename,
+  onOpenSettings,
 }: {
   name: string
   status: string | null
   onRename: (name: string) => void
+  onOpenSettings: () => void
 }) {
   const [editing, setEditing] = React.useState(false)
   const [draft, setDraft] = React.useState(name)
@@ -124,7 +127,7 @@ function ProjectTitle({
         <DropdownMenuItem disabled>
           <Copy /> Duplicate project
         </DropdownMenuItem>
-        <DropdownMenuItem disabled>
+        <DropdownMenuItem onClick={onOpenSettings}>
           <Settings /> Project settings
         </DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -305,6 +308,7 @@ export function WorkspaceHeader({
   onRefreshBackend,
   initialIsPublic,
   initialPublicSlug,
+  initialDesignDoc,
 }: {
   projectId: string
   name: string
@@ -318,7 +322,9 @@ export function WorkspaceHeader({
   onRefreshBackend: () => void
   initialIsPublic: boolean
   initialPublicSlug: string | null
+  initialDesignDoc: string | null
 }) {
+  const [designOpen, setDesignOpen] = React.useState(false)
   const [shareOpen, setShareOpen] = React.useState(false)
   const [githubOpen, setGithubOpen] = React.useState(false)
   const [expoOpen, setExpoOpen] = React.useState(false)
@@ -395,7 +401,7 @@ export function WorkspaceHeader({
       </div>
 
       <div className="flex min-w-0 max-w-[50vw] justify-center sm:max-w-md">
-        <ProjectTitle name={name} status={status} onRename={onRename} />
+        <ProjectTitle name={name} status={status} onRename={onRename} onOpenSettings={() => setDesignOpen(true)} />
       </div>
 
       <div className="flex items-center justify-end gap-1.5 sm:gap-2">
@@ -463,6 +469,12 @@ export function WorkspaceHeader({
         projectId={projectId}
         initialIsPublic={initialIsPublic}
         initialPublicSlug={initialPublicSlug}
+      />
+      <DesignDialog
+        open={designOpen}
+        onOpenChange={setDesignOpen}
+        projectId={projectId}
+        initialDesignDoc={initialDesignDoc}
       />
       <GithubPushDialog
         open={githubOpen}

@@ -8,6 +8,7 @@ import {
   MAX_TOTAL_BYTES,
   resolveAssetType,
   validateAsset,
+  validateDesignDoc,
 } from "@app/shared/project-rules";
 import { deleteObjects, putObject } from "@/lib/storage";
 
@@ -19,6 +20,8 @@ const safeFileName = (name: string) =>
 export type CreateProjectInput = {
   prompt: string;
   files: File[];
+  /** The text of an uploaded design.md; absent means the built-in default design. */
+  designDoc?: string;
 };
 
 export type CreateProjectResult =
@@ -55,6 +58,9 @@ export async function createProject(
     if (problem) return { ok: false, error: problem, status: 400 };
   }
 
+  const designProblem = input.designDoc === undefined ? undefined : validateDesignDoc(input.designDoc);
+  if (designProblem) return { ok: false, error: designProblem, status: 400 };
+
   const projectId = `proj-${Date.now()}-${hex(3)}`;
   const planned = files.map((file) => {
     const id = hex(6);
@@ -87,6 +93,7 @@ export async function createProject(
         description: prompt.slice(0, 280),
         prompt,
         assets: uploaded,
+        designDoc: input.designDoc,
         status: "draft",
         engine: "verified",
       },

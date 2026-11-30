@@ -4,12 +4,13 @@ import {
   duplicateProject,
   listProjectsForUser,
   renameProject,
+  setProjectDesignDoc,
   setProjectVisibility,
 } from "../services/projects/projects.service"
 import { createProject } from "../services/projects/create-project"
 import { getWorkspaceData } from "../services/projects/workspace.service"
 import { deleteObjects } from "../services/storage"
-import { MAX_TOTAL_BYTES } from "@app/shared/project-rules"
+import { MAX_TOTAL_BYTES, validateDesignDoc } from "@app/shared/project-rules"
 
 function publicUrl(slug: string | null) {
   if (!slug) return null
@@ -35,7 +36,9 @@ export async function create(req: Request, res: Response, next: NextFunction) {
     }
 
     const prompt = String(req.body.prompt || "")
-    const rawFiles = (req.files as Express.Multer.File[]) || []
+    const uploads = (req.files as Record<string, Express.Multer.File[]> | undefined) ?? {}
+    const rawFiles = uploads.assets ?? []
+    const designDoc = uploads.designDoc?.[0]?.buffer.toString("utf8")
 
     const files = rawFiles.map((f) => ({
       name: f.originalname,
@@ -44,7 +47,7 @@ export async function create(req: Request, res: Response, next: NextFunction) {
       arrayBuffer: async () => f.buffer.buffer.slice(f.buffer.byteOffset, f.buffer.byteOffset + f.buffer.byteLength),
     })) as unknown as File[]
 
-    const result = await createProject(req.user!.id, { prompt, files })
+    const result = await createProject(req.user!.id, { prompt, files, designDoc })
     if (!result.ok) {
       res.status(result.status).json({ error: result.error })
       return
@@ -123,6 +126,32 @@ export async function setVisibility(req: Request, res: Response, next: NextFunct
       publicSlug: result.publicSlug,
       publicUrl: publicUrl(result.publicSlug),
     })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function setDesignDoc(req: Request, res: Response, next: NextFunction) {
+  try {
+    const projectId = String(req.params.projectId || "")
+    const raw = req.body?.designDoc
+    if (raw !== null && typeof raw !== "string") {
+      res.status(400).json({ error: "designDoc must be a string, or null to use the default design." })
+      return
+    }
+    const problem = raw === null ? undefined : validateDesignDoc(raw)
+    if (problem) {
+      res.status(400).json({ error: problem })
+      return
+    }
+
+    const ok = await setProjectDesignDoc(projectId, req.user!.id, raw)
+    if (!ok) {
+      res.status(404).json({ error: "Project not found." })
+      return
+    }
+
+    res.json({ designDoc: raw })
   } catch (err) {
     next(err)
   }

@@ -65,6 +65,16 @@ export async function renameProject(projectId: string, userId: string, name: str
   return result.length > 0;
 }
 
+/** Sets (or, with null, clears) the project's design.md. */
+export async function setProjectDesignDoc(projectId: string, userId: string, designDoc: string | null): Promise<boolean> {
+  const result = await db
+    .update(projects)
+    .set({ designDoc, updatedAt: new Date() })
+    .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
+    .returning({ id: projects.id });
+  return result.length > 0;
+}
+
 /**
  * Deletes a project owned by the given user. Related rows (messages, snapshots,
  * builds, backend, github link, web deployments...) cascade via FK constraints.
@@ -111,6 +121,7 @@ export async function duplicateProject(projectId: string, userId: string): Promi
       assets: source.assets,
       engine: source.engine,
       currentVersion: source.currentVersion,
+      designDoc: source.designDoc,
       isPublic: false,
       publicSlug: null,
     })

@@ -113,6 +113,7 @@ flowchart TD
 | `lib/agent/protocol.ts` | Parses the planner's tagged-block replies into structured data |
 | `lib/agent/config.ts` | Picks which model to use (`getModel` / `getFastModel` / `getCoderModel`) and reasoning effort per task |
 | `lib/verify/router.ts` | Fast classifier run *before* full planning — if a message is a small edit ("make the button blue"), skips straight to a targeted change instead of a full plan. Also `pendingEditOf`/`resumedInstruction`: an answer to a question an edit stopped on resumes that edit (`agent/router.ts`) |
+| `lib/agent/recent-chat.ts` | The last few chat turns before the current message (what was said, what was answered, and for an edit the resolved instruction and files it touched). Given to the router and to the coder's edit prompt so follow-ups ("more", "it", "still the same") resolve; also supplies the last edit's files, which an "Edit with AI" follow-up adds to its targets |
 | `lib/verify/context.ts` | What an edit sees: `selectFiles` (targets plus the components, hooks and stores they import) and `describeStores` (every store in the app, one line each) |
 
 **How to explain it to someone technical**: "There's exactly one AI-facing entry
@@ -1389,7 +1390,7 @@ into every project by `platform-kits.ts`: `kit.ts` (the primitives above),
 `kit-media.ts` (the image-led pieces that make a screen feel premium: `Hero`,
 `MediaCard`, `Chip`, `HScroll`, `Avatar`, `AvatarStack`, `Rating`, `PriceTag`, `StickyCTA`) and
 `kit-tokens.ts` (`useTokens()`: the type scale, layered `boxShadow` strings and
-gradients derived from the active theme). `Screen` takes a `fab` prop for the one floating action (it pads the content so nothing hides under it); `Hero` takes `onBack` (a back button on a white circle, visible on any photo); `MediaCard` takes `overlay` (a price chip on the photo) and shows a tinted tile when it has no image. Tokens live in the kit rather than `@/theme`
+gradients derived from the active theme). `Screen` takes a `fab` prop for the one floating action (it pads the content so nothing hides under it); it also takes a `dock` prop for a persistent bar several main screens share (a mini audio player): `Screen` docks it just above the tab bar with the screen margin on both sides and reserves room under the content, so the generic position is owned by the kit and the coder never picks a `bottom` number (CRAFT_RULES says to write such a bar once as a shared component); `Hero` takes `onBack` (a back button on a white circle, visible on any photo); `MediaCard` takes `overlay` (a price chip on the photo) and shows a tinted tile when it has no image. Tokens live in the kit rather than `@/theme`
 so an app built before they existed picks them up with the normal kit resync.
 
 **Fonts.** The planner picks a `design.fontPairing` from the curated set in
@@ -1519,6 +1520,21 @@ archetype (vocabulary in `shared/agent/design.ts`) are the app's art direction. 
 optional, so plans saved before they existed still load. `artDirectionLines()` renders
 them into the foundation, shell and new-screen prompts, so every screen is written
 against the same direction instead of only the theme tokens.
+
+**design.md.** Look and feel can also come from a document. `shared/agent/default-design.ts`
+holds `DEFAULT_DESIGN_MD` (layout, type, imagery, rhythm, surfaces, color, motion) and
+`designDocBlock(doc)`, which renders either the default or, when the creator uploaded one,
+their `projects.design_doc` text as the only authority on look and feel. Rules that keep an
+app correct (touch targets, states, kit usage) stay in `CRAFT_RULES`, so a custom document
+replaces the default safely. The block rides in the per-call prompts, not the cached
+instructions: `shellPrompt`/`layoutsPrompt`, `verifiedNewScreenPrompt` and `verifiedEditPrompt`
+always include it; the planner (`history-to-input.ts`) and the theme/data `foundationPrompt`
+include it only for a custom document, so the plan's `design` is derived from it. The doc is
+set at project creation (`designDoc` file on `POST /api/projects`, the prompt box's Design
+button) or later via `PUT /api/projects/:id/design` (workspace header → project menu →
+Project settings → `components/workspace/design-dialog.tsx`). The theme, shell and screen
+hashes are plan-based, so changing the document applies to what is built or edited next
+rather than rebuilding existing screens. Migration: `db/sql/project-design-doc.sql`.
 
 ### E3-E4. Approval, then conversion to a strict `AppManifest`
 

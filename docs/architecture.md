@@ -769,6 +769,11 @@ use it to check a new database against a live one before moving data.
   renderer" — the browser preview, the render gate, and (via export) the real Expo/
   Metro build all run the same project files and the same `preview-runtime/` bundle
   family. This is what makes the render gate meaningful.
+- **Look and feel is data, not prompt text.** A project's design language is either the
+  built-in `DEFAULT_DESIGN_MD` or the creator's uploaded `design.md` (`projects.design_doc`).
+  It is injected per call into the planner, theme, shell, screen and edit prompts via
+  `designDocBlock()`, never baked into the shared instructions, so the instruction prefix
+  stays cacheable and one project's design can't leak into another's.
 - **Structure vs. content split.** The manifest/compile step owns anything that, if
   broken, would break the whole app (navigation, routing, data types). The AI only
   ever touches screen bodies and manifest *entries*, never the compiled output.
