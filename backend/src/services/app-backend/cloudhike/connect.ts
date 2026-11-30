@@ -1,7 +1,4 @@
-import { eq, sql } from "drizzle-orm"
-
-import { cloudhikeConnections, db } from "@/db"
-import { decryptSecret, encryptSecret } from "@/lib/crypto/secret-box"
+import { forgetConnection as forget, getConnection, hasConnection as has, markRevoked as revoke, saveConnection } from "../connections"
 import { ConnectError } from "../types"
 import { CLOUDHIKE_ORIGIN, connectConfig, trustedCloudHikeUrl } from "./config"
 
@@ -45,51 +42,28 @@ export async function completeConnect(userId: string, code: string) {
     // invalid_client means our developer app credentials are wrong: a setup problem, not the user's.
     throw new ConnectError(`CloudHike token exchange failed: ${res.status} ${data.error ?? ""}`, data.error ?? `http_${res.status}`)
   }
-  const values = {
-    accessTokenEnc: encryptSecret(data.access_token),
-    mcpUrl: trustedCloudHikeUrl(data.mcp_url, `${CLOUDHIKE_ORIGIN}/api/mcp`),
-    apiUrl: trustedCloudHikeUrl(data.api_url, `${CLOUDHIKE_ORIGIN}/api/v1`),
-    status: "active",
-    updatedAt: new Date(),
-  }
-  await db
-    .insert(cloudhikeConnections)
-    .values({ userId, ...values })
-    .onConflictDoUpdate({ target: cloudhikeConnections.userId, set: values })
+  await saveConnection(userId, "cloudhike", {
+    accessToken: data.access_token,
+    meta: {
+      mcpUrl: trustedCloudHikeUrl(data.mcp_url, `${CLOUDHIKE_ORIGIN}/api/mcp`),
+      apiUrl: trustedCloudHikeUrl(data.api_url, `${CLOUDHIKE_ORIGIN}/api/v1`),
+    },
+  })
 }
 
 export type CloudHikeAccess = { token: string; mcpUrl: string; apiUrl: string }
 
 /** The user's working CloudHike access, or null when they haven't connected (or disconnected). */
 export async function getAccess(userId: string): Promise<CloudHikeAccess | null> {
-  const [row] = await db.select().from(cloudhikeConnections).where(eq(cloudhikeConnections.userId, userId)).limit(1)
-  if (!row || row.status !== "active") return null
-  try {
-    return { token: decryptSecret(row.accessTokenEnc), mcpUrl: row.mcpUrl, apiUrl: row.apiUrl }
-  } catch {
-    // Encrypted with a key we no longer have: connect again.
-    return null
-  }
+  const c = await getConnection(userId, "cloudhike")
+  if (!c?.meta.mcpUrl || !c.meta.apiUrl) return null
+  return { token: c.accessToken, mcpUrl: c.meta.mcpUrl, apiUrl: c.meta.apiUrl }
 }
 
-export async function hasConnection(userId: string) {
-  const [row] = await db
-    .select({ status: cloudhikeConnections.status })
-    .from(cloudhikeConnections)
-    .where(eq(cloudhikeConnections.userId, userId))
-    .limit(1)
-  return row?.status === "active"
-}
+export const hasConnection = (userId: string) => has(userId, "cloudhike")
 
 /** CloudHike answered 401: the person disconnected this app in their CloudHike settings. */
-export async function markRevoked(userId: string) {
-  await db
-    .update(cloudhikeConnections)
-    .set({ status: "revoked", updatedAt: sql`now()` })
-    .where(eq(cloudhikeConnections.userId, userId))
-}
+export const markRevoked = (userId: string) => revoke(userId, "cloudhike")
 
 /** Forgets the token here. (CloudHike has no revoke endpoint; the person removes the app under Connected apps.) */
-export async function forgetConnection(userId: string) {
-  await db.delete(cloudhikeConnections).where(eq(cloudhikeConnections.userId, userId))
-}
+export const forgetConnection = (userId: string) => forget(userId, "cloudhike")

@@ -11,7 +11,7 @@ vi.mock("postgres", () => ({ default: vi.fn(() => h.sql) }))
 
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import { normalizeQuery } from "@app/shared/app-runtime/query"
-import { dataApi, syncSchema } from "../app-data"
+import { dataApi, syncSchema } from "../data"
 
 const env = { DATABASE_URL: "postgres://fake" }
 const col = (name: string, fields: unknown[], extra: Record<string, unknown> = {}) => ({ name, label: name, fields, seed: [], ...extra })

@@ -1,5 +1,6 @@
 import { DEFAULT_BACKEND_PROVIDER, isBackendProviderId, type BackendProviderId } from "@app/shared/app-backend/providers"
 import { cloudhikeProvider } from "./cloudhike"
+import { supabaseProvider } from "./supabase"
 import type { BackendProvider } from "./types"
 
 // Every backend provider the builder can connect apps to. Adding one: an
@@ -7,6 +8,7 @@ import type { BackendProvider } from "./types"
 // BackendProvider, and a line here.
 const PROVIDERS: Record<BackendProviderId, BackendProvider> = {
   cloudhike: cloudhikeProvider,
+  supabase: supabaseProvider,
 }
 
 export function listProviders(): BackendProvider[] {

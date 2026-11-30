@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { toColumnValue } from "../app-data"
+import { toColumnValue } from "../data"
 
 describe("toColumnValue", () => {
   it("passes through a valid ISO date string unchanged", () => {

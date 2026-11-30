@@ -194,22 +194,31 @@ export const userSessions = pgTable(
 );
 
 // ---------------------------------------------------------------- app backends
-// Created by db/sql/cloudhike.sql (npm run db:sql). Secrets are encrypted at rest.
+// Created by db/sql/app-backends.sql (npm run db:sql). Secrets are encrypted at rest.
 
-/** Owned by the CloudHike provider adapter (src/services/app-backend/cloudhike). A user's CloudHike Connect authorization (one per user; connecting again replaces it). */
-export const cloudhikeConnections = pgTable("cloudhike_connections", {
-  userId: text("user_id")
-    .primaryKey()
-    .references(() => users.id, { onDelete: "cascade" }),
-  accessTokenEnc: text("access_token_enc").notNull(),
-  mcpUrl: text("mcp_url").notNull(),
-  apiUrl: text("api_url").notNull(),
-  /** "active", or "revoked" once CloudHike answered 401 (the user disconnected the app). */
-  status: text("status").notNull().default("active"),
-  connectedAt: timestamp("connected_at", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+/** A user's account link to a backend provider (an OAuth-style authorization); one per user and provider, connecting again replaces it. Provider-neutral: anything provider-specific goes in `meta`. */
+export const providerConnections = pgTable(
+  "provider_connections",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** An id from shared/app-backend/providers.ts. */
+    provider: text("provider").notNull(),
+    accessTokenEnc: text("access_token_enc").notNull(),
+    /** Only for providers whose access tokens expire. */
+    refreshTokenEnc: text("refresh_token_enc"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    /** Provider-specific, non-secret: e.g. CloudHike's MCP and API URLs. */
+    meta: jsonb("meta").$type<Record<string, string>>().notNull().default({}),
+    /** "active", or "revoked" once the provider rejected the token (the user disconnected the app). */
+    status: text("status").notNull().default("active"),
+    connectedAt: timestamp("connected_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.provider] })]
+);
 
 export type BackendStatus = "provisioning" | "ready" | "error";
 

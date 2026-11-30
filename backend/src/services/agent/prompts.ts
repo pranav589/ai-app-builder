@@ -256,7 +256,7 @@ export const CRAFT_RULES = `CRAFT (it must feel like a top App Store app in 2026
 - Touch: targets at least 44x44, pressed feedback on everything tappable (the kit does this), haptics on meaningful actions.
 - Surfaces: Card for grouped content. Shadows only from useTokens() (t.shadow.sm/md/lg), never hand-written. Floating controls over content use Glass. Colors from the theme only.
 - Motion: physical and purposeful, never decorative noise; see MOTION.
-- States: loading where async, friendly empty states (EmptyState), disabled buttons while saving, inline validation messages, keyboard-aware forms (KeyboardAvoidingView behavior "padding" on iOS + ScrollView keyboardShouldPersistTaps="handled").
+- States: loading where async: wherever a screen shows a data hook's \`items\` or \`item\`, also read that hook's \`isLoading\` and show a Skeleton (or small spinner) only in the area those records fill, never over the whole screen, so the rest of the screen renders at once; friendly empty states (EmptyState), disabled buttons while saving, inline validation messages, keyboard-aware forms (KeyboardAvoidingView behavior "padding" on iOS + ScrollView keyboardShouldPersistTaps="handled").
 - Content: realistic and specific, from the data; never lorem ipsum, never placeholder labels.`
 
 export const MOTION_RULES = `MOTION (it should feel alive and physical, like a premium 2026 app; scaled to the app's motion level)

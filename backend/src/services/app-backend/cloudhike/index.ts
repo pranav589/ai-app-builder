@@ -1,10 +1,11 @@
 import type { BackendProvider } from "../types"
-import { appServices, readFile, syncSchema } from "./app-data"
-import { BACKEND_README } from "./backend-readme"
+import { syncSchema } from "../postgres-data/data"
 import { isConnectConfigured } from "./config"
 import { authorizeUrl, completeConnect, forgetConnection, hasConnection } from "./connect"
 import { runBackendSetup } from "./provision"
-import { selfHostFiles } from "./self-host"
+import { appServices } from "./services"
+import { selfHost } from "./self-host"
+import { readFile } from "./storage"
 
 // CloudHike as a backend provider: Connect (OAuth) to link the creator's
 // workspace, an AI agent on CloudHike's MCP server to provision, and Postgres +
@@ -22,5 +23,5 @@ export const cloudhikeProvider: BackendProvider = {
   syncSchema,
   runtime: appServices,
   readFile,
-  selfHost: () => ({ files: selfHostFiles(), readme: BACKEND_README }),
+  selfHost,
 }

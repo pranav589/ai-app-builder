@@ -10,7 +10,7 @@ vi.mock("postgres", () => ({ default: vi.fn(() => h.sql) }))
 
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import { AppBackendError } from "../../contract"
-import { dataApi } from "../app-data"
+import { dataApi } from "../data"
 
 const env = { DATABASE_URL: "postgres://fake" }
 const model: DataModel = {

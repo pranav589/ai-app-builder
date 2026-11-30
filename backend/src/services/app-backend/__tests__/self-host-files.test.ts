@@ -1,13 +1,17 @@
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
-import { selfHostFiles } from "../self-host"
+import { selfHost as cloudhike } from "../cloudhike/self-host"
+import { selfHost as supabase } from "../supabase/self-host"
 
-describe("selfHostFiles", () => {
-  const files = selfHostFiles()
+describe.each([
+  ["cloudhike", cloudhike],
+  ["supabase", supabase],
+])("selfHostFiles (%s)", (_name, selfHost) => {
+  const files = selfHost().files
   const sources = Object.entries(files).filter(([p]) => p.endsWith(".ts"))
 
   it("copies the builder's own data logic instead of rewriting it", () => {
-    expect(files["server/app-data.ts"]).toContain("export function dataApi")
+    expect(files["server/data.ts"]).toContain("export function dataApi")
     expect(files["server/app-ops.ts"]).toContain("export async function runAppOp")
     expect(files["server/contract.ts"]).toContain("export interface AppServices")
     expect(files["server/data-model-types.ts"]).toContain("export type DataModel")
@@ -43,7 +47,7 @@ describe("selfHostFiles", () => {
   })
 
   it("the .env templates list every variable the server reads", () => {
-    const read = [...files["server/index.ts"].matchAll(/"([A-Z][A-Z0-9_]{2,})"/g)].map((m) => m[1]).filter((k) => /^(DATABASE|DIRECT|AUTH|S3)_/.test(k))
+    const read = [...files["server/index.ts"].matchAll(/"([A-Z][A-Z0-9_]{2,})"/g)].map((m) => m[1]).filter((k) => /^(DATABASE|DIRECT|AUTH|S3|SUPABASE)_/.test(k))
     for (const key of read) expect(files["server/.env.example"], key).toContain(`${key}=`)
     expect(files["server/.env.example"]).toContain("APP_KEY=")
   })

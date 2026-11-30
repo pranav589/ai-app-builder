@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto"
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3"
-import postgres from "postgres"
+import type postgres from "postgres"
 
 import type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete } from "@app/shared/app-runtime/data-model-types"
 import { encodeCursor, type NormalizedQuery } from "@app/shared/app-runtime/query"
-import { AppBackendError, type AppAuthApi, type AppDataApi, type AppEnv, type AppRecord, type AppServices, type AppUser, type Scope } from "../contract"
+import { AppBackendError, type AppDataApi, type AppEnv, type AppRecord, type Scope } from "../contract"
+import { appSql, withDirect } from "./pool"
 import { compileQuery, derivedColumns, type Columns } from "./query-sql"
 
-// The data plane of a generated app on CloudHike. CloudHike has no client
-// data API (its database is reached with a connection string), so the app
-// talks to this server, which holds the project's credentials and talks to
-// its Database, Storage and Auth. Credentials never reach the browser or the AI.
+// The data plane of a generated app on any provider that offers Postgres. The
+// providers' own client APIs are not used: the app talks to this server, which
+// holds the project's connection string and credentials never reach the
+// browser or the AI.
 //
 // Layout in the app's database:
 //   app_c_<collection>  one table per collection: id, created_at, updated_at, one real
@@ -20,48 +20,6 @@ import { compileQuery, derivedColumns, type Columns } from "./query-sql"
 //                        fields working without a migration).
 //   app_settings        key -> jsonb value (useSetting)
 //   app_meta            'version': bumped on every write, polled for live sync
-
-// ---------------------------------------------------------------- database
-
-type Pool = { sql: postgres.Sql; url: string; lastUsed: number }
-const g = globalThis as unknown as { __appPools?: Map<string, Pool>; __appPoolSweep?: ReturnType<typeof setInterval> }
-const pools = (g.__appPools ??= new Map())
-// Free CloudHike databases sleep after idle hours; don't hold connections open for nothing.
-g.__appPoolSweep ??= setInterval(() => {
-  for (const [id, p] of pools) if (Date.now() - p.lastUsed > 5 * 60_000) void p.sql.end({ timeout: 5 }).finally(() => pools.delete(id))
-}, 60_000)
-// Housekeeping only: never keeps the process alive.
-g.__appPoolSweep.unref?.()
-
-function dbUrl(env: AppEnv) {
-  const url = env.DATABASE_URL || env.DIRECT_URL
-  if (!url) throw new AppBackendError("The app's CloudHike database isn't ready.", 409)
-  return url
-}
-
-export function appSql(projectId: string, env: AppEnv): postgres.Sql {
-  const url = dbUrl(env)
-  const hit = pools.get(projectId)
-  if (hit && hit.url === url) {
-    hit.lastUsed = Date.now()
-    return hit.sql
-  }
-  if (hit) void hit.sql.end({ timeout: 5 })
-  // DATABASE_URL goes through PgBouncer (transaction mode): no prepared statements.
-  const sql = postgres(url, { max: 3, prepare: false, idle_timeout: 60, connect_timeout: 20 })
-  pools.set(projectId, { sql, url, lastUsed: Date.now() })
-  return sql
-}
-
-/** A schema change needs a session connection: DIRECT_URL when CloudHike gives one. */
-async function withDirect<T>(env: AppEnv, fn: (sql: postgres.Sql) => Promise<T>) {
-  const sql = postgres(env.DIRECT_URL || dbUrl(env), { max: 1, prepare: false, connect_timeout: 30 })
-  try {
-    return await fn(sql)
-  } finally {
-    await sql.end({ timeout: 5 })
-  }
-}
 
 const COLLECTION = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/
 
@@ -528,139 +486,5 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
       const [row] = await sql<{ value: string }[]>`select value from app_meta where key = 'version'`.catch(() => [])
       return Number(row?.value ?? 0)
     },
-  }
-}
-
-// ---------------------------------------------------------------- storage
-
-function s3(env: AppEnv) {
-  if (!env.S3_ENDPOINT || !env.S3_BUCKET || !env.S3_ACCESS_KEY_ID || !env.S3_SECRET_ACCESS_KEY)
-    throw new AppBackendError("The app's CloudHike storage isn't ready.", 409)
-  return {
-    bucket: env.S3_BUCKET,
-    client: new S3Client({
-      endpoint: env.S3_ENDPOINT,
-      region: env.S3_REGION || "auto",
-      forcePathStyle: true,
-      credentials: { accessKeyId: env.S3_ACCESS_KEY_ID, secretAccessKey: env.S3_SECRET_ACCESS_KEY },
-    }),
-  }
-}
-
-const MAX_UPLOAD = 8 * 1024 * 1024
-const TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/heic": "heic", "application/pdf": "pdf" }
-
-/** Stores a picked file in the app's bucket. `fileUrl` maps the stored key to the URL this server serves it from. */
-export async function uploadFile(env: AppEnv, dataUrl: string, fileUrl: (key: string) => string) {
-  const m = /^data:([\w/+.-]+);base64,(.*)$/s.exec(dataUrl)
-  if (!m) throw new AppBackendError("That file couldn't be read.")
-  const type = m[1].toLowerCase()
-  const ext = TYPES[type]
-  if (!ext) throw new AppBackendError("That file type isn't supported.")
-  const body = Buffer.from(m[2], "base64")
-  if (body.length > MAX_UPLOAD) throw new AppBackendError("That file is too large (8 MB max).")
-  const key = `uploads/${new Date().toISOString().slice(0, 7)}/${randomUUID()}.${ext}`
-  const { client, bucket } = s3(env)
-  await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: type, CacheControl: "public, max-age=31536000, immutable" }))
-  return { url: fileUrl(key) }
-}
-
-const FILE_KEY = /^uploads\/\d{4}-\d{2}\/[0-9a-f-]{36}\.([a-z]{2,5})$/
-
-/** The bytes of a stored file, for serving from our origin. */
-export async function readFile(env: AppEnv, key: string) {
-  const m = FILE_KEY.exec(key)
-  if (!m) throw new AppBackendError("Not found.", 404)
-  const { client, bucket } = s3(env)
-  const obj = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key })).catch((e) => {
-    if ((e as { name?: string })?.name === "NoSuchKey") throw new AppBackendError("Not found.", 404)
-    throw e
-  })
-  const type = Object.entries(TYPES).find(([, ext]) => ext === m[1])?.[0] ?? "application/octet-stream"
-  return { body: await obj.Body!.transformToByteArray(), type }
-}
-
-// ---------------------------------------------------------------- auth (the app's own end users)
-
-async function authCall<T>(env: AppEnv, path: string, init: { method?: string; body?: unknown; token?: string } = {}): Promise<T> {
-  if (!env.AUTH_URL || !env.AUTH_PUBLISHABLE_KEY) throw new AppBackendError("The app's CloudHike Auth isn't ready.", 409)
-  const headers: Record<string, string> = { "x-api-key": env.AUTH_PUBLISHABLE_KEY }
-  if (init.body !== undefined) headers["content-type"] = "application/json"
-  if (init.token) headers.authorization = `Bearer ${init.token}`
-  let res: Response
-  try {
-    res = await fetch(`${env.AUTH_URL.replace(/\/+$/, "")}${path}`, {
-      method: init.method ?? "GET",
-      headers,
-      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-      cache: "no-store",
-      signal: AbortSignal.timeout(15_000),
-    })
-  } catch {
-    throw new AppBackendError("Couldn't reach the sign-in service. Try again.", 503)
-  }
-  const data = (await res.json().catch(() => null)) as (T & { message?: string }) | null
-  if (!res.ok) {
-    if (res.status === 503) throw new AppBackendError("The app's backend is waking up. Try again in a moment.", 503)
-    throw new AppBackendError(res.status < 500 && data?.message ? data.message : "Something went wrong. Try again.", res.status < 500 ? res.status : 502)
-  }
-  return data as T
-}
-
-const toUser = (u: { id: string; name?: string | null; email: string; image?: string | null }): AppUser => ({
-  id: u.id,
-  name: u.name || u.email.split("@")[0],
-  email: u.email,
-  ...(u.image ? { avatar: u.image } : {}),
-})
-
-/** `resetRedirect` is where the emailed password-reset link lands. */
-export function authApi(env: AppEnv, resetRedirect: string): AppAuthApi {
-  type AuthRes = { token: string; user: { id: string; name?: string; email: string; image?: string } }
-  return {
-    async signUp(input: { name?: string; email: string; password: string }) {
-      if (String(input.password ?? "").length < 8) throw new AppBackendError("Use at least 8 characters for the password.")
-      const r = await authCall<AuthRes>(env, "/sign-up/email", {
-        method: "POST",
-        body: { name: input.name?.trim() || input.email.split("@")[0], email: input.email, password: input.password },
-      })
-      return { token: r.token, user: toUser(r.user) }
-    },
-    async signIn(input: { email: string; password: string }) {
-      const r = await authCall<AuthRes>(env, "/sign-in/email", { method: "POST", body: { email: input.email, password: input.password } })
-      return { token: r.token, user: toUser(r.user) }
-    },
-    async current(token: string) {
-      if (!token) return null
-      const r = await authCall<{ user?: AuthRes["user"] } | null>(env, "/get-session", { token }).catch((e) => {
-        if (e instanceof AppBackendError && e.status === 401) return null
-        throw e
-      })
-      return r?.user ? toUser(r.user) : null
-    },
-    async signOut(token: string) {
-      if (token) await authCall(env, "/sign-out", { method: "POST", body: {}, token }).catch(() => {})
-    },
-    async resetPassword(email: string) {
-      await authCall(env, "/request-password-reset", { method: "POST", body: { email, redirectTo: resetRedirect } })
-    },
-  }
-}
-
-/** Everything the op protocol needs, on this project's database, bucket and auth. Used by the builder and by the self-host server. */
-export function appServices(input: {
-  projectId: string
-  env: AppEnv
-  /** The project's current data model: writes for a collection it declares land in that collection's real columns. */
-  model?: DataModel | null
-  /** Maps a stored file's key to the URL it's served from. */
-  fileUrl: (key: string) => string
-  /** Where the emailed password-reset link lands. */
-  resetRedirect: string
-}): AppServices {
-  return {
-    data: dataApi(input.projectId, input.env, input.model),
-    auth: authApi(input.env, input.resetRedirect),
-    upload: (dataUrl) => uploadFile(input.env, dataUrl, input.fileUrl),
   }
 }
