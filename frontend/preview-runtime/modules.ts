@@ -174,6 +174,9 @@ export function requireModule(spec: string, from = ""): unknown {
     cacheVersion = version
   }
   if (spec in PACKAGES) return PACKAGES[spec]()
+  // The app's fonts module requires each .ttf; the frame already has an @font-face per face
+  // (components/workspace/app-runtime.tsx), so the asset only has to exist, not be loaded.
+  if (spec.startsWith("@expo-google-fonts/") && spec.endsWith(".ttf")) return 0
   const resolved = spec.startsWith("@/") || spec.startsWith(".") ? resolvePath(from, spec) : null
   const key = resolved ?? spec
   if (key in PACKAGES) return PACKAGES[key]()

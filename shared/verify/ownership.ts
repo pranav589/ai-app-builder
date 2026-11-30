@@ -9,7 +9,7 @@ const PLATFORM_PATHS = new Set(["theme/index.tsx", "theme/themes.json", "lib/bac
 const COMPILER_PATH = /^app\/_layout\.tsx$|^app\/\([^/)]+\)\/_layout\.tsx$|^app\/index\.tsx$|^lib\/nav\.ts$|^data\/types\.ts$/
 
 export function isPlatformOwned(path: string): boolean {
-  return PLATFORM_PATHS.has(path) || path.startsWith("kit/") || path.startsWith("motion/")
+  return PLATFORM_PATHS.has(path) || path.startsWith("kit/") || path.startsWith("motion/") || path.startsWith("fonts/")
 }
 
 export function isCompilerOwned(path: string): boolean {

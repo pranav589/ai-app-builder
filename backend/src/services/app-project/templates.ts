@@ -10,6 +10,7 @@
 import type { AppPlan } from "@app/shared/agent/types"
 import { generateDataTypes, type DataModel } from "@app/shared/app-runtime/data-model"
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
+import { FONTS_PATH, fontsSource } from "@app/shared/app-project/fonts"
 import { screenHref, type ProjectFiles } from "@app/shared/app-project/project"
 
 import { slug } from "@app/shared/app-project/scaffold"
@@ -62,6 +63,11 @@ export function packageJson(name: string) {
       "expo-constants": "~58.0.16",
       "expo-font": "~58.0.12",
       "expo-splash-screen": "~58.0.14",
+      // The curated font pairings (shared/app-project/fonts.ts); pruned to the chosen one.
+      "@expo-google-fonts/inter": "^0.4.2",
+      "@expo-google-fonts/plus-jakarta-sans": "^0.4.2",
+      "@expo-google-fonts/manrope": "^0.4.3",
+      "@expo-google-fonts/fraunces": "^0.4.1",
     },
     devDependencies: { typescript: "~6.0.3", "@types/react": "~19.3.0" },
   })
@@ -189,6 +195,7 @@ export function platformFiles(plan: AppPlan, themes: ThemePackage, data: DataMod
     "theme/themes.json": json({ activeId: themes.activeId, themes: themes.themes }),
     "theme/index.tsx": themeDevice(appSlug),
     [MOTION_LEVEL_PATH]: motionLevelSource(themes.motion ?? "subtle"),
+    [FONTS_PATH]: fontsSource(plan.design.fontPairing),
     ...dataFiles(data),
     "data/types.ts": generateDataTypes(data),
   }

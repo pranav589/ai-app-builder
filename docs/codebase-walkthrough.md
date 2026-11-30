@@ -995,8 +995,9 @@ flowchart TD
   back to requiring 2+ overlapping tokens as a weaker safety net against that same
   single-word-fluke problem. If still no match meets the rank threshold, it records
   the query in `image_library_misses` (`lib/image-library/misses.ts`, upserting and
-  bumping `hit_count`) and falls back to `lib/stock-images/index.ts`, backed by
-  https://picsum.photos (free, keyless fallback so a field is never blank). It only
+  bumping `hit_count`) and leaves the field blank: the kit's `MediaCard` and `Hero` fall back
+  to a themed gradient tile, which looks better than a random unrelated photo (there is
+  deliberately no stock-photo fallback). It only
   ever fills blanks, so a photo an earlier build or a manual edit already set survives
   later rebuilds (the data model is cache-keyed by hash, same as everything else in
   this step). Screens bind `<Image>` straight to that field (`lib/agent/prompts.ts`'s
@@ -1107,8 +1108,10 @@ A fixed rule list, in order:
    animation freezes after its first frame. Animating layout props (width, height,
    margins…) inside `useAnimatedStyle` is a *warning* (`animated_layout_prop`).
 6. **Hardcoded colors** — more than 2 hex/rgba literals (excluding pure black/white)
-   is a *warning*, not a blocker, nudging the model toward theme tokens without
-   failing the build over it.
+   is an *error* (`literal_color`) when the change adds them, so the app keeps following
+   the theme (dark mode, the theme switcher). A file that already had them keeps its
+   count: an edit that doesn't add more only gets a warning, so unrelated edits to
+   older screens aren't blocked.
 
 ### Typecheck gate (`lib/verify/gates/typecheck.ts`)
 A genuinely **warm, reused** `ts.LanguageService` (not recreated per call) — up to
@@ -1343,7 +1346,7 @@ primitives from scratch every time.
 flowchart TD
     A["Without a kit:\nAI writes raw &lt;View style={{...}}&gt;\nfor every button, every card,\nevery list row — every time"] --> B["Lots of surface area\nfor small styling mistakes\nand inconsistent spacing/colors"]
     C["With @/kit:\nAI writes &lt;Button label=... /&gt;\nand &lt;Card&gt;...&lt;/Card&gt;"] --> D["Kit components read all\nstyling from useTheme()\ninternally — AI can't\nhardcode a bad color"]
-    D --> E["Every app automatically\nlooks visually consistent,\nand the policy gate can\nflag raw hardcoded colors\nas a warning"]
+    D --> E["Every app automatically\nlooks visually consistent,\nand the policy gate can\nreject new raw hardcoded\ncolors"]
 ```
 
 **Why this exists**: a component library isn't just about saving the AI typing
@@ -1357,12 +1360,32 @@ consistency becomes the default, not something the AI has to get right from
 scratch on every single screen.
 
 **The real component list** (from `lib/app-project/kit.ts`): `Screen`, `Stack`,
-`Row`, `Text` (with a `variant`: title/heading/body/caption/label), `Card`,
+`Row`, `Text` (with a `variant`: largeTitle/title/heading/body/callout/caption/label), `Card`
+(`variant`: elevated/outlined/tinted),
 `Button` (`variant`: primary/secondary/ghost/danger), `IconButton`, `ListItem`,
 `Stat`, `ProgressBar`, `TextField`, `Toggle`, `EmptyState`, `Badge`, `Icon`,
 `Section`, `Divider`. Every one of them reads from `useTheme()` — *none* of them
 accepts a raw color prop as their primary styling mechanism. `Button` and a tappable
 `Card` spring on press and `ProgressBar` springs to its value, through the motion kit.
+
+The kit is split across three platform files, all re-exported from `@/kit` and synced
+into every project by `platform-kits.ts`: `kit.ts` (the primitives above),
+`kit-media.ts` (the image-led pieces that make a screen feel premium: `Hero`,
+`MediaCard`, `Chip`, `HScroll`, `Avatar`, `AvatarStack`, `Rating`, `PriceTag`, `StickyCTA`) and
+`kit-tokens.ts` (`useTokens()`: the type scale, layered `boxShadow` strings and
+gradients derived from the active theme). `Screen` takes a `fab` prop for the one floating action (it pads the content so nothing hides under it); `Hero` takes `onBack` (a back button on a white circle, visible on any photo); `MediaCard` takes `overlay` (a price chip on the photo) and shows a tinted tile when it has no image. Tokens live in the kit rather than `@/theme`
+so an app built before they existed picks them up with the normal kit resync.
+
+**Fonts.** The planner picks a `design.fontPairing` from the curated set in
+`shared/app-project/fonts.ts` (Inter, Plus Jakarta Sans, Manrope, or Fraunces headings
+with an Inter body). `platformFiles` writes it as the per-project `fonts/index.ts`
+(`fontsSource`), which `require`s only the chosen `@expo-google-fonts/*` faces and names
+a family per weight; the kit's type scale reads it, and `Screen` holds its content back
+until `expo-font` has loaded them. `pruneProject` drops the unchosen font packages from
+the exported `package.json`. A project without the file (built earlier) gets a system-font
+version from `platformKitUpdates`. In the preview, `build-preview.mjs` copies the faces to
+`public/preview/fonts/` and the frame declares an `@font-face` for each (`previewFontCss`).
+A package-list change needs `npm run device:deps` again for the phone preview.
 
 **Its sibling, `@/motion`** (`lib/app-project/motion.ts`), does the same for
 animation: `Reveal` / `Stagger` (entrances, staggered list rows), `PressableScale`,
@@ -1408,7 +1431,7 @@ export default function Home() {
 
 Notice there is not a single hardcoded color, font size, or spacing value anywhere
 in this file — every visual decision is delegated to the kit components and the
-active theme. This is also *why* the policy gate (§D5) can meaningfully warn on
+active theme. This is also *why* the policy gate (§D5) can meaningfully reject
 "too many hardcoded hex colors": in a correctly kit-built screen, there should be
 close to zero.
 
@@ -1458,19 +1481,28 @@ The planner streams back a tagged `<plan>...</plan>` block (D2), parsed into:
     "style": "Warm, minimal, kitchen-friendly",
     "primaryColor": "#D97706", "accentColor": "#16A34A",
     "backgroundColor": "#FFFBF5", "surfaceColor": "#FFFFFF", "textColor": "#1F1B16",
-    "cornerRadius": "soft", "typography": "Rounded, friendly sans-serif"
+    "cornerRadius": "soft", "typography": "Rounded, friendly sans-serif",
+    "signature": "Tall rounded recipe photo cards with a floating time chip",
+    "imagery": "Warm overhead food photography, full-bleed with a soft scrim",
+    "elevation": "soft"
   },
   "navigation": "Two-tab bottom navigation (Recipes, Profile); tapping a recipe pushes a detail screen.",
   "screens": [
-    { "id": "home", "name": "Recipes", "purpose": "Browse all saved recipes", "keyElements": ["Recipe list", "Add button"], "navigatesTo": ["recipe-detail"], "presentation": "tab" },
-    { "id": "profile", "name": "Profile", "purpose": "Show the signed-in user", "keyElements": ["Avatar", "Name", "Sign out"], "navigatesTo": [], "presentation": "tab" },
-    { "id": "recipe-detail", "name": "Recipe Detail", "purpose": "Show one recipe's full info", "keyElements": ["Title", "Cook time", "Photo"], "navigatesTo": [], "presentation": "stack" }
+    { "id": "home", "name": "Recipes", "purpose": "Browse all saved recipes", "keyElements": ["Recipe list", "Add button"], "navigatesTo": ["recipe-detail"], "presentation": "tab", "layout": "hero-feed" },
+    { "id": "profile", "name": "Profile", "purpose": "Show the signed-in user", "keyElements": ["Avatar", "Name", "Sign out"], "navigatesTo": [], "presentation": "tab", "layout": "profile" },
+    { "id": "recipe-detail", "name": "Recipe Detail", "purpose": "Show one recipe's full info", "keyElements": ["Title", "Cook time", "Photo"], "navigatesTo": [], "presentation": "stack", "layout": "detail" }
   ]
 }
 ```
 This is shown to the user in the chat panel as the plan to approve — note this is
 still a loose, prose-friendly shape (free-text `design.style`, `navigation`), not
 the strict manifest yet.
+
+`design.signature`, `design.imagery`, `design.elevation` and each screen's `layout`
+archetype (vocabulary in `shared/agent/design.ts`) are the app's art direction. They are
+optional, so plans saved before they existed still load. `artDirectionLines()` renders
+them into the foundation, shell and new-screen prompts, so every screen is written
+against the same direction instead of only the theme tokens.
 
 ### E3-E4. Approval, then conversion to a strict `AppManifest`
 

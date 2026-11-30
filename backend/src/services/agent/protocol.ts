@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto"
 import { z } from "zod"
 
+import { ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS } from "@app/shared/agent/design"
+import { FONT_PAIRING_IDS } from "@app/shared/app-project/fonts"
 import type { AppPlan, PlanScreen } from "@app/shared/agent/types"
 
 // The planner answers in prose and, when it proposes or revises a plan,
@@ -34,6 +36,7 @@ const screenSchema = z.object({
   keyElements: strList,
   navigatesTo: strList,
   presentation: z.enum(["tab", "stack", "modal"]).catch("stack"),
+  layout: z.enum(LAYOUT_ARCHETYPE_IDS).optional().catch(undefined),
 })
 
 export const MAX_SCREENS = 10
@@ -53,6 +56,10 @@ export const planSchema = z.object({
       textColor: color("#111111"),
       cornerRadius: z.enum(["sharp", "soft", "round"]).catch("soft"),
       typography: z.string().catch("System sans-serif"),
+      fontPairing: z.enum(FONT_PAIRING_IDS).optional().catch(undefined),
+      signature: z.string().optional().catch(undefined),
+      imagery: z.string().optional().catch(undefined),
+      elevation: z.enum(ELEVATION_LEVELS).optional().catch(undefined),
     })
     .catch({
       style: "Clean and modern",
@@ -77,7 +84,7 @@ export function normalizePlan(raw: unknown): AppPlan | null {
     let id = slug(s.id || s.name)
     while (seen.has(id)) id = `${id}-2`
     seen.add(id)
-    return { id, name: s.name.trim(), purpose: s.purpose, keyElements: s.keyElements, navigatesTo: s.navigatesTo, presentation: s.presentation }
+    return { id, name: s.name.trim(), purpose: s.purpose, keyElements: s.keyElements, navigatesTo: s.navigatesTo, presentation: s.presentation, layout: s.layout }
   })
   return { ...parsed.data, appName: parsed.data.appName.trim(), screens }
 }

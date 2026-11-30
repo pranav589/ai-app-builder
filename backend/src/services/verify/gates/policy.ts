@@ -79,6 +79,14 @@ function reanimatedDiagnostics(file: string, body: string): Diagnostic[] {
   return out
 }
 
+export const stripComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "")
+
+/** Color literals other than white, black and their rgba forms (scrims, shadows). */
+export const literalColors = (body: string) =>
+  [...body.matchAll(/["'`](#[0-9a-fA-F]{3,8})["'`]|(rgba?\([^)]*\))/g)].filter(
+    (m) => !/#(fff|ffffff|000|000000)\b/i.test(m[1] ?? "") && !/rgba?\(\s*(0\s*,\s*0\s*,\s*0|255\s*,\s*255\s*,\s*255)\b/.test(m[2] ?? "")
+  )
+
 /**
  * Only checks the files this change touched (`changed`); a project built
  * before this gate existed can have unrelated files that would never pass
@@ -130,24 +138,26 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
     if (file.startsWith("app/") && !/export\s+default\b/.test(code))
       diagnostics.push({ gate: "policy", code: "missing_default_export", severity: "error", file, message: "The file must have a default export (the screen component)." })
 
-    const body = code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "")
+    const body = stripComments(code)
     for (const f of FORBIDDEN) {
       const m = f.re.exec(body)
       if (m) diagnostics.push({ gate: "policy", code: f.code, severity: "error", file, line: lineOf(body, m.index), message: f.message })
     }
     diagnostics.push(...reanimatedDiagnostics(file, body))
 
-    const literal = [...body.matchAll(/["'`](#[0-9a-fA-F]{3,8})["'`]|(rgba?\([^)]*\))/g)].filter(
-      (m) => !/#(fff|ffffff|000|000000)\b/i.test(m[1] ?? "") && !/rgba?\(\s*(0\s*,\s*0\s*,\s*0|255\s*,\s*255\s*,\s*255)\b/.test(m[2] ?? "")
-    )
+    // Hard-coded colors don't follow the theme (dark mode, the theme switcher, the app's palette), so a change
+    // that adds them is rejected. A file that already had them (built before this was enforced) may keep its
+    // count, so an unrelated edit to it isn't blocked.
+    const literal = literalColors(body)
+    const before = prevCode === undefined ? 0 : literalColors(stripComments(prevCode)).length
     if (literal.length > 2)
       diagnostics.push({
         gate: "policy",
         code: "literal_color",
-        severity: "warning",
+        severity: literal.length > before ? "error" : "warning",
         file,
         line: lineOf(body, literal[0].index!),
-        message: `Found ${literal.length} hard-coded colors. Use theme colors from useTheme()/createStyles instead.`,
+        message: `Found ${literal.length} hard-coded colors. Use theme colors from useTheme()/createStyles instead (t.colors.*, or t.gradients.* from useTokens()); only #fff, #000 and rgba black/white are allowed, for scrims and shadows.`,
       })
   }
   const blocking = diagnostics.filter((d) => d.severity === "error")

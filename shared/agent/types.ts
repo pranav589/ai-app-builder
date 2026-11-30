@@ -1,5 +1,7 @@
 // Shared by the server (agent runs) and the browser (workspace UI).
 
+import type { Elevation, LayoutArchetype } from "@app/shared/agent/design"
+import type { FontPairingId } from "@app/shared/app-project/fonts"
 import type { BackendProviderId } from "@app/shared/app-backend/providers"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
@@ -15,10 +17,18 @@ export type PlanScreen = {
   navigatesTo: string[]
   /** How the screen is reached: a bottom tab, pushed onto the stack, or a modal sheet. */
   presentation: "tab" | "stack" | "modal"
+  /** Layout archetype the screen follows; absent on plans made before art direction existed. */
+  layout?: LayoutArchetype
 }
 
 export type DesignDirection = {
   style: string
+  /** One distinctive visual motif repeated across screens. Optional: plans made before art direction existed lack it. */
+  /** The font pairing from shared/app-project/fonts.ts; absent keeps the system font. */
+  fontPairing?: FontPairingId
+  signature?: string
+  imagery?: string
+  elevation?: Elevation
   primaryColor: string
   accentColor: string
   backgroundColor: string

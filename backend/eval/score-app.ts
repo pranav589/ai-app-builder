@@ -4,6 +4,7 @@
 import type { AppPlan } from "@app/shared/agent/types"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import { isOpenAccess, resolveAccess } from "@app/shared/app-runtime/access"
+import { literalColors, stripComments } from "@/lib/verify/gates/policy"
 import { isGatewayError } from "@/lib/verify/retry"
 import type { AppExpectations } from "./apps"
 
@@ -14,6 +15,31 @@ export type AppScore = {
   gatewayLost: string[]
   /** Failed expectations, as readable sentences; empty when the app met them all. */
   misses: string[]
+  design: DesignScore
+}
+
+/** How premium the built screens are, from their code alone. Reported, not an expectation: it tracks design changes over time. */
+export type DesignScore = {
+  /** Ready screens built from "@/kit". */
+  kitScreens: number
+  /** Ready screens using the image-led pieces (Hero, MediaCard, StickyCTA). */
+  imageLedScreens: number
+  /** Color literals across ready screens that don't come from the theme. */
+  hardcodedColors: number
+  /** The plan carries a signature motif and a font pairing. */
+  artDirected: boolean
+}
+
+const MEDIA_USE = /\b(?:Hero|MediaCard|StickyCTA)\b/
+
+function scoreDesign(plan: AppPlan | null, doc: AppDoc): DesignScore {
+  const codes = doc.screens.filter((s) => s.state === "ready" && s.code).map((s) => stripComments(s.code!))
+  return {
+    kitScreens: codes.filter((c) => /from\s+["']@\/kit["']/.test(c)).length,
+    imageLedScreens: codes.filter((c) => MEDIA_USE.test(c)).length,
+    hardcodedColors: codes.reduce((n, c) => n + literalColors(c).length, 0),
+    artDirected: Boolean(plan?.design.signature && plan.design.fontPairing),
+  }
 }
 
 export function scoreApp(plan: AppPlan | null, doc: AppDoc, expects: AppExpectations): AppScore {
@@ -36,5 +62,5 @@ export function scoreApp(plan: AppPlan | null, doc: AppDoc, expects: AppExpectat
     })
     if (!shared) misses.push("no collection shared between users (publicly readable, owner-editable)")
   }
-  return { screensPlanned, screensReady, gatewayLost, misses }
+  return { screensPlanned, screensReady, gatewayLost, misses, design: scoreDesign(plan, doc) }
 }

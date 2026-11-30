@@ -1,13 +1,11 @@
 import { describe, expect, it, vi, beforeEach } from "vitest"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
 
-const { findStockImage, findLibraryImage, recordMiss } = vi.hoisted(() => ({
-  findStockImage: vi.fn(),
+const { findLibraryImage, recordMiss } = vi.hoisted(() => ({
   findLibraryImage: vi.fn(),
   recordMiss: vi.fn(),
 }))
 
-vi.mock("@/lib/stock-images", () => ({ findStockImage }))
 vi.mock("@/lib/image-library", () => ({ findLibraryImage, recordMiss }))
 
 const { fillSeedImages } = await import("@/lib/agent/seed-images")
@@ -35,7 +33,6 @@ const baseData = (): DataModel => ({
 })
 
 beforeEach(() => {
-  findStockImage.mockReset()
   findLibraryImage.mockReset()
   recordMiss.mockReset()
 })
@@ -54,48 +51,32 @@ describe("fillSeedImages", () => {
     expect(seed[2].photo).toBe("https://images.pexels.com/x/already.jpg")
     expect(findLibraryImage).toHaveBeenCalledTimes(2)
     expect(findLibraryImage).toHaveBeenCalledWith("Runner Pro Low", "Products", expect.anything(), "shoes")
-    expect(findStockImage).not.toHaveBeenCalled()
     expect(recordMiss).not.toHaveBeenCalled()
   })
 
-  it("records a miss and falls back to stock image when library returns null", async () => {
+  it("records a miss and leaves the field blank when the library returns nothing", async () => {
     findLibraryImage.mockResolvedValue(null)
-    findStockImage.mockImplementation(async (query: string) => `https://picsum.photos/${encodeURIComponent(query)}.jpg`)
 
     const out = await fillSeedImages(baseData())
     const seed = out.collections[0].seed
-    expect(seed[0].photo).toBe("https://picsum.photos/Runner%20Pro%20Low%20Products.jpg")
-    expect(seed[1].photo).toBe("https://picsum.photos/Trail%20Max%20Products.jpg")
+    expect(seed[0].photo).toBe("")
+    expect(seed[1].photo).toBe("")
+    expect(seed[2].photo).toBe("https://images.pexels.com/x/already.jpg")
     expect(recordMiss).toHaveBeenCalledTimes(2)
     expect(recordMiss).toHaveBeenCalledWith("Runner Pro Low Products", "Products", "Runner Pro Low")
     expect(recordMiss).toHaveBeenCalledWith("Trail Max Products", "Products", "Trail Max")
-    expect(findStockImage).toHaveBeenCalledTimes(2)
   })
 
-  it("still falls back to stock image if recordMiss rejects", async () => {
+  it("still leaves the field blank if recordMiss rejects", async () => {
     findLibraryImage.mockResolvedValue(null)
     recordMiss.mockRejectedValue(new Error("db down"))
-    findStockImage.mockResolvedValue("https://picsum.photos/fallback.jpg")
-
-    const out = await fillSeedImages(baseData())
-    const seed = out.collections[0].seed
-    expect(seed[0].photo).toBe("https://picsum.photos/fallback.jpg")
-    expect(seed[1].photo).toBe("https://picsum.photos/fallback.jpg")
-    expect(findStockImage).toHaveBeenCalledTimes(2)
-  })
-
-  it("leaves a field blank when both library and stock search return nothing", async () => {
-    findLibraryImage.mockResolvedValue(null)
-    findStockImage.mockResolvedValue(null)
 
     const out = await fillSeedImages(baseData())
     expect(out.collections[0].seed[0].photo).toBe("")
-    expect(out.collections[0].seed[1].photo).toBe("")
   })
 
-  it("leaves a field blank when searches throw, without failing the build", async () => {
+  it("leaves a field blank when the search throws, without failing the build", async () => {
     findLibraryImage.mockRejectedValue(new Error("library boom"))
-    findStockImage.mockRejectedValue(new Error("stock boom"))
 
     const out = await fillSeedImages(baseData())
     expect(out.collections[0].seed[0].photo).toBe("")
@@ -110,7 +91,6 @@ describe("fillSeedImages", () => {
     const out = await fillSeedImages(data)
     expect(out).toBe(data)
     expect(findLibraryImage).not.toHaveBeenCalled()
-    expect(findStockImage).not.toHaveBeenCalled()
     expect(recordMiss).not.toHaveBeenCalled()
   })
 })

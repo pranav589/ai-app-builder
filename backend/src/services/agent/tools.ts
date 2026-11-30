@@ -8,6 +8,8 @@ import { z } from "zod"
 import { tool } from "@openai/agents"
 
 import { record, type ToolCallLog } from "@/lib/verify/tools"
+import { ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS } from "@app/shared/agent/design"
+import { FONT_PAIRING_IDS } from "@app/shared/app-project/fonts"
 import { normalizePlan, type EditRequest } from "./protocol"
 import type { AppPlan } from "@app/shared/agent/types"
 
@@ -38,6 +40,10 @@ const planInputSchema = z.object({
       textColor: z.string().optional(),
       cornerRadius: z.enum(["sharp", "soft", "round"]).optional(),
       typography: z.string().optional(),
+      fontPairing: z.enum(FONT_PAIRING_IDS).optional(),
+      signature: z.string().optional(),
+      imagery: z.string().optional(),
+      elevation: z.enum(ELEVATION_LEVELS).optional(),
     })
     .optional(),
   navigation: z.string().optional(),
@@ -50,6 +56,7 @@ const planInputSchema = z.object({
         keyElements: z.array(z.string()).optional(),
         navigatesTo: z.array(z.string()).optional(),
         presentation: z.enum(["tab", "stack", "modal"]).optional(),
+        layout: z.enum(LAYOUT_ARCHETYPE_IDS).optional(),
       })
     )
     .min(1),

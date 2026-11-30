@@ -6,7 +6,7 @@
 //   node scripts/build-preview.mjs --watch  rebuild on change
 
 import { build, context } from "esbuild"
-import { copyFileSync, mkdirSync, existsSync } from "node:fs"
+import { copyFileSync, mkdirSync, existsSync, readdirSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -24,6 +24,22 @@ if (!existsSync(destIcon)) {
     copyFileSync(iconFont, destIcon)
   } catch (e) {
     if (e && e.code !== "EBUSY") throw e
+  }
+}
+
+// The app font faces (shared/app-project/fonts.ts previewFontCss): every upright 400-700 .ttf
+// of the installed @expo-google-fonts packages, served as /preview/fonts/<Face>.ttf.
+const fontPkgs = [join(root, "node_modules/@expo-google-fonts"), join(root, "..", "node_modules/@expo-google-fonts")].find(existsSync)
+if (fontPkgs) {
+  const fontOut = join(out, "fonts")
+  mkdirSync(fontOut, { recursive: true })
+  for (const pkg of readdirSync(fontPkgs)) {
+    for (const dir of readdirSync(join(fontPkgs, pkg)).filter((d) => /^[4-7]00[A-Za-z]+$/.test(d) && !d.includes("Italic"))) {
+      for (const file of readdirSync(join(fontPkgs, pkg, dir)).filter((f) => f.endsWith(".ttf"))) {
+        const dest = join(fontOut, file)
+        if (!existsSync(dest)) copyFileSync(join(fontPkgs, pkg, dir, file), dest)
+      }
+    }
   }
 }
 

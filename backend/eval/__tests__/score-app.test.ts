@@ -5,7 +5,7 @@ import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { DataCollection } from "@app/shared/app-runtime/data-model"
 import { scoreApp } from "../score-app"
 
-const plan = { screens: [{ id: "a" }, { id: "b" }] } as AppPlan
+const plan = { screens: [{ id: "a" }, { id: "b" }], design: {} } as AppPlan
 const col = (name: string, extra: Partial<DataCollection> = {}): DataCollection => ({ name, label: name, fields: [], seed: [], ...extra })
 const doc = (collections: DataCollection[], ready = 2): AppDoc => ({
   v: 2,
@@ -29,6 +29,17 @@ describe("scoreApp", () => {
 
   it("fails everything it can when there is no plan", () => {
     expect(scoreApp(null, doc([]), { minCollections: 1, minScreens: 1 }).misses).toContain("no plan was produced")
+  })
+})
+
+describe("scoreApp design", () => {
+  it("counts kit and image-led screens and stray colors on ready screens only, and reads the plan's art direction", () => {
+    const d = doc([], 2)
+    d.screens[0].code = `import { Screen, Hero } from "@/kit"\nexport default () => <Screen><Hero title="x" /></Screen>`
+    d.screens[1].code = `export default () => <View style={{ a: "#ff0000", b: "#00ff00", c: "#0000ff", d: "#fff" }} />`
+    const directed = { screens: plan.screens, design: { signature: "tall cards", fontPairing: "inter" } } as unknown as AppPlan
+    expect(scoreApp(directed, d, { minCollections: 0, minScreens: 0 }).design).toEqual({ kitScreens: 1, imageLedScreens: 1, hardcodedColors: 3, artDirected: true })
+    expect(scoreApp(plan, doc([], 0), { minCollections: 0, minScreens: 0 }).design).toEqual({ kitScreens: 0, imageLedScreens: 0, hardcodedColors: 0, artDirected: false })
   })
 })
 

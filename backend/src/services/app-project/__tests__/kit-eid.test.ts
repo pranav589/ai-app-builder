@@ -17,6 +17,7 @@ import * as RNW from "react-native-web"
 
 import { compileForPreview } from "@app/shared/app-project/project"
 import { KIT_PATH, KIT_SOURCE } from "@/lib/app-project/kit"
+import { TOKENS_PATH, TOKENS_SOURCE } from "@/lib/app-project/kit-tokens"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -75,6 +76,9 @@ describe("canvas inspector eid through a @/kit component", () => {
       // Only Text renders here; Sucrase reads named imports lazily, so the animated components' imports can be empty.
       "react-native-reanimated": {},
       "@/motion": {},
+      // The kit re-exports these; Text renders without touching either.
+      "./media": {},
+      "./tokens": loadModule(TOKENS_PATH, TOKENS_SOURCE, { react: React, "expo-font": { isLoaded: () => true }, "@/fonts": { FONT_FACES: {}, FONT_FAMILY: { heading: null, body: null } }, "@/theme": theme.exports }),
     })
 
     const screenSource = `import { Text } from "@/kit"\n\nexport default function Home() {\n  return <Text variant="title">Hi there</Text>\n}\n`

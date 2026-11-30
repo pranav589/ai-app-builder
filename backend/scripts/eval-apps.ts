@@ -3,7 +3,7 @@
 // --replay re-scores a saved run for free.
 //
 // Usage:
-//   node --env-file=.env --import tsx scripts/eval-apps.ts [--only social-feed,group-chat] [--concurrency 2]
+//   node --env-file=.env --import tsx scripts/eval-apps.ts [--only social-feed,group-chat] [--concurrency 2] [--screens 4]
 //   node --env-file=.env --import tsx scripts/eval-apps.ts --replay eval/runs/apps-<timestamp>
 //   node --env-file=.env --import tsx scripts/eval-apps.ts --history      (the trend across live runs, free)
 
@@ -82,7 +82,9 @@ function report(rows: Row[]) {
   const first = rows.reduce((s, r) => s + r.stats.firstPassScreens, 0)
   console.log(`Screens built                    ${built}/${planned}`)
   console.log(`Screens passing on first attempt ${first}/${planned}`)
-  console.log(`Total verified model calls       ${rows.reduce((s, r) => s + r.stats.attempts, 0)}\n`)
+  console.log(`Total verified model calls       ${rows.reduce((s, r) => s + r.stats.attempts, 0)}`)
+  const sum = (pick: (d: AppScore["design"]) => number) => rows.reduce((s, r) => s + pick(r.score.design), 0)
+  console.log(`Design: built from @/kit ${sum((d) => d.kitScreens)}/${built}, image-led ${sum((d) => d.imageLedScreens)}/${built}, hard-coded colors ${sum((d) => d.hardcodedColors)}, art-directed apps ${rows.filter((r) => r.score.design.artDirected).length}/${rows.length}\n`)
   for (const r of rows) {
     const mark = r.score.misses.length ? "✗" : r.score.gatewayLost.length ? "?" : "✓"
     console.log(`${mark} ${r.id.padEnd(18)} ${r.family.padEnd(12)} screens ${r.score.screensReady}/${r.score.screensPlanned} · ${secs(r.stats.ms)}`)
@@ -109,7 +111,8 @@ async function main() {
   }
 
   const only = arg("--only")?.split(",")
-  const queue = APP_PROMPTS.filter((p) => !only || only.includes(p.id))
+  const maxScreens = Number(arg("--screens")) || 0
+  const queue = APP_PROMPTS.filter((p) => !only || only.includes(p.id)).map((p) => (maxScreens ? { ...p, prompt: `${p.prompt} Use at most ${maxScreens} screens.`, expects: { ...p.expects, minScreens: Math.min(p.expects.minScreens, maxScreens) } } : p))
   if (!queue.length) throw new Error(`No prompt matches --only ${only?.join(",")}`)
   const outDir = path.join(process.cwd(), "eval", "runs", `apps-${Date.now()}`)
   mkdirSync(outDir, { recursive: true })

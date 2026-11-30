@@ -32,6 +32,11 @@ const OPTIONAL_PACKAGES: Record<string, { plugin?: string }> = {
   "expo-notifications": { plugin: "expo-notifications" },
   "expo-clipboard": {},
   "expo-sharing": {},
+  // A font package is required only by the app's generated fonts module (fonts/index.ts), so only the chosen pairing's survive.
+  "@expo-google-fonts/inter": {},
+  "@expo-google-fonts/plus-jakarta-sans": {},
+  "@expo-google-fonts/manrope": {},
+  "@expo-google-fonts/fraunces": {},
   "expo-linking": {},
   // Added to the stored project only once a backend is connected (the
   // backend-conversion step's lib/api.ts, agent/backend-conversion.ts), and

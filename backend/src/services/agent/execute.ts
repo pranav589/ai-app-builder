@@ -1,10 +1,11 @@
-import { and, eq } from "drizzle-orm"
+import { and, desc, eq } from "drizzle-orm"
 
 import { db, messages, projects } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { AgentConfigError } from "./config"
 import { latestPlan, NEW_SCREEN_NUDGE, routeMessage, runGeneration, runPlanning, runVerifiedEdit, setPhase } from "./orchestrator"
 import { claimRun, createEventSink, finishRun, holdRun, type RunInput } from "./run-store"
+import { asksForRetry, failedScreens } from "./retry-screens"
 import { DEFAULT_BACKEND_PROVIDER, parseServices } from "@app/shared/app-backend/providers"
 import { syncBackendSchema } from "@/lib/app-backend/backend.service"
 import { getProvider } from "@/lib/app-backend/registry"
@@ -63,7 +64,13 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
       // most chat messages classified and handled without the slow planner
       // call. Falls through to the planner for everything it isn't sure
       // about, exactly as if this didn't run.
-      const { handled } = await step("router", () => routeMessage(run, projectId))
+      // "Retry" after a build that lost screens is a build, whatever the planner would make of it: the screens
+      // that failed are known, and leaving it to the model to call a tool once left the chat saying "rebuilding" with nothing rebuilt.
+      let handled: boolean
+      if (await step("retry-check", () => retryRequested(projectId))) {
+        await step("generation", () => generate(run, projectId))
+        handled = true
+      } else ({ handled } = await step("router", () => routeMessage(run, projectId)))
       if (!handled) {
         const hasAssistant = await db
           .select({ id: messages.id })
@@ -112,6 +119,15 @@ async function generate(run: Parameters<typeof runGeneration>[0], projectId: str
   const t = Date.now()
   await syncBackendSchema(projectId)
   logTiming(projectId, "sync-backend-schema", Date.now() - t)
+}
+
+/** The latest message only asks for another go, and the app has screens that failed to build (and a plan to build them from). */
+async function retryRequested(projectId: string): Promise<boolean> {
+  const [last] = await db.select({ sender: messages.sender, text: messages.text }).from(messages).where(eq(messages.projectId, projectId)).orderBy(desc(messages.createdAt)).limit(1)
+  if (last?.sender !== "user" || !asksForRetry(last.text)) return false
+  const [project] = await db.select({ previewScreens: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1)
+  if (!failedScreens(readAppDoc(project?.previewScreens).screens).length) return false
+  return (await latestPlan(projectId)) !== null
 }
 
 /** Sends an edit through the change gateway. */

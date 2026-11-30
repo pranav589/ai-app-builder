@@ -7,6 +7,7 @@ import { MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
 import { CRAFT_RULES, MOTION_RULES, TECH_RULES } from "@/lib/agent/prompts"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
+import { artDirectionLines, LAYOUT_ARCHETYPES, type ArtDirection } from "@app/shared/agent/design"
 import type { PlanScreen } from "@app/shared/agent/types"
 import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
 import type { AppManifest } from "@app/shared/manifest/schema"
@@ -25,7 +26,7 @@ ${CRAFT_RULES}
 ${MOTION_RULES}
 
 # The component kit
-Build screens out of "@/kit" (generated; never write it yourself) instead of raw View/Text boilerplate: it already has the right spacing, color tokens and type scale. Reach for a plain React Native component only for something the kit has no primitive for. Kit components accept exactly the props listed below and nothing else: there is no \`style\` prop on any of them (Stack, Row, Text, Card...). To size, position or space one beyond its own props, wrap it in a \`View\` styled with createStyles. On a surface you fill with the primary color yourself (a floating add button, a selected tile), the text and icons on it take tone="onPrimary". Show an icon with <Icon name=... />, never a letter, emoji or text stand-in: type icon names in your own data as IconName (\`import { type IconName } from "@/kit"\`, e.g. \`const ICONS: { key: string; icon: IconName }[]\`) so they type-check as icon names. Its props, verbatim:
+Build screens out of "@/kit" (generated; never write it yourself) instead of raw View/Text boilerplate: it already has the right spacing, color tokens and type scale. Reach for a plain React Native component only for something the kit has no primitive for. Kit components accept exactly the props listed below and nothing else: there is no \`style\` prop on any of them (Stack, Row, Text, Card...). To size, position or space one beyond its own props, wrap it in a \`View\` styled with createStyles. On a surface you fill with the primary color yourself (a floating add button, a selected tile), the text and icons on it take tone="onPrimary". Show an icon with <Icon name=... />, never a letter, emoji or text stand-in: type icon names in your own data as IconName (\`import { type IconName } from "@/kit"\`, e.g. \`const ICONS: { key: string; icon: IconName }[]\`) so they type-check as icon names. For anything image-led (listings, places, products, recipes, people) use MediaCard, Hero, Avatar, AvatarStack, Chip with HScroll, Rating, PriceTag and StickyCTA instead of hand-building them from Card or View. Never build your own photo card, its empty-photo tile, a price badge on a photo, or overlapping avatars: they carry the app's premium look, and a photo-first card is what makes a feed feel like a real product. For a bespoke piece, useTokens() gives the type scale (style={t.type.heading}), layered shadows (boxShadow: t.shadow.md) and gradients (colors={t.gradients.primary}). Its props, verbatim:
 ${KIT_PROPS_REFERENCE}
 
 # The motion kit
@@ -40,7 +41,33 @@ ${MOTION_PROPS_REFERENCE}
 
 # Consistency across screens
 - Every screen has the same content width. Its root is <Screen> with its default padding, which is the app's one screen margin (spacing.lg). Never add horizontal padding or margin of your own around the screen's content, and never wrap everything in another padded container (no paddingHorizontal or marginHorizontal of spacing.xl, xxl or xxxl on the outside): that makes this screen narrower than the others. A card or list row keeps its own inner padding. For content that must reach the screen edges (a hero image, a horizontal carousel), set padded={false} on <Screen> and give every other section paddingHorizontal: t.spacing.lg, the same value.
+- A floating action (add, compose, sell) is the Screen's fab prop: fab={{ icon: "add", label: "Add listing", text: "Sell", onPress }}. Never position a floating button or any other absolutely placed control over the content yourself; Screen pads the content so nothing hides under it. A primary action that belongs to the whole screen goes in a StickyCTA below the content instead.
+- A stack screen that opens on a Hero sets the Hero's onBack instead of a separate back IconButton: it draws the button on a white circle so it is visible on any photo. Never put a bare icon over a photo.
 - A screen that is reached from another one (presentation "stack" or "modal" in the screen's own description) always has a way back, as the first element at the top: <IconButton icon="chevron-back" label="Back" tone="default" onPress={goBack} />, or icon="close" with label="Close" for a "modal". Put it in the same place on every screen. Define goBack as \`() => (router.canGoBack() ? router.back() : router.replace("/"))\` with router from useRouter() in "expo-router". Top-level "tab" screens have none, and neither does a first-run entry screen (sign-in, onboarding) that nothing came before.
+
+# Layout examples
+How the kit's pieces fit together for the two layouts that make or break an app's first impression. Adapt names and fields to this app's data; keep the structure.
+
+hero-feed (a home or discovery screen):
+  <Screen>
+    <Stack gap="xs"><Text variant="largeTitle">Explore</Text><Text variant="callout" tone="muted">Places picked for you</Text></Stack>
+    <HScroll>{categories.map((c) => <Chip key={c} label={c} selected={c === active} onPress={() => setActive(c)} />)}</HScroll>
+    {featured ? <Hero title={featured.name} subtitle={featured.city} image={featured.photo} onPress={() => go("place-detail", { id: featured.id })} /> : null}
+    <Section title="Popular nearby" action={{ label: "See all", onPress: () => go("places") }}>
+      <HScroll>{items.map((p) => <MediaCard key={p.id} width={250} title={p.name} subtitle={p.city} image={p.photo} badge={p.tag} overlay={"$" + p.price} meta={<Rating value={p.rating ?? 0} />} onPress={() => go("place-detail", { id: p.id })} />)}</HScroll>
+    </Section>
+    <Section title="All places"><Stack gap="lg">{items.map((p) => <MediaCard key={p.id} title={p.name} subtitle={p.city} image={p.photo} meta={<PriceTag amount={p.price ?? 0} prefix="$" unit="night" />} />)}</Stack></Section>
+  </Screen>
+
+detail (a record's screen, with a way back and a pinned primary action):
+  <View style={{ flex: 1 }}>
+    <Screen>
+      <Hero title={place.name} subtitle={place.city} image={place.photo} height={320} onBack={goBack} />
+      <Row justify="between"><Rating value={place.rating ?? 0} count={place.reviews} /><Badge label={place.tag ?? "New"} /></Row>
+      <Section title="About"><Text variant="body">{place.description}</Text></Section>
+    </Screen>
+    <StickyCTA label="Reserve" leading={<PriceTag amount={place.price ?? 0} prefix="$" unit="night" />} onPress={reserve} />
+  </View>
 
 # When a request is out of scope
 - If it needs a capability this app can't do yet (a live map, push notifications, a camera, payments, a network call, a package outside the allowed list), build the closest version that works with what you have -- or, if nothing useful can be built at all, call ask_question explaining what's missing and asking how to proceed. Never import a package outside the allowed list, fake a feature with static content presented as if it worked, or silently drop the request.
@@ -112,7 +139,7 @@ export function verifiedNewScreenPrompt(
   spec: PlanScreen,
   screenId: string,
   path: string,
-  ctx: { manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel }
+  ctx: { manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel; design?: ArtDirection }
 ) {
   const { manifest } = ctx
   const screens = Object.entries(manifest.screens)
@@ -142,7 +169,7 @@ ${componentsText || "(none)"}
 ${ctx.styleReference ? `\nAn already-built screen, for consistency of structure and style (do not copy its content):\n<reference>\n${ctx.styleReference}\n</reference>\n` : ""}${ctx.referenceProblems ? `That reference is a first draft still being fixed: the verifier currently rejects it for the problems below. Follow its style, but don't repeat them:\n${ctx.referenceProblems}\n` : ""}
 Screen to write: "${spec.name}" (id ${screenId}, ${spec.presentation}), file ${path}
 Purpose: ${spec.purpose}
-It must include:
+${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${spec.layout ? `Layout: ${spec.layout} -- ${LAYOUT_ARCHETYPES[spec.layout]}\n` : ""}It must include:
 ${spec.keyElements.map((e) => `- ${e}`).join("\n") || "- the elements its purpose needs"}
 Navigates to: ${spec.navigatesTo.map((id) => `/${id}`).join(", ") || "nothing specific"}
 Motion level: ${ctx.motion} (see MOTION for what that calls for).

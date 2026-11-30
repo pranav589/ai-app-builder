@@ -3,23 +3,33 @@
 // edits and canvas edits all add them through here, so a fix to either kit
 // reaches every project the same way.
 
+import { FONTS_PATH, fontsSource } from "@app/shared/app-project/fonts"
 import { KIT_PATH, KIT_SOURCE } from "./kit"
+import { MEDIA_PATH, MEDIA_SOURCE } from "./kit-media"
+import { TOKENS_PATH, TOKENS_SOURCE } from "./kit-tokens"
 import { MOTION_LEVEL_PATH, MOTION_PATH, MOTION_SOURCE, motionLevelSource } from "./motion"
 
-/** The kits' constant source files, by project path. */
-export const PLATFORM_KIT_FILES: Record<string, string> = { [KIT_PATH]: KIT_SOURCE, [MOTION_PATH]: MOTION_SOURCE }
+/** The kits' constant source files (the component kit is split across kit/index, kit/media and kit/tokens), by project path. */
+export const PLATFORM_KIT_FILES: Record<string, string> = {
+  [KIT_PATH]: KIT_SOURCE,
+  [MEDIA_PATH]: MEDIA_SOURCE,
+  [TOKENS_PATH]: TOKENS_SOURCE,
+  [MOTION_PATH]: MOTION_SOURCE,
+}
 
 /**
  * The kit files a stored project is missing or holds a stale copy of. Edit
  * paths read files as persisted and don't go through a full build, so a
  * project built before a kit fix (or before the motion kit existed) would
  * otherwise keep the old copy. The motion level is per-project, so it's
- * only added when absent, never overwritten.
+ * only added when absent, never overwritten; so is the font module, which names
+ * the app's chosen pairing (an older project gets the system font).
  */
 export function platformKitUpdates(files: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [path, source] of Object.entries(PLATFORM_KIT_FILES)) if (files[path] !== source) out[path] = source
   if (!(MOTION_LEVEL_PATH in files)) out[MOTION_LEVEL_PATH] = motionLevelSource("subtle")
+  if (!(FONTS_PATH in files)) out[FONTS_PATH] = fontsSource()
   return out
 }
 
@@ -33,7 +43,8 @@ function propsReference(source: string): string {
 /** Every named export a kit's source defines (components, hooks and types). */
 const exportsOf = (source: string) => [...source.matchAll(/^export\s+(?:function|type|const)\s+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1])
 
-export const KIT_PROPS_REFERENCE = propsReference(KIT_SOURCE)
-export const KIT_EXPORTS = exportsOf(KIT_SOURCE)
+// "@/kit" re-exports the media components and the tokens, so the coder sees one kit.
+export const KIT_PROPS_REFERENCE = [KIT_SOURCE, MEDIA_SOURCE, TOKENS_SOURCE].map(propsReference).join("\n")
+export const KIT_EXPORTS = [KIT_SOURCE, MEDIA_SOURCE, TOKENS_SOURCE].flatMap(exportsOf)
 export const MOTION_PROPS_REFERENCE = propsReference(MOTION_SOURCE)
 export const MOTION_EXPORTS = exportsOf(MOTION_SOURCE)
