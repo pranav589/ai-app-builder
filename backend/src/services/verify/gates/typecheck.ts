@@ -8,16 +8,15 @@
 // touched (`changed`), same as parse/policy: a project with pre-existing
 // type errors in files an edit didn't touch shouldn't block that edit.
 
-import { fileURLToPath } from "node:url"
 import path from "node:path"
 import ts from "typescript"
 
 import type { Diagnostic, GateName, GateResult, Workspace } from "@app/shared/verify/types"
+import { BACKEND_ROOT } from "./backend-root"
 
 const slash = (p: string) => p.replace(/\\/g, "/")
-const HERE = path.dirname(fileURLToPath(import.meta.url))
 /** vendor/type-bundle: every ALLOWED_PACKAGES package at the exact versions the exported app ships (npm run typebundle:install). */
-export const TYPE_BUNDLE_ROOT = slash(path.resolve(HERE, "../../../../vendor/type-bundle"))
+export const TYPE_BUNDLE_ROOT = slash(path.join(BACKEND_ROOT, "vendor/type-bundle"))
 const VFS = `${TYPE_BUNDLE_ROOT}/.vfs`
 
 const OPTIONS: ts.CompilerOptions = {

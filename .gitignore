@@ -63,3 +63,7 @@ scripts/data
 
 # local Claude Code settings
 /.claude/settings.local.json
+
+# other env variants (the .example files stay committed)
+.env.*
+!.env.example
