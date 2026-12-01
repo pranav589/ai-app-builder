@@ -15,7 +15,6 @@
 // listener just fine; we don't check `source` on that side.
 
 import { readFileSync } from "node:fs"
-import { fileURLToPath } from "node:url"
 import path from "node:path"
 import { JSDOM } from "jsdom"
 
@@ -27,9 +26,9 @@ import type { AppTheme } from "@app/shared/app-runtime/theme"
 import type { Diagnostic, GateResult, Workspace } from "@app/shared/verify/types"
 import { runAppOp } from "../../app-backend/app-ops"
 import { memoryServices } from "../../app-backend/memory"
+import { BACKEND_ROOT } from "./backend-root"
 
-const HERE = path.dirname(fileURLToPath(import.meta.url))
-const RUNTIME_JS_PATH = process.env.PREVIEW_RUNTIME_JS_PATH || path.resolve(HERE, "../../../../../frontend/public/preview/runtime.js")
+const RUNTIME_JS_PATH = process.env.PREVIEW_RUNTIME_JS_PATH || path.join(BACKEND_ROOT, "../frontend/public/preview/runtime.js")
 const MAX_PRESSES_PER_SCREEN = 12
 const READY_TIMEOUT_MS = 5000
 const SETTLE_MS = 40
