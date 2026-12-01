@@ -21,6 +21,21 @@ create table if not exists image_library (
   created_at timestamptz not null default now()
 );
 
+-- Drizzle's schema declares "search" as a plain tsvector, so a database built from migrations has it
+-- empty and the matcher finds nothing. Turn it into the generated column this file intends (a column
+-- can't be altered into a generated one, so it is replaced; the index below is recreated after).
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_name = 'image_library' and column_name = 'search' and is_generated = 'NEVER'
+  ) then
+    alter table image_library drop column search;
+    alter table image_library add column search tsvector
+      generated always as (image_library_search_vector(tags, category, description)) stored;
+  end if;
+end $$;
+
 create index if not exists image_library_search_idx on image_library using gin (search);
 create index if not exists image_library_category_idx on image_library (category);
 

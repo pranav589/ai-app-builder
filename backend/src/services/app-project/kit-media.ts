@@ -37,6 +37,8 @@ export type RatingProps = { value: number; count?: number }
 export type PriceTagProps = { amount: number | string; prefix?: string; unit?: string }
 /** A bottom action bar with one primary button and an optional left block (a PriceTag, a total). It sits in normal flow below the content, so wrap the screen: <View style={{ flex: 1 }}><Screen>...</Screen><StickyCTA .../></View>. */
 export type StickyCTAProps = { label: string; onPress: () => void; disabled?: boolean; leading?: React.ReactNode }
+/** The headline number of a home screen (a streak, a balance, today's total) as a full-width gradient hero: a small label, the value very large, an optional caption, and an optional row of up to 7 day dots (oldest first, true = done, with a check). Use it instead of building a number card by hand; it never needs a photo. onPress makes it tappable. */
+export type StatHeroProps = { value: string | number; label: string; caption?: string; icon?: IconName; days?: boolean[]; onPress?: () => void }
 // #endregion props
 
 const WHITE = "#fff"
@@ -76,6 +78,35 @@ export function Hero({ title, subtitle, image, height = 280, rounded = true, onP
     </>
   )
   if (onPress) return <PressableScale {...rest} haptic={false} onPress={onPress} accessibilityLabel={title} style={box}>{content}</PressableScale>
+  return <View {...rest} style={box}>{content}</View>
+}
+
+export function StatHero({ value, label, caption, icon = "flame", days, onPress, ...rest }: StatHeroProps) {
+  const t = useTheme()
+  const k = useTokens()
+  const ink = t.colors.onPrimary
+  const box = { overflow: "hidden" as const, borderRadius: t.radius.xl, padding: t.spacing.xl, gap: t.spacing.sm }
+  const content = (
+    <>
+      <LinearGradient colors={k.gradients.primary} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.xs }}>
+        <Ionicons name={icon} size={18} color={ink} />
+        <RNText style={[TYPE.label, { color: ink, opacity: 0.9 }]}>{label}</RNText>
+      </View>
+      <RNText style={[TYPE.largeTitle, { color: ink, fontSize: 76, lineHeight: 84, letterSpacing: -2, fontVariant: ["tabular-nums"] }]}>{String(value)}</RNText>
+      {caption ? <RNText style={[TYPE.callout, { color: ink, opacity: 0.9 }]}>{caption}</RNText> : null}
+      {days ? (
+        <View style={{ flexDirection: "row", gap: t.spacing.sm, marginTop: t.spacing.sm }}>
+          {days.slice(-7).map((done, i) => (
+            <View key={i} style={{ width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: done ? ink : "rgba(255,255,255,0.22)" }}>
+              {done ? <Ionicons name="checkmark" size={16} color={t.colors.primary} /> : null}
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </>
+  )
+  if (onPress) return <PressableScale {...rest} haptic={false} onPress={onPress} accessibilityLabel={label} style={box}>{content}</PressableScale>
   return <View {...rest} style={box}>{content}</View>
 }
 

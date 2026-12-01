@@ -127,7 +127,7 @@ export default function Home() {
   it("type-checks and mounts the image-led components and the design tokens", async () => {
     const code = `import * as React from "react"
 import { View } from "react-native"
-import { Screen, Hero, MediaCard, Chip, HScroll, Avatar, AvatarStack, Rating, PriceTag, StickyCTA, Text, Card, useTokens } from "@/kit"
+import { Screen, Hero, StatHero, MediaCard, Chip, HScroll, Avatar, AvatarStack, Rating, PriceTag, StickyCTA, Text, Card, useTokens } from "@/kit"
 
 export default function Home() {
   const k = useTokens()
@@ -136,6 +136,7 @@ export default function Home() {
     <View style={{ flex: 1 }}>
       <Screen>
         <Hero title="Seaside loft" subtitle="Lisbon" onBack={() => {}} />
+        <StatHero label="Current streak" value={12} caption="Best: 19 days" days={[true, true, false, true, true, true, false]} />
         <AvatarStack people={[{ name: "Ana Silva" }, { name: "Bo Chen" }, { name: "Cy Dube" }]} max={2} />
         <HScroll>
           <Chip label="All" selected onPress={() => {}} />
