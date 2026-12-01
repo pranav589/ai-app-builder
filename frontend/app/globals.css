@@ -155,7 +155,11 @@ html[data-radius="round"] {
     }
   html {
     @apply font-sans;
+    scroll-behavior: smooth;
     }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+  }
 }
 
 /* Entrance: runs once on load. Stagger with style={{ "--i": n }}. */

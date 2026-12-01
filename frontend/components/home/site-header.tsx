@@ -21,14 +21,13 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet"
 
-const NAV_LINKS = [
-  { label: "Community", href: "#community" },
-  { label: "Pricing", href: "#pricing" },
-  { label: "Docs", href: "#docs" },
-]
-
 export function SiteHeader() {
   const { user, isPending, openAuthDialog, signOut } = useAuth()
+  // Only links that land somewhere on this page.
+  const NAV_LINKS = [
+    { label: "How it works", href: "#how-it-works" },
+    { label: user ? "Your projects" : "Community", href: "#gallery" },
+  ]
 
   return (
     <header className="sticky top-0 z-50 w-full bg-background/85 backdrop-blur-md">

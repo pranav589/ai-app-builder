@@ -69,7 +69,7 @@ const STEPS = [
 
 export function HowItWorks() {
   return (
-    <section id="product" className="bg-(--stone) text-(--stone-ink)">
+    <section id="how-it-works" className="scroll-mt-16 bg-(--stone) text-(--stone-ink)">
       <div className="mx-auto max-w-7xl px-6 py-24 lg:px-10 lg:py-28">
         <h2 className="max-w-3xl text-4xl leading-[1.06] font-medium tracking-[-0.035em] sm:text-5xl">
           From one sentence to an app on your phone

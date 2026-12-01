@@ -70,7 +70,7 @@ export function AppGallery() {
 
   if (isSignedIn) {
     return (
-      <section className="mx-auto max-w-7xl px-6 pb-24 lg:px-10">
+      <section id="gallery" className="mx-auto max-w-7xl scroll-mt-16 px-6 pb-24 lg:px-10">
         <div className="mb-10 flex items-center justify-between">
           <h2 className="text-3xl font-medium tracking-[-0.03em]">Your projects</h2>
           <Button
@@ -118,7 +118,7 @@ export function AppGallery() {
   const community = publicQuery.data ?? []
 
   return (
-    <section id="community" className="mx-auto max-w-7xl px-6 pb-24 lg:px-10">
+    <section id="gallery" className="mx-auto max-w-7xl scroll-mt-16 px-6 pb-24 lg:px-10">
       <div className="mb-10 flex items-end justify-between">
         <div>
           <h2 className="text-3xl font-medium tracking-[-0.03em]">Built by the community</h2>
