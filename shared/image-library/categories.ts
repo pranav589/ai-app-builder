@@ -7,6 +7,7 @@ export const IMAGE_LIBRARY_CATEGORIES = [
   "beauty",
   "books",
   "clothing",
+  "coffee",
   "electronics",
   "fitness",
   "food",

@@ -47,7 +47,7 @@ ${MOTION_PROPS_REFERENCE}
 - A screen that is reached from another one (presentation "stack" or "modal" in the screen's own description) always has a way back, as the first element at the top: <IconButton icon="chevron-back" label="Back" tone="default" onPress={goBack} />, or icon="close" with label="Close" for a "modal". Put it in the same place on every screen. Define goBack as \`() => (router.canGoBack() ? router.back() : router.replace("/"))\` with router from useRouter() in "expo-router". Top-level "tab" screens have none, and neither does a first-run entry screen (sign-in, onboarding) that nothing came before.
 
 # Layout examples
-How the kit's pieces fit together for the two layouts that make or break an app's first impression. Adapt names and fields to this app's data; keep the structure.
+How the kit's pieces fit together for the layouts that make or break an app's first impression. Adapt names and fields to this app's data; keep the structure.
 
 hero-feed (a home or discovery screen):
   <Screen>
@@ -69,6 +69,17 @@ detail (a record's screen, with a way back and a pinned primary action):
     </Screen>
     <StickyCTA label="Reserve" leading={<PriceTag amount={place.price ?? 0} prefix="$" unit="night" />} onPress={reserve} />
   </View>
+
+dashboard (a home screen built around one number, using StatHero, like a streak, balance or today's total):
+  <Screen>
+    <Stack gap="xs"><Text variant="callout" tone="muted">{todayLabel}</Text><Text variant="largeTitle">{greeting}</Text></Stack>
+    <StatHero label="Current streak" value={streak} caption="Best: 21 days. Keep it going today." days={lastSevenDays.map((d) => d.done)} />
+    <Row gap="md"><Card><Stat label="This week" value="5/7" caption="+2 vs last week" /></Card><Card><Stat label="Completion" value="82%" /></Card></Row>
+    <Section title="Today" action={{ label: "See all", onPress: () => go("habits") }}>
+      <Stack gap="sm">{today.map((h) => <ListItem key={h.id} title={h.name} subtitle={h.note} onPress={() => go("habit-detail", { id: h.id })} />)}</Stack>
+    </Section>
+  </Screen>
+The headline number is the biggest thing on the screen and is a StatHero (a full-width gradient block: label, the number very large, a caption, optional day dots), never a small floating card with a tiny icon and never a hand-built glow. Pass the real computed value; it must agree with the numbers shown further down the screen. Show a populated state from the sample data, and make each list row open its detail screen.
 
 # When a request is out of scope
 - If it needs a capability this app can't do yet (a live map, push notifications, a camera, payments, a network call, a package outside the allowed list), build the closest version that works with what you have -- or, if nothing useful can be built at all, call ask_question explaining what's missing and asking how to proceed. Never import a package outside the allowed list, fake a feature with static content presented as if it worked, or silently drop the request.

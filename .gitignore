@@ -67,3 +67,6 @@ scripts/data
 # other env variants (the .example files stay committed)
 .env.*
 !.env.example
+
+brag-output
+brag-output-2026-12-01-190627
