@@ -21,16 +21,17 @@ import {
   Settings,
   Share2,
   Smartphone,
-  Sparkles,
   User,
 } from "lucide-react"
 import { cn } from "cn"
 
+import { Logo } from "@/components/logo"
 import { useAuth } from "@/components/auth/auth-provider"
 import type { BackendInfo } from "@app/shared/agent/types"
 import type { BackendProviderId, BackendProviderStatus } from "@app/shared/app-backend/providers"
 import { apiClient, getApiErrorMessage } from "@/lib/api-client"
 import { slug } from "@app/shared/app-project/scaffold"
+import { useVersionDiff, useVersions } from "./changes-view"
 import { BackendControl, type DisconnectResult } from "./backend-connect"
 import { DesignDialog } from "./design-dialog"
 import { ExpoConnectDialog } from "./expo-connect-dialog"
@@ -114,7 +115,7 @@ function ProjectTitle({
         className="group flex h-8 max-w-full min-w-0 items-center gap-2 rounded-(--r-sm) px-2.5 text-sm font-medium outline-none transition-colors hover:bg-muted aria-expanded:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         <span className="truncate">{name}</span>
-        <span className="hidden shrink-0 items-center gap-1.5 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground group-hover:bg-background sm:inline-flex">
+        <span className="hidden shrink-0 items-center gap-1.5 rounded-full bg-muted px-2 py-0.5 font-mono text-xs font-medium text-muted-foreground group-hover:bg-background sm:inline-flex">
           <span className="size-1.5 rounded-full bg-primary" />
           {statusLabel(status)}
         </span>
@@ -295,6 +296,42 @@ function UserMenu() {
   )
 }
 
+export type StageTab = "preview" | "canvas" | "code" | "changes"
+
+const STAGE_TABS: { id: StageTab; label: string }[] = [
+  { id: "preview", label: "Preview" },
+  { id: "canvas", label: "Canvas" },
+  { id: "code", label: "Code" },
+  { id: "changes", label: "Changes" },
+]
+
+function StageTabs({ tab, onTabChange, changeCount }: { tab: StageTab; onTabChange: (tab: StageTab) => void; changeCount: number }) {
+  return (
+    <div role="tablist" aria-label="Workspace view" className="flex items-stretch gap-6 self-stretch">
+      {STAGE_TABS.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="tab"
+          aria-selected={tab === t.id}
+          onClick={() => onTabChange(t.id)}
+          className={cn(
+            "relative px-0.5 text-[14.5px] outline-none transition-colors focus-visible:text-foreground",
+            tab === t.id
+              ? "text-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded after:bg-primary"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          {t.label}
+          {t.id === "changes" && changeCount > 0 && (
+            <span className="ml-1.5 font-mono text-[11px] text-primary">{changeCount}</span>
+          )}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export function WorkspaceHeader({
   projectId,
   name,
@@ -309,6 +346,9 @@ export function WorkspaceHeader({
   initialIsPublic,
   initialPublicSlug,
   initialDesignDoc,
+  tab,
+  onTabChange,
+  showTabs,
 }: {
   projectId: string
   name: string
@@ -323,8 +363,15 @@ export function WorkspaceHeader({
   initialIsPublic: boolean
   initialPublicSlug: string | null
   initialDesignDoc: string | null
+  tab: StageTab
+  onTabChange: (tab: StageTab) => void
+  /** Desktop only: small screens switch panes from a bottom bar instead. */
+  showTabs: boolean
 }) {
   const [designOpen, setDesignOpen] = React.useState(false)
+  // The tab's badge: how many files the current version changed.
+  const currentVersion = useVersions(projectId).data?.current ?? null
+  const changeCount = useVersionDiff(projectId, currentVersion).data?.files?.length ?? 0
   const [shareOpen, setShareOpen] = React.useState(false)
   const [githubOpen, setGithubOpen] = React.useState(false)
   const [expoOpen, setExpoOpen] = React.useState(false)
@@ -387,22 +434,21 @@ export function WorkspaceHeader({
         </div>
       )}
 
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-1.5">
         <Link
           href="/"
-          aria-label="Anything home"
+          aria-label="Tendril home"
           className="flex items-center gap-2 rounded-(--r-sm) outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         >
-          <span className="flex size-8 items-center justify-center rounded-(--r-sm) bg-primary text-primary-foreground">
-            <Sparkles className="size-4" />
-          </span>
-          <span className="hidden text-base font-semibold tracking-tight md:inline">Anything</span>
+          <Logo nameClassName="hidden md:inline" />
         </Link>
+        <span aria-hidden className="text-muted-foreground/60">/</span>
+        <div className="flex min-w-0 max-w-[40vw] sm:max-w-xs">
+          <ProjectTitle name={name} status={status} onRename={onRename} onOpenSettings={() => setDesignOpen(true)} />
+        </div>
       </div>
 
-      <div className="flex min-w-0 max-w-[50vw] justify-center sm:max-w-md">
-        <ProjectTitle name={name} status={status} onRename={onRename} onOpenSettings={() => setDesignOpen(true)} />
-      </div>
+      {showTabs ? <StageTabs tab={tab} onTabChange={onTabChange} changeCount={changeCount} /> : <span />}
 
       <div className="flex items-center justify-end gap-1.5 sm:gap-2">
         <BackendControl
@@ -452,7 +498,7 @@ export function WorkspaceHeader({
         </DropdownMenu>
 
         <Button
-          className="hidden h-8 px-3 md:inline-flex"
+          className="hidden h-9 gap-2 px-4 font-semibold md:inline-flex"
           title="Publish a native build (.apk / .aab / .ipa)"
           onClick={() => setPublishOpen(true)}
         >

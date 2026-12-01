@@ -58,6 +58,20 @@ const SUGGESTIONS = [
   "A marketplace for secondhand furniture",
 ]
 
+function RemoveButton({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="relative z-20 flex size-6 shrink-0 items-center justify-center self-center rounded-(--r-sm) text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground disabled:opacity-40"
+      aria-label={label}
+    >
+      <X className="size-3.5" />
+    </button>
+  )
+}
+
 export function PromptBox() {
   const router = useRouter()
   const { user, openAuthDialog } = useAuth()
@@ -210,7 +224,7 @@ export function PromptBox() {
   return (
     <div className="w-full">
       <div
-        className="rounded-3xl border border-border bg-card p-4 text-left shadow-[0_1px_2px_rgba(17,17,17,0.04),0_24px_48px_-16px_rgba(17,17,17,0.14)] transition-all focus-within:border-primary/40 focus-within:shadow-[0_0_0_4px_color-mix(in_oklch,var(--action),transparent_88%),0_24px_48px_-16px_rgba(17,17,17,0.18)]"
+        className="rounded-(--r-lg) border border-border bg-card p-4 text-left shadow-[0_24px_48px_-24px_rgba(0,0,0,0.6)] transition-all focus-within:border-primary/50 focus-within:shadow-[0_0_0_4px_color-mix(in_oklch,var(--action),transparent_88%),0_24px_48px_-24px_rgba(0,0,0,0.6)]"
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault()
@@ -228,14 +242,14 @@ export function PromptBox() {
               handleSubmit()
             }
           }}
-          placeholder="Ask Anything to build a habit tracker with streaks and reminders…"
-          className="min-h-28 resize-none border-0 bg-transparent px-1 text-lg shadow-none ring-0 focus-visible:ring-0 md:text-lg"
+          placeholder="Ask Tendril to build a habit tracker with streaks and reminders…"
+          className="min-h-28 resize-none rounded-none border-0 bg-transparent px-1 text-lg shadow-none ring-0 focus-visible:ring-0 md:text-lg dark:bg-transparent"
         />
 
-        {files.length > 0 && (
-          <AttachmentGroup className="px-1 pb-1">
+        {(files.length > 0 || designFile) && (
+          <AttachmentGroup className="px-1 pb-3">
             {files.map((f) => (
-              <Attachment key={f.id} size="sm" state={phase === "uploading" ? "uploading" : "done"}>
+              <Attachment key={f.id} size="sm" state={phase === "uploading" ? "uploading" : "done"} className="bg-secondary">
                 <AttachmentMedia variant={f.previewUrl ? "image" : "icon"}>
                   {f.previewUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -250,37 +264,25 @@ export function PromptBox() {
                   <AttachmentTitle>{f.file.name}</AttachmentTitle>
                   <AttachmentDescription>{formatBytes(f.file.size)}</AttachmentDescription>
                 </AttachmentContent>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => removeFile(f.id)}
-                  className="relative z-20 flex size-5 shrink-0 items-center justify-center self-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
-                  aria-label={`Remove ${f.file.name}`}
-                >
-                  <X className="size-3.5" />
-                </button>
+                <RemoveButton label={`Remove ${f.file.name}`} disabled={busy} onClick={() => removeFile(f.id)} />
               </Attachment>
             ))}
+            {designFile && (
+              <Attachment size="sm" className="bg-secondary">
+                <AttachmentMedia>
+                  <Palette />
+                </AttachmentMedia>
+                <AttachmentContent>
+                  <AttachmentTitle>{designFile.name}</AttachmentTitle>
+                  <AttachmentDescription>Design reference</AttachmentDescription>
+                </AttachmentContent>
+                <RemoveButton label="Remove design file" disabled={busy} onClick={() => setDesignFile(null)} />
+              </Attachment>
+            )}
           </AttachmentGroup>
         )}
 
-        {designFile && (
-          <div className="flex items-center gap-2 px-1 pb-1 text-sm text-muted-foreground">
-            <Palette className="size-4 shrink-0" />
-            <span className="truncate">Design: {designFile.name}</span>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setDesignFile(null)}
-              className="flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-muted hover:text-foreground disabled:opacity-40"
-              aria-label="Remove design file"
-            >
-              <X className="size-3.5" />
-            </button>
-          </div>
-        )}
-
-        <div className="flex items-center justify-between px-1 pt-1">
+        <div className="flex items-center justify-between border-t border-border px-1 pt-3">
           <input
             ref={fileInputRef}
             type="file"
@@ -305,18 +307,18 @@ export function PromptBox() {
           <div className="flex items-center gap-2">
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               disabled={busy}
-              className="h-10 gap-2 rounded-xl px-3.5 text-sm text-muted-foreground"
+              className="h-9 gap-2 rounded-(--r-sm) px-3 text-sm text-muted-foreground hover:text-foreground"
               onClick={() => fileInputRef.current?.click()}
             >
               <Paperclip /> Attach
             </Button>
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               disabled={busy}
-              className="h-10 gap-2 rounded-xl px-3.5 text-sm text-muted-foreground"
+              className="h-9 gap-2 rounded-(--r-sm) px-3 text-sm text-muted-foreground hover:text-foreground"
               title="Upload a design.md the app will follow"
               onClick={() => designInputRef.current?.click()}
             >
@@ -328,7 +330,7 @@ export function PromptBox() {
             type="button"
             disabled={!value.trim() || busy}
             onClick={handleSubmit}
-            className="h-10 gap-2 rounded-xl px-4 text-sm"
+            className="h-9 gap-2 rounded-(--r-sm) px-4 text-sm"
           >
             {busy ? (
               <>

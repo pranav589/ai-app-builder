@@ -13,13 +13,13 @@ export function PublicProjectCard({ app, onPreview }: { app: PublicProject; onPr
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") onPreview(app.publicSlug)
       }}
-      className="group cursor-pointer gap-0 overflow-hidden rounded-3xl border border-border p-0 ring-0 outline-none transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_24px_48px_-20px_rgba(17,17,17,0.2)] focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="lift cursor-pointer gap-0 overflow-hidden rounded-(--r-lg) border-0 bg-secondary p-0 ring-0 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
-      <CardPreview projectId={app.id} name={app.name} previewScreens={app.previewScreens} />
-      <CardContent className="px-5 py-4">
-        <h3 className="truncate text-base font-medium tracking-tight">{app.name}</h3>
-        {app.tagline && <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{app.tagline}</p>}
+      <CardContent className="px-7 pt-7 pb-6">
+        <h3 className="truncate text-xl font-medium tracking-[-0.02em]">{app.name}</h3>
+        {app.tagline && <p className="mt-2 line-clamp-2 text-[15px] leading-snug text-muted-foreground">{app.tagline}</p>}
       </CardContent>
+      <CardPreview projectId={app.id} name={app.name} previewScreens={app.previewScreens} />
     </Card>
   )
 }

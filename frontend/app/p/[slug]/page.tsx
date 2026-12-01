@@ -16,7 +16,7 @@ async function loadPublicProject(slug: string): Promise<PublicProjectPayload | n
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params
   const data = await loadPublicProject(slug)
-  return { title: data ? `${data.name} — Anything` : "App preview — Anything" }
+  return { title: data ? `${data.name} — Tendril` : "App preview — Tendril" }
 }
 
 export default async function PublicAppPage({ params }: { params: Promise<{ slug: string }> }) {

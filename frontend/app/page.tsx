@@ -2,6 +2,8 @@ import { SiteHeader } from "@/components/home/site-header"
 import { PromptBox } from "@/components/home/prompt-box"
 import { AppGallery } from "@/components/home/app-gallery"
 import { AppFramePreview } from "@/components/home/app-frame-preview"
+import { HowItWorks } from "@/components/home/how-it-works"
+import { CloseSection } from "@/components/home/close-section"
 
 export default function Home() {
   return (
@@ -9,50 +11,47 @@ export default function Home() {
       <SiteHeader />
 
       <main className="flex-1">
-        <section className="relative overflow-hidden px-6 pt-24 pb-8 sm:pt-32 lg:px-10">
+        <section id="top" className="relative overflow-hidden px-6 pt-16 sm:pt-20 lg:px-10">
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_70%_60%_at_50%_0%,color-mix(in_oklch,var(--action),transparent_90%),transparent_70%),radial-gradient(color-mix(in_oklch,var(--ink),transparent_90%)_1px,transparent_1px)] bg-[length:auto,24px_24px] [mask-image:linear-gradient(to_bottom,black_40%,transparent)]"
+            className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(70%_50%_at_50%_0%,color-mix(in_oklch,var(--action),transparent_86%),transparent_70%)]"
           />
 
           <div className="mx-auto flex max-w-4xl flex-col items-center text-center">
-            <span className="mb-8 inline-flex items-center gap-2 rounded-full border border-border bg-background/80 py-1.5 pr-4 pl-1.5 text-sm font-medium text-muted-foreground shadow-sm backdrop-blur">
-              <span className="rounded-full bg-primary px-2.5 py-0.5 text-xs font-medium text-primary-foreground">
-                New
-              </span>
-              Ship to iOS and Android from one prompt
-            </span>
-
-            <h1 className="text-5xl leading-[1.02] font-medium tracking-[-0.045em] text-balance sm:text-7xl">
-              Turn an idea into a{" "}
-              <span className="text-muted-foreground">mobile app</span>
+            <h1 className="text-5xl leading-[1.02] font-medium tracking-[-0.035em] text-balance sm:text-7xl">
+              Tendril turns a prompt into a phone app
             </h1>
-            <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted-foreground sm:text-xl">
-              Describe what you want. Our agent designs, builds and previews a
-              real app you can install on your phone.
+            <p className="enter mt-6 max-w-xl text-lg leading-relaxed text-muted-foreground sm:text-xl" style={{ "--i": 1 } as React.CSSProperties}>
+              An agent designs, writes and bundles a real Expo app. Scan a QR code and it runs on your phone.
             </p>
-
-            <div className="mt-12 w-full max-w-3xl">
+            <div className="enter relative isolate mt-10 w-full max-w-3xl" style={{ "--i": 2 } as React.CSSProperties}>
+              <div
+                aria-hidden
+                className="glow pointer-events-none absolute -inset-x-[18%] -inset-y-[70%] -z-10 bg-[radial-gradient(closest-side,color-mix(in_oklch,var(--action),transparent_55%),color-mix(in_oklch,var(--action),transparent_85%)_55%,transparent)] blur-2xl"
+              />
               <PromptBox />
             </div>
           </div>
 
-          <div className="mx-auto mt-20 max-w-5xl">
+          <div className="enter mx-auto mt-16 max-w-7xl" style={{ "--i": 4 } as React.CSSProperties}>
             <AppFramePreview />
           </div>
         </section>
 
-        <AppGallery />
+        <HowItWorks />
+        <div className="pt-24">
+          <AppGallery />
+        </div>
+
+        <CloseSection />
       </main>
 
       <footer className="border-t border-border">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-6 py-10 sm:flex-row lg:px-10">
-          <p className="text-sm text-muted-foreground">
-            © {new Date().getFullYear()} Anything. All rights reserved.
-          </p>
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-6 py-8 sm:flex-row lg:px-10">
+          <p className="font-mono text-xs text-muted-foreground">© {new Date().getFullYear()} Tendril</p>
           <div className="flex gap-6 text-sm text-muted-foreground">
-            <a href="#" className="transition-colors hover:text-foreground">Privacy</a>
-            <a href="#" className="transition-colors hover:text-foreground">Terms</a>
+            <a href="#" className="ulink hover:text-foreground">Privacy</a>
+            <a href="#" className="ulink hover:text-foreground">Terms</a>
           </div>
         </div>
       </footer>

@@ -29,22 +29,19 @@ function useInView<T extends HTMLElement>() {
 
 function PlaceholderPreview() {
   return (
-    <div className="relative flex h-52 items-end justify-center overflow-hidden bg-(--surface) bg-[radial-gradient(ellipse_80%_70%_at_50%_0%,color-mix(in_oklch,var(--action),transparent_92%),transparent)]">
-      <div className="w-36 translate-y-4 rounded-t-3xl border border-b-0 border-border bg-background p-3 pb-10 shadow-[0_-8px_30px_-12px_rgba(17,17,17,0.2)] transition-transform duration-300 group-hover:-translate-y-0">
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-foreground/10" />
-        <div className="flex items-center gap-2">
-          <span className="flex size-8 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-            <Sparkles className="size-4" />
-          </span>
-          <div className="space-y-1.5">
-            <div className="h-1.5 w-14 rounded-full bg-foreground/15" />
-            <div className="h-1.5 w-9 rounded-full bg-foreground/8" />
-          </div>
+    <div className="space-y-3 p-5">
+      <div className="flex items-center gap-2.5">
+        <span className="flex size-8 items-center justify-center rounded-(--r-sm) bg-primary text-primary-foreground">
+          <Sparkles className="size-4" />
+        </span>
+        <div className="space-y-1.5">
+          <div className="h-1.5 w-16 rounded-full bg-[#1c1c1c]/20" />
+          <div className="h-1.5 w-10 rounded-full bg-[#1c1c1c]/10" />
         </div>
-        <div className="mt-3 h-12 rounded-xl bg-(--surface)" />
-        <div className="mt-2 h-2 w-full rounded-full bg-(--surface)" />
-        <div className="mt-2 h-2 w-2/3 rounded-full bg-(--surface)" />
       </div>
+      <div className="h-14 rounded-(--r-md) bg-[#1c1c1c]/10" />
+      <div className="h-2 w-full rounded-full bg-[#1c1c1c]/10" />
+      <div className="h-2 w-2/3 rounded-full bg-[#1c1c1c]/10" />
     </div>
   )
 }
@@ -71,7 +68,8 @@ export function CardPreview({
   const theme = activeThemeOf(doc.themes)
 
   return (
-    <div ref={ref} className="relative h-52 overflow-hidden bg-(--surface)">
+    <div ref={ref} className="relative flex h-72 items-end justify-center overflow-hidden" style={{ background: "var(--lit)" }}>
+      <div className="zoom h-60 w-64 overflow-hidden rounded-t-[26px] bg-[#f1f1ef] text-[#1c1c1c] shadow-[0_-10px_40px_-10px_rgba(0,0,0,0.35)]">
       {inView && screen ? (
         <AppRuntimeProvider
           appId={projectId}
@@ -83,11 +81,15 @@ export function CardPreview({
           planned={plannedRoutesFromScreens(doc.screens)}
           active={inView}
         >
-          <ScreenView id={screen.id} name={screen.name} state={screen.state} code={screen.code} error={screen.error} appName={name} />
+          {/* ScreenView scales the whole 390x844 device to fit its parent. A full-height box makes it fill the width, and the crop shows just the top of the app. */}
+          <div className="aspect-[390/844] w-full">
+            <ScreenView id={screen.id} name={screen.name} state={screen.state} code={screen.code} error={screen.error} appName={name} />
+          </div>
         </AppRuntimeProvider>
       ) : (
         <PlaceholderPreview />
       )}
+      </div>
     </div>
   )
 }
