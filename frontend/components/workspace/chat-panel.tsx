@@ -83,7 +83,7 @@ function RichText({ text, caret }: { text: string; caret?: boolean }) {
   )
 }
 
-const Caret = () => <span aria-hidden className="ml-0.5 inline-block h-[1.05em] w-[2px] translate-y-[2px] animate-pulse bg-foreground/70" />
+const Caret = () => <span aria-hidden className="ml-0.5 inline-block h-[1.05em] w-[2px] translate-y-[2px] animate-pulse bg-primary" />
 
 // ---------------------------------------------------------------- cards
 
@@ -224,7 +224,7 @@ function BuildCard({ build }: { build: BuildProgress }) {
       </div>
       <ol className="space-y-1.5">
         {build.screens.map((s) => (
-          <li key={s.id} className="flex items-center gap-2.5 text-sm">
+          <li key={s.id} className="flex items-center gap-2.5 font-mono text-[12.5px]">
             <span
               className={cn(
                 "flex size-4 shrink-0 items-center justify-center rounded-full",
@@ -258,9 +258,9 @@ const AgentAvatar = ({ active }: { active?: boolean }) => (
 function UserMessage({ message }: { message: ChatMessage }) {
   return (
     <div className="flex flex-col items-end gap-2">
-      <div className="max-w-[88%] rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5 text-sm leading-relaxed text-primary-foreground">
+      <div className="max-w-[88%] rounded-(--r-md) bg-accent px-3.5 py-2.5 text-sm leading-relaxed text-foreground">
         {message.element && (
-          <p className="mb-1.5 inline-flex max-w-full items-center gap-1 rounded-full bg-primary-foreground/15 px-2 py-0.5 text-xs">
+          <p className="mb-1.5 inline-flex max-w-full items-center gap-1 rounded-full bg-foreground/10 px-2 py-0.5 text-xs">
             <MousePointerClick className="size-3 shrink-0" />
             <span className="truncate">{elementLabel(message.element)}</span>
           </p>
@@ -299,7 +299,7 @@ function AgentBlock({ children, active }: { children: React.ReactNode; active?: 
     <div className="flex items-start gap-2.5">
       <AgentAvatar active={active} />
       <div className="min-w-0 flex-1 pt-0.5">
-        <p className="mb-1 text-xs font-medium text-muted-foreground">Anything Agent</p>
+        <p className="mb-1 font-mono text-[11px] tracking-[0.1em] text-muted-foreground uppercase">Agent</p>
         {children}
       </div>
     </div>
@@ -321,7 +321,7 @@ function ActivityLine({ text, since }: { text: string; since: number | null }) {
   const secs = since ? Math.max(0, Math.round((now - since) / 1000)) : null
 
   return (
-    <p role="status" className="flex items-center gap-2 text-sm">
+    <p role="status" className="flex items-center gap-2 font-mono text-[12.5px]">
       <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
       <span className="shimmer-text truncate">
         {text}
@@ -407,15 +407,7 @@ export function ChatPanel({
   const showActivity = busy && !!status && status !== "Writing"
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-border pr-2 pl-4">
-        <p className="text-sm font-medium">Chat</p>
-        <span className={cn("inline-flex items-center gap-1.5 text-xs", busy ? "text-primary" : "text-muted-foreground")}>
-          <span className={cn("size-1.5 rounded-full", busy ? "animate-pulse bg-primary" : phase === "awaiting_approval" ? "bg-amber-500" : "bg-emerald-500")} />
-          {busy ? "Working" : phase === "awaiting_approval" ? "Waiting for you" : "Ready"}
-        </span>
-      </div>
-
+    <div className="flex h-full min-h-0 flex-col bg-card">
       <div
         ref={scrollRef}
         onScroll={(e) => {
@@ -493,7 +485,7 @@ export function ChatPanel({
       </div>
 
       <div className="shrink-0 p-3 pt-0">
-        <div className="rounded-(--r-lg) border border-border bg-card p-2 shadow-[0_1px_2px_rgba(17,17,17,0.04),0_12px_24px_-12px_rgba(17,17,17,0.12)] transition-all focus-within:border-primary/40 focus-within:shadow-[0_0_0_3px_color-mix(in_oklch,var(--action),transparent_88%)]">
+        <div className="rounded-(--r-lg) border border-border bg-card p-2 shadow-[0_12px_24px_-12px_rgba(0,0,0,0.5)] transition-all focus-within:border-primary/40 focus-within:shadow-[0_0_0_3px_color-mix(in_oklch,var(--action),transparent_88%)]">
           {attachedElement && (
             <div className="mb-1 flex px-1 pt-0.5">
               <span
@@ -561,7 +553,10 @@ export function ChatPanel({
               <Paperclip />
             </Button>
             <div className="flex items-center gap-2">
-              <span className="hidden text-[11px] text-muted-foreground sm:inline">Shift + Enter for new line</span>
+              <span className={cn("inline-flex items-center gap-1.5 font-mono text-[11px]", busy ? "text-primary" : "text-muted-foreground")}>
+          <span className={cn("size-1.5 rounded-full", busy ? "animate-pulse bg-primary" : phase === "awaiting_approval" ? "bg-amber-500" : "bg-primary")} />
+          {busy ? "Working" : phase === "awaiting_approval" ? "Waiting for you" : "Ready"}
+        </span>
               <Button size="icon-sm" disabled={!canSend} onClick={submit} aria-label="Send message" className="rounded-(--r-sm)">
                 {busy ? <Loader2 className="animate-spin" /> : <ArrowUp />}
               </Button>

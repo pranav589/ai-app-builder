@@ -184,7 +184,7 @@ export function PhoneFrame({
   return (
     <div
       className={cn(
-        "bg-foreground p-[7px] shadow-[0_30px_60px_-24px_rgba(17,17,17,0.35),0_0_0_1px_rgba(17,17,17,0.06)]",
+        "bg-black p-[7px] shadow-[0_40px_80px_-24px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.12)]",
         platform === "ios" ? "rounded-[44px]" : "rounded-[30px]",
         className
       )}

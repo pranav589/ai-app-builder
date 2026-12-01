@@ -394,7 +394,7 @@ export function GithubPushDialog({
         ) : !isConnected ? (
           <div className="space-y-4 py-2">
             <p className="text-sm text-muted-foreground">
-              Authorize Anything to access your repositories so you can export and update this app
+              Authorize Tendril to access your repositories so you can export and update this app
               directly on GitHub.
             </p>
             <Button

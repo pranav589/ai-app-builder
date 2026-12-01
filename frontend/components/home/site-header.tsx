@@ -1,9 +1,10 @@
 "use client"
 
 import Link from "next/link"
-import { Sparkles, Menu as MenuIcon, LogOut, Settings, User } from "lucide-react"
+import { Menu as MenuIcon, LogOut, Settings, User } from "lucide-react"
 
 import { Coins } from "lucide-react"
+import { Logo } from "@/components/logo"
 import { useAuth } from "@/components/auth/auth-provider"
 import { Button } from "@/components/ui/button"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
@@ -30,13 +31,10 @@ export function SiteHeader() {
   const { user, isPending, openAuthDialog, signOut } = useAuth()
 
   return (
-    <header className="sticky top-0 z-50 w-full border-b border-border/80 bg-background/80 backdrop-blur-md">
+    <header className="sticky top-0 z-50 w-full bg-background/85 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-6 lg:px-10">
         <Link href="/" className="flex items-center gap-2">
-          <div className="flex size-8 items-center justify-center rounded-(--r-sm) bg-primary text-primary-foreground">
-            <Sparkles className="size-4" />
-          </div>
-          <span className="text-base font-semibold tracking-tight">Anything</span>
+          <Logo />
         </Link>
 
         <nav className="hidden items-center gap-8 md:flex">
@@ -44,7 +42,7 @@ export function SiteHeader() {
             <a
               key={link.href}
               href={link.href}
-              className="text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+              className="ulink text-sm font-medium text-muted-foreground hover:text-foreground"
             >
               {link.label}
             </a>
@@ -108,7 +106,7 @@ export function SiteHeader() {
           <Sheet>
             <SheetTrigger
               render={
-                <Button variant="ghost" size="icon" className="md:hidden">
+                <Button variant="ghost" size="icon" className="md:hidden" aria-label="Open menu">
                   <MenuIcon />
                 </Button>
               }

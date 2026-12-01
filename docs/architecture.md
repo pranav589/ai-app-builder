@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the system architecture of **Anything** — a Lovable/v0-style
+This document describes the system architecture of **Tendril** — a Lovable/v0-style
 builder that turns a text prompt into a real Expo/React Native mobile app, with live
 browser preview, canvas-based visual editing, QR-to-phone preview via Expo Go, a
 Code tab with diffs/versions, and an optional "Connect Backend" step that provisions
@@ -602,7 +602,7 @@ the service-role key, which never leaves the server.
 
 ## 7. Project Export (Download as ZIP + Push to GitHub)
 
-The workspace allows creators to export the complete generated Expo project outside Anything:
+The workspace allows creators to export the complete generated Expo project outside Tendril:
 
 1. **Download as ZIP** (`lib/app-project/zip-export.ts`, `/api/projects/[projectId]/export/zip`):
    - Merges workspace files (`workspaceFromDoc`), generic scaffold files (`scaffoldFiles(null)`: `babel.config.js`, generic `metro.config.js`, `.gitignore`), and a generated `README.md` (`readmeFile(projectName)`).

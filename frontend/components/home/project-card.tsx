@@ -14,7 +14,6 @@ import {
   Trash2,
 } from "lucide-react"
 
-import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -135,7 +134,7 @@ function ShareDialog({ project, open, onOpenChange }: { project: MyProject; open
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex items-center justify-between rounded-lg border border-border px-4 py-3">
+        <div className="flex items-center justify-between rounded-(--r-md) border border-border px-4 py-3">
           <span className="flex items-center gap-2 text-sm font-medium">
             <Globe className="size-4 text-muted-foreground" /> Public
           </span>
@@ -143,7 +142,7 @@ function ShareDialog({ project, open, onOpenChange }: { project: MyProject; open
         </div>
 
         {publicUrl && (
-          <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2">
+          <div className="flex items-center gap-2 rounded-(--r-md) border border-border px-3 py-2">
             <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{publicUrl}</span>
             <Button
               variant="ghost"
@@ -265,28 +264,26 @@ function ProjectActions({ project }: { project: MyProject }) {
 
 export function ProjectCard({ project }: { project: MyProject }) {
   return (
-    <Card className="group relative h-full gap-0 overflow-hidden rounded-3xl border border-border p-0 ring-0 transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_24px_48px_-20px_rgba(17,17,17,0.2)]">
+    <Card className="lift relative h-full gap-0 overflow-hidden rounded-(--r-lg) border-0 bg-secondary p-0 ring-0">
       <ProjectActions project={project} />
-      <Link href={`/workspace/${project.id}`} className="block outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
-        <div className="relative">
-          <CardPreview projectId={project.id} name={project.name} previewScreens={project.previewScreens} />
-          <Badge variant="outline" className="absolute left-3 top-3 border-border bg-background text-foreground">
-            {statusLabel(project.status)}
-          </Badge>
-          {project.isPublic && (
-            <Badge variant="outline" className="absolute left-3 top-10 gap-1 border-border bg-background text-foreground">
-              <Globe className="size-3" /> Public
-            </Badge>
-          )}
-        </div>
-        <CardContent className="px-5 py-4">
-          <h3 className="truncate text-base font-medium tracking-tight">{project.name}</h3>
-          <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{project.prompt}</p>
-          <p className="mt-2 text-xs font-medium text-muted-foreground/80">
-            {new Date(project.createdAt).toLocaleDateString("en-US", { dateStyle: "medium" })}
-            {project.assetCount > 0 && ` · ${project.assetCount} ${project.assetCount === 1 ? "file" : "files"}`}
+      <Link href={`/workspace/${project.id}`} className="flex h-full flex-col outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+        <CardContent className="px-7 pt-7 pb-6">
+          <h3 className="truncate pr-8 text-xl font-medium tracking-[-0.02em]">{project.name}</h3>
+          <p className="mt-2 line-clamp-2 text-[15px] leading-snug text-muted-foreground">{project.prompt}</p>
+          <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground">
+            <span className="text-primary">{statusLabel(project.status)}</span>
+            {project.isPublic && (
+              <span className="flex items-center gap-1">
+                · <Globe className="size-3" /> Public
+              </span>
+            )}
+            <span>· {new Date(project.createdAt).toLocaleDateString("en-US", { dateStyle: "medium" })}</span>
+            {project.assetCount > 0 && <span>· {project.assetCount} {project.assetCount === 1 ? "file" : "files"}</span>}
           </p>
         </CardContent>
+        <div className="mt-auto">
+          <CardPreview projectId={project.id} name={project.name} previewScreens={project.previewScreens} />
+        </div>
       </Link>
     </Card>
   )

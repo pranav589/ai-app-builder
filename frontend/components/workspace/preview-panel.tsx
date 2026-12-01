@@ -4,6 +4,7 @@ import * as React from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useStopWebDeploy } from "@/hooks/use-stop-web-deploy"
 import {
+  ArrowRight,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -34,7 +35,7 @@ import {
 import { ChangesView } from "./changes-view"
 import { CodeView } from "./code-view"
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./dummy-data"
-import { ExpoQrDialog, QrPattern } from "./expo-qr"
+import { ExpoQrDialog } from "./expo-qr"
 import { AppPreview, useResetAppData } from "./app-preview"
 import { PhoneFrame, type DevicePlatform } from "./screen-mock"
 import type { FileNode, ScreenNode } from "./types"
@@ -127,26 +128,26 @@ function DevicePreview({
   )
 }
 
-function RunOnDeviceCard({ projectId, onOpen }: { projectId: string; onOpen: () => void }) {
+function RunOnDeviceButton({ onOpen }: { onOpen: () => void }) {
   return (
     <button
       type="button"
       onClick={onOpen}
-      className="group mx-3 mb-3 flex shrink-0 items-center gap-3 rounded-(--r-md) border border-border bg-background p-2.5 text-left transition-colors hover:border-foreground/20 hover:bg-muted/60"
+      className="group mx-3 mb-3 flex shrink-0 items-center gap-3 rounded-(--r-md) bg-(--stone) p-2.5 pr-3.5 text-left text-(--stone-ink) shadow-[0_16px_32px_-16px_rgba(0,0,0,0.6)] transition-[transform,background-color] duration-150 hover:-translate-y-px hover:bg-[#d4d1c7] active:scale-[0.97] @3xl:absolute @3xl:top-4 @3xl:right-4 @3xl:m-0"
     >
-      <span className="relative shrink-0 overflow-hidden rounded-md border border-border bg-white p-0.5">
-        <QrPattern text={`exp://device-preview-not-running/${projectId}`} className="size-10 opacity-60" />
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-(--r-sm) bg-(--stone-ink) text-primary">
+        <QrCode className="size-5" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium">Test on your phone</span>
-        <span className="block truncate text-xs text-muted-foreground">Scan the QR code with Expo Go</span>
+        <span className="block text-sm font-semibold">Open on your phone</span>
+        <span className="block truncate text-xs text-[#2f2e2c]">Scan with Expo Go</span>
       </span>
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground transition-colors group-hover:bg-background group-hover:text-foreground">
-        <QrCode className="size-4" />
-      </span>
+      <ArrowRight className="size-4 shrink-0 text-[#2f2e2c] transition-transform duration-200 group-hover:translate-x-0.5" />
     </button>
   )
 }
+
+export type PreviewTab = "preview" | "code" | "changes"
 
 export function PreviewPanel({
   projectId,
@@ -156,6 +157,9 @@ export function PreviewPanel({
   onActiveChange,
   files,
   jumpTo,
+  tab,
+  onTabChange,
+  showTabs,
 }: {
   projectId: string
   appName: string
@@ -163,11 +167,14 @@ export function PreviewPanel({
   activeId: string | null
   onActiveChange: (id: string) => void
   files: FileNode[]
-  /** Opens the Code tab at this line (set by the canvas editor's "View in Code tab"). */
+  /** Where the Code tab opens (set by the canvas editor's "View in Code tab"). */
   jumpTo: { path: string; line: number; nonce: number } | null
+  tab: PreviewTab
+  onTabChange: (tab: PreviewTab) => void
+  /** Whether this panel draws its own tab list (small screens); on desktop the header owns the tabs. */
+  showTabs: boolean
 }) {
   const resetData = useResetAppData()
-  const [tab, setTab] = React.useState<"preview" | "code" | "changes">("preview")
   const [platform, setPlatform] = React.useState<DevicePlatform>("ios")
   const [reloadKey, setReloadKey] = React.useState(0)
   const [qrOpen, setQrOpen] = React.useState(false)
@@ -195,144 +202,26 @@ export function PreviewPanel({
     setTimeout(() => setCopiedUrl(false), 1500)
   }
 
-  React.useEffect(() => {
-    if (jumpTo) setTab("code")
-  }, [jumpTo])
-
   return (
-    <Tabs value={tab} onValueChange={(v) => setTab(v as "preview" | "code" | "changes")} className="@container h-full min-h-0 gap-0 bg-background">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-1 border-b border-border px-1.5">
-        <TabsList className="h-8">
-          <TabsTrigger value="preview" aria-label="Preview" className="px-1.5 @sm:px-2.5">
-            <Eye /> <span className="hidden @sm:inline">Preview</span>
-          </TabsTrigger>
-          <TabsTrigger value="code" aria-label="Code" className="px-1.5 @sm:px-2.5">
-            <Code2 /> <span className="hidden @sm:inline">Code</span>
-          </TabsTrigger>
-          <TabsTrigger value="changes" aria-label="Changes" className="px-1.5 @sm:px-2.5">
-            <GitCompare /> <span className="hidden @sm:inline">Changes</span>
-          </TabsTrigger>
-        </TabsList>
+    <Tabs value={tab} onValueChange={(v) => onTabChange(v as PreviewTab)} className="@container h-full min-h-0 gap-0 bg-background">
+      {showTabs && (
+        <div className="flex h-11 shrink-0 items-center border-b border-border px-1.5">
+          <TabsList variant="line" className="h-8">
+            <TabsTrigger value="preview" aria-label="Preview" className="px-1.5 @sm:px-2.5">
+              <Eye /> <span className="hidden @sm:inline">Preview</span>
+            </TabsTrigger>
+            <TabsTrigger value="code" aria-label="Code" className="px-1.5 @sm:px-2.5">
+              <Code2 /> <span className="hidden @sm:inline">Code</span>
+            </TabsTrigger>
+            <TabsTrigger value="changes" aria-label="Changes" className="px-1.5 @sm:px-2.5">
+              <GitCompare /> <span className="hidden @sm:inline">Changes</span>
+            </TabsTrigger>
+          </TabsList>
+        </div>
+      )}
 
-        {tab === "preview" && (
-          <div className="flex items-center gap-1">
-            {(() => {
-              const deployment = webDeployQuery.data?.deployment
-              if (!deployment) return null
-              const status = deployment.status
-
-              if (
-                status === "queued" ||
-                status === "dispatching" ||
-                status === "building" ||
-                status === "deploying"
-              ) {
-                const label =
-                  status === "deploying"
-                    ? "Deploying…"
-                    : status === "building"
-                    ? "Building…"
-                    : "Preparing…"
-                return (
-                  <div className="flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-xs text-muted-foreground">
-                    <Spinner className="size-3 text-primary" />
-                    <span className="font-medium text-[11px]">{label}</span>
-                    <button
-                      type="button"
-                      title="Stop deployment"
-                      aria-label="Stop deployment"
-                      disabled={stopWebDeploy.isPending}
-                      onClick={() => stopWebDeploy.mutate()}
-                      className="rounded-full p-0.5 hover:bg-foreground/10 disabled:opacity-50"
-                    >
-                      <Square className="size-3" />
-                    </button>
-                  </div>
-                )
-              }
-
-              if (status === "ready" && deployment.url) {
-                let host = deployment.url
-                try {
-                  host = new URL(deployment.url).host
-                } catch {}
-
-                return (
-                  <div className="flex items-center rounded-full border border-border bg-muted/40 pl-2 pr-1 py-0.5 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:bg-muted">
-                    <a
-                      href={deployment.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-1.5 font-mono text-[11px] text-foreground hover:underline"
-                      title={deployment.url}
-                    >
-                      <Globe className="size-3 text-emerald-500" />
-                      <span className="max-w-[110px] truncate @sm:max-w-[160px]">{host}</span>
-                    </a>
-                    <button
-                      type="button"
-                      onClick={(e) => handleCopyUrl(e, deployment.url!)}
-                      className="flex size-5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-background/80 transition-colors ml-0.5"
-                      title={copiedUrl ? "Copied!" : "Copy Link"}
-                      aria-label="Copy Link"
-                    >
-                      {copiedUrl ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
-                    </button>
-                  </div>
-                )
-              }
-
-              return null
-            })()}
-
-            <div role="radiogroup" aria-label="Device" className="flex items-center rounded-lg bg-muted p-[3px]">
-              {(["ios", "android"] as const).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  role="radio"
-                  aria-checked={platform === p}
-                  aria-label={p === "ios" ? "iOS" : "Android"}
-                  onClick={() => setPlatform(p)}
-                  className={cn(
-                    "h-6 rounded-md px-1.5 text-xs font-medium transition-colors @sm:px-2",
-                    platform === p ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  <span className="@sm:hidden">{p === "ios" ? "iOS" : "And"}</span>
-                  <span className="hidden @sm:inline">{p === "ios" ? "iOS" : "Android"}</span>
-                </button>
-              ))}
-            </div>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button variant="ghost" size="icon-sm" aria-label="More preview actions" title="More actions">
-                    <MoreVertical />
-                  </Button>
-                }
-              />
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuItem onClick={() => setReloadKey((k) => k + 1)}>
-                  <RotateCw /> Restart app
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    void resetData().then(() => setReloadKey((k) => k + 1))
-                  }}
-                >
-                  <DatabaseZap /> Reset app data
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setQrOpen(true)}>
-                  <QrCode /> Open on device
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        )}
-      </div>
-
-      <TabsContent value="preview" className="flex min-h-0 flex-col bg-[radial-gradient(ellipse_80%_60%_at_50%_40%,color-mix(in_oklch,var(--action),transparent_94%),transparent_70%)]">
+      <TabsContent value="preview" className="relative isolate flex min-h-0 flex-col overflow-hidden bg-[radial-gradient(ellipse_60%_50%_at_50%_0%,color-mix(in_oklch,var(--action),transparent_70%),transparent_70%)]">
+        <div aria-hidden className="glow pointer-events-none absolute top-1/2 left-1/2 -z-10 size-180 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,color-mix(in_oklch,var(--action),transparent_45%),transparent_68%)]" />
         <DevicePreview
           screens={screens}
           activeId={activeId}
@@ -341,7 +230,122 @@ export function PreviewPanel({
           reloadKey={reloadKey}
           appName={appName}
         />
-        <RunOnDeviceCard projectId={projectId} onOpen={() => setQrOpen(true)} />
+        <div className="flex shrink-0 justify-center px-3 pb-3">
+            <div className="flex items-center gap-1">
+              {(() => {
+                const deployment = webDeployQuery.data?.deployment
+                if (!deployment) return null
+                const status = deployment.status
+
+                if (
+                  status === "queued" ||
+                  status === "dispatching" ||
+                  status === "building" ||
+                  status === "deploying"
+                ) {
+                  const label =
+                    status === "deploying"
+                      ? "Deploying…"
+                      : status === "building"
+                      ? "Building…"
+                      : "Preparing…"
+                  return (
+                    <div className="flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-xs text-muted-foreground">
+                      <Spinner className="size-3 text-primary" />
+                      <span className="font-medium text-[11px]">{label}</span>
+                      <button
+                        type="button"
+                        title="Stop deployment"
+                        aria-label="Stop deployment"
+                        disabled={stopWebDeploy.isPending}
+                        onClick={() => stopWebDeploy.mutate()}
+                        className="rounded-full p-0.5 hover:bg-foreground/10 disabled:opacity-50"
+                      >
+                        <Square className="size-3" />
+                      </button>
+                    </div>
+                  )
+                }
+
+                if (status === "ready" && deployment.url) {
+                  let host = deployment.url
+                  try {
+                    host = new URL(deployment.url).host
+                  } catch {}
+
+                  return (
+                    <div className="flex items-center rounded-full border border-border bg-muted/40 pl-2 pr-1 py-0.5 text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:bg-muted">
+                      <a
+                        href={deployment.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-1.5 font-mono text-[11px] text-foreground hover:underline"
+                        title={deployment.url}
+                      >
+                        <Globe className="size-3 text-emerald-500" />
+                        <span className="max-w-[110px] truncate @sm:max-w-[160px]">{host}</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={(e) => handleCopyUrl(e, deployment.url!)}
+                        className="flex size-5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-background/80 transition-colors ml-0.5"
+                        title={copiedUrl ? "Copied!" : "Copy Link"}
+                        aria-label="Copy Link"
+                      >
+                        {copiedUrl ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
+                      </button>
+                    </div>
+                  )
+                }
+
+                return null
+              })()}
+
+              <div role="radiogroup" aria-label="Device" className="grid grid-cols-2 items-center rounded-(--r-sm) border border-border p-[3px]">
+                {(["ios", "android"] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    role="radio"
+                    aria-checked={platform === p}
+                    aria-label={p === "ios" ? "iPhone" : "Android"}
+                    onClick={() => setPlatform(p)}
+                    className={cn(
+                      "h-6 min-w-16 rounded-[7px] px-3 text-center text-xs font-medium transition-colors",
+                      platform === p ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {p === "ios" ? "iPhone" : "Android"}
+                  </button>
+                ))}
+              </div>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button variant="ghost" size="icon-sm" aria-label="More preview actions" title="More actions">
+                      <MoreVertical />
+                    </Button>
+                  }
+                />
+                <DropdownMenuContent align="end" className="w-52">
+                  <DropdownMenuItem onClick={() => setReloadKey((k) => k + 1)}>
+                    <RotateCw /> Restart app
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      void resetData().then(() => setReloadKey((k) => k + 1))
+                    }}
+                  >
+                    <DatabaseZap /> Reset app data
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setQrOpen(true)}>
+                    <QrCode /> Open on device
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+        </div>
+        <RunOnDeviceButton onOpen={() => setQrOpen(true)} />
       </TabsContent>
 
       <TabsContent value="code" className="min-h-0">

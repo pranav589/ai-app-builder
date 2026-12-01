@@ -21,7 +21,7 @@ const loadWorkspace = cache(async (projectId: string) => {
 export async function generateMetadata({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params
   const data = await loadWorkspace(projectId).catch(() => null)
-  return { title: data?.project ? `${data.project.name} — Anything` : "Workspace — Anything" }
+  return { title: data?.project ? `${data.project.name} — Tendril` : "Workspace — Tendril" }
 }
 
 export default async function WorkspacePage({

@@ -80,7 +80,7 @@ export async function completeConnect(userId: string, code: string) {
       headers: {
         authorization: `Bearer ${data.access_token}`,
         accept: "application/vnd.github+json",
-        "user-agent": "Anything-App-Builder",
+        "user-agent": "Tendril-App-Builder",
       },
       cache: "no-store",
       signal: AbortSignal.timeout(15_000),

@@ -81,7 +81,7 @@ function WebRunStatusBadge({ status }: { status: WebDeployRunRow["status"] }) {
 
   if (isInFlight) {
     return (
-      <Badge variant="outline" className="gap-1 border-blue-500/30 text-blue-500 bg-blue-500/10">
+      <Badge variant="outline" className="gap-1 border-primary/30 text-primary bg-primary/10">
         <Spinner className="size-3" />
         {status === "queued"
           ? "Queued"
@@ -95,7 +95,7 @@ function WebRunStatusBadge({ status }: { status: WebDeployRunRow["status"] }) {
   }
   if (status === "ready") {
     return (
-      <Badge variant="outline" className="gap-1 border-emerald-500/30 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10">
+      <Badge variant="outline" className="gap-1 border-primary/30 text-primary bg-primary/10">
         <CheckCircle2 className="size-3" />
         Live
       </Badge>
@@ -296,10 +296,12 @@ export function PublishDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-4xl max-h-[min(90vh,780px)] flex flex-col min-w-0 overflow-hidden">
+      <DialogContent className="sm:max-w-4xl min-h-[min(90vh,600px)] max-h-[min(90vh,780px)] flex flex-col min-w-0 overflow-hidden">
         <DialogHeader className="shrink-0">
-          <DialogTitle className="flex items-center gap-2">
-            <Rocket className="size-5 text-primary" />
+          <DialogTitle className="flex items-center gap-3 text-lg font-semibold tracking-[-0.02em]">
+            <span className="flex size-9 items-center justify-center rounded-(--r-sm) bg-(image:--lit-button) text-primary-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">
+              <Rocket className="size-4.5" />
+            </span>
             Publish & Export
           </DialogTitle>
           <DialogDescription>
@@ -312,12 +314,12 @@ export function PublishDialog({
           onValueChange={(val) => setActiveTab(val as "mobile" | "web")}
           className="flex flex-col flex-1 min-h-0 min-w-0 w-full overflow-hidden"
         >
-          <TabsList className="grid w-full grid-cols-2 shrink-0">
-            <TabsTrigger value="mobile" className="gap-1.5">
+          <TabsList variant="line" className="h-10 w-full shrink-0 justify-start gap-6 border-b border-border p-0">
+            <TabsTrigger value="mobile" className="flex-none gap-1.5 px-0.5 after:bottom-[-1px] focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none">
               <Smartphone className="size-3.5" />
               Mobile
             </TabsTrigger>
-            <TabsTrigger value="web" className="gap-1.5">
+            <TabsTrigger value="web" className="flex-none gap-1.5 px-0.5 after:bottom-[-1px] focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none">
               <Globe className="size-3.5" />
               Web
             </TabsTrigger>
@@ -330,7 +332,7 @@ export function PublishDialog({
             {/* Left: build form */}
             <div className="flex flex-col min-h-0 overflow-y-auto pr-1 space-y-4">
               {isLinked && (
-                <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                <div className="flex items-center gap-2 rounded-(--r-md) border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                   <GitBranch className="size-3.5 shrink-0 text-primary" />
                   <span>
                     The <span className="font-semibold text-foreground">main</span> branch will be pushed to GitHub & Expo EAS for this build.
@@ -362,8 +364,8 @@ export function PublishDialog({
 
               {/* Gating check 1: GitHub Link */}
               {!githubLinkQuery.isLoading && !isLinked && (
-                <Alert className="border-amber-500/20 bg-amber-500/10 text-amber-900 dark:text-amber-200">
-                  <Github className="size-4 text-amber-600 dark:text-amber-400" />
+                <Alert className="border-border bg-accent/60 text-foreground">
+                  <Github className="size-4 text-primary" />
                   <AlertTitle>GitHub Repository Required</AlertTitle>
                   <AlertDescription className="mt-1 space-y-2">
                     <p className="text-xs">
@@ -372,7 +374,7 @@ export function PublishDialog({
                     <Button
                       size="sm"
                       variant="outline"
-                      className="border-amber-500/30 hover:bg-amber-500/20"
+                      className="border-border"
                       onClick={() => {
                         onOpenGithubDialog?.()
                       }}
@@ -386,8 +388,8 @@ export function PublishDialog({
 
               {/* Gating check 2: Expo Connection */}
               {!expoStatusQuery.isLoading && !isExpoConnected && (
-                <Alert className="border-amber-500/20 bg-amber-500/10 text-amber-900 dark:text-amber-200">
-                  <KeyRound className="size-4 text-amber-600 dark:text-amber-400" />
+                <Alert className="border-border bg-accent/60 text-foreground">
+                  <KeyRound className="size-4 text-primary" />
                   <AlertTitle>Expo / EAS Account Required</AlertTitle>
                   <AlertDescription className="mt-1 space-y-2">
                     <p className="text-xs">
@@ -396,7 +398,7 @@ export function PublishDialog({
                     <Button
                       size="sm"
                       variant="outline"
-                      className="border-amber-500/30 hover:bg-amber-500/20"
+                      className="border-border"
                       onClick={() => {
                         onOpenExpoDialog?.()
                       }}
@@ -416,13 +418,13 @@ export function PublishDialog({
                     <button
                       type="button"
                       onClick={() => setPlatform("android")}
-                      className={`flex items-center gap-2.5 rounded-lg border p-3 text-left transition-colors ${
+                      className={`flex items-center gap-2.5 rounded-(--r-md) border p-3 text-left transition-colors ${
                         platform === "android"
                           ? "border-primary bg-primary/5 ring-1 ring-primary"
                           : "border-border hover:bg-muted/50"
                       }`}
                     >
-                      <Smartphone className="size-5 text-emerald-500" />
+                      <Smartphone className="size-5 text-primary" />
                       <div>
                         <p className="text-sm font-medium leading-none">Android</p>
                         <p className="text-xs text-muted-foreground mt-1">.apk (Device) / .aab (Play Store)</p>
@@ -432,7 +434,7 @@ export function PublishDialog({
                     <button
                       type="button"
                       onClick={() => setPlatform("ios")}
-                      className={`flex items-center gap-2.5 rounded-lg border p-3 text-left transition-colors ${
+                      className={`flex items-center gap-2.5 rounded-(--r-md) border p-3 text-left transition-colors ${
                         platform === "ios"
                           ? "border-primary bg-primary/5 ring-1 ring-primary"
                           : "border-border hover:bg-muted/50"
@@ -465,7 +467,7 @@ export function PublishDialog({
                       </NativeSelectOption>
                     </NativeSelect>
                   ) : (
-                    <div className="rounded-lg border border-input bg-muted/30 px-3 py-2 text-sm text-foreground">
+                    <div className="rounded-(--r-md) border border-input bg-muted/30 px-3 py-2 text-sm text-foreground">
                       IPA — iOS Release Archive (.ipa)
                     </div>
                   )}
@@ -491,11 +493,11 @@ export function PublishDialog({
 
                 {/* iOS credentials note */}
                 {platform === "ios" && (
-                  <div className="flex items-start gap-2.5 rounded-lg border border-blue-500/20 bg-blue-500/10 p-3 text-xs text-blue-900 dark:text-blue-200">
-                    <Terminal className="size-4 shrink-0 text-blue-600 dark:text-blue-400 mt-0.5" />
+                  <div className="flex items-start gap-2.5 rounded-(--r-md) border border-border bg-accent/60 p-3 text-xs text-foreground">
+                    <Terminal className="size-4 shrink-0 text-primary mt-0.5" />
                     <div>
                       <p className="font-medium">iOS Apple Developer Credentials Note</p>
-                      <p className="mt-0.5 text-blue-800/80 dark:text-blue-300/80">
+                      <p className="mt-0.5 text-muted-foreground">
                         EAS requires an Apple Developer account and signing credentials configured in your Expo account to build .ipa files.
                       </p>
                     </div>
@@ -535,12 +537,12 @@ export function PublishDialog({
                     return (
                       <div
                         key={build.id}
-                        className="rounded-lg border bg-card p-3.5 text-card-foreground space-y-2.5 transition-all min-w-0 overflow-hidden"
+                        className="rounded-(--r-md) border bg-card p-3.5 text-card-foreground space-y-2.5 transition-all min-w-0 overflow-hidden"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             {build.platform === "android" ? (
-                              <Smartphone className="size-4 text-emerald-500" />
+                              <Smartphone className="size-4 text-primary" />
                             ) : (
                               <Apple className="size-4 text-foreground" />
                             )}
@@ -555,7 +557,7 @@ export function PublishDialog({
 
                           <div className="flex items-center gap-1.5 shrink-0">
                             {isInProgress && (
-                              <Badge variant="outline" className="gap-1 border-blue-500/30 text-blue-500 bg-blue-500/10">
+                              <Badge variant="outline" className="gap-1 border-primary/30 text-primary bg-primary/10">
                                 <Spinner className="size-3" />
                                 {build.status === "queued"
                                   ? "Queued"
@@ -565,7 +567,7 @@ export function PublishDialog({
                               </Badge>
                             )}
                             {isReady && (
-                              <Badge variant="outline" className="gap-1 border-emerald-500/30 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10">
+                              <Badge variant="outline" className="gap-1 border-primary/30 text-primary bg-primary/10">
                                 <CheckCircle2 className="size-3" />
                                 Ready
                               </Badge>
@@ -581,7 +583,7 @@ export function PublishDialog({
 
                         {/* Error details if failed */}
                         {isFailed && (
-                          <div className="rounded-md bg-destructive/10 border border-destructive/20 p-2.5 text-xs text-destructive space-y-1 min-w-0 overflow-hidden">
+                          <div className="rounded-(--r-sm) bg-destructive/10 border border-destructive/20 p-2.5 text-xs text-destructive space-y-1 min-w-0 overflow-hidden">
                             {isIosCredentialsError ? (
                               <div className="space-y-1">
                                 <p className="font-semibold">Apple Developer Credentials Required</p>
@@ -669,7 +671,7 @@ export function PublishDialog({
                 </div>
               )}
 
-              <div className="shrink-0 mt-3 rounded-lg bg-muted/40 p-2.5 text-center text-[11px] text-muted-foreground">
+              <div className="shrink-0 mt-3 rounded-(--r-md) bg-muted/40 p-2.5 text-center text-[11px] text-muted-foreground">
                 Build artifacts are hosted directly by Expo Application Services with standard ~30-day retention.
               </div>
             </div>
@@ -682,7 +684,7 @@ export function PublishDialog({
             {/* Left: status & action */}
             <div className="flex flex-col min-h-0 overflow-y-auto pr-1 space-y-4">
               {isLinked && (
-                <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                <div className="flex items-center gap-2 rounded-(--r-md) border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                   <GitBranch className="size-3.5 shrink-0 text-primary" />
                   <span>
                     The <span className="font-semibold text-foreground">main</span> branch will be exported and published to EAS Hosting.
@@ -714,8 +716,8 @@ export function PublishDialog({
 
               {/* Gating check 1: GitHub Link */}
               {!githubLinkQuery.isLoading && !isLinked && (
-                <Alert className="border-amber-500/20 bg-amber-500/10 text-amber-900 dark:text-amber-200">
-                  <Github className="size-4 text-amber-600 dark:text-amber-400" />
+                <Alert className="border-border bg-accent/60 text-foreground">
+                  <Github className="size-4 text-primary" />
                   <AlertTitle>GitHub Repository Required</AlertTitle>
                   <AlertDescription className="mt-1 space-y-2">
                     <p className="text-xs">
@@ -724,7 +726,7 @@ export function PublishDialog({
                     <Button
                       size="sm"
                       variant="outline"
-                      className="border-amber-500/30 hover:bg-amber-500/20"
+                      className="border-border"
                       onClick={() => {
                         onOpenGithubDialog?.()
                       }}
@@ -738,8 +740,8 @@ export function PublishDialog({
 
               {/* Gating check 2: Expo Connection */}
               {!expoStatusQuery.isLoading && !isExpoConnected && (
-                <Alert className="border-amber-500/20 bg-amber-500/10 text-amber-900 dark:text-amber-200">
-                  <KeyRound className="size-4 text-amber-600 dark:text-amber-400" />
+                <Alert className="border-border bg-accent/60 text-foreground">
+                  <KeyRound className="size-4 text-primary" />
                   <AlertTitle>Expo / EAS Account Required</AlertTitle>
                   <AlertDescription className="mt-1 space-y-2">
                     <p className="text-xs">
@@ -748,7 +750,7 @@ export function PublishDialog({
                     <Button
                       size="sm"
                       variant="outline"
-                      className="border-amber-500/30 hover:bg-amber-500/20"
+                      className="border-border"
                       onClick={() => {
                         onOpenExpoDialog?.()
                       }}
@@ -762,9 +764,9 @@ export function PublishDialog({
 
               {/* Live URL banner (preserved across republishes) */}
               {webDeployment?.url && (
-                <div className="flex items-center justify-between rounded-lg border border-border bg-card p-3 text-xs min-w-0 overflow-hidden">
+                <div className="flex items-center justify-between rounded-(--r-md) border border-border bg-card p-3 text-xs min-w-0 overflow-hidden">
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    <Globe className="size-4 shrink-0 text-emerald-500" />
+                    <Globe className="size-4 shrink-0 text-primary" />
                     <div className="min-w-0 flex-1">
                       <p className="text-[11px] font-medium text-muted-foreground">Production URL</p>
                       <a
@@ -784,7 +786,7 @@ export function PublishDialog({
                       className="h-7 px-2.5 text-xs gap-1"
                       onClick={() => handleCopyUrl(webDeployment.url!)}
                     >
-                      {copiedUrl ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
+                      {copiedUrl ? <Check className="size-3.5 text-primary" /> : <Copy className="size-3.5" />}
                       {copiedUrl ? "Copied!" : "Copy Link"}
                     </Button>
                     <a
@@ -802,12 +804,12 @@ export function PublishDialog({
 
               {/* 4-step status section */}
               {webDeployment ? (
-                <div className="rounded-lg border bg-card p-3.5 space-y-3 min-w-0 overflow-hidden">
+                <div className="rounded-(--r-md) border bg-card p-3.5 space-y-3 min-w-0 overflow-hidden">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-foreground">Deployment Status</span>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {isWebInFlight && (
-                        <Badge variant="outline" className="gap-1 border-blue-500/30 text-blue-500 bg-blue-500/10">
+                        <Badge variant="outline" className="gap-1 border-primary/30 text-primary bg-primary/10">
                           <Spinner className="size-3" />
                           {webStatus === "queued"
                             ? "Queued"
@@ -819,7 +821,7 @@ export function PublishDialog({
                         </Badge>
                       )}
                       {webStatus === "ready" && (
-                        <Badge variant="outline" className="gap-1 border-emerald-500/30 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10">
+                        <Badge variant="outline" className="gap-1 border-primary/30 text-primary bg-primary/10">
                           <CheckCircle2 className="size-3" />
                           Live
                         </Badge>
@@ -860,7 +862,7 @@ export function PublishDialog({
                       return steps.map((s, idx) => (
                         <div
                           key={s.label}
-                          className={`flex flex-col items-center gap-1 rounded-md p-2 text-center text-xs transition-colors ${
+                          className={`flex flex-col items-center gap-1 rounded-(--r-sm) p-2 text-center text-xs transition-colors ${
                             s.active
                               ? "bg-primary/5 border border-primary/20"
                               : s.done
@@ -873,7 +875,7 @@ export function PublishDialog({
                           {s.active ? (
                             <Spinner className="size-4 text-primary" />
                           ) : s.done ? (
-                            <CheckCircle2 className="size-4 text-emerald-500" />
+                            <CheckCircle2 className="size-4 text-primary" />
                           ) : s.failed ? (
                             <AlertCircle className="size-4 text-destructive" />
                           ) : (
@@ -901,7 +903,7 @@ export function PublishDialog({
 
                   {/* Failure error message */}
                   {webStatus === "failed" && (
-                    <div className="rounded-md bg-destructive/10 border border-destructive/20 p-2.5 text-xs text-destructive space-y-1 min-w-0 overflow-hidden">
+                    <div className="rounded-(--r-sm) bg-destructive/10 border border-destructive/20 p-2.5 text-xs text-destructive space-y-1 min-w-0 overflow-hidden">
                       <p className="font-mono text-xs break-all [overflow-wrap:anywhere] line-clamp-3">
                         {formatBuildError(webDeployment.error)}
                       </p>
@@ -945,7 +947,7 @@ export function PublishDialog({
                   </div>
                 </div>
               ) : (
-                <div className="flex flex-col items-center justify-center py-8 text-center rounded-lg border border-dashed p-6">
+                <div className="flex flex-col items-center justify-center py-8 text-center rounded-(--r-md) border border-dashed p-6">
                   <Globe className="size-10 text-muted-foreground/40 mb-3" />
                   <p className="text-sm font-medium">No web deployment yet</p>
                   <p className="text-xs text-muted-foreground mt-1 max-w-sm">
@@ -980,11 +982,11 @@ export function PublishDialog({
                     return (
                       <div
                         key={run.id}
-                        className="rounded-lg border bg-card p-3.5 text-card-foreground space-y-2.5 transition-all min-w-0 overflow-hidden"
+                        className="rounded-(--r-md) border bg-card p-3.5 text-card-foreground space-y-2.5 transition-all min-w-0 overflow-hidden"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
-                            <Globe className="size-4 text-blue-500 shrink-0" />
+                            <Globe className="size-4 text-primary shrink-0" />
                             <span className="font-semibold text-sm truncate">Web Deploy</span>
                           </div>
                           <div className="shrink-0">
@@ -993,7 +995,7 @@ export function PublishDialog({
                         </div>
 
                         {isFailed && (
-                          <div className="rounded-md bg-destructive/10 border border-destructive/20 p-2.5 text-xs text-destructive space-y-1 min-w-0 overflow-hidden">
+                          <div className="rounded-(--r-sm) bg-destructive/10 border border-destructive/20 p-2.5 text-xs text-destructive space-y-1 min-w-0 overflow-hidden">
                             <p className="font-mono text-xs break-all [overflow-wrap:anywhere] line-clamp-3">
                               {formatBuildError(run.error)}
                             </p>
@@ -1036,27 +1038,27 @@ export function PublishDialog({
                 </div>
               )}
 
-              <div className="shrink-0 mt-3 rounded-lg bg-muted/40 p-2.5 text-center text-[11px] text-muted-foreground">
+              <div className="shrink-0 mt-3 rounded-(--r-md) bg-muted/40 p-2.5 text-center text-[11px] text-muted-foreground">
                 Republishing updates the same production URL — it never creates a new site.
               </div>
             </div>
           </TabsContent>
         </Tabs>
 
-        <DialogFooter className="pt-2 mx-0 shrink-0">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+        <DialogFooter className="mx-0 mb-0 shrink-0 border-t border-border bg-transparent px-0 pt-4 pb-0">
+          <Button variant="ghost" className="h-10 px-4 text-sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           {activeTab === "mobile" ? (
-            <Button disabled={!canPublish} onClick={() => publishMutation.mutate()}>
-              {publishMutation.isPending && <Spinner className="size-4 mr-2" />}
-              <Rocket className="size-4 mr-2" />
+            <Button className="h-10 gap-2 px-5 text-sm" disabled={!canPublish} onClick={() => publishMutation.mutate()}>
+              {publishMutation.isPending && <Spinner className="size-4" />}
+              <Rocket className="size-4" />
               Build & Publish
             </Button>
           ) : (
-            <Button disabled={!canDeployWeb} onClick={() => webDeployMutation.mutate()}>
-              {webDeployMutation.isPending && <Spinner className="size-4 mr-2" />}
-              <Globe className="size-4 mr-2" />
+            <Button className="h-10 gap-2 px-5 text-sm" disabled={!canDeployWeb} onClick={() => webDeployMutation.mutate()}>
+              {webDeployMutation.isPending && <Spinner className="size-4" />}
+              <Globe className="size-4" />
               {webDeployment?.url ? "Republish" : "Publish to Web"}
             </Button>
           )}

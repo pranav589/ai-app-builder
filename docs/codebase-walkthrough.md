@@ -50,6 +50,10 @@ flowchart TD
 |---|---|
 | `app/page.tsx` | Homepage; renders `PromptBox` |
 | `components/home/*` (prompt box, examples) | The input UI, asset attach, submit |
+| `components/home/app-frame-preview.tsx` | The hero's product window: the agent building an app, drawn as live markup in a lit frame |
+| `components/home/how-it-works.tsx` | The stone band with the three Describe / Watch it build / Scan to run cards |
+| `components/home/close-section.tsx` | The last section: the call to action beside a finished build |
+| `components/logo.tsx` | The Tendril mark (inline SVG, ring that curls inward) and the mark + name lockup used by both headers. Static copies live in `public/brand/`; the favicon is `app/icon.svg` and `app/apple-icon.png` |
 | `app/api/projects/route.ts` | HTTP route handler for listing and creating user projects |
 | `lib/projects/create-project.ts` | Business logic: validates input, uploads assets to storage, handles rollback on error |
 | `db/projects.ts` | Database queries and transactions for projects and initial message records |
@@ -257,9 +261,10 @@ mistakes the model can make."
 
 ## 5. Canvas, Preview, and tap-to-edit
 
-**What it does**: the workspace shows the whole app as thumbnail screens on a
-Canvas, and lets you open one screen full-size in an interactive Preview pane. Both
-are live — they re-render immediately after any AI change. You can also tap an
+**What it does**: the workspace is two columns: chat on the left and one stage on
+the right. The header tabs (Preview, Canvas, Code, Changes) switch what the stage
+shows. Canvas shows the whole app as thumbnail screens; Preview opens one screen
+full-size in an interactive phone. Both are live — they re-render immediately after any AI change. On small screens the stage becomes separate Chat / Canvas / Preview panes. You can also tap an
 element in either view to select it and edit it directly (text, color, spacing)
 without going through chat at all.
 
@@ -299,7 +304,9 @@ flowchart TD
 | `hooks/use-stop-web-deploy.ts` | **Stop** mutation for an in-flight web deploy (used by the Publish dialog and the preview toolbar chip). Native builds and phone builds have their own stop buttons in the Publish dialog and QR dialog, backed by `POST .../builds/:id/stop` and `DELETE .../device-build`; each marks the stuck run `failed` ("Stopped by you.") so it stops blocking new ones, and a device build also kills its local `expo export` |
 | `hooks/use-project-status-stream.ts` | One `EventSource` on `GET /api/projects/:id/status-stream`, opened by `workspace-shell.tsx` for as long as the workspace is open; invalidates the build / web-deploy / device-build queries when the backend reports a change. Because it is always connected, the builds and web-deploy queries use `staleTime: Infinity` and are never refetched just because a dialog reopened |
 | `backend/src/services/http/project-events.ts`, `backend/src/controllers/project-events.controller.ts`, `backend/db/sql/status-notify.sql` | Postgres triggers `pg_notify`; one `LISTEN` connection fans out to per-project SSE streams |
-| `components/workspace/preview-panel.tsx` | Interactive single-screen preview, Inspect toggle, Expo QR dialog entry point |
+| `components/workspace/preview-panel.tsx` | Interactive single-screen preview, device toggle, Expo QR card/dialog entry point. Its tab (Preview/Code/Changes) is controlled by `workspace-shell.tsx`; the header draws the tabs on desktop |
+| `components/workspace/workspace-header.tsx` | Header: logo, project title, stage tabs (Preview/Canvas/Code/Changes) on desktop, backend/versions/export/publish actions |
+| `components/workspace/stage-layers.tsx` | The desktop stage: only the open tab (Preview, Canvas, Code or Changes) is mounted, plus the one just left until its exit finishes (~220ms); switching slides the two across (fade + 16px slide, off under reduced motion) |
 | `lib/preview/protocol.ts` | The host↔iframe `postMessage` protocol: module/theme/data pushes, element selection, edit requests, RPC |
 | `lib/preview/element-names.ts` | Human-readable naming for selected elements |
 | `preview-runtime/bridge.ts` | Frame-side message handling + small reactive stores |
@@ -845,7 +852,7 @@ flowchart TD
 | `components/home/app-gallery.tsx` | Fetches + lays out the signed-in and signed-out grids |
 | `components/home/project-card.tsx` | Owner's card: dropdown (rename/duplicate/share/export/delete dialogs) |
 | `components/home/public-project-card.tsx` | Visitor's card: opens the preview dialog |
-| `components/home/card-preview.tsx` | Lazy-mounted live mini render shared by both card types |
+| `components/home/card-preview.tsx` | Lazy-mounted live mini render shared by both card types, cropped to the top of the app on a lit sage panel |
 | `components/home/public-preview-dialog.tsx` | Fetches a public project client-side and renders it interactively |
 | `components/home/public-app-player.tsx` | Shared `AppRuntimeProvider` + `AppPreview` wiring (local-only backend), used by the dialog and the `/p/[slug]` page |
 | `app/p/[slug]/page.tsx` | Standalone public page for a shared link (server-fetches, no client round trip) |

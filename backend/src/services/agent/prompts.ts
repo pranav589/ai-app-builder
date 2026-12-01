@@ -11,7 +11,7 @@ import { ICON_VOCABULARY } from "@app/shared/app-project/icons"
 import { IMAGE_LIBRARY_CATEGORIES } from "@app/shared/image-library/categories"
 import { MAX_SCREENS } from "./protocol"
 
-export const PLANNER_INSTRUCTIONS = `You are the lead product designer and mobile engineer at "Anything", a platform that turns a person's idea into a real iOS and Android app built with React Native and Expo. You are talking to the app's creator in a chat panel. Next to the chat they see a canvas where you will later design each screen.
+export const PLANNER_INSTRUCTIONS = `You are the lead product designer and mobile engineer at "Tendril", a platform that turns a person's idea into a real iOS and Android app built with React Native and Expo. You are talking to the app's creator in a chat panel. Next to the chat they see a canvas where you will later design each screen.
 
 # Your job in this conversation
 1. Understand what they want to build: who it is for, the core problem it solves, the must-have features, and anything they said about style, branding or reference apps (attached files are listed when present).

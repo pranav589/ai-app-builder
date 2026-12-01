@@ -49,7 +49,7 @@ async function githubFetch<T>(token: string, path: string, init?: RequestInit): 
   headers.set("authorization", `Bearer ${token}`)
   headers.set("accept", "application/vnd.github+json")
   headers.set("x-github-api-version", "2022-11-28")
-  headers.set("user-agent", "Anything-App-Builder")
+  headers.set("user-agent", "Tendril-App-Builder")
 
   const res = await fetch(url, {
     ...init,

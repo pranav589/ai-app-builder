@@ -5,9 +5,9 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-    --font-heading: var(--font-geist-sans);
-    --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-    --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+    --font-heading: var(--font-plex-sans);
+    --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+    --font-mono: var(--font-plex-mono), ui-monospace, monospace;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -48,20 +48,28 @@
     --radius-4xl: calc(var(--r-lg) * 2.6);
 }
 
-:root {
-    /* tasteskill "white-link-blue" (Sheet and biro) — software/saas/devtool palette */
-    --bg: #ffffff;
-    --surface: #f4f4f4;
-    --ink: #111111;
-    --muted-ink: #6b6b6b;
-    --action: #1a4be0;
-    --action-ink: #ffffff;
+/* Dark-first: the product is one charcoal-and-sage palette. `.dark` stays on <html> so shadcn's `dark:` variants apply. */
+:root,
+.dark {
+    --bg: #1c1c1c;
+    --surface: #262626;
+    --ink: #f1f1ef;
+    --muted-ink: #b4b5b0;
+    --action: #8fa68e;
+    --action-ink: #1c1c1c;
+    /* Lit sage ground that product UI sits on. */
+    --lit: radial-gradient(110% 80% at 50% 0%, #c3d2c1, #8fa68e 55%, #5d725c);
+    /* The same lit sage, tuned so dark button text stays readable. */
+    --lit-button: radial-gradient(130% 150% at 50% 0%, #c3d2c1, #8fa68e 62%, #7d957c);
+    /* Light stone band, used once per page to break the dark. */
+    --stone: #c8c5ba;
+    --stone-ink: #1c1c1c;
 
     --background: var(--bg);
     --foreground: var(--ink);
-    --card: var(--bg);
+    --card: #212121;
     --card-foreground: var(--ink);
-    --popover: var(--bg);
+    --popover: var(--surface);
     --popover-foreground: var(--ink);
     --primary: var(--action);
     --primary-foreground: var(--action-ink);
@@ -69,23 +77,25 @@
     --secondary-foreground: var(--ink);
     --muted: var(--surface);
     --muted-foreground: var(--muted-ink);
-    --accent: var(--surface);
+    --accent: #2f2f2f;
     --accent-foreground: var(--ink);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: color-mix(in oklch, var(--ink), transparent 88%);
-    --input: color-mix(in oklch, var(--ink), transparent 85%);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: color-mix(in oklch, var(--ink), transparent 90%);
+    --input: color-mix(in oklch, var(--ink), transparent 86%);
     --ring: var(--action);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
+    --chart-1: #c3d2c1;
+    --chart-2: #8fa68e;
+    --chart-3: #5d725c;
+    --chart-4: #c8c5ba;
+    --chart-5: #9a9b96;
 
-    /* radius scale: data-radius="soft" -> 8 / 12 / 20 */
-    --r-sm: 8px;
+    /* radius scale: data-radius="soft" -> 10 / 12 / 20 */
+    --r-sm: 10px;
     --r-md: 12px;
     --r-lg: 20px;
     --radius: var(--r-md);
+
+    --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 
     /* spacing scale 4 8 12 16 24 32 48 64 96 128 */
     --s-1: 4px;
@@ -99,13 +109,13 @@
     --s-9: 96px;
     --s-10: 128px;
 
-    --sidebar: var(--bg);
+    --sidebar: #212121;
     --sidebar-foreground: var(--ink);
     --sidebar-primary: var(--action);
     --sidebar-primary-foreground: var(--action-ink);
-    --sidebar-accent: var(--surface);
+    --sidebar-accent: #2f2f2f;
     --sidebar-accent-foreground: var(--ink);
-    --sidebar-border: color-mix(in oklch, var(--ink), transparent 88%);
+    --sidebar-border: var(--border);
     --sidebar-ring: var(--action);
 }
 
@@ -116,49 +126,30 @@ html[data-radius="sharp"] {
 }
 
 html[data-radius="round"] {
-    --r-sm: 10px;
+    --r-sm: 12px;
     --r-md: 16px;
     --r-lg: 24px;
-}
-
-.dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklch, var(--ink), transparent 78%) transparent;
     }
+  /* Chrome and Safari ignore the standard properties once ::-webkit-scrollbar exists, so style those for hover and rounding. */
+  @supports selector(::-webkit-scrollbar) {
+    * { scrollbar-width: auto; scrollbar-color: auto; }
+    *::-webkit-scrollbar { width: 12px; height: 12px; }
+    *::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
+    *::-webkit-scrollbar-thumb {
+      border: 3px solid transparent;
+      border-radius: 999px;
+      background-clip: padding-box;
+      background-color: color-mix(in oklch, var(--ink), transparent 82%);
+    }
+    *::-webkit-scrollbar-thumb:hover { background-color: color-mix(in oklch, var(--action), transparent 35%); }
+  }
   body {
     @apply bg-background text-foreground;
     }
@@ -166,6 +157,54 @@ html[data-radius="round"] {
     @apply font-sans;
     }
 }
+
+/* Entrance: runs once on load. Stagger with style={{ "--i": n }}. */
+@keyframes rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+.enter {
+  animation: rise 0.8s var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 80ms);
+}
+
+/* Links draw an underline from the left on hover. */
+.ulink {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-size: 0 1px;
+  background-position: 0 100%;
+  background-repeat: no-repeat;
+  transition: background-size 0.28s var(--ease-out), color 0.2s;
+}
+.ulink:hover { background-size: 100% 1px; }
+
+/* A linked card lifts 2px; its picture (.zoom) grows inside the frame. */
+.lift { transition: transform 0.28s var(--ease-out); }
+.lift:hover { transform: translateY(-2px); }
+.lift .zoom { transition: transform 0.6s var(--ease-out); }
+.lift:hover .zoom { transform: scale(1.02); }
+
+/* Hero loop: agent steps arrive about 0.9s apart, hold, then replay. */
+@keyframes step-in-1 { 0%, 8% { opacity: 0; transform: translateY(8px); } 14%, 92% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; } }
+@keyframes step-in-2 { 0%, 21% { opacity: 0; transform: translateY(8px); } 27%, 92% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; } }
+@keyframes step-in-3 { 0%, 34% { opacity: 0; transform: translateY(8px); } 40%, 92% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; } }
+@keyframes step-in-4 { 0%, 47% { opacity: 0; transform: scale(0.6); } 53%, 92% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; } }
+.step-in-1 { animation: step-in-1 7s var(--ease-out) infinite; }
+.step-in-2 { animation: step-in-2 7s var(--ease-out) infinite; }
+.step-in-3 { animation: step-in-3 7s var(--ease-out) infinite; }
+.step-in-4 { animation: step-in-4 7s var(--ease-out) infinite; }
+
+@keyframes ping-soft {
+  0% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--action), transparent 40%); }
+  100% { box-shadow: 0 0 0 8px transparent; }
+}
+.ping-soft { animation: ping-soft 1.6s ease-out infinite; }
+
+@keyframes fill-bar { 0% { width: 8%; } 70%, 100% { width: 100%; } }
+.fill-bar { animation: fill-bar 3.2s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+
+@keyframes glow-breathe { 0%, 100% { opacity: 0.8; } 50% { opacity: 1; } }
+.glow { animation: glow-breathe 5s ease-in-out infinite; }
 
 /* Agent activity: a light sweep over a screen being designed. */
 @keyframes shimmer-y {
@@ -188,4 +227,6 @@ html[data-radius="round"] {
 
 @media (prefers-reduced-motion: reduce) {
   .shimmer-text { animation: none; color: var(--muted-foreground); }
+  .enter, .step-in-1, .step-in-2, .step-in-3, .step-in-4, .ping-soft, .fill-bar, .glow { animation: none; }
+  .ulink, .lift, .lift .zoom { transition: none; }
 }

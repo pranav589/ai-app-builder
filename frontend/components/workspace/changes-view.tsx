@@ -49,11 +49,8 @@ function DiffFile({ file }: { file: FileDiff }) {
   )
 }
 
-/** What changed in a version, against the one it was committed on top of (Phase 9). */
-export function ChangesView({ projectId }: { projectId: string }) {
-  const [selectedVersion, setSelectedVersion] = React.useState<number | null>(null)
-
-  const versionsQuery = useQuery({
+export function useVersions(projectId: string) {
+  return useQuery({
     queryKey: ["project-versions", projectId],
     queryFn: async () => {
       const res = await apiClient.get<{ versions: VersionRow[]; current: number | null }>(
@@ -62,12 +59,10 @@ export function ChangesView({ projectId }: { projectId: string }) {
       return res.data
     },
   })
+}
 
-  const versions = versionsQuery.data?.versions ?? []
-  const currentVersion = versionsQuery.data?.current ?? null
-  const version = selectedVersion ?? currentVersion
-
-  const diffQuery = useQuery({
+export function useVersionDiff(projectId: string, version: number | null) {
+  return useQuery({
     queryKey: ["version-diff", projectId, version],
     queryFn: async () => {
       const res = await apiClient.get<{ files?: FileDiff[]; intent?: string | null; error?: string }>(
@@ -78,6 +73,19 @@ export function ChangesView({ projectId }: { projectId: string }) {
     },
     enabled: version !== null,
   })
+}
+
+/** What changed in a version, against the one it was committed on top of (Phase 9). */
+export function ChangesView({ projectId }: { projectId: string }) {
+  const [selectedVersion, setSelectedVersion] = React.useState<number | null>(null)
+
+  const versionsQuery = useVersions(projectId)
+
+  const versions = versionsQuery.data?.versions ?? []
+  const currentVersion = versionsQuery.data?.current ?? null
+  const version = selectedVersion ?? currentVersion
+
+  const diffQuery = useVersionDiff(projectId, version)
 
   const files = diffQuery.data?.files ?? null
   const intent = diffQuery.data?.intent ?? null

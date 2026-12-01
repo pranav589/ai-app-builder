@@ -11,11 +11,12 @@ import type { BackendConfig } from "@app/shared/app-runtime/app-doc"
 import { AppRuntimeProvider } from "./app-runtime"
 import { appFileTree } from "./app-files"
 import { SCREEN_GAP, SCREEN_WIDTH } from "./dummy-data"
-import { PreviewPanel } from "./preview-panel"
+import { PreviewPanel, type PreviewTab } from "./preview-panel"
+import { StageLayers } from "./stage-layers"
 import type { ChatMessage, ScreenNode, WorkspaceProject } from "./types"
 import { useAgent } from "./use-agent"
 import { useProjectStatusStream } from "@/hooks/use-project-status-stream"
-import { WorkspaceHeader } from "./workspace-header"
+import { WorkspaceHeader, type StageTab } from "./workspace-header"
 import type { ElementEdit, ElementRef, SelectedElement } from "@app/shared/preview/protocol"
 
 type Pane = "chat" | "canvas" | "preview"
@@ -54,6 +55,8 @@ export function WorkspaceShell({
   })
   useProjectStatusStream(project.id)
 
+  // The stage is the right column on desktop: the phone preview, the screen canvas, the code or the changes.
+  const [stageTab, setStageTab] = React.useState<StageTab>("preview")
   const [pane, setPane] = React.useState<Pane>(project.phase === "draft" || project.phase === "planning" ? "chat" : "canvas")
   // On desktop canvas and preview are both always on screen; on mobile only the active pane is.
   const appActive = isDesktop || pane !== "chat"
@@ -239,6 +242,7 @@ export function WorkspaceShell({
     const m = element && /^(.*):(\d+):[^:]+$/.exec(element.eid)
     if (!m) return
     setCodeJump({ path: m[1], line: Number(m[2]), nonce: Date.now() })
+    setStageTab("code")
     if (!isDesktop) setPane("preview")
   }
 
@@ -323,7 +327,8 @@ export function WorkspaceShell({
       notice={agent.repairing ? `Fixing a crash in ${agent.screens.find((x) => x.path === agent.repairing)?.name ?? agent.repairing.split("/").pop()}…` : inlineNotice}
     />
   )
-  const preview = (
+  // On desktop each of preview / code / changes is its own stage layer; on small screens one panel switches between them.
+  const previewPanel = (tab: PreviewTab, showTabs: boolean) => (
     <PreviewPanel
       projectId={project.id}
       appName={agent.name}
@@ -335,8 +340,13 @@ export function WorkspaceShell({
       }}
       files={files}
       jumpTo={codeJump}
+      tab={tab}
+      onTabChange={setStageTab}
+      showTabs={showTabs}
     />
   )
+  // The canvas is its own pane on small screens, so the preview never shows it.
+  const preview = previewPanel(stageTab === "canvas" ? "preview" : stageTab, true)
 
   const panes: { id: Pane; label: string; icon: typeof MessageSquare }[] = [
     { id: "chat", label: "Chat", icon: MessageSquare },
@@ -372,20 +382,27 @@ export function WorkspaceShell({
         initialIsPublic={project.isPublic}
         initialPublicSlug={project.publicSlug}
         initialDesignDoc={project.designDoc}
+        tab={stageTab}
+        onTabChange={setStageTab}
+        showTabs={isDesktop}
       />
 
       {isDesktop ? (
         <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
-          <ResizablePanel id="chat" defaultSize="26%" minSize={300} maxSize="40%">
+          <ResizablePanel id="chat" defaultSize="30%" minSize={340} maxSize="45%">
             {chat}
           </ResizablePanel>
           <ResizableHandle />
-          <ResizablePanel id="canvas" minSize="30%">
-            {canvas}
-          </ResizablePanel>
-          <ResizableHandle />
-          <ResizablePanel id="preview" defaultSize="28%" minSize={340} maxSize="42%">
-            {preview}
+          <ResizablePanel id="stage" minSize="40%">
+            <StageLayers
+              active={stageTab}
+              layers={[
+                { id: "preview", node: previewPanel("preview", false) },
+                { id: "canvas", node: canvas },
+                { id: "code", node: previewPanel("code", false) },
+                { id: "changes", node: previewPanel("changes", false) },
+              ]}
+            />
           </ResizablePanel>
         </ResizablePanelGroup>
       ) : (

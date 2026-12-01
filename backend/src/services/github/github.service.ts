@@ -101,7 +101,7 @@ export async function streamPushProject(
       ? { mode: "new", name: branchRaw.name.trim() }
       : { mode: "existing" }
 
-  const message = typeof body?.message === "string" && body.message.trim() ? body.message.trim() : "Update from Anything"
+  const message = typeof body?.message === "string" && body.message.trim() ? body.message.trim() : "Update from Tendril"
 
   const [project] = await db
     .select()

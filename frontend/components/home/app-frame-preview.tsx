@@ -1,130 +1,93 @@
-import {
-  Activity,
-  Bell,
-  ChefHat,
-  Flame,
-  Home,
-  Plus,
-  Receipt,
-  Search,
-  User,
-  Wallet,
-} from "lucide-react"
+import { Check } from "lucide-react"
 
-function Phone({
-  className = "",
-  children,
-}: {
-  className?: string
-  children: React.ReactNode
-}) {
-  return (
-    <div
-      className={`w-[240px] shrink-0 rounded-[36px] border border-border bg-card p-2.5 shadow-[0_30px_60px_-20px_rgba(17,17,17,0.25),0_0_0_1px_rgba(17,17,17,0.04)] ${className}`}
-    >
-      <div className="overflow-hidden rounded-[28px] bg-(--surface)">
-        <div className="mx-auto mt-2 h-1.5 w-16 rounded-full bg-foreground/10" />
-        {children}
-      </div>
-    </div>
-  )
-}
+const HABITS = [
+  { label: "Read 20 pages", done: true },
+  { label: "Run 5 km", done: true },
+  { label: "Morning pages", done: false },
+]
 
-function Row({
-  icon: Icon,
-  title,
-  meta,
-  done,
-}: {
-  icon: typeof Flame
-  title: string
-  meta: string
-  done?: boolean
-}) {
+const STEPS = [
+  { text: "Reading your prompt", cls: "step-in-1" },
+  { text: "Designing the Today screen", cls: "step-in-2" },
+  { text: "Writing HabitList.tsx", cls: "step-in-3" },
+  { text: "Bundled. Scan to open.", cls: "step-in-4" },
+]
+
+function ProductPhone() {
   return (
-    <div className="flex items-center justify-between rounded-2xl bg-background p-3 shadow-sm">
-      <div className="flex items-center gap-2.5">
-        <span
-          className={`flex size-9 items-center justify-center rounded-xl ${
-            done ? "bg-primary text-primary-foreground" : "bg-(--surface) text-foreground"
-          }`}
-        >
-          <Icon className="size-4" />
-        </span>
-        <div className="text-left">
-          <p className="text-[13px] font-medium leading-tight">{title}</p>
-          <p className="text-[11px] text-muted-foreground">{meta}</p>
+    <div className="h-[560px] w-[264px] rounded-[38px] bg-black p-[9px] ring-1 ring-white/10">
+      <div className="size-full rounded-[30px] bg-[#f1f1ef] px-5 pt-9 text-[#1c1c1c]">
+        <p className="font-mono text-[10.5px] tracking-[0.08em] text-[#4a4b47]">TUE 1 DEC</p>
+        <p className="mt-1 text-[30px] font-semibold tracking-[-0.03em]">Today</p>
+        <div className="step-in-3 mt-4 flex items-end gap-3">
+          <span className="text-[64px] leading-[0.85] font-medium tracking-[-0.05em]">12</span>
+          <span className="pb-[3px] text-[13px] leading-tight text-[#4a4b47]">
+            day
+            <br />
+            streak
+          </span>
+        </div>
+        <div className="step-in-2 mt-5">
+          {HABITS.map((h, i) => (
+            <div
+              key={h.label}
+              className={`flex h-[50px] items-center justify-between text-[15px] ${i < HABITS.length - 1 ? "border-b border-[#1c1c1c]/10" : ""}`}
+            >
+              <span>{h.label}</span>
+              {h.done ? (
+                <span className="flex size-[22px] items-center justify-center rounded-full bg-[#5d725c]">
+                  <Check className="size-3 text-[#f1f1ef]" strokeWidth={3.2} />
+                </span>
+              ) : (
+                <span className="size-[22px] rounded-full border-[1.5px] border-[#1c1c1c]/30" />
+              )}
+            </div>
+          ))}
         </div>
       </div>
-      <span
-        className={`size-4 rounded-full border ${
-          done ? "border-primary bg-primary" : "border-border"
-        }`}
-      />
     </div>
   )
 }
 
+/** The product, drawn as live markup: the agent building an app, in a lit frame that fades into the page. */
 export function AppFramePreview() {
   return (
-    <div className="relative">
-      <div className="flex items-end justify-center gap-5 [mask-image:linear-gradient(to_bottom,black_70%,transparent)] sm:gap-8">
-        <Phone className="mb-0 hidden translate-y-10 md:block">
-          <div className="space-y-2.5 p-4 pb-20">
-            <div className="flex items-center justify-between">
-              <p className="text-base font-semibold tracking-tight">Wallet</p>
-              <Search className="size-4 text-muted-foreground" />
-            </div>
-            <div className="rounded-2xl bg-foreground p-4 text-background">
-              <p className="text-[11px] opacity-60">Total balance</p>
-              <p className="mt-1 text-2xl font-medium tracking-tight">$4,820.50</p>
-            </div>
-            <Row icon={Receipt} title="Groceries" meta="Today, 9:12" />
-            <Row icon={Wallet} title="Salary" meta="Yesterday" done />
-            <Row icon={Receipt} title="Gym" meta="Mon" />
+    <div
+      className="relative mx-auto h-[440px] w-full max-w-[1280px] overflow-hidden rounded-t-[22px] [mask-image:linear-gradient(#000_80%,transparent)]"
+      style={{ background: "var(--lit)" }}
+    >
+      <div className="absolute top-[34px] left-1/2 h-[520px] w-[880px] max-w-[calc(100%-32px)] -translate-x-1/2 overflow-hidden rounded-[16px] bg-[#161616] shadow-[0_0_0_1px_rgba(255,255,255,0.08),0_40px_80px_-30px_rgba(0,0,0,0.7)]">
+        <div className="flex h-11 items-center gap-3.5 border-b border-white/[0.07] px-4">
+          <span className="flex gap-1.5" aria-hidden>
+            <i className="size-2.5 rounded-full bg-white/15" />
+            <i className="size-2.5 rounded-full bg-white/15" />
+            <i className="size-2.5 rounded-full bg-white/15" />
+          </span>
+          <span className="text-[13px] font-medium text-[#e9e9e6]">Habit Tracker</span>
+          <span className="flex-1" />
+          <span className="font-mono text-xs text-[#a3a49f]">Expo · iOS</span>
+        </div>
+        <div className="grid h-[476px] grid-cols-1 md:grid-cols-[330px_1fr]">
+          <div className="flex flex-col gap-3.5 border-white/[0.07] p-[18px] text-sm leading-snug md:border-r">
+            <p className="rounded-(--r-md) bg-[#262626] px-3.5 py-3 text-[#f1f1ef]">
+              A habit tracker with a streak I can see at a glance.
+            </p>
+            <ul className="flex flex-col gap-2.5 px-0.5 py-1 font-mono text-[12.5px] text-[#b9bab5]">
+              {STEPS.map((s, i) => (
+                <li key={s.text} className={`${s.cls} flex gap-2 ${i === STEPS.length - 1 ? "text-[#f1f1ef]" : ""}`}>
+                  <span className="text-primary">✓</span>
+                  {s.text}
+                </li>
+              ))}
+            </ul>
+            <p className="step-in-4 rounded-(--r-md) bg-[#22262a] px-3.5 py-3 text-[#e9e9e6]">
+              Done. Three screens and a 12-day streak, ready on your phone.
+            </p>
           </div>
-        </Phone>
-
-        <Phone>
-          <div className="space-y-2.5 p-4 pb-20">
-            <div className="flex items-center justify-between">
-              <div className="text-left">
-                <p className="text-[11px] text-muted-foreground">Good evening</p>
-                <p className="text-base font-semibold tracking-tight">Your streaks</p>
-              </div>
-              <span className="flex size-8 items-center justify-center rounded-full bg-background shadow-sm">
-                <Bell className="size-3.5" />
-              </span>
-            </div>
-            <Row icon={Flame} title="Morning run" meta="12 day streak" done />
-            <Row icon={Activity} title="Read 10 pages" meta="4 day streak" />
-            <Row icon={Flame} title="Meditate" meta="2 day streak" />
-            <button
-              type="button"
-              className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-primary py-3 text-[13px] font-medium text-primary-foreground shadow-sm"
-            >
-              <Plus className="size-3.5" /> New habit
-            </button>
+          <div className="hidden justify-center bg-[#1e1e1e] pt-6 md:flex">
+            <ProductPhone />
           </div>
-        </Phone>
-
-        <Phone className="hidden translate-y-10 md:block">
-          <div className="space-y-2.5 p-4 pb-20">
-            <div className="flex items-center justify-between">
-              <p className="text-base font-semibold tracking-tight">Recipes</p>
-              <User className="size-4 text-muted-foreground" />
-            </div>
-            <div className="flex h-24 items-end rounded-2xl bg-background p-3 shadow-sm">
-              <div className="text-left">
-                <p className="text-[13px] font-medium">Weeknight pasta</p>
-                <p className="text-[11px] text-muted-foreground">25 min · 4 servings</p>
-              </div>
-            </div>
-            <Row icon={ChefHat} title="Shakshuka" meta="20 min" />
-            <Row icon={ChefHat} title="Miso soup" meta="10 min" />
-            <Row icon={Home} title="Grocery list" meta="12 items" done />
-          </div>
-        </Phone>
+        </div>
       </div>
     </div>
   )
