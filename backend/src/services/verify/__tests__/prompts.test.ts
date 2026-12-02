@@ -35,6 +35,14 @@ describe("the data hooks in the coder's prompts", () => {
     expect(plain).not.toContain("Layout:")
   })
 
+  it("hands a new screen the tested API's real response when there is one, and lets it write the fetching hook", () => {
+    const spec = { id: "wx", name: "Weather", purpose: "p", keyElements: [], navigatesTo: [], presentation: "tab" as const }
+    const build = (apiSamples?: string) => verifiedNewScreenPrompt(spec, "wx", "app/(tabs)/wx.tsx", { manifest, data, components: {}, motion: "subtle", apiSamples })
+    expect(build('<api url="https://api.open-meteo.com/v1/forecast" status="200">{ "current": {} }</api>')).toContain("https://api.open-meteo.com/v1/forecast")
+    expect(build()).not.toContain("<api")
+    expect(build()).toContain("hooks/use<Name>.ts")
+  })
+
   it("gives edits and new screens the default design, or the creator's design.md instead of it", () => {
     const spec = { id: "feed", name: "Feed", purpose: "p", keyElements: [], navigatesTo: [], presentation: "tab" as const }
     const custom = "# Brand\nUse sharp corners and #FF3300."

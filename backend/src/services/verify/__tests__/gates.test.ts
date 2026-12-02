@@ -62,10 +62,17 @@ describe("policyGate", () => {
     expect(r.diagnostics.some((d) => d.code === "missing_default_export")).toBe(true)
   })
 
-  it("flags a raw fetch call", () => {
+  it("flags a raw fetch call in a screen", () => {
     const code = `export default function Home() {\n  fetch("https://example.com")\n  return null\n}`
     const r = policyGate(ws({ "app/home.tsx": code }))
     expect(r.diagnostics.some((d) => d.code === "network")).toBe(true)
+  })
+
+  it("allows fetch in a hook but still flags XMLHttpRequest there", () => {
+    const hook = `export function useWeather() {\n  fetch("https://api.open-meteo.com/v1/forecast")\n  return null\n}`
+    expect(policyGate(ws({ "hooks/useWeather.ts": hook })).diagnostics.some((d) => d.code === "network")).toBe(false)
+    const xhr = `export function useWeather() {\n  new XMLHttpRequest()\n  return null\n}`
+    expect(policyGate(ws({ "hooks/useWeather.ts": xhr })).diagnostics.some((d) => d.code === "network")).toBe(true)
   })
 
   it("flags eval", () => {

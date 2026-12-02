@@ -11,10 +11,12 @@ import { loadingStateDiagnostics } from "./loading-state"
 
 const MAX_LINES = 300
 
-const FORBIDDEN: { re: RegExp; code: string; message: string }[] = [
-  // TODO(backend-conversion): once a connected app gets a real Axios/React Query layer (plan part B),
-  // this message should point at it instead of just banning network calls outright.
-  { re: /\bfetch\s*\(/, code: "network", message: `Network calls aren't allowed in app code: this app has no backend connected, so there's nowhere to call. Use local state (Zustand/useState) instead.` },
+// Public APIs are called from hooks only, so screens stay on the data-layer boundary and a connected app's
+// conversion has one place to look.
+const isHook = (file: string) => file.startsWith("hooks/")
+
+const FORBIDDEN: { re: RegExp; code: string; message: string; allowed?: (file: string) => boolean }[] = [
+  { re: /\bfetch\s*\(/, code: "network", allowed: isHook, message: `Network calls belong in a hook (hooks/use<Name>.ts), not in a screen or component: put the request in a hook and import it. Use local state (Zustand/useState) for the app's own data.` },
   { re: /\bXMLHttpRequest\b|\bWebSocket\b/, code: "network", message: "Network APIs aren't allowed in app code." },
   { re: /\beval\s*\(|\bnew\s+Function\s*\(/, code: "eval", message: "eval and new Function aren't allowed." },
 ]
@@ -142,6 +144,7 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
 
     const body = stripComments(code)
     for (const f of FORBIDDEN) {
+      if (f.allowed?.(file)) continue
       const m = f.re.exec(body)
       if (m) diagnostics.push({ gate: "policy", code: f.code, severity: "error", file, line: lineOf(body, m.index), message: f.message })
     }

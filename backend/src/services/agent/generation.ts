@@ -21,7 +21,7 @@ import { toolCallsToFileMap, type ToolCallLog } from "@/lib/verify/tools"
 import { commitSnapshot } from "@/lib/versions/store"
 import { getAgents, heartbeat, runWithTools } from "./agents"
 import { regenOutcome, screenSideFiles, storedSideFiles, withAccountFeaturesIfSignIn } from "./generation-guard"
-import { latestPlan, loadProject, saveDoc, saveMessage, saveScreens, setPhase } from "./history"
+import { latestPlan, loadProject, saveDoc, saveMessage, saveScreens, setPhase, userMessagesText } from "./history"
 import { gatewayFailedIds } from "./retry-screens"
 import { fillSeedImages } from "./seed-images"
 import {
@@ -44,6 +44,7 @@ import { toolCallsToFoundation } from "./tools"
 import type { LiveRun } from "./registry"
 import type { AppPlan, BuildProgress, GeneratedScreen } from "@app/shared/agent/types"
 import { emitAttempts, verifyDebugFail } from "./verify-glue"
+import { apiSamplesFor } from "../api-probe/sample"
 import { logTiming } from "../timing"
 import { withUsageContext } from "../usage/context"
 
@@ -336,6 +337,9 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   const plan = await latestPlan(projectId)
   if (!plan) throw new Error("There is no plan to build yet.")
   const project = await loadProject(projectId)
+  // Started now so the request overlaps the foundation work; every screen build then reads the same samples. The API can have
+  // come in any message, and one the person was already told is broken (and moved on from) is left out.
+  const apiSamples = userMessagesText(projectId).then((text) => apiSamplesFor(text, { workingOnly: true }))
   const doc = readAppDoc(project.previewScreens)
   const previous = new Map(doc.screens.map((s) => [s.id, s]))
   const dHash = dataHash(plan)
@@ -568,6 +572,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         motion: themes.motion ?? "subtle",
         design: plan.design,
         designDoc: project.designDoc,
+        apiSamples: await apiSamples,
       })
       const model: ModelAdapter = async (turns, onDelta) => {
         const reply = await coderAdapter(turns, onDelta)

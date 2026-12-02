@@ -384,7 +384,32 @@ hook wraps a persisted Zustand store and computes counts, flags and embedded par
 stores; after connect it uses React Query on `POST /collections/:name/query` (infinite paging, `expand`, optimistic
 update and remove, and a refetch of the collections that count or embed this one). A new app gets all its hooks, an
 app that already has hooks gets any that are missing (`generation.ts`, `missingDataLayer`), and an older app that
-reads its stores directly is left as it is. The hooks are ordinary app files the AI edits when a feature needs an
+reads its stores directly is left as it is. Public keyless HTTPS APIs the user names (weather, currency) are called with
+`fetch` from a hook of the app (`hooks/use<Name>.ts`) and nowhere else: the policy gate rejects `fetch` outside `hooks/`,
+and still rejects `XMLHttpRequest`/`WebSocket` everywhere. The render gate's JSDOM `fetch` never resolves, so such a
+screen is checked in its loading state without touching the network.
+
+An API is tested before anything is planned or built (`services/api-probe`, `services/agent/api-gate.ts`):
+- **Gate.** `execute.ts` runs `checkRequestedApis` ahead of the planner. It looks at the API URLs in the person's latest
+  message (every URL when the message says "API" or "endpoint", otherwise only ones that look like an endpoint, so
+  "an app like https://airbnb.com" isn't probed) and GETs them from the backend. A URL is working when it is HTTPS and
+  answers 2xx with a non-empty, non-HTML body. If any isn't, nothing is planned: the chat gets the reason per URL and a
+  choice between a working HTTPS URL and "use sample data". If all work, their trimmed real responses go to the planner
+  as a system note, so the screens are planned around the fields the API returns.
+- **Asking.** When an app's core is live online data (weather, currency, Pokémon, news...) and the person gave no URL,
+  the planner's prompt has it ask once, in a short reply with no plan, whether they have a public HTTPS API. The reply
+  is recognised by its text (`isApiQuestion`; the planner never called a tool for it when tried) and saved with
+  `apiQuestion` in the message's `pipelineData`, which phase `draft` follows. Later turns carry `API_ASKED_NUDGE`, so it
+  is not asked twice: a URL is tested as above, anything else plans with realistic sample data. Self-contained apps
+  (trackers, notes, journals) are never asked.
+- **Build and edit.** A build probes every URL in all the person's messages (`userMessagesText`) and gives the coder only
+  the working ones, since a broken one was already reported and the person moved on; the screen prompt lets it write the
+  fetching hook as a side file. An edit probes the URLs in its own instruction and keeps a broken one in the prompt so the
+  coder asks rather than guesses.
+- **Safety.** The backend makes these requests on a user's behalf, so `safeGet` only connects to public addresses
+  (resolved once and pinned, re-checked on every redirect, no URL logins, 8 s deadline, 64 KB cap).
+
+APIs that need a key aren't supported yet. The hooks are ordinary app files the AI edits when a feature needs an
 action (pin, follow); the coder prompt tells it so, and tells it how to add the field the action sets with
 `patch_manifest` on `/collections/...` (`verify/prompts.ts`). Anything remembered about a collection's records
 (pinned, done, a custom order) is a field on that collection, not a store of record ids, so it syncs once connected.

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto"
 import { system } from "@openai/agents"
 import { asc, eq } from "drizzle-orm"
 
@@ -7,14 +6,13 @@ import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { describeToolCalls, type ToolCallLog } from "@/lib/verify/tools"
 import { getAgents, heartbeat, runWithTools, streamTextWithTools } from "./agents"
 import { historyToInput } from "./history-to-input"
-import { latestPlan, loadProject, saveMessage, setPhase } from "./history"
+import { isApiQuestion } from "./api-gate"
+import { id, latestPlan, loadProject, saveMessage, setPhase } from "./history"
 import { screenNamesInPlanJsonText } from "./protocol"
 import { planInProse, toolCallsToFixedPlan, toolCallsToPlannerReply } from "./tools"
 import type { LiveRun } from "./registry"
-import { NEW_SCREEN_NUDGE } from "./router"
+import { API_ASKED_NUDGE, NEW_SCREEN_NUDGE } from "./router"
 import type { AgentPhase, AppPlan } from "@app/shared/agent/types"
-
-const id = (p: string) => `${p}-${Date.now()}-${randomBytes(3).toString("hex")}`
 
 /** Edit distance with adjacent swaps (Damerau-Levenshtein, optimal string alignment). */
 function editDistance(a: string, b: string) {
@@ -90,7 +88,7 @@ export function onlyAddsScreens(prev: AppPlan, next: AppPlan) {
   })
 }
 
-export async function runPlanning(run: LiveRun, projectId: string, opts: { first: boolean; nudge?: string }) {
+export async function runPlanning(run: LiveRun, projectId: string, opts: { first: boolean; nudge?: string; apiSamples?: string }) {
   const { planner, planFixer } = getAgents()
   const project = await loadProject(projectId)
   const history = await db
@@ -104,6 +102,7 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
   const components = Object.keys(doc.files ?? {}).filter((p) => p.startsWith("components/"))
   const hadPlan = history.some((m) => m.plan)
   const prevPlan = await latestPlan(projectId)
+  const askedForApi = history.some((m) => m.sender === "assistant" && (m.pipelineData as { apiQuestion?: boolean } | null)?.apiQuestion)
 
   await setPhase(projectId, "planning")
   run.emit({ type: "phase", phase: "planning" })
@@ -126,6 +125,8 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
   try {
     const input = historyToInput(project, recent, screens, components, prevPlan)
     if (opts.nudge) input.push(system(opts.nudge))
+    if (opts.apiSamples) input.push(system(opts.apiSamples))
+    if (askedForApi) input.push(system(API_ASKED_NUDGE))
     ;({ text, toolCalls } = await streamTextWithTools(
       planner,
       input,
@@ -178,6 +179,9 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
     const retried = toolCallsToPlannerReply(again.toolCalls)
     if (retried.plan || retried.planInvalid) reply = retried
   }
+  // The planner asks about an API in prose, not through a tool (it never called one when tried), so the question is recognised by what
+  // it says. Only an app with no plan yet gets one, and the nudge on later turns keeps it from asking twice.
+  const askApi = !prevPlan && !reply.plan && !reply.planInvalid && !reply.edit && !reply.approved && isApiQuestion(text)
   let plan = reply.plan
   if (reply.planInvalid) {
     run.emit({ type: "status", text: "Tidying up the plan" })
@@ -198,7 +202,7 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
     kind: plan ? "plan" : "standard",
     text,
     plan: plan ?? undefined,
-    meta: edit ? { edit } : undefined,
+    meta: edit ? { edit } : askApi ? { apiQuestion: true } : undefined,
   })
   run.emit({ type: "message_done", message: saved })
 
@@ -213,7 +217,7 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
   const additive = !!plan && prevPlan !== null && screens.some((s) => s.state === "ready") && onlyAddsScreens(prevPlan, plan)
   const approved = additive || (reply.approved && !plan && (hadPlan || !!prevPlan))
   if (!approved) {
-    const nextPhase: AgentPhase = !plan && screens.some((s) => s.state === "ready") ? "ready" : "awaiting_approval"
+    const nextPhase: AgentPhase = askApi ? "draft" : !plan && screens.some((s) => s.state === "ready") ? "ready" : "awaiting_approval"
     await setPhase(projectId, nextPhase)
     run.emit({ type: "phase", phase: nextPhase })
   }

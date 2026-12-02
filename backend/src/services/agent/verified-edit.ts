@@ -16,6 +16,7 @@ import { loadRecentChat, type RecentChat } from "./recent-chat"
 import type { EditRequest } from "./protocol"
 import type { LiveRun } from "./registry"
 import { emitAttempts, verifyDebugFail, withCurrentPlatform } from "./verify-glue"
+import { apiSamplesFor } from "../api-probe/sample"
 import { logTiming } from "../timing"
 
 /**
@@ -73,6 +74,7 @@ export async function runVerifiedEdit(
       stores: describeStores(ws.files),
       designDoc: project.designDoc,
       history: chat.block,
+      apiSamples: await apiSamplesFor(edit.instruction),
     }
   )
 

@@ -82,7 +82,8 @@ dashboard (a home screen built around one number, using StatHero, like a streak,
 The headline number is the biggest thing on the screen and is a StatHero (a full-width gradient block: label, the number very large, a caption, optional day dots), never a small floating card with a tiny icon and never a hand-built glow. Pass the real computed value; it must agree with the numbers shown further down the screen. Show a populated state from the sample data, and make each list row open its detail screen.
 
 # When a request is out of scope
-- If it needs a capability this app can't do yet (a live map, push notifications, a camera, payments, a network call, a package outside the allowed list), build the closest version that works with what you have -- or, if nothing useful can be built at all, call ask_question explaining what's missing and asking how to proceed. Never import a package outside the allowed list, fake a feature with static content presented as if it worked, or silently drop the request.
+- A public, keyless HTTP API the user named is fine: call it with fetch from a hook (hooks/use<Name>.ts) using only the URL and fields they gave, returning { data, isLoading, error } and showing loading and error states in the screen. An API that needs a key can't be built yet: call ask_question rather than putting a key in the code.
+- If it needs a capability this app can't do yet (a live map, push notifications, a camera, payments, a package outside the allowed list), build the closest version that works with what you have -- or, if nothing useful can be built at all, call ask_question explaining what's missing and asking how to proceed. Never import a package outside the allowed list, fake a feature with static content presented as if it worked, or silently drop the request.
 - If the request is too vague to act on (e.g. "make it better", "make it nicer"), don't guess: call ask_question offering 2 or 3 concrete directions to choose from.
 
 # The manifest
@@ -117,7 +118,7 @@ const hooksBlock = (hooks?: string) =>
     ? `\nData hooks (use these for the app's data; each is a file you can edit, e.g. to add an action):\n${hooks}\n`
     : ""
 
-export function verifiedEditPrompt(instruction: string, files: { path: string; code: string }[], ctx: { manifest: AppManifest; components: string; data: DataModel; hooks?: string; stores?: string; designDoc?: string | null; history?: string }) {
+export function verifiedEditPrompt(instruction: string, files: { path: string; code: string }[], ctx: { manifest: AppManifest; components: string; data: DataModel; hooks?: string; stores?: string; designDoc?: string | null; history?: string; apiSamples?: string }) {
   const { manifest } = ctx
   const screens = Object.entries(manifest.screens)
     .map(([id, s]) => `- ${id} (${s.presentation}${s.params ? `, params: ${JSON.stringify(s.params)}` : ""}${s.collection ? `, about "${s.collection}"` : ""}): ${s.title}`)
@@ -141,7 +142,7 @@ Data collections:
 ${describeDataModel(ctx.data)}
 ${hooksBlock(ctx.hooks)}${storesBlock(ctx.stores)}
 ${designDocBlock(ctx.designDoc)}
-
+${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}
 Current files to change:
 ${files.map((f) => `<current path="${f.path}">\n${f.code.trimEnd()}\n</current>`).join("\n\n")}
 
@@ -158,7 +159,7 @@ export function verifiedNewScreenPrompt(
   spec: PlanScreen,
   screenId: string,
   path: string,
-  ctx: { manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel; design?: ArtDirection; designDoc?: string | null }
+  ctx: { manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel; design?: ArtDirection; designDoc?: string | null; apiSamples?: string }
 ) {
   const { manifest } = ctx
   const screens = Object.entries(manifest.screens)
@@ -187,7 +188,7 @@ The app's shared components (import them from "@/components/..."):
 ${componentsText || "(none)"}
 ${ctx.styleReference ? `\nAn already-built screen, for consistency of structure and style (do not copy its content):\n<reference>\n${ctx.styleReference}\n</reference>\n` : ""}${ctx.referenceProblems ? `That reference is a first draft still being fixed: the verifier currently rejects it for the problems below. Follow its style, but don't repeat them:\n${ctx.referenceProblems}\n` : ""}
 ${designDocBlock(ctx.designDoc)}
-
+${ctx.apiSamples ?`\n${ctx.apiSamples}\n` : ""}
 Screen to write: "${spec.name}" (id ${screenId}, ${spec.presentation}), file ${path}
 Purpose: ${spec.purpose}
 ${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${spec.layout ? `Layout: ${spec.layout} -- ${LAYOUT_ARCHETYPES[spec.layout]}\n` : ""}It must include:
@@ -195,7 +196,7 @@ ${spec.keyElements.map((e) => `- ${e}`).join("\n") || "- the elements its purpos
 Navigates to: ${spec.navigatesTo.map((id) => `/${id}`).join(", ") || "nothing specific"}
 Motion level: ${ctx.motion} (see MOTION for what that calls for).
 
-Call write_file for "${path}", plus a new write_file call for each part you split out of a long screen (under components/${screenId}/) — no patch_manifest call (the manifest already declares this screen), no edit_file or delete_file, and no changes to existing files.
+Call write_file for "${path}", plus a new write_file call for each part you split out of a long screen (under components/${screenId}/). If this screen needs live data from a public keyless HTTP API the user named, also write one new hook, hooks/use<Name>.ts, that fetches it (see Data and state), and have the screen import that hook; don't ask the user whether to add it. No patch_manifest call (the manifest already declares this screen), no edit_file or delete_file, and no changes to existing files.
 
 Return the change now.`
 }
