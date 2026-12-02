@@ -14,6 +14,8 @@ doc is the "zoom in on each piece, in plain language" version.
 > - `shared/`: Pure TypeScript logic and types (`@app/shared`).
 >
 > All HTTP routes previously under `app/api/**` are now hosted on the Express backend (`backend/src/routes/**` and `backend/src/controllers/**`) with the same `/api/...` URL paths.
+>
+> **Path shorthand.** In the file tables below, `lib/<x>` means `backend/src/services/<x>` (the `@/lib/*` alias in `backend/tsconfig.json`), `db/…` and `scripts/…` mean `backend/db/…` and `backend/scripts/…`, and `components/…`, `hooks/…`, `preview-runtime/…` mean the same folders under `frontend/`. Pure shared code is written `shared/…` (`@app/shared`). Paths such as `app/_layout.tsx`, `lib/nav.ts`, `hooks/useAuth.ts` or `data/types.ts` that sit inside a *generated app* (not this repo) are called out as such. The full convention table is at the top of [`architecture.md`](./architecture.md).
 
 An interactive version with the same structure (diagrams, step-by-step, collapsible
 file lists per feature) was also published as a Claude Artifact.
@@ -40,7 +42,7 @@ flowchart TD
 
 1. You type what app you want, and optionally attach reference images.
 2. Clicking Submit uploads any images first.
-3. The server creates a new project record and saves your prompt as the first chat message — in one go, so you never end up with a project and no message, or vice versa.
+3. The server settles the project's look and feel first: the `design.md` you attached if any, otherwise a quick AI call (the *design picker*) picks the best-fitting of ten built-in design presets from your prompt (if that call fails, the built-in default design applies). It then creates the project record and saves your prompt as the first chat message — in one go, so you never end up with a project and no message, or vice versa.
 4. Your browser is redirected to that project's workspace page.
 5. The workspace loads up and shows your prompt waiting in the chat — but the AI hasn't actually started building anything yet (that happens next, see §2).
 
@@ -54,8 +56,8 @@ flowchart TD
 | `components/home/how-it-works.tsx` | The stone band with the three Describe / Watch it build / Scan to run cards |
 | `components/home/close-section.tsx` | The last section: the call to action beside a finished build |
 | `components/logo.tsx` | The Tendril mark (inline SVG, ring that curls inward) and the mark + name lockup used by both headers. Static copies live in `public/brand/`; the favicon is `app/icon.svg` and `app/apple-icon.png` |
-| `app/api/projects/route.ts` | HTTP route handler for listing and creating user projects |
-| `lib/projects/create-project.ts` | Business logic: validates input, uploads assets to storage, handles rollback on error |
+| `backend/src/routes/projects.routes.ts`, `controllers/projects.controller.ts` | `GET /api/projects` (the caller's 60 newest) and `POST /api/projects` (multipart: `prompt`, up to 8 `assets`, optional `designDoc`). The controller turns away an oversized request (413) before calling `createProject` |
+| `lib/projects/create-project.ts` | `createProject`: validates the prompt (≤ 4000 characters), assets (≤ 8 files, ≤ 10 MB each, ≤ 25 MB total, an allow-list of types) and design file (≤ 40 KB); **chooses the design** (an uploaded `design.md` always wins, else the design picker's `pick_design` call); uploads assets to storage; inserts the project and first message in one transaction (`status: draft`, `engine: verified`); deletes the uploaded files if anything fails |
 | `db/projects.ts` | Database queries and transactions for projects and initial message records |
 | `lib/storage.ts` | S3-compatible upload helper for attached assets |
 | `db/schema.ts` | `projects`, `messages` table shapes |
@@ -79,16 +81,21 @@ small edit directly. Progress streams into the chat panel live.
 
 ```mermaid
 flowchart TD
-    A["You send a chat message"] --> B{"Is the project busy\nwith another request?"}
-    B -- "Yes" --> B1["Blocked — wait for it to finish"]
-    B -- "No" --> C["Server locks the project\nso only one thing can happen at a time"]
-    C --> D{"Is this a big new build\nor a tiny tweak?"}
-    D -- "Big build" --> E["AI writes a PLAN first\n(shown to you to approve)"]
+    A["You send a chat message"] --> B{"Is the project busy\nwith another agent run?"}
+    B -- "Yes" --> B1["Blocked (409): wait for it to finish.\nA short repair or canvas edit is\nwaited out instead"]
+    B -- "No" --> C["Server locks the project\nso only one run exists at a time"]
+    C --> D{"Does the app already\nhave built screens?"}
+    D -- "Yes" --> R["Router agent classifies\nthe message (cheap, fast)"]
+    R -- "question / integration /\nunsupported" --> Q["Answered in chat,\nno code changes"]
+    R -- "theme" --> T["Colors / corner style applied\ndirectly, no screen rebuilt"]
+    R -- "edit" --> G["Skip the plan:\none verified edit"]
+    R -- "add_screen / structure /\nnot sure" --> P
+    D -- "No (first build)" --> P["API gate: test any API URLs\nin the message"]
+    P --> E["Planner agent writes a PLAN\n(shown to you to approve)"]
     E --> F["You click Approve"]
-    D -- "Tiny tweak" --> G["Skip the plan,\ngo straight to editing"]
-    F --> H["AI generates each screen,\none at a time"]
-    G --> H
-    H --> I["Every screen goes through\nsafety checks (section 3)"]
+    F --> H["Foundation + shell, then each\nscreen (3 at a time)"]
+    G --> I["Every change goes through\nthe safety checks (section 3)"]
+    H --> I
     I --> J["Progress is streamed live\ninto your chat as it happens"]
     J --> K["New version saved when done"]
 ```
@@ -96,13 +103,14 @@ flowchart TD
 **Step by step, in plain English**:
 
 1. You send a message in the chat.
-2. The server checks: is this project already busy doing something else? If so, your request waits.
-3. If it's free, the server "locks" the project — this guarantees only one AI job ever runs on a project at a time, even if you click twice.
-4. The AI first decides: is this a brand-new build or a big change (needs a plan you approve first), or just a small tweak (goes straight to editing)?
-5. For a new build: the AI writes a short plan, shows it to you, and waits for you to click Approve before writing any code.
-6. Once approved (or for small edits), the AI generates the actual screens one at a time.
-7. Every single screen it writes passes through the verification pipeline (§3) before it's considered "done".
-8. The whole time, you see live progress text streaming into the chat — you're not just staring at a spinner.
+2. The server checks: is this project already busy with another AI run? If so, your request is turned away (a very short fix-up, like repairing a crash or saving canvas edits, is waited out for up to a minute instead).
+3. If it's free, the server "locks" the project. This guarantees only one AI run ever exists on a project at a time, even if you click twice.
+4. If the app already has built screens, a small fast AI (the *router*) reads your message first and sorts it: a question gets answered, a colour or corner-style change is applied straight to the theme, and a tweak to an existing screen goes directly to a single verified edit. Anything bigger, or anything it isn't sure about, carries on. A first build skips the router. A message sent from "Edit with AI" on a screen, or with an element selected, skips it too, since it is an edit by construction.
+5. Before planning, any public API links in your message are tested (the *API gate*). A broken one stops the run with an explanation in the chat; working ones are shown to the planner with their real responses.
+6. The *planner* writes a short plan, shows it to you, and waits for you to click Approve before writing any code. A revision that only adds screens to an already built app is approved automatically.
+7. Once approved, the app's design system and shared pieces are produced in parallel, then the screens are generated (three at a time, the first one sets the visual reference for the rest).
+8. Every single screen it writes passes through the verification pipeline (§3) before it's considered "done".
+9. The whole time, you see live progress text streaming into the chat — you're not just staring at a spinner.
 
 **Files involved**:
 
@@ -110,22 +118,46 @@ flowchart TD
 |---|---|
 | `components/workspace/use-agent.ts` | Client hook: owns the SSE connection, local run state, sends chat/approve/resume actions |
 | `components/workspace/chat-panel.tsx` | Chat UI: message list, plan-approval UI, input box |
-| `app/api/projects/[projectId]/agent/route.ts` | Entry point. Picks a `task` ("plan" / "generate" / "backend") based on project state, opens a run, dispatches it, streams the SSE response back |
+| `backend/src/routes/projects.routes.ts` → `controllers/agent.controller.ts` → `lib/agent/agent.service.ts` | `POST /api/projects/:id/agent`. `handleAgentAction` validates the `action` (`start`, `resume`, `message`, `approve`, `backend`), waits out a short repair/canvas-edit run, picks the `task` (`plan` / `generate` / `backend`) from the action and the project's phase, opens a run, starts `executeRun` without awaiting it and streams the run's events back as SSE (`start`/`resume` join a live run instead of failing). The same controller serves `canvas-edit`, `theme` and `repair` |
 | `lib/agent/run-store.ts` | DB-backed mutex (`openRun`) so only **one run per project** can be active at a time, enforced by a Postgres partial unique index — plus the event sink that backs the SSE stream (`agent_runs` / `agent_events` tables) |
-| `lib/agent/execute.ts` | `executeRun` — runs the agent in the backend process; `handleAgentAction` starts it without awaiting and streams its events |
+| `lib/agent/execute.ts` | `executeRun` — runs one task to the end inside the backend process. For `plan`: the "retry" shortcut, then the router, then the API gate, then the planner, then (as the planner decides) a build or a targeted edit. For `generate`: the build. For `backend`: provisioning. Each step is timed, and a successful run refreshes the phone-preview build |
 | `lib/agent/orchestrator.ts` | The brain. Facade re-exporting modular agent lifecycle subsystems: planning (`planning.ts`), generation (`generation.ts`), message routing (`router.ts`), history & state persistence (`history.ts`), repair (`repair.ts`), canvas AST edits (`canvas-edit.ts`), and verified single-screen edits (`verified-edit.ts`) |
 | `lib/api-probe/` (`safe-get.ts`, `sample.ts`) | **Public-API probe.** `urlsIn` picks the API URLs out of a message (all of them if it says "API"/"endpoint", else only ones that look like an endpoint). `probeUrls` tests each: HTTPS only, 2xx, non-empty, not an HTML page; the working ones become a trimmed real-response sample (arrays cut to 3 items, long strings shortened, max 3 KB), the others a reason that can be shown to the user. `apiSamplesFor(text, { workingOnly })` builds the coder's block (a build leaves broken URLs out, an edit keeps them so the coder asks). `safeGet` is SSRF-hardened: http(s) only, no URL logins, the host is resolved and every address must be public (loopback, private, link-local, metadata, CGNAT and IPv6 equivalents are refused), the connection goes to the address it checked, redirects are re-validated per hop (max 3), 8 s total deadline, 64 KB cap, GET with no cookies or credentials |
 | `lib/agent/api-gate.ts` | **Runs before planning** (`execute.ts`, step `api-check`). `checkRequestedApis` tests the API URLs in the latest message; if any fails it saves a chat reply (reason per URL; send a working HTTPS URL or say "use sample data") and nothing is planned, otherwise it returns the real responses for the planner. Also `isApiQuestion`, which recognises the planner's "do you have a public HTTPS API?" reply (saved with `apiQuestion` so it is asked once; `API_ASKED_NUDGE` in `router.ts` keeps later turns from repeating it). When to ask is in the planner prompt's "Live data and public APIs" section |
-| `lib/agent/protocol.ts` | Parses the planner's tagged-block replies into structured data |
-| `lib/agent/config.ts` | Picks which model to use (`getModel` / `getFastModel` / `getCoderModel`) and reasoning effort per task |
+| `lib/agent/protocol.ts` | The old tagged-text reply parsers (`<plan>…</plan>`). Agents act through real tool calls now (`agent/tools.ts`, `verify/tools.ts`); these stay only as a fallback for a reply that has no tool call |
+| `lib/agent/config.ts` | The three model tiers (`getModel`, `getFastModel`, `getCoderModel`: env `AI_MODEL`, `AI_MODEL_FAST`, `AI_MODEL_CODER`, each falling back to the main one), `reasoningEffort` (`AI_REASONING_EFFORT`, default `low`) and `toolCallingMode` (`AI_TOOL_CALLING=off` is a debugging kill switch) |
+| `lib/agent/agents.ts` | Defines every agent (`getAgents()`: planner, planFixer, foundation, shell, fixer, router, designPicker) and the call helpers: `runWithTools`, `streamText`, `streamTextWithTools`, with retries (§2a) |
+| `lib/agent/tools.ts`, `lib/verify/tools.ts` | The tools the agents call (`propose_plan`, `request_edit`, `approve_build`, `submit_fix`, `set_foundation`, `pick_design`, `classify`, `write_file`, `edit_file`, `delete_file`, `patch_manifest`, `ask_question`) and the functions that turn a recorded call log back into a plan, edit, foundation or `ChangeSet`. The tools are inert: they only record their arguments |
+| `lib/agent/tool-call-stream.ts` | `ToolCallStreamAccumulator`: rebuilds a streamed reply's tool calls from the raw chunks, because the gateway resends a tool's full name on every chunk and that corrupts the SDK's own accumulator |
+| `lib/agent/planning.ts`, `generation.ts`, `verified-edit.ts`, `repair.ts`, `theme-edit.ts` | The orchestrator's parts: the planner turn (D2), the build (D3), a verified edit and a crash repair (D4), and a theme-only edit (D7) |
+| `lib/agent/design-pick.ts` | `pickDesignPreset`: the one-shot design picker agent, called by `createProject` (§1), not by a run |
 | `lib/verify/router.ts` | Fast classifier run *before* full planning — if a message is a small edit ("make the button blue"), skips straight to a targeted change instead of a full plan. Also `pendingEditOf`/`resumedInstruction`: an answer to a question an edit stopped on resumes that edit (`agent/router.ts`) |
 | `lib/agent/recent-chat.ts` | The last few chat turns before the current message (what was said, what was answered, and for an edit the resolved instruction and files it touched). Given to the router and to the coder's edit prompt so follow-ups ("more", "it", "still the same") resolve; also supplies the last edit's files, which an "Edit with AI" follow-up adds to its targets |
 | `lib/verify/context.ts` | What an edit sees: `selectFiles` (targets plus the components, hooks and stores they import) and `describeStores` (every store in the app, one line each) |
 
+### 2a. The agents at a glance
+
+Several different AIs are involved, each with one narrow job. Three model sizes are used: a *main* model (planner, app shell), a *fast* model (everything small), and a *coder* model (writes the code changes). Every agent answers through **tool calls**, not free text, and every one of them has no direct power over your project: its answer is checked and applied by ordinary code.
+
+| Agent | Job | Tools it can call | Model |
+|---|---|---|---|
+| Router | Sorts a message on a built app: question, theme, small edit, or "needs planning" | `classify` | fast |
+| Planner | Talks with you and writes the app plan (screens, navigation, data, look); may ask for a public API once | `propose_plan`, `request_edit`, `approve_build` | main |
+| Plan fixer | Repairs a plan that came back malformed | `submit_fix` | fast |
+| Design picker | Picks one of ten design presets for a new project (called at creation, not inside a run) | `pick_design` | fast |
+| Design system (foundation) | Writes the theme colors, motion level and the data model with sample records | `set_foundation` | fast |
+| App shell | Writes the shared components, hooks and stores | `write_file` | main |
+| Verified coder | Writes each screen and each edit as a change set, and every repair round after a failed check | `write_file`, `edit_file`, `delete_file`, `patch_manifest`, `ask_question` | coder |
+| Code fixer | Fixes problems found in the shell files | `write_file`, `edit_file` | fast |
+| Backend conversion coder | Rewrites the app's data code when a backend is connected or disconnected | same as the verified coder | fast |
+| Backend engineer | Sets up the CloudHike backend by asking the system to run CloudHike tools for it, in tagged replies (`<call>`, `<done>`, `<fail>`) | none attached; the system runs `create_project`, `deploy_services`, `wait_for_services` and friends | fast |
+
+Things that look like agents but are not: the API gate (plain code), theme edits and canvas tap-to-edit (codemods, no model), and Supabase provisioning (fixed steps). A call that fails before its first output is retried up to three times; a reply cut off by the output limit is retried with reasoning off and a larger budget. Every successful call is logged with its token counts and cost (§16).
+
 **How to explain it to someone technical**: "There's exactly one AI-facing entry
 point (`/api/projects/[id]/agent`), and it's a dumb dispatcher — all the actual
 decision-making (is this a new build? a small edit? a backend request?) happens in
-the orchestrator. The run-store's DB mutex is what stops two requests (e.g. a flaky
+`executeRun` and the orchestrator. The run-store's DB mutex is what stops two requests (e.g. a flaky
 double-click) from running the agent twice on the same project at once. Everything
 streams over Server-Sent Events backed by a real DB table, not an in-memory stream —
 so if you refresh the workspace mid-run, it can reconnect and pick up where it left
@@ -174,15 +206,15 @@ flowchart TD
 
 | File | Role |
 |---|---|
-| `lib/verify/types.ts` | Shared contracts: `Workspace`, `ChangeSet`, `Diagnostic`, `RunState` |
-| `lib/verify/coder.ts` | `coderAdapter` — calls the real AI model, streaming, to produce a `ChangeSet` |
+| `shared/verify/types.ts` | Shared contracts: `Workspace`, `ChangeSet`, `Diagnostic`, `RunState` |
+| `lib/verify/coder.ts` | `coderAdapter` — calls the coder model once, **non-streaming** (tool calls come back reliably that way), with the tools `write_file`, `edit_file`, `delete_file`, `patch_manifest`, `ask_question`, to produce a `ChangeSet`. Retries on failure (longer waits for a gateway outage, `retry.ts`) and re-asks for a smaller rewrite when a reply was cut off. With an `onDelta` it reveals each written file once the whole reply has arrived |
 | `lib/verify/prompts.ts` | The coder and repair prompts |
-| `lib/verify/protocol.ts` | Parses the model's tagged reply into a `ChangeSet` |
+| `lib/verify/protocol.ts` | Fallback parser for a tagged reply that has no tool call. The normal path is `lib/verify/tools.ts` (`toolCallsToChangeSet`) |
 | `lib/verify/workspace.ts` | `applyChangeSet` — actually applies a `ChangeSet` to an in-memory `Workspace`; converts to/from the DB's `AppDoc` shape |
-| `lib/verify/ownership.ts` | `isAppOwned` / `isPlatformOwned` — decides which files the AI is even allowed to touch |
+| `shared/verify/ownership.ts` | `isAppOwned` / `isPlatformOwned` — decides which files the AI is even allowed to touch |
 | `lib/verify/pipeline.ts` | `verifyChange` / `verifyWorkspace` — runs the gates below *in order*, cheapest first, serialized by a lock (the render gate needs exclusive use of a shared DOM). Takes an optional `extraGates` list appended after the fixed four; only the backend-conversion run passes one (`uiFreezeGate`) |
 | `lib/verify/gates/parse.ts` | Gate 1: is the code syntactically valid / in the expected file shape |
-| `lib/verify/gates/policy.ts` | Gate 2: ownership rules, allowed imports, line-count limits |
+| `lib/verify/gates/policy.ts` | Gate 2: ownership rules, allowed imports, the 300-line limit, forbidden APIs, hard-coded colors, Reanimated dependency arrays, plus the two data-layer rules in `data-boundary.ts` (`data_layer_boundary`) and `loading-state.ts` (`missing_loading_state`), listed under §8 |
 | `lib/verify/gates/typecheck.ts` | Gate 3: a **real** `tsc` LanguageService check against `vendor/type-bundle` (a pinned, isolated `node_modules`) |
 | `lib/verify/gates/render.ts` | Gate 4: headless **jsdom mount of the actual preview bundle** — not a mock, the same code that renders in the browser. `handleHttp` runs a connected screen's `@/lib/api` calls (the same `"http"` RPC the real preview host answers) through the real op dispatcher on `app-backend/memory.ts`, over the same in-memory snapshot the legacy `db`/`kv` ops mutate; access rules are dropped there |
 | `lib/app-backend/memory.ts` | An in-memory `AppServices` provider (relations and delete rules, unique sets, derived values, queries with cursors). The render gate's backend, and a reference for what the CloudHike data API must answer; never shipped in an export |
@@ -237,19 +269,21 @@ flowchart TD
 
 | File | Role |
 |---|---|
-| `lib/manifest/schema.ts` | Zod schema for `AppManifest` — screens, navigation, collections, with ownership awareness |
-| `lib/manifest/migrate.ts` | `fromLegacy` / `ensureManifest` / `syncManifest` — builds/refreshes a manifest from the older `AppPlan` + `AppDoc` shape |
-| `lib/manifest/compile.ts` | `compileManifest` — deterministically **generates** `app/_layout.tsx`, the tabs layout, `lib/nav.ts`, `data/types.ts` from the manifest. This output is never AI-written. |
+| `shared/manifest/schema.ts` | Zod schema for `AppManifest` — screens, navigation, collections, with ownership awareness |
+| `shared/manifest/migrate.ts` | `fromLegacy` / `ensureManifest` / `syncManifest` — builds/refreshes a manifest from the older `AppPlan` + `AppDoc` shape |
+| `shared/manifest/compile.ts` | `compileManifest` — deterministically **generates** `app/_layout.tsx`, the tabs layout, `lib/nav.ts`, `data/types.ts` from the manifest. This output is never AI-written. |
 | `lib/app-project/kit.ts` | `@/kit` — the typed component library the AI is steered toward: `Screen`, `Stack`, `Text`, `Button`, `Card`, etc. |
 | `lib/app-project/motion.ts` | `@/motion` — the motion kit (`Reveal`, `Stagger`, `PressableScale`, `AnimatedNumber`, `Skeleton`, `ParallaxScroll`, `SwipeRow`, `Sheet`, `SegmentedTabs`, `useMotion`) and the per-project `motion/level.ts` file |
 | `lib/app-project/platform-kits.ts` | `PLATFORM_KIT_FILES` (both kits' sources), `platformKitUpdates` (resyncs them into older projects on every edit), and the props references the prompts embed |
-| `lib/app-project/icons.ts` | Shared icon vocabulary so the AI picks from a known set instead of guessing icon names |
+| `lib/app-project/kit-media.ts`, `kit-tokens.ts` | The rest of `@/kit`: the image-led components (`MediaCard`, `Hero`, …) and the design tokens (type scale, shadows, gradients) the kit reads |
+| `shared/app-project/fonts.ts` | Curated font pairings (`@expo-google-fonts/*`) the planner picks from; the kit's type scale loads them on device and the preview loads them with `@font-face` |
+| `shared/app-project/icons.ts` | Shared icon vocabulary so the AI picks from a known set instead of guessing icon names |
 | `lib/app-project/templates.ts` | Boilerplate platform files written into every new project: `package.json`/`app.json`, theme, and `data/{seed.json,schema.json,types.ts}`. No longer writes a `lib/backend` module -- data is the app's own hooks (`hooks/`, written by `data-layer.ts`) over Zustand stores, or `useState` for one screen, per `agent/prompts.ts` TECH_RULES |
-| `lib/app-project/project.ts` | `compileForPreview`, `checkFile`, `ALLOWED_PACKAGES`, `autoImport` — browser-side compile step and import allow-list |
-| `lib/app-project/prune.ts` | `pruneProject` — drops `package.json` deps / `app.json` plugins for optional capability packages (camera roll, location, biometrics, notifications, clipboard, sharing, linking, blur, gradients, glass, symbols) nothing in the project imports. Called from `commitSnapshot` on every new version |
-| `lib/app-runtime/app-doc.ts` | `AppDoc` — the full project document shape (screens/files/themes/data/manifest) stored in the DB |
-| `lib/app-runtime/data-model.ts` | `DataModel` — collections/fields shape for a project's data |
-| `lib/app-runtime/theme.ts` | `AppTheme` / `ThemePackage` + fallback theme generation |
+| `shared/app-project/project.ts` | `compileForPreview`, `checkFile`, `ALLOWED_PACKAGES`, `autoImport` — browser-side compile step and import allow-list |
+| `shared/app-project/prune.ts` | `pruneProject` — drops `package.json` deps / `app.json` plugins for optional capability packages (camera roll, location, biometrics, notifications, clipboard, sharing, linking, blur, gradients, glass, symbols) nothing in the project imports. Called from `commitSnapshot` on every new version |
+| `shared/app-runtime/app-doc.ts` | `AppDoc` — the full project document shape (screens/files/themes/data/manifest) stored in the DB |
+| `shared/app-runtime/data-model.ts` | `DataModel` — collections/fields shape for a project's data |
+| `shared/app-runtime/theme.ts` | `AppTheme` / `ThemePackage` + fallback theme generation |
 
 **How to explain it to someone technical**: "Think of it as a firewall between
 'things that would break the whole app if the AI gets them wrong' and 'things that
@@ -309,8 +343,8 @@ flowchart TD
 | `components/workspace/preview-panel.tsx` | Interactive single-screen preview, device toggle, Expo QR card/dialog entry point. Its tab (Preview/Code/Changes) is controlled by `workspace-shell.tsx`; the header draws the tabs on desktop |
 | `components/workspace/workspace-header.tsx` | Header: logo, project title, stage tabs (Preview/Canvas/Code/Changes) on desktop, backend/versions/export/publish actions |
 | `components/workspace/stage-layers.tsx` | The desktop stage: only the open tab (Preview, Canvas, Code or Changes) is mounted, plus the one just left until its exit finishes (~220ms); switching slides the two across (fade + 16px slide, off under reduced motion) |
-| `lib/preview/protocol.ts` | The host↔iframe `postMessage` protocol: module/theme/data pushes, element selection, edit requests, RPC |
-| `lib/preview/element-names.ts` | Human-readable naming for selected elements |
+| `shared/preview/protocol.ts` | The host↔iframe `postMessage` protocol: module/theme/data pushes, element selection, edit requests, RPC |
+| `shared/preview/element-names.ts` | Human-readable naming for selected elements |
 | `preview-runtime/bridge.ts` | Frame-side message handling + small reactive stores |
 | `preview-runtime/router.tsx` | Expo-Router-like file-based router shim (the largest file in the runtime) |
 | `preview-runtime/modules.ts` | Dynamic module resolution + a dev JSX factory that stamps every element with `data-eid="file:line:Tag"` so it can be targeted by the inspector/codemod. `zustand`, `axios` and `@tanstack/react-query` are real packages here (not stand-ins); `@/lib/api` (once connected) redirects to `shims/api.ts`, the same way `@/lib/backend` redirects to `shims/backend.ts` for a legacy app |
@@ -369,9 +403,7 @@ flowchart TD
 | `components/workspace/versions-menu.tsx` | Version list + restore action |
 | `lib/versions/store.ts` | `commitSnapshot` / `listSnapshots` / `restoreSnapshot` over the `app_snapshots` table |
 | `lib/versions/diff.ts` | A dependency-free LCS line-diff implementation used by the Changes tab |
-| `app/api/projects/[projectId]/versions/route.ts` | `GET` — list snapshots |
-| `app/api/projects/[projectId]/versions/[version]/restore/route.ts` | `POST` — restore a snapshot |
-| `app/api/projects/[projectId]/versions/[version]/diff/route.ts` | `GET` — unified diff for a specific version |
+| `backend/src/routes/projects.routes.ts`, `controllers/versions.controller.ts`, `lib/versions/versions.service.ts` | `GET /api/projects/:id/versions` (list), `GET .../versions/:v/diff` (a version against its parent; the first version shows every file as added) and `POST .../versions/:v/restore` (409 while an agent run is active; also refreshes the phone-preview build) |
 
 **How to explain it to someone technical**: "Every successful AI change (or
 tap-to-edit) is a commit — literally a new row in `app_snapshots`, same idea as a
@@ -440,13 +472,13 @@ Changing a font, image or `app.json` isn't a hot update; it triggers a full buil
 | `lib/device/device.service.ts` | `refreshDeviceBuild` (debounced, hot vs full), the manifest/bundle serving rules |
 | `lib/device/build.ts` | Runs `expo export` for the one platform picked in the dialog (iPhone/Android, stored in `device_builds.platform`) and uploads its output to S3 in parallel, gzipping the JS bundle — only files whose hash changed since the previous build (`locations.json` maps the rest to where they already are); logs prepare/export/upload timings and how many files were reused; tracks status in the `device_builds` table. `warmDeviceExport` runs one throwaway export after a project's first build so its first QR code isn't a cold export |
 | `lib/device/manifest.ts` | Builds the Expo Updates protocol manifest (presigned S3 URLs) a ready build serves to Expo Go |
-| `app/api/projects/[projectId]/device-build/route.ts` | `GET`/`POST` — authenticated status/start for a project's build |
-| `app/api/device/[projectId]/manifest/route.ts` | **Public, unauthenticated** — what Expo Go actually fetches |
+| `backend/src/routes/projects.routes.ts`, `controllers/device.controller.ts` | Authenticated `GET` / `POST` / `DELETE /api/projects/:id/device-build` (status, start for `android` or `ios`, stop) |
+| `backend/src/routes/device.routes.ts`, `controllers/device.controller.ts` | **Public, unauthenticated**: `GET /api/device/:id/manifest` (what Expo Go actually fetches) and `GET /api/device/:id/bundle/:hash` (the hot-update bundle). The live WebSocket `/api/device/:id/live` is attached to the HTTP server in `lib/device/live-socket.ts` |
 | `components/workspace/expo-qr.tsx` | The "Test on your phone" dialog: triggers a build, follows its status over SSE (`useProjectStatusStream`), renders the QR for the ready manifest URL |
 
 **Still around, not currently reachable from the dialog**: `lib/device/lane.ts` (a local
 Metro/`expo start` child process per project), `scripts/device-preview.ts` (its CLI entry
-point), and `app/api/projects/[projectId]/device/route.ts` (dev-only status/start/stop for it).
+point), and `GET/POST/DELETE /api/projects/:id/device` (`device.controller.ts`, dev-only: 404 in production).
 This was the original mechanism: same Wi-Fi, live Metro, Fast Refresh with no reload. It works
 on a real phone (verified 2026-11-30) but is dev-only and one project at a time (it owns port
 8081), so the hosted flow above is what the dialog offers. See
@@ -456,31 +488,30 @@ on a real phone (verified 2026-11-30) but is dev-only and one project at a time 
 
 ## 8. Connect Backend (real Postgres/Auth/Storage)
 
-**What it does**: a generated app starts with local/in-device fake storage. "Connect
-Backend" provisions a *real* backend — Postgres, Auth, Storage — on CloudHike and
-rewires the generated app to use it, without the AI needing to hand-write any backend
-integration code.
+**What it does**: a generated app starts with its data on the device: sample records seeded into Zustand stores, one `hooks/use<Name>` hook per collection in front of them. "Connect Backend" provisions a *real* backend (Postgres, Auth, Storage) on CloudHike or Supabase and then **rewrites the app's data code to use it**, as a verified change like any other edit. "Disconnect" runs the same rewrite in reverse.
 
 **The flow**:
 
 ```mermaid
 flowchart TD
-    A["New app starts with\nFAKE local storage\n(data lives only on your device)"] --> B["You click 'Connect Backend'"]
-    B --> C["You log into your\nCloudHike account\n(like an OAuth login)"]
-    C --> D["A SEPARATE AI agent\n(the 'backend engineer')\ntalks to CloudHike"]
-    D --> E["It creates a real project:\nreal database, real auth,\nreal file storage"]
-    E --> F["Generated app's code\nis NOT rewritten —\nit calls one small, generic\ninterface"]
-    F --> G["That interface now points\nat the REAL backend\ninstead of the fake one"]
+    A["New app: data lives in per-collection\nhooks over local Zustand stores"] --> B["You click 'Connect Backend'\nand pick a provider"]
+    B --> C["You link your provider account\n(OAuth, once per provider)"]
+    C --> D["Provision the backend.\nCloudHike: a 'backend engineer' AI calls\nCloudHike's MCP tools.\nSupabase: fixed API steps, no AI"]
+    D --> E["Tables are created from the\napp's data model; credentials are\nstored encrypted"]
+    E --> F["convertBackend: hooks the AI never touched\nare swapped by template; the rest are\nrewritten (stores to Axios + React Query)\nthrough the verified gateway"]
+    F --> G["uiFreezeGate proves the JSX and styles\nare unchanged; one new version is saved"]
+    G --> H["The app now calls this server's\n/api/app-runtime/... routes with a\nper-app key"]
 ```
 
 **Step by step, in plain English**:
 
-1. A brand-new app only has fake, local storage — data lives on your device and nowhere else.
-2. When you click "Connect Backend," you log into your CloudHike account (an OAuth-style login flow).
-3. A second, completely separate AI agent — different from the one that writes your app's screens — takes over. Its only job is talking to CloudHike.
-4. That agent provisions a real backend for you: a real database, real user accounts/auth, real file storage.
-5. Here's the clever part: your generated app's code never changes. It was always written to call one small, generic interface for "save this data" / "who's logged in" / "store this file."
-6. Connecting the backend just swaps what's behind that interface — from the fake local version to the real CloudHike-backed version — so nothing in your app's screens needs to be rewritten.
+1. A brand-new app keeps its data on the device: sample records in local stores, reached only through small hooks (`useTasks()`), so screens never touch a store directly.
+2. When you click "Connect Backend" you choose a provider and link your account there (an OAuth-style login). The link is stored encrypted and reused for your other apps.
+3. The backend is provisioned. For CloudHike a dedicated, separate AI (the "backend engineer") creates a project and deploys the services by asking the system to call CloudHike's tools. For Supabase there is no AI: fixed steps create the project, wait for it, read its keys and set it up.
+4. The app's data model becomes real tables, and the credentials are saved encrypted against the app.
+5. Then the app's code is converted. Hooks still exactly as the generator wrote them are swapped for the connected version by template, with no AI. Whatever is left (hooks the AI edited, screens of older apps that read stores directly) is rewritten by an AI to call the server instead of a store.
+6. That rewrite goes through the same gates as any change, plus one more: it may change *how* data is read and written but never a prop, an element or a style value. If the AI can't manage it within its repair budget, the backend stays connected and the app keeps working on its old data code, with a message saying so.
+7. From then on the app, wherever it runs, calls `/api/app-runtime/:projectId/...` with a per-app key. Disconnecting deletes the key and converts the code back.
 
 **Files involved**:
 
@@ -504,7 +535,7 @@ flowchart TD
 | `lib/app-backend/connections.ts` | Provider-neutral store for a creator's account link (`provider_connections`: encrypted tokens, optional refresh token/expiry, `meta`) used by every provider |
 | `lib/app-backend/cloudhike/connect.ts`, `config.ts` | CloudHike Connect: authorize URL, code exchange; the token is kept through `connections.ts` |
 | `lib/app-backend/cloudhike/mcp.ts` | Client for CloudHike's MCP server (the protocol used to actually provision resources) |
-| `lib/app-backend/cloudhike/provision.ts` | A dedicated "backend engineer" AI agent — runs its own tagged-reply loop calling CloudHike MCP tools to create a project and deploy services. `runBackendSetup` hands its steps to `runProvisionSession` (below) |
+| `lib/app-backend/cloudhike/provision.ts` | A dedicated "backend engineer" AI agent (fast model, 2000 tokens, at most 16 steps) with no SDK tools: it answers in tagged text (`<call tool="…">{json}</call>`, `<done>`, `<fail>`), the system runs each call against CloudHike's MCP server (`list_projects`, `create_project`, `get_project`, `deploy_services`, `wait_for_services`, `get_docs`; `get_environment` and SQL tools are never offered) and feeds the result back. Three malformed replies abort the setup. `runBackendSetup` hands its steps to `runProvisionSession` (below) |
 | `lib/app-backend/provision-session.ts` | The provider-neutral half of setup: the `app_backends` row, chat progress lines, table sync, `setDocBackend`, `convertBackend(run, projectId, "connect")` and failure handling. A provider supplies `setup()` and throws `ProvisionError` |
 | `lib/agent/backend-conversion.ts` | `convertBackend(run, projectId, direction)` — the AI rewrite between Zustand/useState and Axios+React Query on connect/disconnect. `swapDataLayer` first swaps hooks still exactly as `data-layer.ts` wrote them (no model call); `pickTargets` (exported for its own tests) finds what is left to convert; recompiles the root layout for the new `connected` state *before* verifying (a converted screen's `useQuery` needs `QueryClientProvider` in context during that very check); runs `runChange` with its own model/prompt and the `uiFreezeGate`; commits one version either way, even on a repair-budget failure (soft message, not a throw) |
 | `lib/verify/conversion-prompts.ts`, `conversion-coder.ts` | The conversion's own system prompt (`CONVERSION_INSTRUCTIONS`, much narrower than `VERIFIED_CODER_INSTRUCTIONS`) and its own `Agent`/`ModelAdapter` (the fast model, like the backend-setup agent). The prompts know the `query` route and, when hooks are being converted, add the hook rules |
@@ -521,31 +552,19 @@ flowchart TD
 | `lib/app-backend/supabase/` | The Supabase `BackendProvider`: `connect.ts` (OAuth with token refresh), `management.ts` (Management API client), `provision.ts` (fixed setup steps, no AI), `auth.ts` (GoTrue REST), `storage.ts` (Storage REST), `services.ts`, `self-host.ts` |
 | `lib/app-backend/self-host-files.ts`, `backend-readme.ts` | The `server/` folder and README section a ZIP/GitHub export gets; each provider's `self-host.ts` names its own files, env keys and packages |
 | `routes/backend-providers.routes.ts`, `controllers/backend.controller.ts` | `/api/backend-providers/:provider/{connect,callback}` plus the generic `/api/projects/:id/backend*` handlers |
-| `app/api/app-runtime/[projectId]/data/route.ts` | Public, CORS-enabled route built apps call with their app key |
+| `routes/app-runtime.routes.ts` (`POST /:projectId/data`) | The legacy public route: one `{ op }` endpoint exported apps from before the redesign still call (the REST routes above are its replacement). Mounted before the CORS/cookie middleware so it can answer wildcard CORS |
 | `lib/app-project/with-backend.ts` | Legacy swap, kept for apps generated before the state-management redesign: at output time (APK, QR preview, web deploy, ZIP, GitHub), swaps a stored on-device `lib/backend` for the remote one when a backend is connected, adds `axios`/`@tanstack/react-query` to `package.json` at the same time, and answers which provider. New apps have no `lib/backend` for it to swap |
 | `lib/app-project/backend-remote.ts` | The legacy generated remote `lib/backend` module -- Axios + a standalone React Query `QueryClient` passed explicitly to every hook -- and its `config.ts`; only still generated by `with-backend.ts` above for a pre-redesign project |
 | `middleware/requireProjectOwner.ts` | Ownership check used by backend-related routes |
 | `lib/crypto/secret-box.ts` | Symmetric encryption for stored tokens/secrets |
-| `lib/backend/types.ts` | `AppBackend` — the interface generated app code calls (db/kv/storage/auth) |
-| `lib/backend/local-backend.ts` | In-browser/on-device fake implementation (used before a real backend is connected) |
-| `lib/backend/server-backend.ts` | Real implementation for any connected provider: every call goes through our server's `/api/projects/[id]/backend/data` |
-| `lib/backend/index.ts` | `createBackend` — factory that picks an implementation based on project config |
-| `app/api/projects/[projectId]/backend/route.ts` | Backend status/setup endpoint |
-| `app/api/projects/[projectId]/backend/data/route.ts` | The creator-session route the builder's own preview uses for data, auth and storage |
+| `frontend/lib/backend/` (`types.ts`, `local-backend.ts`, `server-backend.ts`, `index.ts`) | How the **builder's own preview** answers the sandboxed app's data, auth and storage calls (including the `"http"` RPC of `@/lib/api`): `createBackend` picks `LocalBackend` (browser storage, before a backend is connected, and always for the public gallery) or `ServerBackend` (every call goes to `/api/projects/:id/backend/data` with the creator's session). This is the host side of the preview, not code in the generated app |
+| `backend/src/routes/projects.routes.ts` (`/backend`, `/backend/data`) | `GET` / `DELETE /api/projects/:id/backend` (status; disconnect, returns the converted files) and `POST /api/projects/:id/backend/data` (the creator-session data route the preview uses) |
 
-**What a built app does**: the preview talks to the creator-session route. An installed APK, Expo Go preview,
-web deploy or exported project can't hold the database password, so once the backend is connected they get a
-remote `lib/backend` whose calls go to `/api/app-runtime/[id]/data` with a public per-project app key (not
-connected: they keep using on-device storage). A ZIP/GitHub export additionally ships a `server/` the owner can
-run with their own `.env` (see the README the export generates). The key stops working when the backend is disconnected.
+**What a built app does**: the builder's own preview talks to the creator-session route. An installed APK, Expo Go preview, web deploy or exported project can't hold the database password, so once the backend is connected the converted app's `lib/api.ts` (Axios) sends its calls to `/api/app-runtime/:projectId/collections/...`, `/settings`, `/auth/*` and `/uploads` with a public per-project app key; not connected, the same app keeps using its on-device stores. Apps generated before the redesign get an equivalent remote `lib/backend` swapped in at output time (`with-backend.ts`) and call the legacy `POST /data` route. A ZIP/GitHub export additionally ships a `server/` the owner can run with their own `.env` (see the README the export generates). The key stops working when the backend is disconnected.
 
-**How to explain it to someone technical**: "Generated apps are written against one
-small interface (`AppBackend`), never against a provider directly — so the same
-generated code works whether or not a real backend is connected, it's just a
-different implementation behind the interface. Provisioning the real backend is
-itself the provider adapter's job; for CloudHike a *second*, separate AI agent (`lib/app-backend/cloudhike/provision.ts`) that's
-allowed to call CloudHike's MCP tools — it's a different agent loop from the one
-that writes your app's UI."
+The routes enforce who may touch which record: per-collection access rules (`open`, `shared`, `private`, or explicit read/create/update/delete rules) are applied in one place, `app-ops.ts`, and the owner scope goes into the SQL itself (`where id = $1 and owner_id = $2`), so a leaked app key can only reach collections the data model declares and only the rows its rules allow. 240 requests a minute per project and IP are allowed.
+
+**How to explain it to someone technical**: "Connecting a backend is not a flag flip: it's a verified code change. A generated app keeps its data behind one hook per collection, so converting it means swapping those hooks (by template when untouched, by an AI rewrite when edited) from local stores to React Query over a REST API, and a dedicated gate proves the UI itself didn't change. Provisioning the real backend is the provider adapter's job: for CloudHike a *second*, separate AI agent (`lib/app-backend/cloudhike/provision.ts`) that is allowed to call CloudHike's MCP tools through a tagged-reply loop; for Supabase, plain fixed steps. Every provider hands the same `AppServices` contract to one operation dispatcher, which is why the generated app and its exports never change per provider."
 
 ---
 
@@ -570,9 +589,9 @@ flowchart TD
 
 | File | Role |
 |---|---|
-| `lib/app-project/scaffold.ts` | Shared scaffold files (`babel.config.js`, generic `metro.config.js`, `.gitignore`, `README.md`) |
+| `shared/app-project/scaffold.ts` | Shared scaffold files (`babel.config.js`, generic `metro.config.js`, `.gitignore`, `README.md`) |
 | `lib/app-project/zip-export.ts` | `buildExportFileMap` (async: applies `withBackend`; `selfHost` adds the server) & `zipFileMap` (JSZip in-memory bundling) |
-| `app/api/projects/[projectId]/export/zip/route.ts` | GET route returning the generated zip buffer as an attachment |
+| `backend/src/routes/projects.routes.ts`, `controllers/export.controller.ts` | `GET /api/projects/:id/export/zip`: returns the zip buffer as an attachment (`Cache-Control: no-store`) |
 | `components/workspace/workspace-header.tsx` | Export dropdown menu item with loading spinner and error handling |
 
 ---
@@ -622,12 +641,8 @@ sequenceDiagram
 | `lib/github/api.ts` | GitHub Git Database API client (`listRepos`, `createRepo`, `createTree`, `createCommit`, `updateRef`, etc.) |
 | `lib/github/push.ts` | `pushProject` orchestration, full-tree-overwrite algorithm, and commit message formatting |
 | `lib/http/sse.ts` | Generic Server-Sent Events headers and event encoder |
-| `app/api/github/connect/route.ts` | Starts GitHub OAuth redirect flow |
-| `app/api/github/callback/route.ts` | Completes OAuth handshake and stores encrypted access token |
-| `app/api/github/status/route.ts` | Reports GitHub integration configuration and connection status |
-| `app/api/github/repos/route.ts` | Lists user's repositories for the picker |
-| `app/api/projects/[projectId]/github/route.ts` | Fetches project link metadata and server-computed suggested commit message |
-| `app/api/projects/[projectId]/github/push/route.ts` | Executes push and streams real-time SSE progress events |
+| `backend/src/routes/github.routes.ts`, `controllers/github.controller.ts` | `GET /api/github/connect` (starts the OAuth redirect, skipped when already connected with the needed scopes), `/callback` (completes it and stores the encrypted token), `/status` (configured / connected / login) and `/repos` (the repository picker) |
+| `backend/src/routes/projects.routes.ts`, `controllers/github.controller.ts`, `lib/github/github.service.ts` | `GET /api/projects/:id/github` (the project's repo link and a suggested commit message) and `POST /api/projects/:id/github/push` (runs the push and streams SSE progress) |
 | `components/workspace/github-push-dialog.tsx` | Push dialog with connection states, repository/branch controls, and live step progress |
 | `db/schema.ts` | `github_connections` and `project_github_links` tables |
 
@@ -657,7 +672,7 @@ sequenceDiagram
     API->>GH: Push eas.json, workflow, report script, and patched app.json
     API->>GH: Seal & PUT Actions secrets (EXPO_TOKEN, PUBLISH_WEBHOOK_SECRET)
     API->>GH: POST /actions/workflows/eas-build.yml/dispatches
-    API-->>UI: { buildId }
+    API-->>UI: { ok, buildId }
     GH->>EAS: eas build --platform <platform> --profile <profile> --wait --json
     EAS-->>GH: Build finished / failed (artifactUrl, error)
     GH->>WH: POST /api/publish/webhook (HMAC-signed report-build.js)
@@ -704,15 +719,9 @@ sequenceDiagram
 | `lib/publish/expo-connect.ts` | Personal Access Token validation via Expo GraphQL API, AES-GCM encryption, and connection management |
 | `lib/publish/builds.ts` | Query helpers for build row lifecycle (`createQueuedBuild`, `markDispatched`, `markReady`, `markFailed`) |
 | `lib/publish/run-publish.ts` | End-to-end native publish orchestration: assemble files → patch `app.json` → dispatch via `dispatchProjectWorkflow` |
-| `app/api/projects/[projectId]/publish/route.ts` | Endpoint to validate targets, insert queued build, and trigger native publish workflow |
-| `app/api/projects/[projectId]/publish/web/route.ts` | POST: triggers web deploy with atomic claim; GET: returns current project web deployment |
-| `app/api/projects/[projectId]/builds/route.ts` | Returns ordered list of builds for a project (refetched by the Publish dialog whenever the status stream reports a change) |
-| `app/api/projects/[projectId]/builds/[buildId]/retry/route.ts` | Retries a failed build by dispatching a new build attempt row |
-| `app/api/publish/webhook/route.ts` | Unauthenticated, HMAC-verified webhook receiving native build results from GitHub Actions |
-| `app/api/publish/web-webhook/route.ts` | Unauthenticated, HMAC-verified webhook receiving web deploy stage pings and terminal results |
-| `app/api/expo/connect/route.ts` | Validates and saves an Expo Personal Access Token |
-| `app/api/expo/status/route.ts` | Reports whether current user has an active Expo connection |
-| `app/api/expo/disconnect/route.ts` | Disconnects the user's Expo account |
+| `backend/src/routes/projects.routes.ts`, `controllers/publish.controller.ts`, `lib/publish/publish.service.ts` | `POST /api/projects/:id/publish` (validate target, insert the queued build, dispatch the native workflow), `GET .../builds`, `POST .../builds/:buildId/retry` (a new row, the old failure stays), `POST .../builds/:buildId/stop`, and `GET` / `POST` / `DELETE .../publish/web` (current deployment and run history; claim and dispatch; stop). Refetched by the dialogs whenever the status stream reports a change |
+| `backend/src/routes/publish.routes.ts` | `POST /api/publish/webhook` and `/web-webhook`: unauthenticated, HMAC-verified receivers for native build results and web-deploy stage pings and results. Mounted before the JSON body parser so the raw body can be signature-checked |
+| `backend/src/routes/expo.routes.ts` | `POST /api/expo/connect` (validate and save a Personal Access Token), `GET /api/expo/status`, `POST /api/expo/disconnect` |
 | `db/schema.ts` | `builds`, `web_deployments`, `project_app_identities`, and `expo_connections` tables with partial unique index |
 | `.github/workflows/eas-build.yml` | Generated GitHub Actions workflow running in user's repo to execute EAS build |
 | `.github/workflows/eas-web-deploy.yml` | Generated GitHub Actions workflow running in user's repo to export web and deploy via EAS Hosting |
@@ -781,7 +790,7 @@ consistently."
 
 ---
 
-## 12. Asset/file serving
+## 13. Asset/file serving
 
 **What it does**: images and other binary assets attached to a prompt, or generated/
 used by a project, are stored in S3-compatible storage and served back through the
@@ -811,11 +820,11 @@ flowchart TD
 | File | Role |
 |---|---|
 | `lib/storage.ts` | Upload/fetch helpers against S3-compatible storage (AWS SDK) |
-| `app/api/app-files/[projectId]/[...key]/route.ts` | Serves a stored asset by key, scoped to a project |
+| `backend/src/routes/app-files.routes.ts`, `controllers/app-files.controller.ts` | `GET /api/app-files/:projectId/*key`: serves a stored asset by key, scoped to a project, with `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cache-Control: private, max-age=86400, immutable`; a missing or foreign key is a plain-text 404 |
 
 ---
 
-## 13. Homepage: project cards, previews, and public sharing
+## 14. Homepage: project cards, previews, and public sharing
 
 **What it does**: signed-in users see their own projects on the homepage as cards
 with a live, always-current mini preview of the app (not a stale screenshot) and a
@@ -842,7 +851,7 @@ flowchart TD
 **Step by step, in plain English**:
 
 1. Every project card's preview is a real, live render of the app's first screen — it lazily mounts the same sandboxed iframe runtime the workspace canvas/preview uses (`RuntimeFrame`/`AppRuntimeProvider`), scaled down. There's no separate screenshot pipeline to keep in sync.
-2. The three-dot menu on an owner's card calls one small owner-only route per action: rename and delete share `app/api/projects/[projectId]/route.ts` (PATCH/DELETE), duplicate and visibility each get their own sub-route, and Export reuses the existing `export/zip` route.
+2. The three-dot menu on an owner's card calls one small owner-only route per action: rename and delete share `PATCH` / `DELETE /api/projects/:id`, duplicate and visibility each get their own sub-route, and Export reuses the existing `export/zip` route.
 3. Turning "Share" on sets `projects.is_public = true` and generates a `public_slug` the first time (kept stable afterward). That's what makes the project show up in `GET /api/public/projects` and resolvable at `/p/[slug]`. The same toggle is also reachable from inside the workspace itself, via the header's Export menu → "Share project…" (`components/workspace/workspace-header.tsx`'s `ShareDialog`), which calls the identical `visibility` endpoint.
 4. A signed-out visitor clicking a public card never gets the owner's real data or connected backend: the preview always runs against a brand-new `LocalBackend` (seeded from the project's own sample data, isolated to the visitor's browser), regardless of what the project is actually configured to use.
 5. The same public payload (`screens`, `themes`, `dataModel`, `files`) also powers a standalone `/p/[slug]` page, so a shared link works for someone who never visits the homepage gallery.
@@ -860,12 +869,70 @@ flowchart TD
 | `app/p/[slug]/page.tsx` | Standalone public page for a shared link (server-fetches, no client round trip) |
 | `db/projects.ts` | `renameProject`, `deleteProjectForUser`, `duplicateProject`, `setProjectVisibility`, `listPublicProjects`, `getPublicProjectBySlug` |
 | `db/sql/project-visibility.sql` | Adds `is_public` / `public_slug` to `projects` |
-| `app/api/projects/[projectId]/route.ts` | PATCH (rename) / DELETE |
-| `app/api/projects/[projectId]/duplicate/route.ts` | POST |
-| `app/api/projects/[projectId]/visibility/route.ts` | PATCH |
-| `app/api/public/projects/route.ts` | GET (unauthenticated list) |
-| `app/api/public/projects/[slug]/route.ts` | GET (unauthenticated single-project preview payload) |
-| `lib/app-runtime/app-doc.ts` | `projectFilesFromDoc`, `plannedRoutesFromScreens` — shared helpers also used by the workspace |
+| `backend/src/routes/projects.routes.ts`, `controllers/projects.controller.ts` | `PATCH` / `DELETE /api/projects/:id` (rename; delete, which also removes the stored assets), `POST .../duplicate`, `PATCH .../visibility` and `PUT .../design` (the project's own design.md) |
+| `backend/src/routes/public.routes.ts`, `controllers/public.controller.ts` | `GET /api/public/projects` (the 24 most recently updated public projects) and `GET /api/public/projects/:slug` (the single-project preview payload), both unauthenticated |
+| `shared/app-runtime/app-doc.ts` | `projectFilesFromDoc`, `plannedRoutesFromScreens` — shared helpers also used by the workspace |
+
+---
+
+## 15. Images: seed photos, AI generation, uploads
+
+**What it does**: gives a generated app real pictures, and lets you swap the picture on any element. There are three separate mechanisms.
+
+**The flow**:
+
+```mermaid
+flowchart TD
+    A["Build: the data model has\nrecords with blank image fields"] --> B["fillSeedImages: search the curated\nimage library (Postgres full-text)"]
+    B --> C{"A good match in the\nright category?"}
+    C -- "Yes" --> D["Photo URL (hosted on ImageKit)\nwritten into the seed record"]
+    C -- "No" --> E["Left blank (themed gradient tile)\nand the query is logged as a miss"]
+    F["You select an image in the\ncanvas editor"] --> G{"What do you want?"}
+    G -- "Generate" --> H["POST /api/imagekit/generate:\nAI image, re-hosted on ImageKit"]
+    G -- "Transform" --> I["POST /api/imagekit/transform:\nan ImageKit URL with the effect applied"]
+    G -- "Upload" --> J["POST /api/imagekit/upload:\nyour file on ImageKit"]
+    H --> K["Saved as an imageSrc canvas edit:\na codemod, no AI, verified like any edit"]
+    I --> K
+    J --> K
+```
+
+**Step by step, in plain English**:
+
+1. The AI never writes an image URL. When a collection has an image field it only names a **category** (avatars, beauty, books, clothing, coffee, electronics, fitness, food, home, jewelry, shoes, vehicles).
+2. After the data model is written, `fillSeedImages` looks up one photo per blank image field in a curated library of real photos (stored on ImageKit, indexed in Postgres), using the record's own text plus its collection label. The category is a hard filter, a photo is never reused within one build, and four lookups run at a time.
+3. When nothing fits well enough, the field stays empty on purpose: the app shows a themed gradient tile, which looks better than an unrelated photo. The query is recorded in `image_library_misses` so the library's gaps are visible and can be filled later.
+4. Separately, in the canvas editor's image section you can generate an AI image from a prompt (with a style preset), apply effects such as "remove background" or "upscale" to an image, or upload your own. The result is saved as a normal canvas edit.
+
+**Files involved**:
+
+| File | Role |
+|---|---|
+| `lib/agent/seed-images.ts` | `fillSeedImages`: finds blank `image` fields in the seed records and fills them from the library, four at a time, emitting "Finding product photos (n/total)" |
+| `lib/image-library/match.ts` | `findLibraryImage` (tokenise, drop stopwords, `websearch_to_tsquery`, rank, category filter, `MIN_RANK_THRESHOLD` 0.05) and `tokenizeQuery` |
+| `lib/image-library/misses.ts` | `recordMiss`: upserts the unmatched query and bumps its hit count; never throws |
+| `shared/image-library/categories.ts` | The twelve categories, shared by the data model and the matcher |
+| `db/sql/image-library.sql`, `db/schema.ts` | `image_library` (with a generated weighted `tsvector` and a GIN index) and `image_library_misses` |
+| `backend/scripts/seed-image-library.ts` | Offline bulk import of photos into ImageKit and `image_library` |
+| `lib/imagekit/index.ts` | ImageKit client: credentials from env, prompt-to-transformation parsing (`parsePromptToTransformations`), URL building, uploads (a simulated URL when no private key is set), AI image generation via pollinations.ai |
+| `backend/src/routes/imagekit.routes.ts`, `controllers/imagekit.controller.ts` | `POST /api/imagekit/generate`, `/transform`, `/upload` |
+| `components/workspace/element-editor/image-section.tsx` | The editor UI that calls those three routes and saves the result as an `imageSrc` edit |
+
+---
+
+## 16. Model usage metering
+
+**What it does**: records what every AI call cost, so spend can be looked at per project, per run, per build step and per screen.
+
+**How it works**: every model call that succeeds writes one row to `llm_usage`: input, output, cached and reasoning tokens, the cost the AI gateway reports (in INR, with its input and output parts), the agent's name, the model and the latency. The agents SDK drops the gateway's `cost` field, so the code reads the raw usage itself, from the reply for non-streaming calls and from the last stream chunk for streaming ones. Which run, project, step and screen a call belongs to is carried in an `AsyncLocalStorage` context (`withUsageContext`), so the adapters that make the calls never need those ids passed in, and parallel screens each keep their own. Recording is fire-and-forget and never throws, so metering can't slow or fail a build; a call that errors returns no usage and is not recorded. The table has no foreign keys, so history outlives a deleted project, and per-run views group by `run_id` because finished `agent_runs` rows are pruned after two days.
+
+**Files involved**:
+
+| File | Role |
+|---|---|
+| `lib/usage/context.ts` | `withUsageContext` / `currentUsageContext`: the implicit run, project, step and screen ids |
+| `lib/usage/record.ts` | `usageRow`, `rawUsageOf`, `recordModelCall`: shape one call into a row and insert it |
+| `db/sql/llm-usage.sql`, `db/schema.ts` | The `llm_usage` table and its `(project_id, created_at)` and `run_id` indexes |
+| `lib/agent/agents.ts`, `lib/verify/coder.ts`, `lib/app-backend/cloudhike/provision.ts` | The call sites that record usage |
 
 ---
 
@@ -880,10 +947,11 @@ inside a gate. These sections assume you've read the matching feature section ab
 
 ## D1. The agent run lifecycle (mutex, heartbeat, SSE resume)
 
-**What problem this solves**: only one AI job should ever run on a project at once,
-runs must survive a server restart or a crashed worker, and a client should be able
-to refresh mid-run and pick up exactly where the stream left off — without an
-in-memory server state that would break all three of those guarantees.
+**What problem this solves**: only one AI run should ever exist on a project at once,
+a run that dies with its server must not leave the project locked forever, and a
+client should be able to refresh mid-run and pick up exactly where the stream left
+off. A run executes inside one backend process (there is no job queue), so a restart
+ends it; what is durable is the lock and the event log, not the execution.
 
 ```mermaid
 sequenceDiagram
@@ -891,7 +959,7 @@ sequenceDiagram
     participant API as agent route
     participant RS as run-store.ts
     participant DB as Postgres
-    participant W as Worker (executeRun)
+    participant W as executeRun (in-process)
 
     C->>API: POST agent {action}
     API->>RS: wait out a repair / canvas-edit run (≤60s), then openRun(projectId)
@@ -931,18 +999,21 @@ sequenceDiagram
   ordering.
 - **Resuming a stream is "replay the log from your cursor," not "hope the socket
   stayed open."** A client that (re)connects sends its last-seen `seq`; the server
-  reads `agent_events WHERE seq > cursor` in a loop. When the run executes in the same
-  process (the inline runner), each flush wakes its followers immediately through an
-  in-memory `EventEmitter`; otherwise (a queue worker elsewhere) they poll every 150ms
-  while actively streaming, 500ms once idle. They also separately poll the `agent_runs` row itself every 3s to
+  reads `agent_events WHERE seq > cursor` in a loop. When the stream is served by the
+  same process that executes the run (the normal case), each flush wakes its followers
+  immediately through an in-memory `EventEmitter`; otherwise (a reconnect that lands on
+  another server instance) they poll every 150ms while actively streaming, 500ms once idle. They also separately poll the `agent_runs` row itself every 3s to
   notice a run finishing without a trailing event. A brand-new joiner gets a
   synthetic `snapshot` event (the current folded state) instead of being forced to
   replay every delta from the beginning.
 - **In-process state is deliberately almost nothing.** `registry.ts`'s `LiveRun` is
   just `{projectId, runId, emit}` — a place to push events, not a place that holds
   "what happened so far." The actual run snapshot is *derived* on demand from the
-  persisted event log (`foldSnapshot`). This is what makes a run resumable from a
-  *different* server process than the one that started it.
+  persisted event log (`foldSnapshot`). This is what lets any server process serve a
+  reconnecting client, though only the process that started the run can keep executing
+  it. At startup the backend also fails any run still `queued` from before the restart
+  (`failOrphanedQueuedRuns`), so a project doesn't keep rejoining it; finished runs are
+  kept for two days.
 
 ---
 
@@ -951,23 +1022,39 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     A["User message +\nlast 40 messages of history"] --> B["historyToInput:\nbuild system prompt with\nattached assets, built screens,\nand the EXACT current plan JSON"]
-    B --> C["Stream the planner model"]
-    C --> D["TagStreamFilter strips\n&lt;plan&gt;...&lt;/plan&gt; tags live"]
-    D --> E["UI sees screen names appear\nbefore the plan JSON is even complete"]
-    C --> F["parsePlannerReply on completion"]
+    B --> C["Stream the planner model\n(prose + tool call, one reply)"]
+    C --> D["Prose deltas go straight to the chat;\nthe tool call's arguments arrive on\na separate channel"]
+    D --> E["UI sees screen names appear\nbefore the plan JSON is even complete\n(plan_progress from the partial JSON)"]
+    C --> F["toolCallsToPlannerReply on completion"]
     F --> G{"Reply shape?"}
     G -- "edit, but user\nclearly asked for a\nNEW screen" --> H["Fuzzy word-match check\n(Damerau-Levenshtein, catches\ntypos like 'screeb')"]
     H --> I["Re-ask planner once with\na nudge forcing a full plan"]
+    G -- "no tool call, but a plan\nwritten as JSON in the prose" --> P["planInProse: salvage it"]
     G -- "plan JSON is malformed" --> J["Ask a cheap 'planFixer' model\nto repair ONLY the JSON syntax\n(no re-planning)"]
-    G -- "valid plan or edit" --> K["Done — show plan or\napply the edit"]
+    G -- "valid plan, edit,\nor approve_build" --> K["Done: save the message,\nshow the plan, or apply the edit"]
 ```
 
+- The planner replies with prose *and* one of three tool calls: `propose_plan` (an
+  `AppPlan`), `request_edit` (`targets` + `instruction`, a small change to built
+  screens) or `approve_build` (the user said yes). There is no tag content to hide any
+  more: every text delta is prose for the chat, and the plan arrives as the tool call's
+  arguments, which `ToolCallStreamAccumulator` rebuilds from the raw stream chunks.
+- A plan that arrives as JSON inside the prose (the model forgot to call the tool) is
+  salvaged by `planInProse` and logged as a warning; a plan that fails validation goes to
+  the plan fixer.
+- An `edit` is only honoured when the app has built screens; otherwise it is dropped. An
+  approval counts only if a plan exists. A revision that merely adds screens to a built app
+  is built immediately (`onlyAddsScreens`, below) and anything else waits in
+  `awaiting_approval`.
+- The first plan renames the project to the plan's `appName` (a `project` event updates the
+  header), and a reply that asks the user for a public API instead of planning saves
+  `apiQuestion` and returns the project to `draft`, so the question is asked only once.
 - The planner always sees the **current plan verbatim**, not a description of it —
   this matters because a later check (`onlyAddsScreens`) does an exact structural
   diff between the old and new plan to decide whether a revision needs
   re-approval; if the model reconstructed unchanged screens slightly differently,
   that diff would misfire.
-- Streaming is resilient to flaky starts: `streamText` retries up to 3 times, but
+- Streaming is resilient to flaky starts: `streamTextWithTools` retries up to 3 times, but
   **only if nothing has streamed yet** — once the first token arrives, a failure
   mid-stream is not retried (you'd get a duplicated partial reply). A
   `finish_reason: "length"` truncation gets a special retry with reasoning disabled
@@ -1014,9 +1101,9 @@ flowchart TD
 - The AI never writes an image URL itself (`lib/agent/prompts.ts`'s data rules: an
   `"image"` field is always `""` in the model's seed JSON). When a collection has an
   image field, the AI also sets that collection's `category` to its closest match from
-  `IMAGE_LIBRARY_CATEGORIES` (`lib/image-library/categories.ts`: `avatars`, `beauty`,
-  `books`, `clothing`, `electronics`, `fitness`, `food`, `home`, `jewelry`, `shoes`,
-  `vehicles`), or omits it if nothing fits. Right after the foundation step produces
+  `IMAGE_LIBRARY_CATEGORIES` (`shared/image-library/categories.ts`: `avatars`, `beauty`,
+  `books`, `clothing`, `coffee`, `electronics`, `fitness`, `food`, `home`, `jewelry`,
+  `shoes`, `vehicles`), or omits it if nothing fits. Right after the foundation step produces
   that data, `lib/agent/seed-images.ts`'s `fillSeedImages()` fills every blank
   `"image"` field. It queries the curated ImageKit library first
   (`lib/image-library/match.ts`, querying `image_library` via Postgres full-text
@@ -1076,10 +1163,13 @@ flowchart LR
     F --> G["commitSnapshot"]
 ```
 
-- **Canvas edits bypass the whole job system.** `applyCanvasEdit` isn't dispatched
-  through `openRun`/`executeRun` at all — it runs synchronously inside the HTTP
-  request handler, because there's no AI call to wait on, just an AST rewrite plus
-  the (fast) verify gates.
+- **Canvas edits bypass the agent run, not the lock.** `applyCanvasEdits` isn't dispatched
+  through `executeRun`: it runs synchronously inside the HTTP request handler, because
+  there's no AI call to wait on, just an AST rewrite plus the (fast) verify gates. It still
+  takes a short-lived project lock (an `agent_runs` row of kind `canvas-edit`, as a crash
+  repair takes one of kind `repair`) so it can't overlap an agent run, and the whole batch
+  is all-or-nothing: edits that can't be placed are reported and skipped, but if the
+  combined change fails verification nothing is saved (`422`).
 - **Crash repair reuses the exact same `runChange` state machine (D6) as a chat
   edit** — the crash message is simply folded into the instruction text sent to the
   model ("X crashed with: ..."), and `repair-cap.ts` (an in-memory
@@ -1131,8 +1221,10 @@ A fixed rule list, in order:
 2. **Import resolution** — every import must be a platform module, a `@/`/relative
    path to a real project file, or on an explicit allowlist of npm packages.
 3. **Every `app/*` file needs a default export.**
-4. **Forbidden APIs** — `fetch(`, `XMLHttpRequest`/`WebSocket`, `eval(`/
-   `new Function(` are blocked outright (checked with comments stripped first).
+4. **Forbidden APIs** — `fetch(` is allowed only inside `hooks/` (public APIs are called from
+   a hook of the app, so screens stay on the data-layer boundary); `XMLHttpRequest`/
+   `WebSocket` and `eval(`/`new Function(` are blocked everywhere (checked with comments
+   stripped first).
 5. **Reanimated dependency arrays** — `useAnimatedStyle`, `useDerivedValue`,
    `useAnimatedProps` and `useAnimatedReaction` must end with a dependency array
    (`reanimated_deps`). On device the worklets Babel plugin finds the shared values a
@@ -1144,6 +1236,14 @@ A fixed rule list, in order:
    the theme (dark mode, the theme switcher). A file that already had them keeps its
    count: an edit that doesn't add more only gets a warning, so unrelated edits to
    older screens aren't blocked.
+7. **Data-layer boundary** (`data-boundary.ts`, `data_layer_boundary`) — in an app that has
+   a hook layer, files under `app/` and `components/` may not import a store a hook wraps,
+   `@/data/seed.json`, `@/lib/api`, `axios` or React Query (the root layout, which mounts the
+   `QueryClientProvider`, is exempt). Only an *added* violation blocks a file.
+8. **Loading state** (`loading-state.ts`, `missing_loading_state`) — a screen that
+   destructures a data hook's `items`/`item` must also read that hook's `isLoading`, so only
+   the area the records fill shows a skeleton while a connected app's first call is in flight.
+   `useAuth` is not a data hook; a hook result kept whole (`tasks.isLoading`) is not judged.
 
 ### Typecheck gate (`lib/verify/gates/typecheck.ts`)
 A genuinely **warm, reused** `ts.LanguageService` (not recreated per call) — up to
@@ -1165,9 +1265,14 @@ browser preview runs, not a mock. A few browser APIs jsdom lacks are shimmed
 workaround: jsdom's synthetic `postMessage` doesn't set `MessageEvent.source`, which
 the bundle's own bridge checks before accepting a message — so host→frame messages
 are dispatched manually as `new MessageEvent("message", {data, source: window})` to
-satisfy that check. An in-memory fake backend seeded from the project's sample data
-implements real `db.insert/update/remove` against an in-memory snapshot (everything
-else — auth, file storage, theme/UI calls — is a safe no-op).
+satisfy that check. An in-memory backend seeded from the project's sample data answers
+the app's data calls. A connected screen's `@/lib/api` requests (the `"http"` RPC) are run
+through the **real op dispatcher** on `app-backend/memory.ts`, an in-memory provider that
+follows the CloudHike data API's rules (foreign keys and delete rules, unique sets, derived
+values, nulls-last ordering, keyset cursors), so a screen that filters, pages or expands a
+relation sees what it will see against a database. Access rules are dropped there (seed
+rows have no owner), since the gate checks that screens render and run, not who may do
+what; anything outside that (theme and UI calls) is a safe no-op.
 
 Per screen, the gate: mounts the screen, waits 40ms to settle, then checks for (a)
 any error reported over the bridge, (b) a "blank screen" heuristic (no text, no
@@ -1191,7 +1296,7 @@ reserved for a future on-demand or device-preview-time check.
 flowchart TD
     A["Attempt 1: send prompt,\nget ChangeSet"] --> B{"Verify gates (D5)"}
     B -- "Pass" --> C["state: committed — done"]
-    B -- "Fail, attempts used < 4" --> D["Append repairPrompt(diagnostics)\nas the next message:\n'Resend the COMPLETE change,\nnot just a diff of the diff'"]
+    B -- "Fail, attempts used < 4" --> D["Append repairPrompt(diagnostics)\nas the next message:\n'Send only what fixes these problems;\nyour change is kept as a draft'"]
     D --> A
     B -- "Fail, 4 attempts used\n(1 initial + 3 repairs)" --> E["state: needs_user,\nreason: exhausted —\n'app is unchanged'"]
 ```
@@ -1200,14 +1305,17 @@ flowchart TD
   rounds. Every attempt — pass or fail — is recorded with timing (`modelMs`,
   `gatesMs`) and emitted to the UI as an `attempt` event, which is what powers the
   attempt log you can see per screen.
-- The repair prompt explicitly tells the model the app is *unchanged* (nothing was
-  applied) and that it must resend the **entire** `ChangeSet`, not a patch — this
-  avoids a whole class of bugs where a partial repair reply silently drops a file
-  the model thinks is "already fine."
+- The repair prompt tells the model nothing was applied (the app is unchanged) and that
+  its previous change is **kept as a draft and the reply is applied on top of it**: send
+  only what fixes the problems, preferably as small `edit_file` SEARCH/REPLACE hunks
+  against each file as it last wrote it (it may have gained an import line since), with
+  `write_file` only when most of a file changes. Files it doesn't mention stay as written,
+  and a `patch_manifest` call replaces the previous one. This is what makes a repair
+  round take seconds rather than a whole-file rewrite.
 - Diagnostics text fed into the repair prompt is capped at 12 lines
   (`[gate] file:line:col message`, warnings excluded, with a "…and N more" tail) so
   a screen with many small issues doesn't blow the prompt budget.
-- If the model replies with only a clarifying `<question>` and no code at all, the
+- If the model replies with only a clarifying `ask_question` call and no code at all, the
   loop exits immediately as `needs_user`/`"question"` — no gate run happens, because
   there's nothing to verify yet.
 - `runChange` itself never touches the database — it only returns a verified
@@ -1223,7 +1331,7 @@ flowchart TD
 flowchart TD
     A["Chat message arrives"] --> B{"Does the project already\nhave ready screens + a manifest?"}
     B -- "No" --> C["Skip the router entirely —\ngo straight to the full planner"]
-    B -- "Yes" --> D["One cheap, fast LLM call\n(maxTokens: 800,\ntagged-reply format)"]
+    B -- "Yes" --> D["One cheap, fast LLM call\n(maxTokens: 800,\none `classify` tool call)"]
     D --> E{"Classified as..."}
     E -- "question" --> F["Answer directly from\nproject structure —\nno file changes at all"]
     E -- "theme" --> T["runThemeEdit(): apply the\nrouter's color/radius change\nto the theme package —\nno screen rebuilt, no approval"]
@@ -1240,7 +1348,10 @@ planner) rather than guess `"edit"` and risk mis-scoping a change. `add_screen` 
 `structure` are *always* handed to the full planner regardless of what the router
 decides, by design — the router's "win" cases are `question`, `edit` and `theme`.
 
-A message sent from "Edit with AI" on a screen, or with a selected element, skips the
+An answer to a question an earlier edit stopped on skips it too: the edit's `{ instruction,
+targets }` were saved as `pendingEdit` on that message, so the reply resumes the same edit
+(`pendingEditOf`, `resumedInstruction`) instead of being classified as a new request. A
+message sent from "Edit with AI" on a screen, or with a selected element, skips the
 router call entirely: it is an edit of that screen by construction, so it goes straight to
 `runVerifiedEdit` (with `escalate`, so a request that needs a new screen still reaches the
 planner).
@@ -1328,7 +1439,7 @@ completely separate, non-AI compilation step turns that structure into real file
 the same way every time.
 
 **What's actually in one** (simplified from the real Zod schema in
-`lib/manifest/schema.ts`):
+`shared/manifest/schema.ts`):
 
 ```json
 {
@@ -1363,7 +1474,7 @@ A few deliberate design choices worth calling out:
 - Every object is `.strict()` — an unknown field is a validation error, not silently ignored.
 - `presentation: "stack"` screens (like `recipe-detail`) are correctly **not** listed in `navigation.tabs` — they're pushed onto the stack from another screen, not a tab destination.
 - `validateManifest()` checks *cross-references* too, not just shapes: every tab screen must actually be in `navigation.tabs` and vice versa, every `icon` must exist in the app's known icon set, every `collection` reference must point at a real collection. These come back as the same `Diagnostic` shape the verify gates use (gate name `"manifest"`), so a broken manifest is caught the same way a broken screen is.
-- `lib/manifest/migrate.ts`'s `fromLegacy` is what turns a looser, prose-friendly `AppPlan` (see E3 below) into this strict shape — the plan is what the AI reasons in; the manifest is what the compiler trusts.
+- `shared/manifest/migrate.ts`'s `fromLegacy` is what turns a looser, prose-friendly `AppPlan` (see E3 below) into this strict shape — the plan is what the AI reasons in; the manifest is what the compiler trusts.
 
 ---
 
@@ -1501,7 +1612,7 @@ has run yet.
 
 ### E2. Planner produces an `AppPlan`
 
-The planner streams back a tagged `<plan>...</plan>` block (D2), parsed into:
+The planner streams its reply and makes one `propose_plan` tool call (D2); the call's arguments are parsed into:
 
 ```json
 {
@@ -1571,7 +1682,7 @@ Their fonts (Outfit, Space Grotesk, Raleway, Recursive and others) are not in
 
 ### E3-E4. Approval, then conversion to a strict `AppManifest`
 
-Once approved, `fromLegacy` (`lib/manifest/migrate.ts`) turns the plan above into
+Once approved, `fromLegacy` (`shared/manifest/migrate.ts`) turns the plan above into
 the exact `AppManifest` JSON shown in C1 — same three screens, but now
 `navigation.tabs: ["home", "profile"]` is an explicit, validated array, each screen
 has a concrete `icon` from the real icon vocabulary, and a `collections.recipes`
@@ -1715,4 +1826,9 @@ Use this table to jump straight to the section that answers a specific question.
 | What is the manifest, really, and why can't the AI just write nav code? | C1 |
 | What is `@/kit` and why does the AI have to use it? | C2 |
 | Can I see real JSON for a plan / manifest / ChangeSet, start to finish? | Part E |
-| How does login work? | §9 |
+| How does login work? | §12 |
+| What are the different AI agents, and what can each one do? | §2a |
+| Where do the pictures in a generated app come from? | §15 |
+| Where can I see what each AI call cost? | §16 |
+| What happens when I connect or disconnect a backend? | §8 |
+| How do exports and publishing work? | §9, §10, §11 |

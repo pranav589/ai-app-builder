@@ -7,9 +7,12 @@ An interactive version of this doc was also published as a Claude Artifact.
 ## Cross-cutting conventions
 
 - **Base URL**: `http://localhost:4000` (or `process.env.NEXT_PUBLIC_API_URL` on the frontend).
-- **Auth**: Authenticated routes require user session via `anything_session` cookie or `Authorization: Bearer <token>` (supported for future mobile clients). Handled by `backend/src/middleware/requireUser.ts`. The cookie holds an opaque session token (see `user_sessions` in `docs/architecture.md`), and `POST /api/auth/sign-out` revokes it immediately. Returns `401` if signed out, `404` if project doesn't exist or isn't owned by the user, and `503` if database is unreachable.
-- **CSRF guard**: Mutating routes validate request origin / content type headers.
-- **Error shape**: JSON error responses are `{"error": string}`, optionally with extra fields (`fieldErrors`, `extraFiles`, `reconnect`).
+- **Auth**: Authenticated routes require user session via `anything_session` cookie or `Authorization: Bearer <token>` (supported for future mobile clients). Handled by `backend/src/middleware/requireUser.ts` (`401 {"error":"Unauthorized"}` when the token is missing or doesn't resolve to a user). `optionalUser` is used where a signed-out caller is fine (GitHub/provider OAuth callbacks, `GET /api/github/status`, `GET /api/expo/status`). `requireProjectOwner` (`middleware/requireProjectOwner.ts`) answers `404 {"error":"Project not found."}` when `:projectId` (or `?projectId=`) isn't the caller's. The cookie holds an opaque session token (see `user_sessions` in `docs/architecture.md`), and `POST /api/auth/sign-out` revokes it immediately. Returns `503` if the database is unreachable.
+- **CSRF guard** (`middleware/origin.ts`): `requireTrustedOrigin` rejects a request whose `Origin` header isn't an allowed frontend origin (`http://localhost:3000`, `FRONTEND_URL`, `*.local`, LAN `192.168.*`/`10.*`, and anything outside production) with `400 {"error":"Bad request"}`; a request with no `Origin` passes. `requireTrustedOriginJson` also requires `Content-Type: application/json`. Both are on every mutating route that browsers call, so a cross-site form POST can't act as the user.
+- **CORS**: `cors()` with credentials, using the same origin allowlist. The one exception is `/api/app-runtime/**`, mounted first with its own wildcard CORS and no cookies, because built apps (APK, Expo, web, ZIP/GitHub exports) call it from anywhere.
+- **Body limits**: JSON and urlencoded bodies up to 15 MB. The publish webhooks get the raw body (`express.raw`) so their HMAC can be verified.
+- **Error shape** (`middleware/errorHandler.ts`): JSON error responses are `{"error": string}`, optionally with extra fields (`fieldErrors`, `extraFiles`, `reconnect`). An error that carries a machine-readable `code` is sent as `{"error": code, "message": string}`. An unexpected failure is always `500 {"error":"Internal Server Error"}` with the real message only in the server log, and a down database is `503`.
+- **Status codes by convention**: `400` malformed input or a failed origin/content-type guard, `401` signed out, `404` not found *or* not yours (the two are never distinguished), `409` the project is busy or a precondition isn't met, `413` upload too large, `422` the request was understood but nothing could be applied (canvas edits), `503` a dependency is unavailable.
 - **Layered Architecture**: Express Router (`backend/src/routes/*`) -> Controller (`backend/src/controllers/*`) -> Domain Services (`backend/src/services/*`) -> Database (`backend/db/*`). Controllers never touch the DB directly.
 
 ---
@@ -17,7 +20,7 @@ An interactive version of this doc was also published as a Claude Artifact.
 ## Projects
 
 ### `GET /api/projects/:projectId/workspace`
-Assembles all project data required for workspace SSR loading and initial hydration (project details, initial message history, signed asset URLs, backend info, feature flags).
+Assembles everything the workspace needs in one call, for SSR loading and hydration: the project (with its stored app already unpacked into screens, theme package, data model and files), its uploaded assets with signed URLs, the app's backend, and the chat history.
 
 - **Auth**: required (401 if signed out, 404 if not found/unauthorized)
 - **Request**: none
@@ -29,32 +32,37 @@ Assembles all project data required for workspace SSR loading and initial hydrat
     "id": "proj-1700000000000-a1b2c3",
     "name": "Recipe Tracker",
     "prompt": "Build a recipe tracker app",
-    "status": "ready",
+    "phase": "ready",
+    "platform": "mobile",
     "createdAt": "2026-11-10T12:00:00.000Z",
-    "themeColor": "#8b5cf6",
-    "previewScreens": { "v": 2, "screens": ["..."] },
+    "assets": [{ "id": "a1", "name": "logo.png", "type": "image/png", "size": 20480, "url": "https://signed.example/logo.png?sig=..." }],
+    "screens": [{ "id": "home", "name": "Home", "state": "ready", "path": "app/(tabs)/home.tsx", "code": "..." }],
+    "themes": { "themes": ["..."], "activeId": "light", "hash": "..." },
+    "dataModel": { "collections": ["..."], "settings": {}, "user": { "name": "Alex" }, "hash": "..." },
+    "files": { "app/_layout.tsx": "..." },
+    "backend": { "provider": "local" },
+    "backendInfo": null,
+    "backendProviders": [{ "id": "cloudhike", "configured": true, "accountConnected": true }],
     "isPublic": false,
     "publicSlug": null,
     "designDoc": null
   },
-  "initialMessages": [],
-  "signedAssetUrls": {},
-  "backendProviders": [{ "id": "cloudhike", "configured": true, "accountConnected": true }],
-  "hasBackend": false,
-  "backendInfo": null,
-  "hasGitHub": false,
-  "hasExpo": false,
-  "flags": {
-    "enableCustomDomain": false,
-    "enableCustomCode": true
-  }
+  "messages": [
+    { "id": "m1", "sender": "user", "kind": "standard", "text": "Build a recipe tracker app", "createdAt": "2026-11-10T12:00:00.000Z", "assets": ["..."] },
+    { "id": "m2", "sender": "assistant", "kind": "plan", "text": "...", "plan": { "appName": "..." }, "createdAt": "..." }
+  ]
 }
 ```
+
+- `phase` is the project's agent phase: `draft`, `planning`, `awaiting_approval`, `generating` or `ready` (an unknown stored value reads as `draft`).
+- `themes` and `dataModel` are `null` until the foundation step has run. `files` holds every project file except the screens (layouts, components, platform modules, config); for an app generated before the backend redesign, the response swaps in the remote-backend data layer the same way an export does (`withBackend`).
+- `backend` is the stored backend config (`{ "provider": "local" }`, or `{ provider, projectRef, region? }` once connected); `backendInfo` is its public status (see `GET .../backend`); `backendProviders` says which providers are configured on the server and which the user has linked. Credentials are never included.
+- `messages` is the chat, oldest first, capped at 200. Each is a `StoredMessage` (`id`, `sender`, `kind` = `standard` \| `plan` \| `build`, `text`, `createdAt`, plus `plan` / `build` / `version` / `element` where they apply). The uploaded `assets` are attached to the first user message only.
 
 ---
 
 ### `GET /api/projects`
-List the current user's projects.
+List the current user's projects: the 60 most recently created, newest first.
 
 - **Auth**: required (401 if signed out)
 - **Request**: none
@@ -163,8 +171,8 @@ kept (not rotated) across future toggles.
 
 ### `GET /api/public/projects`
 Public, unauthenticated list of projects their owners have made public, for
-the signed-out homepage gallery. Only public-safe fields are returned (no
-`prompt`, `assets`, or `userId`).
+the signed-out homepage gallery: the 24 most recently updated. Only public-safe
+fields are returned (no `prompt`, `assets`, or `userId`).
 
 - **Auth**: none
 
@@ -237,6 +245,11 @@ assets=<file2.png>
 { "error": "Those files are too large to upload together." }
 ```
 
+**Other errors** (`shared/project-rules.ts` holds the limits, so the browser checks the same numbers first):
+- `400` `"Describe the app you want to build."` (empty prompt), `"Keep your prompt under 4000 characters."`, `"Attach at most 8 files."`, a per-file problem (each asset at most 10 MB; allowed types are PNG, JPEG, WebP, GIF, PDF, plain text, Markdown, JSON and CSV), or a design-file problem (`"The design file is empty."`, binary content, over 40 KB).
+- `413` is returned both for a request whose `Content-Length` exceeds 26 MB (25 MB of assets plus 1 MB of form overhead) and when the attached files total more than 25 MB.
+- `500` `"We couldn't create your project. Please try again."` (the insert or an upload failed; uploaded files are removed).
+
 **Notes**: uploads land in storage first, then the `projects` + first `messages`
 row are inserted in one DB transaction (`engine` is always `"verified"`). If the
 DB insert fails, already-uploaded files are deleted.
@@ -250,7 +263,18 @@ The main driver — chat, plan approval, and backend-connect all go through this
 one endpoint. **Response is a Server-Sent Events stream**, not a single JSON body.
 
 - **Auth**: required + project ownership
-- **Request body**: `{ action, text?, screenId?, element?, provider?, services? }` (`provider` is a backend provider id from `shared/app-backend/providers.ts`, default `"cloudhike"`; used by `action: "backend"`)
+- **Request body**: `{ action, text?, screenId?, element?, provider?, services? }`
+  - `action` is one of `start`, `resume`, `message`, `approve`, `backend` (anything else is `400 "Bad request"`).
+  - `text` is trimmed; required (non-empty) for `message`, at most 4000 characters for any action (`MAX_PROMPT_LENGTH`).
+  - `screenId` / `element` attach the chat message to a screen or to a tapped canvas element (`shared/agent/element-context.ts`), so "this" or "it" means something specific. The server routes such a message straight to a targeted edit, with no classification call.
+  - `provider` is a backend provider id from `shared/app-backend/providers.ts` (`cloudhike` or `supabase`, default `cloudhike`); `services` lists the services to set up. Both are used only by `action: "backend"`.
+
+| `action` | What the server does |
+|---|---|
+| `start` / `resume` | Opens (or reconnects to) the run the project's state calls for, without saving a message. Project status `draft` or `planning` → `plan` task; `generating` → `generate` task (continues an interrupted build); otherwise a `plan` task only if the last chat message is the user's. If a run is already live these **join it** (a snapshot, then live events) instead of returning 409. If there is nothing to do, a short stream of `phase` + `done` comes back. |
+| `message` | Saves the user's message, then runs a `plan` task: the router, API gate and planner (see `docs/architecture.md` §3). |
+| `approve` | Saves the approval message (`text`, default "Looks good, start building."), then runs a `generate` task. `409` if the project has no plan yet. |
+| `backend` | Runs a `backend` task: provisions the project's backend on `provider` and converts the app's data layer. `409` + `reconnect: true` if the creator hasn't linked that provider account. |
 
 **Sample request — chat message**
 ```json
@@ -267,12 +291,33 @@ one endpoint. **Response is a Server-Sent Events stream**, not a single JSON bod
 { "action": "backend", "provider": "cloudhike", "services": ["postgres", "auth", "storage"] }
 ```
 
-**Response**: `text/event-stream`, one JSON event per line, union of event types
-from `lib/agent/types.ts`:
+**Response**: `text/event-stream`, one `data: <JSON>` event per frame. The event type
+is the `AgentEvent` union in `shared/agent/types.ts`:
+
+| `type` | Payload | Meaning |
+|---|---|---|
+| `phase` | `phase`: `draft` \| `planning` \| `awaiting_approval` \| `generating` \| `ready` | The project's phase changed |
+| `status` | `text`, `since?` (epoch ms) | A progress label; sent only when the label changes, the client counts elapsed seconds from `since` |
+| `project` | `name` | The project was named (after the first plan) |
+| `message_start` / `text` / `message_done` | `id`; `id` + `delta`; `message` (`StoredMessage`) | An assistant chat message streams in, then is stored |
+| `plan_progress` | `screens: string[]` | Screen names the planner has proposed so far |
+| `build_start` | `message`, `screens` | A build began; the chat shows a build card with these pending screens |
+| `foundation` | `themes`, `data` | The theme package and data model the screens are built on |
+| `files` | `files: Record<path, code>` | Non-screen project files (layouts, components, config), whole set |
+| `screen_start` / `screen_delta` / `screen_done` | `id`, `index`, `total`; `id` + `delta`; `screen` (`GeneratedScreen`) | One screen streams in; a retry that rewrites the file resets the live draft |
+| `build_progress` | `messageId`, `build` | Per-screen states (`pending`, `generating`, `ready`, `error`) |
+| `snapshot` | `status`, `message?`, `screen?` | Catch-up state sent first when a client joins a live run |
+| `backend` | `backend` (`BackendInfo`) | The app's backend changed (setting up, ready, failed) |
+| `run_state` | `state`, `round?` | Verified-engine state: `received`, `routed`, `planned`, `writing`, `verifying`, `repairing`, `committed`, `answered`, `needs_user`, `failed` |
+| `attempt` | `n`, `modelMs`, `gatesMs`, `ok`, `failedAt?`, `diagnostics?`, `tokens?` | One model call plus its gate run (`failedAt` is `manifest`, `parse`, `policy`, `tsc`, `render`, `bundle` or `uiFreeze`) |
+| `error` | `message`, `retryable` | The run failed; it is followed by `done` |
+| `busy` | none | Another run holds the project |
+| `done` | none | Terminal event; the stream closes after it |
+
 ```
 data: {"type":"phase","phase":"planning"}
 
-data: {"type":"status","text":"Thinking about your app...","since":1731941400000}
+data: {"type":"status","text":"Reading your message","since":1731941400000}
 
 data: {"type":"text","id":"msg_1","delta":"I'll build a "}
 
@@ -295,14 +340,13 @@ data: {"type":"done"}
 ```json
 { "error": "The agent is still working. Wait for it to finish, then send your message." }
 ```
-Other cases: `400` bad request / empty message / message too long, `401` signed
-out, `404` project not found, `409` plan not ready to approve / backend not
-connected yet (`{"error": "...", "reconnect": true}`), `404` unknown backend `provider`, `503` unavailable.
+Other cases:
+- `400` `"Bad request"` (unknown `action`), `"Write a message first."` (empty `message`), `"Keep messages under 4000 characters."`.
+- `401` signed out, `404` `"Project not found."`.
+- `409` `"There's no plan to approve yet."` (`approve`), `"Connect your <Provider> account first."` with `"reconnect": true` (`backend`), `"The agent is still working."` (another run won the mutex).
+- `404`/`400` from an unknown backend `provider` id, `503` database or AI gateway unavailable.
 
-**Notes**: `maxDuration = 800`. One run per project is enforced by a DB mutex
-(`lib/agent/run-store.ts`); the run executes inside the backend process (there is no job queue). The `409` "still working" answer is only for another *agent* run: when the project is
-held by a short runtime-crash repair or canvas edit, the request waits for it (up to 60s) and then starts
-normally, so a message sent right after an edit isn't dropped.
+**Notes**: One run per project is enforced by a DB mutex (`services/agent/run-store.ts`); the run executes inside the backend process (there is no job queue), and its events are stored in `agent_events` so a dropped client can reconnect with `start`/`resume` and pick up mid-run. The `409` "still working" answer is only for another *agent* run: when the project is held by a short runtime-crash repair or canvas edit, the request waits for it (up to 60 s) and then starts normally, so a message sent right after an edit isn't dropped. The HTTP request closing aborts the stream, not the run.
 
 ---
 
@@ -343,7 +387,7 @@ verification (all-or-nothing).
 ```json
 { "error": "Nothing to change.", "failed": [], "extraFiles": { "kit/index.tsx": "…" } }
 ```
-Other cases: `400` malformed body, `409` agent busy, `500` generic failure.
+Other cases: `400` `"Bad request"` (not an array, empty, more than 100 edits, or an edit with no `eid` or no change), `404` unknown project, `409` `"The agent is busy."` (a running agent run; a canvas edit already in progress is waited for, up to ~4 s), `500` `"Couldn't apply that edit."`. Style values over 200 characters, non-editable style keys and an `imageSrc` over 4096 characters are dropped before the codemod runs.
 
 ---
 
@@ -358,9 +402,15 @@ Self-repair after a runtime crash in the preview.
 { "path": "screens/profile.tsx", "message": "TypeError: Cannot read properties of undefined (reading 'name')" }
 ```
 
-**Response 200 — fixed**
+**Response 200 — fixed** (the repaired file comes back so the preview can reload it)
 ```json
-{ "fixed": true }
+{ "fixed": true, "path": "screens/profile.tsx", "code": "export default function Profile() { … }", "screenId": "profile" }
+```
+`screenId` is present when the file is a screen.
+
+**Response 200 — nothing to apply**
+```json
+{ "fixed": false }
 ```
 
 **Response 200 — already tried**
@@ -368,8 +418,9 @@ Self-repair after a runtime crash in the preview.
 { "fixed": false, "reason": "already_tried" }
 ```
 
-**Notes**: `maxDuration = 300`. At most one repair attempt per
-`(project, version, path)` tuple is enforced server-side.
+**Error 409** `{ "error": "The agent is busy." }` (another run holds the project; repairs don't wait) · **Error 500** `{ "error": "Couldn't repair that file." }` (or `"The AI agent isn't configured on the server yet."`).
+
+**Notes**: the repair is one verified change (the Verified coder through the full gate pipeline, `repairFile` in `services/agent/repair.ts`), so a fix that would itself fail verification is not applied. At most one repair attempt per `(project, version, path)` tuple is enforced server-side (`repair-cap.ts`).
 
 ---
 
@@ -404,7 +455,7 @@ Diff a specific version against its parent.
 }
 ```
 
-**Error 400**: `version` path param isn't a positive integer.
+**Error 400**: `version` path param isn't a positive integer. **Error 404**: unknown project, or `{ "error": "That version doesn't exist." }`. For the first version `parentVersion` is `null` and every file shows as added.
 
 ### `POST /api/projects/[projectId]/versions/[version]/restore`
 Restore an older version. **Non-destructive** — creates a *new* version on top of
@@ -419,6 +470,7 @@ history rather than rewriting it.
 ```json
 { "error": "The agent is working on this project right now. Wait for it to finish, then restore." }
 ```
+**Error 400** (version isn't a positive integer), **404** (unknown project, or `"That version doesn't exist."`). A successful restore also refreshes the phone-preview build.
 
 ---
 
@@ -503,9 +555,10 @@ exports) use `POST /api/app-runtime/[projectId]/data` below instead.
 End-user auth for the generated app travels via the `x-app-session` header.
 
 - **Request body**: `{ op, collection?, id?, ...op-specific fields }`
-  Ops: `init`, `snapshot`, `version`, `list`, `get`, `insert`, `update`, `remove`,
+  Ops: `init`, `snapshot`, `version`, `list`, `get`, `query`, `insert`, `update`, `remove`,
   `settings`, `setSetting`, `upload`, `auth.current`, `auth.signUp`, `auth.signIn`,
-  `auth.signOut`, `auth.resetPassword`.
+  `auth.signOut`, `auth.resetPassword`. (`query` is the filtered, sorted, keyset-paged read with
+  relation expansion described under the REST routes below.)
 
 **Sample request — list**
 ```json
@@ -719,32 +772,30 @@ OAuth callback, the URL registered with the provider. **Always a redirect.**
 ## Device preview
 
 ### `GET /api/projects/[projectId]/device`
-Device lane status. **Dev-only — 404 in production.**
+Device lane status: the single local Metro process used by the dev-only "same Wi-Fi" preview (port 8081). **Dev-only — `404 {"error":"Not available."}` in production** (all three lane routes).
 
 **Response 200**
 ```json
 { "status": "running", "url": "exp://192.168.1.50:8081" }
 ```
+`status` is `starting` (process up, Metro not answering yet), `running`, `failed` (with `"error"`, `url: null`), `external` (a lane started from a terminal by `scripts/device-preview.ts`, reported with its `url`) or `stopped` (`url: null`). Only the lane that belongs to *this* project is reported.
 
 ### `POST /api/projects/[projectId]/device`
-Export the project and start a local Metro/Expo process.
+Export the project's files (with the connected backend swapped in, `withBackend`) and start a local Metro/Expo process, stopping any lane that was already running for another project.
 
-**Response 200**
+**Response 200** — returns as soon as the process is spawned; poll `GET` until it is `running`.
 ```json
-{ "status": "starting" }
+{ "url": "exp://192.168.1.50:8081" }
 ```
 
-**Error 409**
-```json
-{ "error": "Metro port 8081 is already in use." }
-```
+**Error 409** (`{ "error": "Metro port 8081 is already in use." }`) when something else holds the port · **Error 503** (`{ "error": "Device dependencies not ready." }`) when the shared Expo dependency install is missing.
 
 ### `DELETE /api/projects/[projectId]/device`
-Stop the device lane (only if this project owns the currently running one).
+Stop the device lane (whichever project's lane is running) and wait for the port to be free.
 
 **Response 200**
 ```json
-{ "status": "stopped" }
+{ "ok": true }
 ```
 
 ---
@@ -784,9 +835,9 @@ Current build status for this project (auth required, owner only).
   "manifestUrl": "exp://192.168.1.50:3000/api/device/proj-abc123/manifest"
 }
 ```
-`platform` (`"android" | "ios"`) is the one platform this build exported. `status` is `"none" | "building" | "ready" | "failed"`. `manifestUrl` is only present when
-`status` is `"ready"`. `stale` is true once `projects.current_version` has moved past the
-version this build was made from (a "Rebuild" prompt in the dialog, not an error).
+`platform` (`"android" | "ios"`) is the one platform this build exported. `status` is `"none" | "building" | "ready" | "failed"`; with `"none"` the body is only `{ "status": "none" }`. `manifestUrl` is `null` unless
+`status` is `"ready"`; its host is the request's `Host` header in production and the machine's LAN IPv4 address (`<lan-ip>:4000`) in development, so a phone on the same network can reach a local backend. `stale` is true once `projects.current_version` has moved past the
+version this build was made from **and** no hot bundle at the current version is already serving those edits (a "Rebuild" prompt in the dialog, not an error). A row stuck at `building` after a server restart is reported as `failed` with `"The build was interrupted because the server restarted. Build again."`.
 
 ### `DELETE /api/projects/[projectId]/device-build`
 Stops a device build that is still `building`: kills its `expo export` if it runs in this backend process, and marks the row `failed` with `"Stopped by you."` (a build orphaned by a backend restart is released the same way).
@@ -795,7 +846,7 @@ Stops a device build that is still `building`: kills its `expo export` if it run
 
 **Response 200**: the same shape as `GET` (`{"status": "failed", "error": "Stopped by you.", ...}`)
 
-**Errors**: `404` project not found, `409` (`not_running`) when no build is running.
+**Errors**: `404` project not found, `409` `{ "error": "not_running", "message": "No build is running." }` when no build is running (the machine-readable code is in `error`, per the error-shape convention above).
 
 ### `POST /api/projects/[projectId]/device-build`
 Starts a build (`expo export` for one platform on the project's current files, uploaded to S3; the JS bundle is gzipped) if one
@@ -856,14 +907,15 @@ Download the full project as a standalone, runnable Expo project in a `.zip` arc
 ### `GET /api/github/connect`
 Initiate GitHub OAuth flow with `repo` scope. Sets signed `gh_connect` state cookie and redirects to GitHub.
 
+- **Auth**: required; the project named by `projectId` must be the caller's (404 otherwise)
 - **Query**: `?projectId=<projectId>&reconnect=1`
-- **Response 303**: Redirects to `https://github.com/login/oauth/authorize?...`
+- **Response 303**: Redirects to `https://github.com/login/oauth/authorize?...`. Without `reconnect=1`, an account that is already connected with every required scope skips GitHub and redirects straight to `/workspace/<projectId>?github=connected`. If the server has no GitHub OAuth app configured it redirects to `?github=error&reason=not_configured`.
 
 ### `GET /api/github/callback`
 GitHub OAuth callback handler. Verifies state against `gh_connect` cookie, exchanges code for token, fetches user profile, and stores encrypted token in `github_connections`.
 
 - **Query**: `?code=<code>&state=<state>` (or `?error=access_denied&state=...`)
-- **Response 303**: Redirects to `/workspace/<projectId>?github=connected` (or `?github=error&reason=...`)
+- **Response 303**: Redirects to `/workspace/<projectId>?github=connected`, or `?github=error&reason=denied|expired|not_configured|failed` (`denied` = the user cancelled, `expired` = a stale code, `not_configured` = bad client credentials). Redirects to `/` when the caller isn't signed in and to `/?github=expired` when the state cookie is missing, expired or for another user.
 
 ### `GET /api/github/status`
 Check whether GitHub export is configured on the server and whether the current user has connected their account.
@@ -898,10 +950,11 @@ List repositories accessible to the connected GitHub user for the repository pic
   ]
 }
 ```
-- **Error 401**
+- **Error 401** (never connected, or GitHub rejected the stored token, which is then marked revoked)
 ```json
 { "error": "reconnect" }
 ```
+- **Error 403** `{ "error": "rate_limited", "message": "..." }` when GitHub's API rate limit is hit.
 
 ### `GET /api/projects/[projectId]/github`
 Fetch current GitHub repository linkage and server-computed suggested commit message for a project.
@@ -927,8 +980,9 @@ If unlinked: `"link": null`, `"suggestedMessage": "Export my-mobile-app: 24 file
 ### `POST /api/projects/[projectId]/github/push`
 Push full project to GitHub, streaming real-time SSE progress events.
 
-- **Auth**: required (401 if signed out, 404 if project not found, 409 if GitHub not connected)
+- **Auth**: required (401 if signed out, 404 if project not found, 409 `{ "error": "not_connected", "message": "GitHub account not connected." }` if GitHub not connected, 400 for an invalid `target`: unknown `kind`, or a missing `name` / `owner`)
 - **Headers**: `Content-Type: application/json`
+- **Defaults**: `branch` defaults to `{ "mode": "existing" }` (the repo's default or last-used branch); `message` defaults to `"Update from Tendril"`. The pushed files are the same set as the ZIP export (`selfHost: true`), and the repo link (`project_github_links`) is saved after a successful push.
 - **Request (Create New Repo)**
 ```json
 {
@@ -975,7 +1029,7 @@ Current session, if any.
 ```json
 { "user": { "id": "usr_123", "name": "Pranav", "email": "p@example.com" } }
 ```
-Signed out: `{ "user": null }`.
+Signed out: `{ "user": null }` (an unknown or expired token also clears the cookie). If the session lookup itself fails: `503 { "user": null }`.
 
 ### `POST /api/auth/sign-in`
 **Sample request**
@@ -994,7 +1048,8 @@ Signed out: `{ "user": null }`.
 ```json
 { "name": "Pranav Bakale", "email": "pranav@example.com", "password": "hunter2" }
 ```
-**Response 200**: `{ "user": { ... } }`.
+**Response 200**: `{ "user": { ... } }`, sets the session cookie.
+**Error 400** (same `fieldErrors` shape as sign-in, validated by `shared/auth-validation.ts`; also `name`) and **4xx/5xx from the sign-up service** (same mapping as sign-in; e.g. the email is already registered).
 **Error 500** (partial failure)
 ```json
 { "error": "Your account was created, but we couldn't finish setting it up. Please sign in." }
@@ -1002,6 +1057,79 @@ Signed out: `{ "user": null }`.
 
 ### `POST /api/auth/sign-out`
 **Request**: none. **Response 200**: `{ "ok": true }`.
+
+---
+
+## Images (ImageKit)
+
+Used by the canvas element editor's image section (`frontend/components/workspace/element-editor/image-section.tsx`) to generate, transform and upload the image a selected element shows. The chosen URL is then saved through `POST /api/projects/[projectId]/canvas-edit` as an `imageSrc` edit. All three routes require a signed-in user. Configuration (`backend/src/services/imagekit/index.ts`): `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT` (the `NEXT_PUBLIC_IMAGEKIT_*` names are accepted as fallbacks). Without a private key the routes still answer, with a simulated URL instead of a real upload, so local development works without credentials.
+
+### `POST /api/imagekit/generate`
+Generates an AI image from a text prompt and hosts it on ImageKit.
+
+- **Auth**: required; origin + JSON guard
+- **Request**: `{ "prompt": string, "style"?: "photo" | "minimal3d" | "illustration" | "isometric" | "cyberpunk" | "watercolor" }`. A known `style` appends a style modifier to the prompt; an unknown one is ignored.
+
+**Response 200**
+```json
+{ "ok": true, "imageUrl": "https://ik.imagekit.io/<id>/appforge/ai-generated/ai_1733000000000.jpg", "prompt": "a bowl of ramen" }
+```
+
+**Error 400** `{ "error": "Prompt is required" }` · **Error 500** `{ "error": "Failed to generate AI image" }`
+
+**Notes**: the image itself comes from pollinations.ai (free, no key; 1024×1024), not from the project's AI gateway, which only serves chat completions. The backend downloads it (60 s timeout, since generation is synchronous and slow) and uploads the bytes to `/appforge/ai-generated`, because asking ImageKit to fetch the URL itself times out. With no ImageKit credentials the pollinations URL is returned as-is.
+
+---
+
+### `POST /api/imagekit/transform`
+Builds an ImageKit URL that applies transformations to an existing image. Nothing is uploaded or stored; it only computes a URL.
+
+- **Auth**: required; origin + JSON guard
+- **Request**: `{ "imageUrl": string, "prompt"?: string, "options"?: ImageKitTransformOptions }`
+  - `prompt` is plain language, parsed into transformations: "remove background" → `e-removedotbg`, "shadow" → `e-dropshadow`, "generative fill" / "expand canvas" → `bg-genfill`, "upscale" / "enhance" → `e-upscale`, "retouch" → `e-retouch`, "grayscale" / "black and white" → `e-grayscale`, "sepia" → `e-sepia`, "blur" → `bl-6`. Anything descriptive left over (e.g. "change background to a modern kitchen") becomes `e-changebg-prompt-<text>`.
+  - `options` are structured transforms: `background` (`remove` | `genfill` | a scene), `shadow`, `width`, `height`, `crop`, `quality`, `format` (`auto` | `webp` | `jpg` | `png`), `blur`, `grayscale`, `sepia`, `contrast`, `brightness`, `saturation`, `upscale`, `retouch`, `rawTransform`.
+
+**Response 200**
+```json
+{
+  "ok": true,
+  "transformedUrl": "https://ik.imagekit.io/<id>/photo.jpg?tr=e-removedotbg:e-dropshadow",
+  "appliedTransformations": ["e-removedotbg", "e-dropshadow"]
+}
+```
+
+**Error 400** `{ "error": "imageUrl is required" }` · **Error 500** `{ "error": "Failed to transform image" }`
+
+**Notes**: an existing ImageKit URL has the new steps merged into its `tr` parameter without duplicates; any other URL is routed through ImageKit's proxy form `{endpoint}/tr:{steps}/{host/path}`; a path without a scheme is treated as a path on the configured endpoint.
+
+---
+
+### `POST /api/imagekit/upload`
+Uploads an image to ImageKit (`/appforge/user-uploads`, tags `appforge`, `user-upload`).
+
+- **Auth**: required (no origin/JSON guard, since the body is usually multipart)
+- **Request**: either `multipart/form-data` with a single `file` field (up to 12 MB), or JSON `{ "file": string (base64 data or an http(s) URL), "fileName"?: string }`
+
+**Response 200**
+```json
+{ "ok": true, "url": "https://ik.imagekit.io/<id>/appforge/user-uploads/photo_x1.jpg", "fileId": "6521...", "name": "photo_x1.jpg" }
+```
+
+**Error 400** `{ "error": "File data or URL is required" }` · **Error 500** `{ "error": "Failed to upload image" }`
+
+---
+
+## Health
+
+### `GET /health`
+Liveness probe for the backend process (not under `/api`). Answers without touching the database.
+
+- **Auth**: none
+
+**Response 200**
+```json
+{ "ok": true }
+```
 
 ---
 
@@ -1025,9 +1153,11 @@ Serves a stored asset (image, etc.) by key, scoped to a project.
 Initiates a new native build (`.aab` / `.apk` / `.ipa`) for an Expo project. Pushes the project files and build configurations (`eas.json`, `.github/workflows/eas-build.yml`, `.github/scripts/report-build.js`) to the user's connected GitHub repository, registers secrets (`EXPO_TOKEN`, `PUBLISH_WEBHOOK_SECRET`) via sealed box encryption, and triggers `workflow_dispatch`.
 
 - **Auth**: required (user must own project)
-- **CSRF guard**: required (`isSameOriginJson`)
-- **Prerequisites**: project must be pushed to GitHub (`not_linked` 409), GitHub must be connected (`github_not_connected` 409), Expo PAT must be connected (`expo_not_connected` 409).
+- **CSRF guard**: required (`requireTrustedOriginJson`)
+- **Prerequisites**: project must be pushed to GitHub (`not_linked` 409), GitHub must be connected (`github_not_connected` 409) with the `workflow` scope (`github_workflow_scope_missing` 409: reconnect in the Push dialog), Expo PAT must be connected (`expo_not_connected` 409).
 - **Concurrency**: rejected if an in-progress build exists for `(projectId, platform, format)` (`build_in_progress` 409).
+- **Validation**: `platform` is `android` or `ios`; `format` is `apk` or `aab` for Android and `ipa` for iOS; `version` is a semver string (`1.0.0`, pre-release and build suffixes allowed).
+- **Error shape**: failures here use the coded form `{ "error": "<code>", "message": "<readable text>" }` (see the convention at the top), shown below by `error` alone.
 
 **Sample request**
 ```json
@@ -1038,17 +1168,20 @@ Initiates a new native build (`.aab` / `.apk` / `.ipa`) for an Expo project. Pus
 }
 ```
 
-**Response 200**
+**Response 200** (the GitHub dispatch has already been made when this returns; the build then moves through `queued` → `dispatching` → `building` → `ready` / `failed`, reported by the webhook)
 ```json
 {
-  "buildId": "bld_98765432-abcd-ef01-2345-6789abcdef01"
+  "ok": true,
+  "buildId": "98765432-abcd-ef01-2345-6789abcdef01"
 }
 ```
 
 **Errors**
 - `400 {"error": "invalid_platform" | "invalid_format" | "invalid_version"}`
-- `409 {"error": "not_linked" | "github_not_connected" | "expo_not_connected" | "build_in_progress"}`
-- `401 {"error": "github_auth_expired"}`
+- `404 {"error": "Project not found."}` (an error with a status but no code is just `{ "error": "<message>" }`)
+- `409 {"error": "not_linked" | "github_not_connected" | "github_workflow_scope_missing" | "expo_not_connected" | "build_in_progress"}`
+- `401 {"error": "github_auth_expired"}` (GitHub rejected the token; it is marked revoked)
+- `502 {"error": "github_not_found" | "github_error"}` (usually a token missing `workflow` scope), `500 {"error": "publish_failed"}`
 
 ---
 
@@ -1091,17 +1224,18 @@ Lists all build attempts for a project, ordered latest first. Refetched by `Publ
 Retries a failed build by inserting a **new** build row (preserving historical failed records) and re-running the publish pipeline with the previous target platform, format, and version.
 
 - **Auth**: required (user must own project)
-- **CSRF guard**: required (`isSameOriginJson`)
+- **CSRF guard**: required (`requireTrustedOriginJson`)
 
 **Response 200**
 ```json
 {
-  "buildId": "bld_new_retry_uuid"
+  "ok": true,
+  "buildId": "new-retry-uuid"
 }
 ```
 
 **Errors**
-- `404 {"error": "not_found", "message": "Build not found."}`
+- `404 {"error": "not_found", "message": "Build not found."}` (also when the build belongs to a different project)
 - `409 {"error": "conflict", "message": "Only failed builds can be retried."}`
 - `409 {"error": "not_linked" | "github_not_connected" | "expo_not_connected" | "build_in_progress"}`
 
@@ -1111,7 +1245,7 @@ Retries a failed build by inserting a **new** build row (preserving historical f
 Marks a build that is still `queued`, `dispatching` or `building` as `failed` with `"Stopped by you."`, which frees the platform/format slot so a new build (or **Retry**) can start. It does not cancel the GitHub Actions run, so a late report from that run is ignored once the build has finished.
 
 - **Auth**: required (user must own project)
-- **CSRF guard**: required (`isSameOriginJson`)
+- **CSRF guard**: required (`requireTrustedOriginJson`)
 
 **Response 200**: `{ "ok": true }`
 
@@ -1124,6 +1258,8 @@ Webhook called by the GitHub Actions runner (`.github/scripts/report-build.js`) 
 
 - **Auth**: verified via Stripe-style HMAC-SHA256 signature in `x-publish-signature: t=<timestamp>,v1=<hmac>` header using `PUBLISH_WEBHOOK_SECRET`. No user session.
 - **Idempotent**: always returns 200 if the build was already marked terminal (`ready` or `failed`).
+
+`status` is `ready` only with an `artifactUrl`; anything else (including `ready` with no artifact) marks the build `failed` with `error` or a default message. `easProjectId` / `expoOwner`, when present, are saved on the project's app identity.
 
 **Sample request**
 ```json
@@ -1140,10 +1276,11 @@ Webhook called by the GitHub Actions runner (`.github/scripts/report-build.js`) 
 }
 ```
 
-**Response 200**
+**Response 200** — `{ "ok": true, "status": "ready" | "failed" }`, or `{ "ok": true, "alreadyFinished": true }` for a build that was already terminal.
 ```json
 {
-  "ok": true
+  "ok": true,
+  "status": "ready"
 }
 ```
 
@@ -1158,7 +1295,7 @@ Webhook called by the GitHub Actions runner (`.github/scripts/report-build.js`) 
 Initiates a new web deployment to Expo EAS Hosting for an Expo project. Pushes the project files and web deploy configurations (`eas.json`, `.github/workflows/eas-web-deploy.yml`, `.github/scripts/report-web-deploy.js`) to the user's connected GitHub repository, registers secrets (`EXPO_TOKEN`, `PUBLISH_WEBHOOK_SECRET`), and triggers `workflow_dispatch`.
 
 - **Auth**: required (user must own project)
-- **CSRF guard**: required (`isSameOriginJson`)
+- **CSRF guard**: required (`requireTrustedOriginJson`)
 - **Prerequisites**: project must be pushed to GitHub (`not_linked` 409), GitHub must be connected with `workflow` scope (`github_not_connected` / `github_workflow_scope_missing` 409), Expo PAT must be connected (`expo_not_connected` 409).
 - **Concurrency**: rejected if an in-progress web deployment exists (`deploy_in_progress` 409).
 
@@ -1209,9 +1346,18 @@ Returns the current web deployment record for a project. Refetched by `PublishDi
     "updatedAt": "2026-11-20T12:04:30.000Z",
     "dispatchedAt": "2026-11-20T12:00:05.000Z",
     "lastDeployedAt": "2026-11-20T12:04:30.000Z"
-  }
+  },
+  "runs": [
+    {
+      "id": "run_1", "projectId": "proj_abc", "userId": "usr_xyz", "status": "ready",
+      "url": "https://my-app.expo.app", "repoOwner": "alice", "repoName": "my-app",
+      "workflowRunId": "12345678", "workflowRunUrl": "https://github.com/alice/my-app/actions/runs/12345678",
+      "error": null, "createdAt": "2026-11-20T12:00:00.000Z", "dispatchedAt": "2026-11-20T12:00:05.000Z", "finishedAt": "2026-11-20T12:04:30.000Z"
+    }
+  ]
 }
 ```
+`deployment` is the project's current-state row (`null` before the first deploy); `runs` is its history, newest first, at most 20. A deployment's `status` moves `queued` → `dispatching` → `building` → `deploying` → `ready` / `failed`.
 
 ---
 
@@ -1232,10 +1378,13 @@ Webhook called by the GitHub Actions runner (`.github/scripts/report-web-deploy.
 - **Auth**: verified via Stripe-style HMAC-SHA256 signature in `x-publish-signature: t=<timestamp>,v1=<hmac>` header using `PUBLISH_WEBHOOK_SECRET`. No user session.
 - **Idempotent**: always returns 200 if the deployment was already marked terminal (`ready` or `failed`).
 
+Both `projectId` and `runId` (the `RUN_ID` the workflow was dispatched with; it ties the report to one run so a late report from a superseded run can't overwrite a newer deployment) are required. `status: "ready"` counts only with a `url`; otherwise the run is marked `failed`.
+
 **Sample request (Terminal)**
 ```json
 {
   "projectId": "proj_abc",
+  "runId": "run_1",
   "status": "ready",
   "url": "https://my-app.expo.app",
   "error": null,
@@ -1249,21 +1398,18 @@ Webhook called by the GitHub Actions runner (`.github/scripts/report-web-deploy.
 ```json
 {
   "projectId": "proj_abc",
+  "runId": "run_1",
   "stage": "deploying"
 }
 ```
+`stage` is `building` or `deploying`.
 
-**Response 200**
-```json
-{
-  "ok": true
-}
-```
+**Response 200**: `{ "ok": true, "stage": "building" | "deploying" }` for a ping, `{ "ok": true, "status": "ready", "url": "..." }` or `{ "ok": true, "status": "failed" }` for a terminal report.
 
 **Errors**
-- `400 {"error": "Missing projectId" | "Invalid JSON body"}`
+- `400 {"error": "Missing projectId or runId" | "Invalid JSON body"}`
 - `401 {"error": "Invalid webhook signature"}`
-- `404 {"error": "Deployment not found"}`
+- `404 {"error": "Deploy run not found"}`
 
 ---
 
@@ -1273,7 +1419,7 @@ Webhook called by the GitHub Actions runner (`.github/scripts/report-web-deploy.
 Validates a pasted Personal Access Token against Expo's GraphQL API (`https://api.expo.dev/graphql`), encrypts it via AES-GCM, and upserts an `expo_connections` record.
 
 - **Auth**: required (session user)
-- **CSRF guard**: required (`isSameOriginJson`)
+- **CSRF guard**: required (`requireTrustedOriginJson`)
 
 **Sample request**
 ```json
@@ -1290,8 +1436,8 @@ Validates a pasted Personal Access Token against Expo's GraphQL API (`https://ap
 }
 ```
 
-**Errors**
-- `400 {"error": "missing_token" | "invalid_token"}`
+**Errors** (coded: `{ "error": "<code>", "message": "<readable text>" }`)
+- `400 {"error": "missing_token" | "invalid_token", "message": "..."}` (any `ExpoConnectError` from validating the token is a 400)
 - `401 {"error": "Unauthorized"}`
 
 ---
@@ -1315,7 +1461,7 @@ Checks if the current user has an active connected Expo Personal Access Token.
 Disconnects the current user's Expo account by deleting their `expo_connections` record.
 
 - **Auth**: required (session user)
-- **CSRF guard**: required (`isSameOriginJson`)
+- **CSRF guard**: required (`requireTrustedOriginJson`)
 
 **Response 200**
 ```json
