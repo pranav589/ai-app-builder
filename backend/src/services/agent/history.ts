@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { desc, eq, sql } from "drizzle-orm"
+import { and, asc, desc, eq, sql } from "drizzle-orm"
 
 import { db, messages, projects, type Project } from "@/db"
 import { type AppDoc } from "@app/shared/app-runtime/app-doc"
@@ -15,7 +15,7 @@ import type {
   StoredMessage,
 } from "@app/shared/agent/types"
 
-const id = (p: string) => `${p}-${Date.now()}-${randomBytes(3).toString("hex")}`
+export const id = (p: string) => `${p}-${Date.now()}-${randomBytes(3).toString("hex")}`
 
 type DbMessage = typeof messages.$inferSelect
 
@@ -72,6 +72,16 @@ export async function saveMessage(
 export async function saveUserMessage(projectId: string, text: string, screenId?: string, element?: ElementRef) {
   const meta = screenId || element ? { ...(screenId ? { screenId } : {}), ...(element ? { element } : {}) } : undefined
   return saveMessage(projectId, { sender: "user", kind: "standard", text, meta })
+}
+
+/** Everything the person has written in this project, oldest first: an API URL can arrive in any of their messages. */
+export async function userMessagesText(projectId: string) {
+  const rows = await db
+    .select({ text: messages.text })
+    .from(messages)
+    .where(and(eq(messages.projectId, projectId), eq(messages.sender, "user")))
+    .orderBy(asc(messages.createdAt))
+  return rows.map((r) => r.text).join("\n\n")
 }
 
 export async function setPhase(projectId: string, phase: AgentPhase, extra: Partial<Project> = {}) {

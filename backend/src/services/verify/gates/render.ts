@@ -79,6 +79,9 @@ async function createEnv(): Promise<Env> {
       return true
     },
   })
+  // Hooks may call public APIs, but a render check must not depend on the network: the request stays pending, so the
+  // screen is checked in its loading state.
+  ;(win as unknown as { fetch: () => Promise<never> }).fetch = () => new Promise<never>(() => {})
   // React 19 reports event-handler errors through the global reportError.
   ;(win as unknown as { reportError: (e: unknown) => void }).reportError = (err: unknown) => {
     win.dispatchEvent(new win.ErrorEvent("error", { message: err instanceof Error ? err.message : String(err), error: err }))

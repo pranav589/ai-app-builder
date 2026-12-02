@@ -430,6 +430,9 @@ function frameDocument(config: FrameConfig) {
     // user-picked URLs); the frame is sandboxed with no same-origin access,
     // so it carries no cookies/credentials for those requests to leak.
     `img-src data: blob: https: ${origin}`,
+    // Hooks of the app call the public HTTPS API the user named (the policy gate allows fetch only there). Same
+    // reasoning as img-src: the frame is sandboxed, so these requests carry no cookies or credentials.
+    "connect-src https:",
     "media-src data: blob:",
   ].join("; ")
   const cfg = JSON.stringify(config).replace(/</g, "\\u003c")

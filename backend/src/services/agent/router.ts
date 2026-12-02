@@ -18,6 +18,10 @@ import { activeThemeOf } from "@app/shared/app-runtime/theme"
 export const NEW_SCREEN_NUDGE =
   "The person's latest request may need a new screen, which request_edit cannot do (the editor can only change files that already exist). If it does, reply again: one short sentence saying you are adding it now, then call propose_plan with the full updated plan, every existing screen unchanged and the new screen added, and do not call request_edit. If it really is only a change to existing screens, call request_edit as before."
 
+/** Sent to the planner once it has asked about an API: the question is not asked twice, whatever the answer was. */
+export const API_ASKED_NUDGE =
+  "You already asked this person whether they have an API, so do not ask it again. If their messages hold no API URL (they said they have none, or did not answer), plan the app now with realistic sample data and say so in your assumptions. If a tested API's real response is shown to you, plan around its fields."
+
 /**
  * Phase 8 fast path: for a project that already has a built app, classify
  * the latest message before running the slow, streaming planner on it.
