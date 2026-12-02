@@ -808,7 +808,10 @@ use it to check a new database against a live one before moving data.
   Metro build all run the same project files and the same `preview-runtime/` bundle
   family. This is what makes the render gate meaningful.
 - **Look and feel is data, not prompt text.** A project's design language is either the
-  built-in `DEFAULT_DESIGN_MD` or the creator's uploaded `design.md` (`projects.design_doc`).
+  built-in `DEFAULT_DESIGN_MD`, one of the ten presets in `shared/agent/design-presets/`, or the
+  creator's uploaded `design.md` (`projects.design_doc`). At project creation an upload wins;
+  otherwise `services/agent/design-pick.ts` makes one fast `pick_design` call and stores the
+  chosen preset's markdown, falling back to the default if the call fails.
   It is injected per call into the planner, theme, shell, screen and edit prompts via
   `designDocBlock()`, never baked into the shared instructions, so the instruction prefix
   stays cacheable and one project's design can't leak into another's.

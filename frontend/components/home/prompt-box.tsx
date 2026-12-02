@@ -12,6 +12,7 @@ import {
   Palette,
   Paperclip,
   Sparkles,
+  Upload,
   X,
 } from "lucide-react"
 
@@ -28,6 +29,9 @@ import {
   validateAsset,
   validateDesignDoc,
 } from "@app/shared/project-rules"
+import { PresetList } from "@/components/design/preset-list"
+import type { PresetOption } from "@/hooks/use-design-presets"
+import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { Textarea } from "@/components/ui/textarea"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -81,6 +85,9 @@ export function PromptBox() {
   const [progress, setProgress] = React.useState(0)
   const [error, setError] = React.useState<string | null>(null)
   const [designFile, setDesignFile] = React.useState<File | null>(null)
+  // Only one of the two is ever set; with neither, the backend picks a preset from the prompt.
+  const [preset, setPreset] = React.useState<PresetOption | null>(null)
+  const [designOpen, setDesignOpen] = React.useState(false)
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const designInputRef = React.useRef<HTMLInputElement>(null)
   const filesRef = React.useRef(files)
@@ -126,7 +133,10 @@ export function PromptBox() {
     const text = await file.text()
     const problem = validateDesignDoc(text)
     setError(problem ?? null)
-    if (!problem) setDesignFile(file)
+    if (!problem) {
+      setDesignFile(file)
+      setPreset(null)
+    }
   }
 
   const removeFile = (id: string) => {
@@ -203,13 +213,15 @@ export function PromptBox() {
     if (!prompt || busy) return
     setError(null)
 
+    const design = designFile ?? (preset ? new File([preset.md], `${preset.id}.md`, { type: "text/markdown" }) : null)
+
     if (!user) {
       // The prompt and files stay in this component's state while the dialog is
       // open, so nothing is lost; the project is created right after signing in.
-      openAuthDialog({ mode: "sign-up", onSuccess: () => createProject(prompt, files, designFile) })
+      openAuthDialog({ mode: "sign-up", onSuccess: () => createProject(prompt, files, design) })
       return
     }
-    createProject(prompt, files, designFile)
+    createProject(prompt, files, design)
   }
 
   const statusText =
@@ -246,7 +258,7 @@ export function PromptBox() {
           className="min-h-28 resize-none rounded-none border-0 bg-transparent px-1 text-lg shadow-none ring-0 focus-visible:ring-0 md:text-lg dark:bg-transparent"
         />
 
-        {(files.length > 0 || designFile) && (
+        {(files.length > 0 || designFile || preset) && (
           <AttachmentGroup className="px-1 pb-3">
             {files.map((f) => (
               <Attachment key={f.id} size="sm" state={phase === "uploading" ? "uploading" : "done"} className="bg-secondary">
@@ -267,6 +279,18 @@ export function PromptBox() {
                 <RemoveButton label={`Remove ${f.file.name}`} disabled={busy} onClick={() => removeFile(f.id)} />
               </Attachment>
             ))}
+            {preset && (
+              <Attachment size="sm" className="bg-secondary">
+                <AttachmentMedia>
+                  <Palette />
+                </AttachmentMedia>
+                <AttachmentContent>
+                  <AttachmentTitle>{preset.name}</AttachmentTitle>
+                  <AttachmentDescription>Design preset</AttachmentDescription>
+                </AttachmentContent>
+                <RemoveButton label="Remove design preset" disabled={busy} onClick={() => setPreset(null)} />
+              </Attachment>
+            )}
             {designFile && (
               <Attachment size="sm" className="bg-secondary">
                 <AttachmentMedia>
@@ -314,16 +338,55 @@ export function PromptBox() {
             >
               <Paperclip /> Attach
             </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={busy}
-              className="h-9 gap-2 rounded-(--r-sm) px-3 text-sm text-muted-foreground hover:text-foreground"
-              title="Upload a design.md the app will follow"
-              onClick={() => designInputRef.current?.click()}
-            >
-              <Palette /> Design
-            </Button>
+            <Popover open={designOpen} onOpenChange={setDesignOpen}>
+              <PopoverTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={busy}
+                    className="h-9 gap-2 rounded-(--r-sm) px-3 text-sm text-muted-foreground hover:text-foreground"
+                    title="Choose the look of your app"
+                  />
+                }
+              >
+                <Palette /> Design
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-[min(36rem,calc(100vw-2rem))] gap-3 p-3.5">
+                <PopoverHeader>
+                  <PopoverTitle>Design</PopoverTitle>
+                  <PopoverDescription>
+                    {preset ? `Using ${preset.name}.` : "Tendril picks the design that suits your idea. Or choose one yourself."}
+                  </PopoverDescription>
+                </PopoverHeader>
+                <PresetList
+                  selectedId={preset?.id}
+                  onSelect={(p) => {
+                    setPreset(p)
+                    setDesignFile(null)
+                    setDesignOpen(false)
+                  }}
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-8 gap-2 text-xs"
+                    onClick={() => {
+                      setDesignOpen(false)
+                      designInputRef.current?.click()
+                    }}
+                  >
+                    <Upload /> Upload your own design.md
+                  </Button>
+                  {preset && (
+                    <Button type="button" variant="ghost" className="h-8 text-xs" onClick={() => setPreset(null)}>
+                      Let Tendril pick
+                    </Button>
+                  )}
+                </div>
+              </PopoverContent>
+            </Popover>
           </div>
 
           <Button

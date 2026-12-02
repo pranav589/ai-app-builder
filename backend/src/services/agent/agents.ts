@@ -4,13 +4,14 @@ import { ROUTER_INSTRUCTIONS } from "@/lib/verify/router"
 import { classifyTool, editFileTool, stopAfterToolCalls, writeFileTool, type ToolCallLog } from "@/lib/verify/tools"
 import { getFastModel, getModel, reasoningEffort, reasoningProviderData, toolCallingMode, type ToolCallingMode } from "./config"
 import {
+  DESIGN_PICKER_INSTRUCTIONS,
   EDIT_INSTRUCTIONS,
   FOUNDATION_INSTRUCTIONS,
   PLANNER_INSTRUCTIONS,
   SHELL_INSTRUCTIONS,
 } from "./prompts"
 import type { LiveRun } from "./registry"
-import { approveBuildTool, proposePlanTool, requestEditTool, setFoundationTool, submitFixTool } from "./tools"
+import { approveBuildTool, pickDesignTool, proposePlanTool, requestEditTool, setFoundationTool, submitFixTool } from "./tools"
 import { ToolCallStreamAccumulator } from "./tool-call-stream"
 import { logTiming } from "../timing"
 import { rawUsageOf, recordModelCall, type RawUsage } from "../usage/record"
@@ -93,7 +94,14 @@ function buildAgents(mode: ToolCallingMode) {
     modelSettings: { maxTokens: 800, reasoning, providerData },
     ...withTools({ tools: [classifyTool], toolUseBehavior: stopAfterToolCalls }),
   })
-  return { planner, planFixer, foundation, shell, fixer, router }
+  const designPicker = new Agent({
+    name: "Design picker",
+    instructions: DESIGN_PICKER_INSTRUCTIONS,
+    model: fast,
+    modelSettings: { maxTokens: 300, reasoning, providerData },
+    ...withTools({ tools: [pickDesignTool], toolUseBehavior: stopAfterToolCalls }),
+  })
+  return { planner, planFixer, foundation, shell, fixer, router, designPicker }
 }
 
 /**

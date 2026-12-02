@@ -75,29 +75,39 @@ function rootLayoutFile(m: AppManifest, connected: boolean): string {
   const modals = Object.keys(m.screens)
     .filter((id) => m.screens[id].presentation === "modal")
     .sort()
-  const stack = `<Stack screenOptions={{ headerShown: false }}>
-${modals.map((id) => `            <Stack.Screen name="${id}" options={{ presentation: "modal" }} />`).join("\n")}
-          </Stack>`
+  const stack = `<RootStack />`
   // GestureHandlerRootView: on a device, gesture-handler only recognizes
   // gestures (@/motion's SwipeRow and Sheet, app code's usePanGesture) under
   // one, and a production bundle ignores them silently without it.
+  // The theme background on it and on the stack's content keeps the window's white from showing
+  // for a frame while a screen is pushed or popped.
+  const stackComponent = `function RootStack() {
+  const t = useTheme()
+  return (
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: t.colors.background }}>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.colors.background } }}>
+${modals.map((id) => `        <Stack.Screen name="${id}" options={{ presentation: "modal" }} />`).join("\n")}
+      </Stack>
+    </GestureHandlerRootView>
+  )
+}
+`
   // QueryClientProvider only once a backend is connected: that's the only
   // time any screen uses React Query (lib/api.ts, written by the
   // backend-conversion step alongside the connected screens themselves).
   return `${GENERATED_HEADER}import { Stack } from "expo-router"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
 import { SafeAreaProvider } from "react-native-safe-area-context"
-import { ThemeProvider } from "@/theme"
+import { ThemeProvider, useTheme } from "@/theme"
 ${connected ? `import { QueryClientProvider } from "@tanstack/react-query"\nimport { queryClient } from "@/lib/api"\n` : ""}
+${stackComponent}
 export default function RootLayout() {
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <ThemeProvider>
-        <SafeAreaProvider>
-          ${connected ? `<QueryClientProvider client={queryClient}>\n          ${stack}\n          </QueryClientProvider>` : stack}
-        </SafeAreaProvider>
-      </ThemeProvider>
-    </GestureHandlerRootView>
+    <ThemeProvider>
+      <SafeAreaProvider>
+        ${connected ? `<QueryClientProvider client={queryClient}>\n          ${stack}\n        </QueryClientProvider>` : stack}
+      </SafeAreaProvider>
+    </ThemeProvider>
   )
 }
 `

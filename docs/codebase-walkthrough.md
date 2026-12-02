@@ -1549,6 +1549,24 @@ Project settings → `components/workspace/design-dialog.tsx`). The theme, shell
 hashes are plan-based, so changing the document applies to what is built or edited next
 rather than rebuilding existing screens. Migration: `db/sql/project-design-doc.sql`.
 
+**Design presets.** `shared/agent/design-presets/` holds ten ready-made design.md files, one
+per file (`cinema-noir.ts`, `aurora-frost.ts`, `violet-orbit.ts`, `cobalt-ledger.ts`,
+`volt-track.ts`, `skyline-mist.ts`, `sandstone-atelier.ts`,
+`terracotta-table.ts`, `ink-and-paper.ts`, `sunrise-coral.ts`), exported through
+`DESIGN_PRESETS` / `getDesignPreset(id)` in `index.ts`. Each is a `DesignPreset` (`id`, `name`,
+`mode`, a one-line `bestFor` for matching a preset to a prompt, and the full `md`). They are
+React Native documents: the YAML tokens and every rule are intact, the component snippets are
+`View`/`Text`/`Pressable` with `BlurView`, `LinearGradient` and `boxShadow`, and icons are
+Ionicons (outline default, filled active). A preset's `md` is meant to be stored in
+`projects.design_doc` like an uploaded file, so nothing downstream changes. At project creation,
+`createProject` (unless a design.md was uploaded) calls `pickDesignPreset` in
+`services/agent/design-pick.ts`: the `designPicker` agent (fast model, `DESIGN_PICKER_INSTRUCTIONS`
+listing each preset's `bestFor`) answers with one `pick_design` call, and a failure or unknown id
+falls back to the default design. The creator can also choose one: the prompt box's Design button opens a popover with `components/design/preset-list.tsx` (swatches, name, `bestFor`), an upload option and "Let Tendril pick"; a chosen preset is sent as the `designDoc` file, so the backend skips its own pick. The workspace design dialog shows the same list and saves a choice through `PUT /api/projects/:id/design`. `hooks/use-design-presets.ts` loads the presets with a dynamic import, which keeps their ~340KB of markdown out of the home page bundle; nothing in `frontend/` may import `@app/shared/agent/design-presets` statically. Each file is 30-38KB,
+under `MAX_DESIGN_DOC_BYTES`, and is checked by `shared/agent/__tests__/design-presets.test.ts`.
+Their fonts (Outfit, Space Grotesk, Raleway, Recursive and others) are not in
+`shared/app-project/fonts.ts`, so the app falls back to its curated pairing until those are added.
+
 ### E3-E4. Approval, then conversion to a strict `AppManifest`
 
 Once approved, `fromLegacy` (`lib/manifest/migrate.ts`) turns the plan above into

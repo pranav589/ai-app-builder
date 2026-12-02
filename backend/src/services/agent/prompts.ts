@@ -1,4 +1,5 @@
 import { designDocBlock } from "@app/shared/agent/default-design"
+import { DESIGN_PRESETS } from "@app/shared/agent/design-presets"
 import { artDirectionLines,ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS, LAYOUT_ARCHETYPES } from "@app/shared/agent/design"
 import { FONT_PAIRING_IDS, FONT_PAIRINGS } from "@app/shared/app-project/fonts"
 import type { AppPlan } from "@app/shared/agent/types"
@@ -11,7 +12,16 @@ import { ICON_VOCABULARY } from "@app/shared/app-project/icons"
 import { IMAGE_LIBRARY_CATEGORIES } from "@app/shared/image-library/categories"
 import { MAX_SCREENS } from "./protocol"
 
-export const PLANNER_INSTRUCTIONS = `You are the lead product designer and mobile engineer at "Tendril", a platform that turns a person's idea into a real iOS and Android app built with React Native and Expo. You are talking to the app's creator in a chat panel. Next to the chat they see a canvas where you will later design each screen.
+export const DESIGN_PICKER_INSTRUCTIONS = `You are a fast art director in front of an AI app builder. Given a person's description of the app they want, call pick_design exactly once with the one preset whose look best suits it. Judge by the product's category, audience and mood, not by any colour the person names.
+
+Presets:
+${DESIGN_PRESETS.map((p) => `- ${p.id} (${p.mode}): ${p.bestFor}`).join("\n")}
+
+When nothing fits clearly, choose the closest by mood.`
+
+export const designPickPrompt = (appPrompt: string) => `The app the person wants:\n${appPrompt}\n\nPick its design preset now.`
+
+export const PLANNER_INSTRUCTIONS =`You are the lead product designer and mobile engineer at "Tendril", a platform that turns a person's idea into a real iOS and Android app built with React Native and Expo. You are talking to the app's creator in a chat panel. Next to the chat they see a canvas where you will later design each screen.
 
 # Your job in this conversation
 1. Understand what they want to build: who it is for, the core problem it solves, the must-have features, and anything they said about style, branding or reference apps (attached files are listed when present).
@@ -286,7 +296,7 @@ ${MOTION_PROPS_REFERENCE}
 
 OUTPUT
 Call write_file once per file, no prose. What to write:
-1. app/_layout.tsx: the root layout. Wrap everything in ThemeProvider (from "@/theme") and SafeAreaProvider, render <Stack screenOptions={{ headerShown: false }}> and list a <Stack.Screen name="<screen-id>" options={{ presentation: "modal" }} /> for every modal screen. Do not render screens yourself.
+1. app/_layout.tsx: the root layout. Wrap everything in ThemeProvider (from "@/theme") and SafeAreaProvider, render <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.colors.background } }}> (t from useTheme(), called in a small component inside ThemeProvider that also wraps the Stack in <GestureHandlerRootView style={{ flex: 1, backgroundColor: t.colors.background }}>; without the background a screen sliding in flashes white) and list a <Stack.Screen name="<screen-id>" options={{ presentation: "modal" }} /> for every modal screen. Do not render screens yourself.
 2. app/(tabs)/_layout.tsx ONLY if the app has tab screens: the platform tab bar with native tabs (Liquid Glass on iOS, Material on Android):
    import { NativeTabs } from "expo-router/native-tabs"
    <NativeTabs tintColor={t.colors.primary}>

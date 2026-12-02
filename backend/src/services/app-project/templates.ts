@@ -83,6 +83,8 @@ function appJson(plan: AppPlan, themes: ThemePackage) {
       version: "1.0.0",
       orientation: "portrait",
       userInterfaceStyle: "automatic",
+      // The native window's colour: shown for a frame between screens otherwise.
+      backgroundColor: t.colors.background,
       newArchEnabled: true,
       ios: { supportsTablet: false, bundleIdentifier: `com.anything.${slug(plan.appName).replace(/-/g, "")}` },
       android: { package: `com.anything.${slug(plan.appName).replace(/-/g, "")}`, adaptiveIcon: { backgroundColor: t.colors.primary } },

@@ -131,7 +131,9 @@ export function ExpoQrDialog({
         "Made changes? The app on your phone tells you when they are ready. Then close it and reopen it from Expo Go.",
       ]
     : [
-        "Your phone build is starting now. The first one takes a little while.",
+        building
+          ? "Your phone build is starting now. The first one takes a little while."
+          : "Press \"Build for phone\" to make a QR code. The first build takes a little while.",
         "Install Expo Go from the App Store or Google Play.",
         'Open Expo Go, tap "Enter URL manually", and paste the link once it\'s ready.',
       ]
@@ -152,12 +154,10 @@ export function ExpoQrDialog({
             <Button
               key={p}
               size="sm"
-              variant={platform === p ? "secondary" : "ghost"}
+              variant={platform === p ? "default" : "ghost"}
+              aria-pressed={platform === p}
               disabled={building}
-              onClick={() => {
-                setPlatform(p)
-                if (build.platform !== p) start(p)
-              }}
+              onClick={() => setPlatform(p)}
             >
               {p === "ios" ? "iPhone" : "Android"}
             </Button>
