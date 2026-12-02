@@ -10,6 +10,11 @@ const RETRY_MESSAGE = /^\s*(?:(?:please|pls)\s+)?(?:(?:can|could)\s+you\s+)?(?:r
 /** A short message that only asks for another go ("retry", "please try again", "rebuild the failed screens"). */
 export const asksForRetry = (text: string) => RETRY_MESSAGE.test(text) && text.trim().length <= 80
 
+const WHOLE_APP = /\b(?:entire|whole|all|everything|app)\b/i
+
+/** A retry that names the whole app: with nothing failed, it still runs a build, which recompiles the shell and rebuilds anything out of date. */
+export const asksForFullRebuild = (text: string) => asksForRetry(text) && WHOLE_APP.test(text)
+
 export const failedScreens = (screens: GeneratedScreen[]) => screens.filter((s) => s.state === "error")
 
 /** Screens lost to a gateway outage or rate limit, which a later attempt can recover: unlike a screen the verifier rejected, they never got a fair try. */

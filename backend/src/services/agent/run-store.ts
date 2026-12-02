@@ -195,7 +195,7 @@ const ORPHAN_QUEUED_S = 10
 
 /**
  * Run at startup. Runs execute inside the server that opened them, so a restart strands any run that hadn't been
- * claimed yet; without this a project keeps rejoining it ("Waiting for a free worker") until STALE_QUEUED_S passes.
+ * claimed yet; without this a project keeps rejoining it (showing "Starting…") until STALE_QUEUED_S passes.
  */
 export async function failOrphanedQueuedRuns(): Promise<number> {
   const orphans = await db
@@ -448,7 +448,7 @@ async function follow(runId: string, join: boolean, send: (e: AgentEvent) => voi
       } else if (run.status === "queued") {
         if (!toldQueued && now - run.createdAt.getTime() > 4000) {
           toldQueued = true
-          send({ type: "status", text: "Waiting for a free worker" })
+          send({ type: "status", text: "Starting…" })
         }
       }
     }

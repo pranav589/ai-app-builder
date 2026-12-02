@@ -215,7 +215,10 @@ prompt box submits to.
 - **Request**: `multipart/form-data` (not JSON) — `prompt` (string), `assets`
   (repeatable file fields, bounded by count and total size), and an optional
   single `designDoc` file (a `.md` / `.txt` design system the app will follow;
-  stored as text on the project, not as an asset; 400 if empty or over 40 KB)
+  stored as text on the project, not as an asset; 400 if empty or over 40 KB).
+  When no `designDoc` is sent, a fast model call picks the design preset that best
+  suits the prompt and its design.md is stored instead (the built-in default if
+  that call fails)
 
 **Sample request** (form fields)
 ```

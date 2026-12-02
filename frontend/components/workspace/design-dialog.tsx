@@ -7,6 +7,8 @@ import { AlertCircle, RotateCcw, Upload } from "lucide-react"
 import { apiClient, getApiErrorMessage } from "@/lib/api-client"
 import { DEFAULT_DESIGN_MD } from "@app/shared/agent/default-design"
 import { DESIGN_DOC_ACCEPT, validateDesignDoc } from "@app/shared/project-rules"
+import { PresetList } from "@/components/design/preset-list"
+import { useDesignPresets } from "@/hooks/use-design-presets"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -36,6 +38,8 @@ export function DesignDialog({
   })
 
   const current = mutation.isSuccess ? mutation.data : initialDesignDoc
+  const { data: presets } = useDesignPresets(open)
+  const activePreset = current ? presets?.find((p) => p.md === current) : undefined
   const error = fileError ?? (mutation.isError ? getApiErrorMessage(mutation.error, "Couldn't save the design file.") : null)
 
   const onPick = async (file: File | undefined) => {
@@ -52,11 +56,23 @@ export function DesignDialog({
         <DialogHeader>
           <DialogTitle>Design system</DialogTitle>
           <DialogDescription>
-            Upload a design.md and every screen the AI builds or edits follows it. It applies to what you build next; screens already made aren&apos;t rewritten.
+            Pick a design or upload your own design.md, and every screen the AI builds or edits follows it. It applies to what you build next; screens already made aren&apos;t rewritten.
           </DialogDescription>
         </DialogHeader>
 
-        <p className="text-sm font-medium">{current ? "Using your design.md" : "Using the default design"}</p>
+        <PresetList
+          className="max-h-56 overflow-auto"
+          selectedId={activePreset?.id}
+          disabled={mutation.isPending}
+          onSelect={(p) => {
+            setFileError(null)
+            mutation.mutate(p.md)
+          }}
+        />
+
+        <p className="text-sm font-medium">
+          {activePreset ? `Using ${activePreset.name}` : current ? "Using your design.md" : "Using the default design"}
+        </p>
         <pre className="max-h-72 overflow-auto rounded-(--r-sm) border border-border bg-muted/40 p-3 text-xs leading-relaxed whitespace-pre-wrap">
           {current ?? DEFAULT_DESIGN_MD}
         </pre>

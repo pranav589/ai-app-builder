@@ -9,6 +9,7 @@ import { tool } from "@openai/agents"
 
 import { record, type ToolCallLog } from "@/lib/verify/tools"
 import { ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS } from "@app/shared/agent/design"
+import { DESIGN_PRESETS, getDesignPreset } from "@app/shared/agent/design-presets"
 import { FONT_PAIRING_IDS } from "@app/shared/app-project/fonts"
 import { normalizePlan, type EditRequest } from "./protocol"
 import type { AppPlan } from "@app/shared/agent/types"
@@ -94,6 +95,23 @@ export const approveBuildTool = tool({
   parameters: approveBuildParams,
   execute: record("approve_build"),
 })
+
+export const pickDesignParams = z.object({
+  preset: z.enum(DESIGN_PRESETS.map((p) => p.id) as [string, ...string[]]),
+})
+export const pickDesignTool = tool({
+  name: "pick_design",
+  description: "Choose the one design preset whose look best suits the app being described.",
+  parameters: pickDesignParams,
+  execute: record("pick_design"),
+})
+
+/** The preset the picker chose, or null when it called nothing or named an unknown id. */
+export function toolCallsToDesignPreset(log: ToolCallLog) {
+  const call = log.find((c) => c.name === "pick_design")
+  const parsed = call ? pickDesignParams.safeParse(call.args) : null
+  return parsed?.success ? getDesignPreset(parsed.data.preset) ?? null : null
+}
 
 /** The planner's full tool set. */
 export const PLANNER_TOOLS = [proposePlanTool, requestEditTool, approveBuildTool]

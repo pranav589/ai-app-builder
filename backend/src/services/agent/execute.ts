@@ -5,7 +5,7 @@ import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { AgentConfigError } from "./config"
 import { latestPlan, NEW_SCREEN_NUDGE, routeMessage, runGeneration, runPlanning, runVerifiedEdit, setPhase } from "./orchestrator"
 import { claimRun, createEventSink, finishRun, holdRun, type RunInput } from "./run-store"
-import { asksForRetry, failedScreens } from "./retry-screens"
+import { asksForFullRebuild, asksForRetry, failedScreens } from "./retry-screens"
 import { DEFAULT_BACKEND_PROVIDER, parseServices } from "@app/shared/app-backend/providers"
 import { syncBackendSchema } from "@/lib/app-backend/backend.service"
 import { getProvider } from "@/lib/app-backend/registry"
@@ -122,12 +122,12 @@ async function generate(run: Parameters<typeof runGeneration>[0], projectId: str
   logTiming(projectId, "sync-backend-schema", Date.now() - t)
 }
 
-/** The latest message only asks for another go, and the app has screens that failed to build (and a plan to build them from). */
+/** The latest message only asks for another go, and the app has screens that failed to build or the message names the whole app (and a plan to build from). */
 async function retryRequested(projectId: string): Promise<boolean> {
   const [last] = await db.select({ sender: messages.sender, text: messages.text }).from(messages).where(eq(messages.projectId, projectId)).orderBy(desc(messages.createdAt)).limit(1)
   if (last?.sender !== "user" || !asksForRetry(last.text)) return false
   const [project] = await db.select({ previewScreens: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1)
-  if (!failedScreens(readAppDoc(project?.previewScreens).screens).length) return false
+  if (!failedScreens(readAppDoc(project?.previewScreens).screens).length && !asksForFullRebuild(last.text)) return false
   return (await latestPlan(projectId)) !== null
 }
 

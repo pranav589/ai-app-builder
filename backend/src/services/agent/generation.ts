@@ -216,19 +216,27 @@ function templateShell(plan: AppPlan): ProjectFiles {
     "app/_layout.tsx": `import { Stack } from "expo-router"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
 import { SafeAreaProvider } from "react-native-safe-area-context"
-import { ThemeProvider } from "@/theme"
+import { ThemeProvider, useTheme } from "@/theme"
+
+// The theme background on the root view and the stack's content keeps the window's white from showing for a frame while a screen is pushed or popped.
+function RootStack() {
+  const t = useTheme()
+  return (
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: t.colors.background }}>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.colors.background } }}>
+${modals.map((s) => `        <Stack.Screen name="${s.id}" options={{ presentation: "modal" }} />`).join("\n")}
+      </Stack>
+    </GestureHandlerRootView>
+  )
+}
 
 export default function RootLayout() {
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <ThemeProvider>
-        <SafeAreaProvider>
-          <Stack screenOptions={{ headerShown: false }}>
-${modals.map((s) => `            <Stack.Screen name="${s.id}" options={{ presentation: "modal" }} />`).join("\n")}
-          </Stack>
-        </SafeAreaProvider>
-      </ThemeProvider>
-    </GestureHandlerRootView>
+    <ThemeProvider>
+      <SafeAreaProvider>
+        <RootStack />
+      </SafeAreaProvider>
+    </ThemeProvider>
   )
 }
 `,

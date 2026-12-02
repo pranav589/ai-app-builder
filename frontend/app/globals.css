@@ -137,6 +137,25 @@ html[data-radius="round"] {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in oklch, var(--ink), transparent 78%) transparent;
     }
+  /* Tailwind v4 preflight resets buttons to cursor:default; restore pointer for anything clickable. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"],
+  [role="switch"],
+  [role="checkbox"],
+  [role="radio"],
+  summary,
+  select,
+  input:is([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="submit"], [type="button"]):not(:disabled),
+  label[for] {
+    cursor: pointer;
+  }
+  button:disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
   /* Chrome and Safari ignore the standard properties once ::-webkit-scrollbar exists, so style those for hover and rounding. */
   @supports selector(::-webkit-scrollbar) {
     * { scrollbar-width: auto; scrollbar-color: auto; }
