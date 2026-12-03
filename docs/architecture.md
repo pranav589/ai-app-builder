@@ -666,9 +666,11 @@ Notes on each:
   So after a successful sign-in the backend closes the Supabase session and issues its own random
   token, stored hashed in `user_sessions` (30 days). The `anything_session` cookie holds that token,
   sign-out deletes the row (immediate revocation), and a session lookup is a local database read
-  instead of a remote call. "Confirm email" must be off in Supabase Auth: sign-up requires a session
-  back from Supabase and refuses to sign anyone in without one, so it fails rather than skipping the
-  confirmation. Google/GitHub sign-in was removed with the CloudHike move; adding it back means
+  instead of a remote call. "Confirm email" can be on or off in Supabase Auth: with it on, sign-up
+  gets no session back, makes no one signed in and answers `202 { confirmationSent: true }` (the browser
+  says "check your email"); the credits are only granted at the first confirmed sign-in (`ensureUser`).
+  Sign-up is also limited to 5 per IP per hour, and a short list of disposable-email domains is refused
+  (`shared/auth-validation.ts`). Google/GitHub sign-in was removed with the CloudHike move; adding it back means
   Supabase OAuth providers plus a new frontend flow.
 - **App backends.** Several can coexist: each app's `app_backends.provider` names its adapter, and the
   op protocol (`app-ops.ts`) only ever sees `AppServices` (`contract.ts`), so generated app code and
@@ -976,3 +978,15 @@ uploads return a simulated URL and generation returns the pollinations URL direc
 - **Structure vs. content split.** The manifest/compile step owns anything that, if
   broken, would break the whole app (navigation, routing, data types). The AI only
   ever touches screen bodies and manifest *entries*, never the compiled output.
+
+
+## 12. Before going live
+
+Settings that are fine for local development but must change before real users arrive. Tick them off as they are done.
+
+- **Supabase Auth: Site URL.** Authentication → URL Configuration → Site URL is set to `http://localhost:3000` for now. Replace it with the production frontend URL (and add it to the redirect URLs), otherwise the link in the confirmation email sends people to localhost.
+- **Supabase Auth: "Confirm email".** Turn it on (Authentication → Providers → Email) so a sign-up needs a real inbox. The backend already handles it: sign-up answers `202 { confirmationSent: true }` and the credits are only granted at the first confirmed sign-in (§6, sign-in notes).
+- **Custom SMTP for Supabase Auth (not done yet).** Supabase's built-in email sender allows only a few emails an hour, so confirmation emails, and with them sign-ups, would start failing at any real volume. Set up a sender such as Resend or Amazon SES (Authentication → SMTP Settings), with the sending domain's SPF/DKIM records, before turning "Confirm email" on in production.
+- **Sign-up limit across servers.** The 5-sign-ups-per-IP-per-hour limit (`controllers/auth.controller.ts`) is counted in one server's memory. With more than one backend instance, or a restart, the count is not shared; move it to Redis or the database if sign-up abuse shows up.
+- **Credit top-ups (not built yet).** Without a way to buy credits, a user who runs out is blocked with no way forward (Razorpay is planned).
+- **Email aliases.** `me+1@gmail.com` and `m.e@gmail.com` are separate accounts to Supabase but one inbox. A normalised email key with no free credits for a repeat would close this.

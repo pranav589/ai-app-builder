@@ -54,8 +54,8 @@ describe("supabaseIdentity", () => {
 
   it("does not sign anyone in while Supabase is waiting for email confirmation", async () => {
     fetchMock.mockResolvedValueOnce(reply(200, { id: "u1", email: "a@b.c" }))
-    await expect(supabaseIdentity.signUp({ name: "Ada", email: "a@b.c", password: "pw" })).rejects.toMatchObject({
-      status: 502,
+    await expect(supabaseIdentity.signUp({ name: "Ada", email: "a@b.c", password: "pw" })).resolves.toEqual({
+      confirmationSent: true,
     })
     expect(startSession).not.toHaveBeenCalled()
   })

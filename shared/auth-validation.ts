@@ -17,6 +17,20 @@ export function validateEmail(email: string) {
   return undefined;
 }
 
+// Throwaway-inbox domains: each would be a fresh set of free credits. A short list of the common ones, not a
+// complete one; the per-IP limit and email confirmation do the rest.
+const DISPOSABLE_DOMAINS = new Set([
+  "mailinator.com", "guerrillamail.com", "guerrillamail.net", "guerrillamail.org", "guerrillamailblock.com", "sharklasers.com", "grr.la",
+  "10minutemail.com", "10minutemail.net", "tempmail.com", "temp-mail.org", "temp-mail.io", "tempmail.net", "tempail.com", "tempinbox.com",
+  "yopmail.com", "yopmail.net", "trashmail.com", "trashmail.net", "getnada.com", "nada.email", "throwawaymail.com", "maildrop.cc",
+  "dispostable.com", "fakeinbox.com", "mailnesia.com", "mintemail.com", "emailondeck.com", "moakt.com", "burnermail.io",
+  "discard.email", "mohmal.com", "mytemp.email", "tmpmail.org", "tmpmail.net", "mailcatch.com", "spamgourmet.com", "33mail.com",
+]);
+
+export function isDisposableEmail(email: string) {
+  return DISPOSABLE_DOMAINS.has(email.trim().toLowerCase().split("@").pop() ?? "");
+}
+
 export function validatePassword(password: string, mode: "sign-in" | "sign-up") {
   if (!password) return "Enter your password";
   if (mode === "sign-up") {
@@ -34,7 +48,11 @@ export function validateCredentials(
     email: validateEmail(input.email),
     password: validatePassword(input.password, mode),
   };
-  if (mode === "sign-up") errors.name = validateName(input.name ?? "");
+  if (mode === "sign-up") {
+    errors.name = validateName(input.name ?? "");
+    // Only at sign-up: someone who already has an account with such an address can still sign in.
+    if (!errors.email && isDisposableEmail(input.email)) errors.email = "Use a permanent email address, not a disposable one";
+  }
   for (const key of Object.keys(errors) as AuthField[]) {
     if (!errors[key]) delete errors[key];
   }

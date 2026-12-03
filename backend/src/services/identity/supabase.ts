@@ -53,8 +53,6 @@ function closeSupabaseSession(token: string) {
 
 async function openSession(data: SupabaseSession): Promise<IdentitySession> {
   const { access_token: accessToken, user } = data
-  // No access token means Supabase is waiting for the email to be confirmed. Signing the
-  // person in anyway would skip that check.
   if (!accessToken || !user?.email) {
     throw new IdentityError("Something went wrong. Try again.", 502, "no_session")
   }
@@ -65,7 +63,12 @@ async function openSession(data: SupabaseSession): Promise<IdentitySession> {
 
 export const supabaseIdentity: IdentityProvider = {
   async signUp({ name, email, password }) {
-    return openSession(await call<SupabaseSession>("/signup", { body: { email, password, data: { name } } }))
+    const data = await call<SupabaseSession>("/signup", { body: { email, password, data: { name } } })
+    // With "Confirm email" on, Supabase answers with the new user and no session: signing the person in anyway
+    // would skip the check, so they are told to confirm instead. Confirmed or not, nobody gets credits until
+    // they first sign in (ensureUser), so an unconfirmed address never costs anything.
+    if (!data.access_token) return { confirmationSent: true }
+    return openSession(data)
   },
   async signIn({ email, password }) {
     return openSession(await call<SupabaseSession>("/token?grant_type=password", { body: { email, password } }))
