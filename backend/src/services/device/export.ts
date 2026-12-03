@@ -18,7 +18,7 @@ import { withApiClientDeps } from "@/lib/app-project/api-client"
 import { packageJson } from "@/lib/app-project/templates"
 import { scaffoldFiles } from "@app/shared/app-project/scaffold"
 import type { FileMap } from "@app/shared/verify/types"
-import { DEVICE_ENTRY, liveEntrySource } from "./live-entry"
+import { assetPluginSource, DEVICE_ASSET_PLUGIN, DEVICE_ENTRY, liveEntrySource } from "./live-entry"
 
 // The backend runs from backend/, but the exports and the shared Expo install live at the repo root (gitignored there).
 export const DEVICE_ROOT = path.resolve(process.cwd(), "..", ".device")
@@ -78,11 +78,16 @@ function listProjectFiles(dir: string, rel = ""): string[] {
   })
 }
 
-/** The device build's entry: loads the live-reload client, then the app's own router entry. */
+/** The device build's entry (loads the live-reload client, then the app's own router entry) and the live preview's asset plugin. */
 function withDeviceEntry(files: FileMap): FileMap {
   const pkg = files["package.json"]
   if (!pkg) return files
-  return { ...files, "package.json": JSON.stringify({ ...JSON.parse(pkg), main: DEVICE_ENTRY }, null, 2) + "\n", [DEVICE_ENTRY]: liveEntrySource }
+  return {
+    ...files,
+    "package.json": JSON.stringify({ ...JSON.parse(pkg), main: DEVICE_ENTRY }, null, 2) + "\n",
+    [DEVICE_ENTRY]: liveEntrySource,
+    [DEVICE_ASSET_PLUGIN]: assetPluginSource,
+  }
 }
 
 /**

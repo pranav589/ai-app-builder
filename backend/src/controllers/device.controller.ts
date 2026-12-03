@@ -2,14 +2,15 @@ import type { Request, Response, NextFunction } from "express"
 import {
   getDeviceBuildStatus,
   stopDeviceBuild,
-  getHotBundleFile,
   getMetroLaneStatus,
   getPublicDeviceManifest,
+  liveMetroPort,
   startMetroLane,
   stopMetroLane,
   triggerDeviceBuild,
 } from "../services/device/device.service"
 import { logTiming } from "@/lib/timing"
+import { isPhoneMetroPath, proxyToMetro } from "../services/device/metro-proxy"
 import type { DeviceManifestPlatform } from "../services/device/manifest"
 
 function parsePlatform(req: Request): DeviceManifestPlatform {
@@ -99,7 +100,7 @@ export async function getManifest(req: Request, res: Response, next: NextFunctio
       return
     }
 
-    logTiming(projectId, `device-manifest ${platform}`, 0, `launch=${manifest.launchHash.slice(0, 8)} hot=${manifest.hot}`)
+    logTiming(projectId, `device-manifest ${platform}`, 0, `live=${manifest.live}`)
     res.setHeader("expo-protocol-version", "0")
     res.setHeader("expo-sfv-version", "0")
     res.setHeader("cache-control", "private, max-age=0")
@@ -110,17 +111,21 @@ export async function getManifest(req: Request, res: Response, next: NextFunctio
   }
 }
 
-export function getHotBundle(req: Request, res: Response) {
-  const gz = getHotBundleFile(String(req.params.projectId || ""), String(req.params.hash || ""))
-  if (!gz) {
-    res.status(404).send("Not found.")
-    return
+/** The live preview's bundle and assets, from the project's Metro (public like the manifest: Expo Go can't send a login). */
+export async function proxyMetro(req: Request, res: Response, next: NextFunction) {
+  try {
+    const projectId = String(req.params.projectId || "")
+    // The raw target (path and query) as the phone sent it: Metro parses asset paths out of the query itself.
+    const prefix = `${req.baseUrl}/${encodeURIComponent(projectId)}/metro/`
+    const target = req.originalUrl.startsWith(prefix) ? req.originalUrl.slice(prefix.length) : ""
+    if (!isPhoneMetroPath(target)) {
+      res.status(404).send("Not found.")
+      return
+    }
+    proxyToMetro(req, res, await liveMetroPort(projectId, req.headers.host), target)
+  } catch (err) {
+    next(err)
   }
-  // The hash names the content, so a phone may keep it forever; Expo Go verifies it against the manifest's own copy.
-  res.setHeader("content-type", "application/javascript")
-  res.setHeader("content-encoding", "gzip")
-  res.setHeader("cache-control", "public, max-age=31536000, immutable")
-  res.send(gz)
 }
 
 export async function deleteDeviceBuild(req: Request, res: Response, next: NextFunction) {
@@ -135,4 +140,13 @@ export async function deleteDeviceBuild(req: Request, res: Response, next: NextF
   } catch (err) {
     next(err)
   }
+}
+
+/**
+ * Metro's own answer to `GET /status`: React Native checks it at the dev server's root before loading a
+ * development bundle and refuses to start without it. Each project's Metro is behind this server, so
+ * this server answers for them; a Metro that can't start shows up as the bundle request failing instead.
+ */
+export function packagerStatus(_req: Request, res: Response) {
+  res.type("text/plain").send("packager-status:running")
 }

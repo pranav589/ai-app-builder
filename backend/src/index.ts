@@ -13,7 +13,7 @@ import { expoRouter } from "./routes/expo.routes"
 import { publishRouter } from "./routes/publish.routes"
 import { appRuntimeRouter } from "./routes/app-runtime.routes"
 import { appFilesRouter } from "./routes/app-files.routes"
-import { deviceRouter } from "./routes/device.routes"
+import { deviceRouter, packagerStatusRouter } from "./routes/device.routes"
 import { attachLiveSockets } from "./services/device/live-socket"
 import { imagekitRouter } from "./routes/imagekit.routes"
 import { publicRouter } from "./routes/public.routes"
@@ -75,6 +75,7 @@ app.use("/api/github", githubRouter)
 app.use("/api/expo", expoRouter)
 app.use("/api/app-files", appFilesRouter)
 app.use("/api/device", deviceRouter)
+app.use(packagerStatusRouter)
 app.use("/api/imagekit", imagekitRouter)
 app.use("/api/public", publicRouter)
 

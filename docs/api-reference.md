@@ -863,7 +863,7 @@ Current build status for this project (auth required, owner only).
 ```
 `platform` (`"android" | "ios"`) is the one platform this build exported. `status` is `"none" | "building" | "ready" | "failed"`; with `"none"` the body is only `{ "status": "none" }`. `manifestUrl` is `null` unless
 `status` is `"ready"`; its host is the request's `Host` header in production and the machine's LAN IPv4 address (`<lan-ip>:4000`) in development, so a phone on the same network can reach a local backend. `stale` is true once `projects.current_version` has moved past the
-version this build was made from **and** no hot bundle at the current version is already serving those edits (a "Rebuild" prompt in the dialog, not an error). A row stuck at `building` after a server restart is reported as `failed` with `"The build was interrupted because the server restarted. Build again."`.
+version this build was made from **and** the project has no live preview Metro running (a phone on the live preview already has every edit; a "Rebuild" prompt in the dialog, not an error). Asking for this status also starts the project's live preview Metro and has it build the development bundle in the background, so a scan right after doesn't wait for either. A row stuck at `building` after a server restart is reported as `failed` with `"The build was interrupted because the server restarted. Build again."`.
 
 ### `DELETE /api/projects/[projectId]/device-build`
 Stops a device build that is still `building`: kills its `expo export` if it runs in this backend process, and marks the row `failed` with `"Stopped by you."` (a build orphaned by a backend restart is released the same way).
@@ -883,23 +883,52 @@ above (usually `{"status": "building"}` on the first response) -- follow `GET` (
 **Public, unauthenticated.** What the QR code / "Enter URL manually" link in Expo Go actually
 opens (`exp://<host>/api/device/[projectId]/manifest`). Reads the `expo-platform` request header
 (`ios` or `android`, defaulting to `android`) and returns an Expo Updates protocol manifest
-(`multipart/mixed`, a `manifest` JSON part and an empty `extensions` part) pointing at presigned
-S3 URLs for that platform's bundle and assets, or, after a hot update, for a bundle served by
-`GET /api/device/[projectId]/bundle/[hash]` below. The app's `extra.deviceLive` carries the live
-socket's URL and the running bundle's hash. A rebuild in progress keeps serving the previous
-build. 404s (plain text, not a manifest) when the project has no build yet, or the build was made
-for the other platform.
+(`multipart/mixed`, a `manifest` JSON part and an empty `extensions` part).
 
-### `GET /api/device/[projectId]/bundle/[hash]`
-**Public, unauthenticated.** The hot-update JS bundle named by a manifest, gzipped
-(`Content-Encoding: gzip`, `application/javascript`, immutable cache). 404 once a newer hot bundle
-has replaced it, or after a full build took over.
+Normally this is a **development** manifest (the live preview): it starts the project's Metro if
+needed (a few seconds when cold), and `launchAsset.url` is
+`http(s)://<host>/api/device/[projectId]/metro/device-entry.bundle?platform=…&dev=true&lazy=false&…`,
+with `extra.expoGo` (`developer`, `debuggerHost`, `packagerOpts.dev`) so Expo Go runs it with Fast
+Refresh. `assets` is empty (assets are fetched from Metro on demand).
+
+If the live preview can't start, it falls back to the last **production** build: presigned S3 URLs
+for that platform's bundle and assets. A rebuild in progress keeps serving the previous build. In
+that case it 404s (plain text, not a manifest) when the project has no build yet, or the build was
+made for the other platform.
+
+Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/live` URL below.
+404 when the project doesn't exist.
+
+### `GET /api/device/[projectId]/metro/*`
+**Public, unauthenticated.** The live preview's files, forwarded to the project's Metro dev server
+(which only listens on localhost), starting it if needed. Only three things are served; any other
+path is a 404:
+- `device-entry.bundle?…` — the development bundle. Send `Accept: multipart/mixed` (as React
+  Native does) to get Metro's build progress parts before the bundle.
+- `device-entry.map?…` — its source map.
+- `assets/?unstable_path=…` — an asset, by the absolute URL baked into the bundle.
+
+Responses are gzipped when the client accepts it (JS, JSON and multipart). `502` when Metro isn't
+reachable mid-request.
+
+### `GET /status`
+**Public, unauthenticated, at the server root.** Answers `packager-status:running` (text/plain), as
+Metro does. React Native checks `<dev server>/status` before loading a development bundle and
+fails with "packager is not running" without it.
+
+### `WS /hot`
+**Public, unauthenticated.** React Native's Fast Refresh socket, which it always opens at the
+bundle origin's root. The first `register-entrypoints` message must name a bundle URL under
+`/api/device/[projectId]/metro/`. That picks the project, and the server then relays Metro's HMR
+protocol both ways (`update-start`, `update`, `update-done`, `error`, client `log` messages). Entry
+points for another project are dropped. Closed with `1011` when the project's Metro can't start.
+The server pings every 30 s.
 
 ### `WS /api/device/[projectId]/live`
-**Public, unauthenticated** WebSocket the phone's device entry connects to (query `hash` = the bundle
-it is running). The server sends `{"type": "update", "hash": "<bundle hash>"}` when a newer hot bundle
-is ready, including right after connect if the phone missed one. It carries nothing the manifest
-doesn't. Connecting also starts that project's Metro, so the first edit finds it warm.
+**Public, unauthenticated** WebSocket the phone's device entry connects to. The server sends
+`{"type": "reload"}` when the project's `app.json` or `package.json` changed (a development app
+reloads itself), and `{"type": "build"}` when a newer production build landed (a phone on the
+production fallback shows "Update ready"). Code edits don't go here; they arrive over `/hot`.
 
 ---
 
