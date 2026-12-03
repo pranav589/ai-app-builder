@@ -119,6 +119,7 @@ flowchart TD
 | `components/workspace/use-agent.ts` | Client hook: owns the SSE connection, local run state, sends chat/approve/resume actions |
 | `components/workspace/chat-panel.tsx` | Chat UI: message list, plan-approval UI, input box |
 | `backend/src/routes/projects.routes.ts` → `controllers/agent.controller.ts` → `lib/agent/agent.service.ts` | `POST /api/projects/:id/agent`. `handleAgentAction` validates the `action` (`start`, `resume`, `message`, `approve`, `backend`), waits out a short repair/canvas-edit run, picks the `task` (`plan` / `generate` / `backend`) from the action and the project's phase, opens a run, starts `executeRun` without awaiting it and streams the run's events back as SSE (`start`/`resume` join a live run instead of failing). The same controller serves `canvas-edit`, `theme` and `repair` |
+| `lib/agent/user-lock.ts` | `withUserLock`: runs the credit check and the `openRun` that follows it as one step per user (in this process), so starts in several projects at once can't all pass the same balance check |
 | `lib/agent/run-store.ts` | DB-backed mutex (`openRun`) so only **one run per project** can be active at a time, enforced by a Postgres partial unique index — plus the event sink that backs the SSE stream (`agent_runs` / `agent_events` tables) |
 | `lib/agent/execute.ts` | `executeRun` — runs one task to the end inside the backend process. For `plan`: the "retry" shortcut, then the router, then the API gate, then the planner, then (as the planner decides) a build or a targeted edit. For `generate`: the build. For `backend`: provisioning. Each step is timed, and a successful run refreshes the phone-preview build |
 | `lib/agent/orchestrator.ts` | The brain. Facade re-exporting modular agent lifecycle subsystems: planning (`planning.ts`), generation (`generation.ts`), message routing (`router.ts`), history & state persistence (`history.ts`), repair (`repair.ts`), canvas AST edits (`canvas-edit.ts`), and verified single-screen edits (`verified-edit.ts`) |
@@ -468,6 +469,7 @@ Changing a font, image or `app.json` isn't a hot update; it triggers a full buil
 | File | Role |
 |---|---|
 | `lib/device/export.ts` | `syncExpoProject` / `exportExpoProject` — writes only the changed files of a project out as a real Expo project under `.device/<id>/`, with the live-reload entry as its `main` |
+| `lib/device/child-env.ts` | `expoChildEnv`: the environment for the Expo/Metro child processes (`build.ts`, `hot.ts`, `lane.ts`). An allowlist (PATH, home/temp dirs, proxy settings, `EXPO_*` except credentials), so the server's database URL, LLM/S3 keys and encryption key are not inherited. `hot.ts` also starts Metro with `--localhost` |
 | `lib/device/hot.ts` | Per-project warm Metro (capped, idle-reaped), the in-memory hot bundle, and the list of connected phones to signal |
 | `lib/device/live-socket.ts`, `lib/device/live-entry.ts` | The public WebSocket the phone connects to, and the tiny client the phone runs |
 | `lib/device/device.service.ts` | `refreshDeviceBuild` (debounced, hot vs full), the manifest/bundle serving rules |
@@ -779,7 +781,7 @@ shared helper function"]
 | `backend/src/routes/auth.routes.ts`, `controllers/auth.controller.ts` | `/api/auth/{session,sign-in,sign-up,sign-out}` |
 | `backend/src/services/identity/index.ts`, `types.ts` | `identity`: the builder's sign-in provider behind the `IdentityProvider` interface |
 | `backend/src/services/identity/supabase.ts` | The Supabase Auth implementation: password check on sign-up/in, the Google and GitHub OAuth URL and the token check for the return (`oauthUrl`, `signInWithToken`), then hands off to `sessions.ts` |
-| `frontend/app/auth/callback/page.tsx`, `frontend/lib/auth-return.ts` | Where Google sign-in lands: reads the token from the URL fragment, posts it to `/api/auth/oauth`, then returns to the page the user was on |
+| `frontend/app/auth/callback/page.tsx`, `frontend/lib/auth-return.ts` | Where Google sign-in lands: reads the one-time code from the URL query, posts it to `/api/auth/oauth` (where it is redeemed with the PKCE verifier cookie), then returns to the page the user was on |
 | `backend/src/services/identity/sessions.ts` | Issues, looks up and deletes our own sessions (`user_sessions`); stores only a SHA-256 of the token |
 | `backend/src/services/session.ts` | Cookie name and options |
 | `backend/src/services/users.ts` | `ensureUser`: creates the local `users` row (with the 30 signup credits, also written to `credit_ledger`) on first sight of an identity |

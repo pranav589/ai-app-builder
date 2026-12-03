@@ -8,7 +8,7 @@ An interactive version of this doc was also published as a Claude Artifact.
 
 - **Base URL**: `http://localhost:4000` (or `process.env.NEXT_PUBLIC_API_URL` on the frontend).
 - **Auth**: Authenticated routes require user session via `anything_session` cookie or `Authorization: Bearer <token>` (supported for future mobile clients). Handled by `backend/src/middleware/requireUser.ts` (`401 {"error":"Unauthorized"}` when the token is missing or doesn't resolve to a user). `optionalUser` is used where a signed-out caller is fine (GitHub/provider OAuth callbacks, `GET /api/github/status`, `GET /api/expo/status`). `requireProjectOwner` (`middleware/requireProjectOwner.ts`) answers `404 {"error":"Project not found."}` when `:projectId` (or `?projectId=`) isn't the caller's. The cookie holds an opaque session token (see `user_sessions` in `docs/architecture.md`), and `POST /api/auth/sign-out` revokes it immediately. Returns `503` if the database is unreachable.
-- **CSRF guard** (`middleware/origin.ts`): `requireTrustedOrigin` rejects a request whose `Origin` header isn't an allowed frontend origin (`http://localhost:3000`, `FRONTEND_URL`, `*.local`, LAN `192.168.*`/`10.*`, and anything outside production) with `400 {"error":"Bad request"}`; a request with no `Origin` passes. `requireTrustedOriginJson` also requires `Content-Type: application/json`. Both are on every mutating route that browsers call, so a cross-site form POST can't act as the user.
+- **CSRF guard** (`middleware/origin.ts`): `requireTrustedOrigin` rejects a request whose `Origin` header isn't an allowed frontend origin (in production exactly `http://localhost:3000`, `http://127.0.0.1:3000` and `FRONTEND_URL`, compared as whole origins, never by prefix or suffix; outside production any origin) with `400 {"error":"Bad request"}`; a request with no `Origin` passes. `requireTrustedOriginJson` also requires `Content-Type: application/json`. Both are on every mutating route that browsers call, so a cross-site form POST can't act as the user.
 - **CORS**: `cors()` with credentials, using the same origin allowlist. The one exception is `/api/app-runtime/**`, mounted first with its own wildcard CORS and no cookies, because built apps (APK, Expo, web, ZIP/GitHub exports) call it from anywhere.
 - **Body limits**: JSON and urlencoded bodies up to 15 MB. The publish webhooks get the raw body (`express.raw`) so their HMAC can be verified.
 - **Error shape** (`middleware/errorHandler.ts`): JSON error responses are `{"error": string}`, optionally with extra fields (`fieldErrors`, `extraFiles`, `reconnect`). An error that carries a machine-readable `code` is sent as `{"error": code, "message": string}`. An unexpected failure is always `500 {"error":"Internal Server Error"}` with the real message only in the server log, and a down database is `503`.
@@ -1084,20 +1084,20 @@ Signed out: `{ "user": null }` (an unknown or expired token also clears the cook
 ```
 
 ### `GET /api/auth/google`
-**Auth**: none. **Response 302** to Supabase's Google authorize URL, which returns the browser to the frontend's `/auth/callback` page with an `access_token` in the URL fragment. The callback page then calls `POST /api/auth/oauth`.
+**Auth**: none. **Response 302** to Supabase's Google authorize URL (PKCE: it carries the S256 challenge of a fresh verifier), which returns the browser to the frontend's `/auth/callback` page with a one-time `code` in the query. The verifier is set as the `oauth_verifier` cookie (httpOnly, path `/api/auth`, 10 minutes). The callback page then calls `POST /api/auth/oauth`.
 
 ### `GET /api/auth/github`
 Same as `GET /api/auth/google`, for GitHub. An account with no verified email address comes back from `POST /api/auth/oauth` as `400` "Your account has no verified email address...".
 
 ### `POST /api/auth/oauth`
-Turns the token from the Google redirect into our own session (the same cookie as a password sign-in). Origin + JSON guard.
+Redeems the code from the Google/GitHub redirect, together with the `oauth_verifier` cookie this browser received from `GET /api/auth/google`, for our own session (the same cookie as a password sign-in). Origin + JSON guard. The verifier cookie is cleared on every attempt, so a code made in another browser (login CSRF) can't be redeemed here.
 
 **Sample request**
 ```json
-{ "accessToken": "<token from the URL fragment>" }
+{ "code": "<code from the URL query>" }
 ```
 **Response 200**: `{ "user": { ... } }`, sets the session cookie. The first sign-in creates the user with the free credits.
-**Error 400** `{ "error": "Sign-in didn't complete. Try again." }` (missing or over-long token). **4xx/5xx from the identity service** with the same mapping as sign-in (a forged or expired token is `401`).
+**Error 400** `{ "error": "Sign-in didn't complete. Try again." }` (missing or over-long code, or no `oauth_verifier` cookie). **4xx/5xx from the identity service** with the same mapping as sign-in (a forged, expired or already-used code, or one paired with another flow's verifier, is `400`).
 
 ### `POST /api/auth/sign-out`
 **Request**: none. **Response 200**: `{ "ok": true }`.

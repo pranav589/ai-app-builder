@@ -86,45 +86,44 @@ describe("supabaseIdentity", () => {
 })
 
 describe("supabaseIdentity Google sign-in", () => {
-  it("builds the authorize URL with the provider and where to come back to", () => {
-    const url = new URL(supabaseIdentity.oauthUrl("google", "http://localhost:3000/auth/callback"))
+  it("builds the authorize URL with the provider, where to come back to, and the PKCE challenge", () => {
+    const url = new URL(supabaseIdentity.oauthUrl("google", "http://localhost:3000/auth/callback", "challenge-1"))
     expect(url.origin + url.pathname).toBe("https://proj.supabase.co/auth/v1/authorize")
     expect(url.searchParams.get("provider")).toBe("google")
     expect(url.searchParams.get("redirect_to")).toBe("http://localhost:3000/auth/callback")
+    expect(url.searchParams.get("code_challenge")).toBe("challenge-1")
+    expect(url.searchParams.get("code_challenge_method")).toBe("s256")
   })
 
-  it("asks Supabase who the token belongs to, and takes the name Google sends", async () => {
-    fetchMock
-      .mockResolvedValueOnce(reply(200, { id: "g1", email: "g@b.c", user_metadata: { full_name: "Grace Hopper" } }))
-      .mockResolvedValue(reply(204, null))
-    const session = await supabaseIdentity.signInWithToken("from-browser")
+  it("redeems the code with its verifier, and takes the name Google sends", async () => {
+    fetchMock.mockResolvedValueOnce(reply(200, { access_token: "sb-access", user: { id: "g1", email: "g@b.c", user_metadata: { full_name: "Grace Hopper" } } })).mockResolvedValue(reply(204, null))
+    const session = await supabaseIdentity.signInWithCode("auth-code", "the-verifier")
 
     const [url, init] = fetchMock.mock.calls[0]
-    expect(url).toBe("https://proj.supabase.co/auth/v1/user")
-    expect(init.method).toBe("GET")
-    expect(init.body).toBeUndefined()
-    expect(init.headers.authorization).toBe("Bearer from-browser")
+    expect(url).toBe("https://proj.supabase.co/auth/v1/token?grant_type=pkce")
+    expect(init.method).toBe("POST")
+    expect(JSON.parse(init.body)).toEqual({ auth_code: "auth-code", code_verifier: "the-verifier" })
     expect(session.user).toEqual({ id: "g1", email: "g@b.c", name: "Grace Hopper" })
     expect(session.token).toBe("cookie-token")
   })
 
   it("builds the same URL for GitHub, and falls back to its username when there is no real name", async () => {
-    expect(new URL(supabaseIdentity.oauthUrl("github", "http://x/cb")).searchParams.get("provider")).toBe("github")
-    fetchMock.mockResolvedValueOnce(reply(200, { id: "h1", email: "h@b.c", user_metadata: { user_name: "octocat" } })).mockResolvedValue(reply(204, null))
-    const session = await supabaseIdentity.signInWithToken("gh-token")
+    expect(new URL(supabaseIdentity.oauthUrl("github", "http://x/cb", "c")).searchParams.get("provider")).toBe("github")
+    fetchMock.mockResolvedValueOnce(reply(200, { access_token: "sb-access", user: { id: "h1", email: "h@b.c", user_metadata: { user_name: "octocat" } } })).mockResolvedValue(reply(204, null))
+    const session = await supabaseIdentity.signInWithCode("gh-code", "v")
     expect(session.user.name).toBe("octocat")
   })
 
   it("explains it when the account has no verified email, and closes the provider session", async () => {
-    fetchMock.mockResolvedValueOnce(reply(200, { id: "h2", email: "", user_metadata: { user_name: "octocat" } })).mockResolvedValue(reply(204, null))
-    await expect(supabaseIdentity.signInWithToken("gh-token")).rejects.toMatchObject({ status: 400, code: "no_email" })
+    fetchMock.mockResolvedValueOnce(reply(200, { access_token: "sb-access", user: { id: "h2", email: "", user_metadata: { user_name: "octocat" } } })).mockResolvedValue(reply(204, null))
+    await expect(supabaseIdentity.signInWithCode("gh-code", "v")).rejects.toMatchObject({ status: 400, code: "no_email" })
     expect(startSession).not.toHaveBeenCalled()
     expect(fetchMock.mock.calls[1][0]).toBe("https://proj.supabase.co/auth/v1/logout?scope=local")
   })
 
-  it("refuses a token Supabase doesn't accept", async () => {
-    fetchMock.mockResolvedValueOnce(reply(401, { msg: "invalid JWT" }))
-    await expect(supabaseIdentity.signInWithToken("forged")).rejects.toMatchObject({ status: 401 })
+  it("refuses a code Supabase doesn't accept, such as one paired with another flow's verifier", async () => {
+    fetchMock.mockResolvedValueOnce(reply(400, { msg: "invalid flow state, no valid flow state found" }))
+    await expect(supabaseIdentity.signInWithCode("someone-elses-code", "my-verifier")).rejects.toMatchObject({ status: 400 })
     expect(startSession).not.toHaveBeenCalled()
   })
 })

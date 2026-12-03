@@ -29,6 +29,7 @@ import { logTiming } from "../timing"
 import { withUsageContext } from "../usage/context"
 import { refreshDeviceBuild } from "../device/device.service"
 import { creditShortfall } from "../credits/credits.service"
+import { withUserLock } from "./user-lock"
 
 /** `rejoin` is what a page that just opened sends: it joins a run that is going, or reports one that was cut off, but never starts work. */
 export type AgentActionInput = {
@@ -122,15 +123,22 @@ export async function handleAgentAction(
     return { type: "stream", response: resp }
   }
 
-  const running = await runningTasksOf(userId)
-  const short = await creditShortfall(userId, task, running)
-  if (short) {
+  // The check and taking the run slot are one step per user: otherwise starts in several projects at once all see the
+  // same balance and no run in flight, and each passes.
+  const gate = await withUserLock(userId, async () => {
+    const running = await runningTasksOf(userId)
+    const short = await creditShortfall(userId, task, running)
+    if (short) return { ok: false as const, short, running }
+    return { ok: true as const, run: await openRun(projectId, "agent", { task, action, ...extra }) }
+  })
+  if (!gate.ok) {
+    const { short, running } = gate
     const what = task === "generate" ? "building this app" : "this"
     const others = running.length ? ", counting your other project that is still working" : ""
     return { type: "json", status: 402, body: { error: `Not enough credits: ${what} needs at least ${short.needed}${others}, and you have ${Math.max(short.balance, 0)}.`, outOfCredits: true, needed: short.needed, balance: short.balance } }
   }
 
-  const run = await openRun(projectId, "agent", { task, action, ...extra })
+  const { run } = gate
   if (!run) {
     return { type: "json", status: 409, body: { error: "The agent is still working." } }
   }

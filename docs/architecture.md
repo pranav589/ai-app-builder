@@ -673,9 +673,11 @@ Notes on each:
   Sign-up is also limited to 5 per IP per hour, and a short list of disposable-email domains is refused
   (`shared/auth-validation.ts`). **Google sign-in** goes through Supabase's
   OAuth: `GET /api/auth/google` redirects to Supabase, which sends the browser to Google and back to the
-  frontend's `/auth/callback` page with a token in the URL fragment (only the browser can see a fragment). The
-  page posts it to `POST /api/auth/oauth`, where the backend asks Supabase who the token belongs to
-  (`signInWithToken`, so nothing the browser says is trusted), closes the Supabase session and issues our own,
+  frontend's `/auth/callback` page with a one-time code in the query. It uses PKCE: `GET /api/auth/google` makes a
+  verifier, keeps it in an httpOnly `oauth_verifier` cookie and sends only its S256 challenge, so a code made in
+  someone else's browser (login CSRF: a crafted callback link) can't be redeemed in a victim's. The page posts the
+  code to `POST /api/auth/oauth`, where the backend redeems it with the cookie's verifier
+  (`signInWithCode`, so nothing the browser says is trusted), closes the Supabase session and issues our own,
   exactly as for a password sign-in. The first sign-in grants the free credits (`ensureUser`), and an email that
   already has a password account is the same Supabase user, so it never gets them twice. GitHub sign-in is the same flow
   (`GET /api/auth/github`; an account with no verified email is turned away with an explanation).

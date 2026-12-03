@@ -24,6 +24,7 @@ import { withBackend } from "@/lib/app-project/with-backend"
 import { DEVICE_ROOT, DeviceDepsMissingError, exportExpoProject } from "@/lib/device/export"
 import { clearHot } from "./hot"
 import { killTree } from "./kill-tree"
+import { expoChildEnv } from "./child-env"
 import { getObjectJson, putObject } from "@/lib/storage"
 import { logTiming } from "@/lib/timing"
 import type { BuildPlatform } from "@app/shared/api-types"
@@ -84,8 +85,7 @@ const runs = new Map<string, Run>()
 
 function runExportCli(cwd: string, outDir: string, platform: BuildPlatform, run: Run): Promise<void> {
   return new Promise((resolve, reject) => {
-    const env = { ...process.env }
-    delete env.CI
+    const env = expoChildEnv() // no CI: it would change how Expo builds
     // Run expo's CLI through node directly: skips `npx`'s package lookup on every build, and with
     // no shell involved a space in outDir (this repo's own path has one) needs no quoting.
     const expoCli = path.join(cwd, "node_modules", "expo", "bin", "cli")

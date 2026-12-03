@@ -18,6 +18,7 @@ import { gzip } from "node:zlib"
 import { logTiming } from "@/lib/timing"
 import { DEVICE_ENTRY } from "./live-entry"
 import { killTree } from "./kill-tree"
+import { expoChildEnv } from "./child-env"
 import type { BuildPlatform } from "@app/shared/api-types"
 
 const gzipAsync = promisify(gzip)
@@ -101,11 +102,10 @@ async function ensureBundler(projectId: string, projectDir: string): Promise<Bun
   }
 
   const port = await freePort()
-  const env: NodeJS.ProcessEnv = { ...process.env, EXPO_OFFLINE: "1" }
-  delete env.CI // CI mode turns Metro's file watching off
+  const env = expoChildEnv(process.env, { EXPO_OFFLINE: "1" }) // no CI: CI mode turns Metro's file watching off
   const expoCli = path.join(projectDir, "node_modules", "expo", "bin", "cli")
   // --no-dev: the production bundle (what the phone should run), not a dev bundle with HMR runtime.
-  const child = spawn(process.execPath, [expoCli, "start", "--port", String(port), "--no-dev"], { cwd: projectDir, env, stdio: "ignore", windowsHide: true })
+  const child = spawn(process.execPath, [expoCli, "start", "--localhost", "--port", String(port), "--no-dev"], { cwd: projectDir, env, stdio: "ignore", windowsHide: true })
   const bundler: Bundler = { port, child, lastUsed: Date.now(), ready: Promise.resolve() }
   bundler.ready = waitForMetro(port, child)
   bundlers.set(projectId, bundler)
