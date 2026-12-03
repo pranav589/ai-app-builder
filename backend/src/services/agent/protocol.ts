@@ -36,6 +36,7 @@ const screenSchema = z.object({
   keyElements: strList,
   navigatesTo: strList,
   presentation: z.enum(["tab", "stack", "modal"]).catch("stack"),
+  icon: z.string().optional().catch(undefined),
   layout: z.enum(LAYOUT_ARCHETYPE_IDS).optional().catch(undefined),
 })
 
@@ -84,7 +85,7 @@ export function normalizePlan(raw: unknown): AppPlan | null {
     let id = slug(s.id || s.name)
     while (seen.has(id)) id = `${id}-2`
     seen.add(id)
-    return { id, name: s.name.trim(), purpose: s.purpose, keyElements: s.keyElements, navigatesTo: s.navigatesTo, presentation: s.presentation, layout: s.layout }
+    return { id, name: s.name.trim(), purpose: s.purpose, keyElements: s.keyElements, navigatesTo: s.navigatesTo, presentation: s.presentation, icon: s.icon, layout: s.layout }
   })
   return { ...parsed.data, appName: parsed.data.appName.trim(), screens }
 }

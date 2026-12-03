@@ -14,11 +14,9 @@ import path from "node:path"
 import { eq } from "drizzle-orm"
 
 import { db, projects } from "@/db"
-import { readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
-import type { AgentEvent, AppPlan } from "@app/shared/agent/types"
-import { latestPlan, loadProject, saveUserMessage } from "@/lib/agent/history"
-import { runGeneration } from "@/lib/agent/generation"
-import { runPlanning } from "@/lib/agent/planning"
+import type { AppDoc } from "@app/shared/app-runtime/app-doc"
+import type { AppPlan } from "@app/shared/agent/types"
+import { buildFromPrompt } from "./build-from-prompt"
 import { APP_PROMPTS, type AppPrompt } from "../eval/apps"
 import { formatHistory, summarize, type RunSummary } from "../eval/history"
 import { scoreApp, type AppScore } from "../eval/score-app"
@@ -51,17 +49,11 @@ const secs = (ms: number) => `${(ms / 1000).toFixed(0)}s`
 
 async function runLive(app: AppPrompt): Promise<Saved> {
   const id = `eval-${app.id}-${Date.now().toString(36)}`
-  const events: AgentEvent[] = []
-  const run = { projectId: id, emit: (e: AgentEvent) => void events.push(e) }
   const t0 = Date.now()
   await db.insert(projects).values({ id, userId: null, name: app.id, prompt: app.prompt, description: app.prompt.slice(0, 280), status: "draft", engine: "verified" })
   try {
-    await saveUserMessage(id, app.prompt)
-    await runPlanning(run, id, { first: true })
-    const plan = await latestPlan(id)
-    if (plan) await runGeneration(run, id)
-    const doc = readAppDoc((await loadProject(id)).previewScreens)
-    const attempts = events.filter((e): e is Extract<AgentEvent, { type: "attempt" }> => e.type === "attempt")
+    const { plan, doc, events } = await buildFromPrompt(id, app.prompt)
+    const attempts = events.filter((e) => e.type === "attempt")
     const errors = events.flatMap((e) => (e.type === "error" ? [e.message] : []))
     // Kept so a screen that fails its repair budget can be diagnosed from the saved run, without paying for another one.
     const failures = attempts.filter((a) => !a.ok).map((a) => ({ n: a.n, failedAt: a.failedAt, diagnostics: a.diagnostics }))

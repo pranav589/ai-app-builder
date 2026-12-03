@@ -84,6 +84,18 @@ describe("fromLegacy", () => {
     expect(m.screens.home.icon).toBeTruthy()
   })
 
+  it("uses the icon the planner chose for a tab, and falls back to a name guess for one outside the vocabulary", () => {
+    const planned: AppPlan = {
+      ...plan,
+      screens: plan.screens.map((s) =>
+        s.id === "home" ? { ...s, id: "overview", name: "Overview", icon: "wallet-outline" } : s.id === "profile" ? { ...s, icon: "not-an-icon" } : s
+      ),
+    }
+    const m = fromLegacy(planned, { ...doc, screens: doc.screens.map((s) => (s.id === "home" ? { ...s, id: "overview", name: "Overview" } : s)) })
+    expect(m.screens.overview.icon).toBe("wallet-outline")
+    expect(m.screens.profile.icon).toBe("home-outline")
+  })
+
   it("excludes a plan screen that was never actually built (real bug: a planned-but-unbuilt screen became a manifest entry with no file behind it)", () => {
     const planWithUnbuilt: AppPlan = { ...plan, screens: [...plan.screens, { id: "settings", name: "Settings", purpose: "", keyElements: [], navigatesTo: [], presentation: "stack" }] }
     const m = fromLegacy(planWithUnbuilt, doc)

@@ -833,7 +833,9 @@ with a live, always-current mini preview of the app (not a stale screenshot) and
 three-dot menu (Open, Rename, Duplicate, Share, Export, Delete). Sharing a project
 makes it visible to signed-out visitors in a public gallery; clicking a public card
 opens a dialog where the visitor can actually use the generated app — real UI,
-sandboxed sample data — without signing up.
+sandboxed sample data — without signing up, and **remix** it: one click copies the
+app into their own private project (signing up first if needed). Signed-in users see
+the same community gallery under their own projects.
 
 **The flow**:
 
@@ -856,23 +858,28 @@ flowchart TD
 2. The three-dot menu on an owner's card calls one small owner-only route per action: rename and delete share `PATCH` / `DELETE /api/projects/:id`, duplicate and visibility each get their own sub-route, and Export reuses the existing `export/zip` route.
 3. Turning "Share" on sets `projects.is_public = true` and generates a `public_slug` the first time (kept stable afterward). That's what makes the project show up in `GET /api/public/projects` and resolvable at `/p/[slug]`. The same toggle is also reachable from inside the workspace itself, via the header's Export menu → "Share project…" (`components/workspace/workspace-header.tsx`'s `ShareDialog`), which calls the identical `visibility` endpoint.
 4. A signed-out visitor clicking a public card never gets the owner's real data or connected backend: the preview always runs against a brand-new `LocalBackend` (seeded from the project's own sample data, isolated to the visitor's browser), regardless of what the project is actually configured to use.
-5. The same public payload (`screens`, `themes`, `dataModel`, `files`) also powers a standalone `/p/[slug]` page, so a shared link works for someone who never visits the homepage gallery.
+5. **Remix** (`POST /api/public/projects/:slug/remix`, `services/projects/remix.ts`) copies only the app itself — screens, data model, themes, code, design.md — into a new `ready` project owned by the caller, committed as version 1 ("Remixed from …"). The source's prompt, uploaded assets, chat history and backend data are never copied, and the remix gets its own backend like any new project. Making a project public therefore also makes it remixable, which the Share dialog says.
+6. **Official templates** are ordinary public projects with no owner (`user_id` null), built by `npm run seed:templates` (`backend/scripts/seed-templates.ts`, a live run that spends model credits) from eight curated prompts, each paired with a design preset. They are published under fixed `template-<name>` slugs only after they build, list first in `GET /api/public/projects` (`isTemplate: true`, shown as a "Template" badge), and remix like any other public app. `--force` rebuilds (the old one stays live until the new build succeeds); `--only` picks some.
+7. The same public payload (`screens`, `themes`, `dataModel`, `files`) also powers a standalone `/p/[slug]` page, so a shared link works for someone who never visits the homepage gallery.
 
 **Files involved**:
 
 | File | Role |
 |---|---|
-| `components/home/app-gallery.tsx` | Fetches + lays out the signed-in and signed-out grids |
+| `components/home/app-gallery.tsx` | Fetches + lays out the signed-in grid; `CommunityApps` (public grid + preview dialog) is shown to everyone |
 | `components/home/project-card.tsx` | Owner's card: dropdown (rename/duplicate/share/export/delete dialogs) |
 | `components/home/public-project-card.tsx` | Visitor's card: opens the preview dialog |
 | `components/home/card-preview.tsx` | Lazy-mounted live mini render shared by both card types, cropped to the top of the app on a lit sage panel |
-| `components/home/public-preview-dialog.tsx` | Fetches a public project client-side and renders it interactively |
+| `components/home/public-preview-dialog.tsx` | Fetches a public project client-side, renders it interactively, and has the Remix button |
+| `hooks/use-remix-project.ts` | Remix mutation: signs the visitor up first if needed, then opens the new project |
+| `backend/scripts/seed-templates.ts`, `scripts/build-from-prompt.ts` | Builds and publishes the official templates; `build-from-prompt` (plan + generate on a draft row) is shared with `eval-apps.ts` |
+| `backend/src/services/projects/remix.ts` | Copies a public project's app doc into a new private project |
 | `components/home/public-app-player.tsx` | Shared `AppRuntimeProvider` + `AppPreview` wiring (local-only backend), used by the dialog and the `/p/[slug]` page |
 | `app/p/[slug]/page.tsx` | Standalone public page for a shared link (server-fetches, no client round trip) |
 | `db/projects.ts` | `renameProject`, `deleteProjectForUser`, `duplicateProject`, `setProjectVisibility`, `listPublicProjects`, `getPublicProjectBySlug` |
 | `db/sql/project-visibility.sql` | Adds `is_public` / `public_slug` to `projects` |
 | `backend/src/routes/projects.routes.ts`, `controllers/projects.controller.ts` | `PATCH` / `DELETE /api/projects/:id` (rename; delete, which also removes the stored assets), `POST .../duplicate`, `PATCH .../visibility` and `PUT .../design` (the project's own design.md) |
-| `backend/src/routes/public.routes.ts`, `controllers/public.controller.ts` | `GET /api/public/projects` (the 24 most recently updated public projects) and `GET /api/public/projects/:slug` (the single-project preview payload), both unauthenticated |
+| `backend/src/routes/public.routes.ts`, `controllers/public.controller.ts` | `GET /api/public/projects` (the 24 most recently updated public projects) and `GET /api/public/projects/:slug` (the single-project preview payload), both unauthenticated, and `POST /api/public/projects/:slug/remix` (signed in) |
 | `shared/app-runtime/app-doc.ts` | `projectFilesFromDoc`, `plannedRoutesFromScreens` — shared helpers also used by the workspace |
 
 ---
@@ -900,7 +907,7 @@ flowchart TD
 
 **Step by step, in plain English**:
 
-1. The AI never writes an image URL. When a collection has an image field it only names a **category** (avatars, beauty, books, clothing, coffee, electronics, fitness, food, home, jewelry, shoes, vehicles).
+1. The AI never writes an image URL. When a collection has an image field it only names a **category** (avatars, beauty, books, clothing, coffee, electronics, fitness, food, home, jewelry, movies, shoes, vehicles).
 2. After the data model is written, `fillSeedImages` looks up one photo per blank image field in a curated library of real photos (stored on ImageKit, indexed in Postgres), using the record's own text plus its collection label. The category is a hard filter, a photo is never reused within one build, and four lookups run at a time.
 3. When nothing fits well enough, the field stays empty on purpose: the app shows a themed gradient tile, which looks better than an unrelated photo. The query is recorded in `image_library_misses` so the library's gaps are visible and can be filled later.
 4. Separately, in the canvas editor's image section you can generate an AI image from a prompt (with a style preset), apply effects such as "remove background" or "upscale" to an image, or upload your own. The result is saved as a normal canvas edit.

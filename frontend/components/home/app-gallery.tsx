@@ -30,10 +30,45 @@ function GallerySkeleton() {
   )
 }
 
+function CommunityApps() {
+  const [previewSlug, setPreviewSlug] = React.useState<string | null>(null)
+  const publicQuery = useQuery({
+    queryKey: ["public-projects"],
+    queryFn: async () => {
+      const res = await apiClient.get<{ projects: PublicProject[] }>("/api/public/projects")
+      return res.data.projects
+    },
+  })
+  const community = publicQuery.data ?? []
+
+  return (
+    <>
+      {publicQuery.isLoading ? (
+        <GallerySkeleton />
+      ) : community.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-3 rounded-(--r-lg) border border-dashed border-border py-16 text-center">
+          <div className="flex size-11 items-center justify-center rounded-full bg-(--surface) text-foreground">
+            <Sparkles className="size-5" />
+          </div>
+          <p className="text-sm font-medium">No public apps yet</p>
+          <p className="max-w-sm text-sm text-muted-foreground">Be the first to share something you&apos;ve built.</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          {community.map((app) => (
+            <PublicProjectCard key={app.id} app={app} onPreview={setPreviewSlug} />
+          ))}
+        </div>
+      )}
+
+      <PublicPreviewDialog slug={previewSlug} onOpenChange={(open) => !open && setPreviewSlug(null)} />
+    </>
+  )
+}
+
 export function AppGallery() {
   const { user, isPending } = useAuth()
   const isSignedIn = Boolean(user)
-  const [previewSlug, setPreviewSlug] = React.useState<string | null>(null)
 
   const projectsQuery = useQuery({
     queryKey: ["projects", user?.id],
@@ -42,15 +77,6 @@ export function AppGallery() {
       return res.data.projects
     },
     enabled: isSignedIn,
-  })
-
-  const publicQuery = useQuery({
-    queryKey: ["public-projects"],
-    queryFn: async () => {
-      const res = await apiClient.get<{ projects: PublicProject[] }>("/api/public/projects")
-      return res.data.projects
-    },
-    enabled: !isSignedIn,
   })
 
   const mine = !isSignedIn
@@ -101,7 +127,7 @@ export function AppGallery() {
             </div>
             <p className="text-sm font-medium">You haven&apos;t built anything yet</p>
             <p className="max-w-sm text-sm text-muted-foreground">
-              Describe an idea above and we&apos;ll turn it into a working app in minutes.
+              Describe an idea above, or remix a community app below.
             </p>
           </div>
         ) : (
@@ -111,11 +137,17 @@ export function AppGallery() {
             ))}
           </div>
         )}
+
+        <div className="mt-20">
+          <h2 className="text-3xl font-medium tracking-[-0.03em]">Start from a community app</h2>
+          <p className="mb-10 mt-2 text-base text-muted-foreground">
+            Open one, try it, and remix it into your own project, then change anything by chatting.
+          </p>
+          <CommunityApps />
+        </div>
       </section>
     )
   }
-
-  const community = publicQuery.data ?? []
 
   return (
     <section id="gallery" className="mx-auto max-w-7xl scroll-mt-16 px-6 pb-24 lg:px-10">
@@ -123,30 +155,12 @@ export function AppGallery() {
         <div>
           <h2 className="text-3xl font-medium tracking-[-0.03em]">Built by the community</h2>
           <p className="mt-2 text-base text-muted-foreground">
-            Real apps shipped by other builders — tap one to try it, then sign in to start your own.
+            Real apps shipped by other builders. Tap one to try it, then remix it as your own.
           </p>
         </div>
       </div>
 
-      {publicQuery.isLoading ? (
-        <GallerySkeleton />
-      ) : community.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-3 rounded-(--r-lg) border border-dashed border-border py-16 text-center">
-          <div className="flex size-11 items-center justify-center rounded-full bg-(--surface) text-foreground">
-            <Sparkles className="size-5" />
-          </div>
-          <p className="text-sm font-medium">No public apps yet</p>
-          <p className="max-w-sm text-sm text-muted-foreground">Be the first to share something you&apos;ve built.</p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {community.map((app) => (
-            <PublicProjectCard key={app.id} app={app} onPreview={setPreviewSlug} />
-          ))}
-        </div>
-      )}
-
-      <PublicPreviewDialog slug={previewSlug} onOpenChange={(open) => !open && setPreviewSlug(null)} />
+      <CommunityApps />
     </section>
   )
 }

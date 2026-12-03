@@ -57,6 +57,7 @@ const planInputSchema = z.object({
         keyElements: z.array(z.string()).optional(),
         navigatesTo: z.array(z.string()).optional(),
         presentation: z.enum(["tab", "stack", "modal"]).optional(),
+        icon: z.string().optional(),
         layout: z.enum(LAYOUT_ARCHETYPE_IDS).optional(),
       })
     )

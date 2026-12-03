@@ -20,8 +20,10 @@ const slug = (s: string) =>
     .replace(/^-|-$/g, "")
     .slice(0, 60) || "app"
 
-/** Same fuzzy match templateShell() uses today for a tab's icon, kept only for migrating existing apps; new tabs get an explicit icon from the planner. */
-function guessIcon(s: Pick<PlanScreen, "id" | "name">): string {
+/** The planner's icon when it is in the vocabulary; otherwise the fuzzy name match templateShell() used, for plans made before the planner chose icons. */
+function guessIcon(s: Pick<PlanScreen, "id" | "name" | "icon">): string {
+  const planned = ICONS.find((i) => i.ion === s.icon)
+  if (planned) return planned.ion
   const words = `${s.id} ${s.name}`.toLowerCase()
   const found = ICONS.find((i) => words.includes(i.md.split("_")[0]) || words.includes(i.sf.split(".")[0]))
   return (found ?? ICONS[0]).ion

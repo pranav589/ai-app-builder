@@ -130,7 +130,7 @@ function ShareDialog({ project, open, onOpenChange }: { project: MyProject; open
         <DialogHeader>
           <DialogTitle>Share project</DialogTitle>
           <DialogDescription>
-            Make this app visible on the homepage so signed-out visitors can try it, without being able to see your prompt, files, or data.
+            Make this app visible on the homepage so anyone can try it and remix a copy of it into their own projects. Your prompt, uploaded files, chat and data are never shared.
           </DialogDescription>
         </DialogHeader>
 

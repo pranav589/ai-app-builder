@@ -1,16 +1,19 @@
 "use client"
 
 import { useQuery } from "@tanstack/react-query"
-import { AlertTriangle } from "lucide-react"
+import { AlertTriangle, Shuffle } from "lucide-react"
 
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { apiClient, getApiErrorMessage } from "@/lib/api-client"
+import { useRemixProject } from "@/hooks/use-remix-project"
 import { PublicAppPlayer, type PublicProjectPayload } from "./public-app-player"
 
 /**
  * Visitor-facing preview opened from a public project card: the actual
- * generated app, running interactively in a sandboxed local backend.
+ * generated app, running interactively in a sandboxed local backend, with a
+ * one-click remix into the visitor's own projects.
  */
 export function PublicPreviewDialog({
   slug,
@@ -20,6 +23,7 @@ export function PublicPreviewDialog({
   slug: string | null
   onOpenChange: (open: boolean) => void
 }) {
+  const remix = useRemixProject()
   const query = useQuery({
     queryKey: ["public-project", slug],
     queryFn: async () => {
@@ -49,6 +53,13 @@ export function PublicPreviewDialog({
             <PublicAppPlayer data={query.data} className="h-[560px] w-[270px]" />
           ) : null}
         </div>
+
+        <DialogFooter className="flex-col items-stretch gap-2 border-t border-border px-5 py-4 sm:flex-col">
+          {remix.error && <p role="alert" className="text-sm text-destructive">{remix.error}</p>}
+          <Button disabled={!query.data || remix.isPending} onClick={() => slug && remix.remix(slug)} className="h-10 gap-2">
+            {remix.isPending ? <Spinner /> : <Shuffle />} Remix this app
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

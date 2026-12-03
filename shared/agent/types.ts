@@ -17,6 +17,8 @@ export type PlanScreen = {
   navigatesTo: string[]
   /** How the screen is reached: a bottom tab, pushed onto the stack, or a modal sheet. */
   presentation: "tab" | "stack" | "modal"
+  /** Tab screens only: the tab's icon as an Ionicons outline name from shared/app-project/icons.ts; absent on older plans. */
+  icon?: string
   /** Layout archetype the screen follows; absent on plans made before art direction existed. */
   layout?: LayoutArchetype
 }

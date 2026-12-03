@@ -16,6 +16,11 @@ const CONCURRENCY = 4
 
 /** The seed record's own distinguishing text, for a short search query ("Merino Crew Sweater", not "r1a2b3 Clothing"). */
 function subjectFor(record: Record<string, unknown>, collectionLabel: string): string {
+  // Key order is the model's choice: without this a record that lists "cast" or a date first is searched by that.
+  for (const key of ["title", "name"]) {
+    const v = record[key]
+    if (typeof v === "string" && v.trim()) return v.trim()
+  }
   for (const [key, v] of Object.entries(record)) {
     if (key === "id" || key === "image") continue
     if (typeof v === "string" && v.trim()) return v.trim()

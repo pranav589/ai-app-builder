@@ -908,7 +908,7 @@ Three separate image paths, easy to confuse:
    distinguishing text plus its collection label are tokenised (stopwords removed) and run through Postgres
    full-text search (`websearch_to_tsquery` over `image_library.search`, tags and category weighted above
    description). The collection's `category` (the foundation agent's guess from `IMAGE_LIBRARY_CATEGORIES`:
-   avatars, beauty, books, clothing, coffee, electronics, fitness, food, home, jewelry, shoes, vehicles) is a
+   avatars, beauty, books, clothing, coffee, electronics, fitness, food, home, jewelry, movies, shoes, vehicles) is a
    hard filter when it is one of those, because otherwise a shared material or color word ("leather") can
    outrank the right subject; with no category at least two query tokens must appear in the candidate. A hit
    must also rank above `MIN_RANK_THRESHOLD` (0.05) and no image is reused within one build. A **miss stays

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { db, messages, projects, type Project } from "@/db";
 
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
@@ -174,6 +174,8 @@ export type PublicProjectSummary = {
   themeColor: string | null;
   previewScreens: unknown;
   publicSlug: string;
+  /** An official starter (no owner), shown ahead of community apps. */
+  isTemplate: boolean;
 };
 
 /**
@@ -188,10 +190,11 @@ export async function listPublicProjects(limit = 24): Promise<PublicProjectSumma
       themeColor: projects.themeColor,
       previewScreens: projects.previewScreens,
       publicSlug: projects.publicSlug,
+      isTemplate: isNull(projects.userId).mapWith(Boolean),
     })
     .from(projects)
     .where(eq(projects.isPublic, true))
-    .orderBy(desc(projects.updatedAt))
+    .orderBy(desc(isNull(projects.userId)), desc(projects.updatedAt))
     .limit(limit);
 
   return rows.filter((r): r is PublicProjectSummary & { publicSlug: string } => Boolean(r.publicSlug));

@@ -13,13 +13,21 @@ export function PublicProjectCard({ app, onPreview }: { app: PublicProject; onPr
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") onPreview(app.publicSlug)
       }}
-      className="lift cursor-pointer gap-0 overflow-hidden rounded-(--r-lg) border-0 bg-secondary p-0 ring-0 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="lift h-full cursor-pointer gap-0 overflow-hidden rounded-(--r-lg) border-0 bg-secondary p-0 ring-0 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <CardContent className="px-7 pt-7 pb-6">
-        <h3 className="truncate text-xl font-medium tracking-[-0.02em]">{app.name}</h3>
-        {app.tagline && <p className="mt-2 line-clamp-2 text-[15px] leading-snug text-muted-foreground">{app.tagline}</p>}
+        <div className="flex items-center gap-2">
+          <h3 className="truncate text-xl font-medium tracking-[-0.02em]">{app.name}</h3>
+          {app.isTemplate && (
+            <span className="shrink-0 rounded-full bg-foreground/10 px-2 py-0.5 font-mono text-[11px] uppercase tracking-wide text-muted-foreground">Template</span>
+          )}
+        </div>
+        {/* Two lines reserved so a one-line tagline doesn't pull the preview up against its neighbours. */}
+        <p className="mt-2 line-clamp-2 min-h-[2.6rem] text-[15px] leading-snug text-muted-foreground">{app.tagline}</p>
       </CardContent>
-      <CardPreview projectId={app.id} name={app.name} previewScreens={app.previewScreens} />
+      <div className="mt-auto">
+        <CardPreview projectId={app.id} name={app.name} previewScreens={app.previewScreens} />
+      </div>
     </Card>
   )
 }

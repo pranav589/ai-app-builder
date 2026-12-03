@@ -180,7 +180,7 @@ fields are returned (no `prompt`, `assets`, or `userId`).
 ```json
 {
   "projects": [
-    { "id": "proj-...", "name": "Recipe Tracker", "tagline": null, "themeColor": "#8b5cf6", "previewScreens": { "...": "..." }, "publicSlug": "app-9f8e7d6c5b" }
+    { "id": "proj-...", "name": "Recipe Tracker", "tagline": null, "themeColor": "#8b5cf6", "previewScreens": { "...": "..." }, "publicSlug": "app-9f8e7d6c5b", "isTemplate": false }
   ]
 }
 ```
@@ -209,6 +209,26 @@ doesn't exist or the project has since been made private.
 ```
 
 **Error 404**
+```json
+{ "error": "This app isn't available." }
+```
+
+---
+
+### `POST /api/public/projects/[slug]/remix`
+Copies a public project's app (screens, data model, themes, code, design.md) into a
+new private project owned by the caller, saved as version 1. The source's prompt,
+uploaded assets, chat history and backend data are not copied.
+
+- **Auth**: required (any signed-in user)
+- **Request**: no body
+
+**Response 200**
+```json
+{ "projectId": "proj-1700000000222-a1b2c3" }
+```
+
+**Error 404** — the slug doesn't exist, the project is no longer public, or it has no built screens
 ```json
 { "error": "This app isn't available." }
 ```

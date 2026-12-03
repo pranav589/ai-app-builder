@@ -13,6 +13,7 @@ export const IMAGE_LIBRARY_CATEGORIES = [
   "food",
   "home",
   "jewelry",
+  "movies",
   "shoes",
   "vehicles",
 ] as const
