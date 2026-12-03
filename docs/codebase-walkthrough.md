@@ -960,12 +960,17 @@ flowchart TD
 - **After a run:** a successful run is charged the summed gateway cost of its non-repair model calls × `CREDIT_MARGIN` (default 4), rounded up. Repair calls, which only fix our own failed drafts, and failed runs are free. The charge happens before the `done` event, and a `credits` event tells the browser what it cost. A run that has started always finishes, so the balance can end slightly below zero.
 - **Ledger:** each change (signup grant, run charge) is a `credit_ledger` row. A partial unique index allows one charge per run, so a run can never bill twice. `users.credits` is the running balance.
 - **In the browser:** the workspace refreshes the signed-in user when a run ends so the header balance is current, shows "Used N credits" under the chat, and shows the `402` message with no Retry button.
+- **History:** the Credits row in the account menu (shared by the home and workspace headers) opens a dialog listing the user's `credit_ledger` rows through `GET /api/credits/ledger`, newest first, with "Show older" paging.
+- **Cost hint:** the plan card shows "Building costs about X–Y credits" next to "Approve & build". It is `estimateBuildCredits(screens)` in `shared/credits.ts`, a fixed per-screen range (3 to 7 credits) taken from a handful of early builds, not a prediction from the user's own history. Recalibrate it once there is more usage data.
 
 **Files involved**:
 
 | File | Role |
 |---|---|
 | `backend/src/services/credits/credits.service.ts` | `creditShortfall`, `chargeRun`, `creditsForCost` |
+| `backend/src/services/credits/ledger.ts`, `controllers/credits.controller.ts`, `routes/credits.routes.ts` | `listLedger` (keyset-paged history joined to project names) and `GET /api/credits/ledger` |
+| `shared/credits.ts`, `shared/api-types.ts` (`CreditLedgerPage`) | `estimateBuildCredits` and the history types |
+| `frontend/components/auth/account-menu.tsx`, `credits/credit-history-dialog.tsx`, `hooks/use-credit-ledger.ts` | The account menu with its Credits row, the history dialog and its paged query |
 | `backend/src/services/agent/agent.service.ts`, `execute.ts` | The check before a run starts, and the charge before `done` |
 | `backend/db/schema.ts`, `backend/drizzle/0011_signup_credits_30.sql` | `credit_ledger` and the 30-credit default |
 | `frontend/components/auth/auth-provider.tsx` (`refreshUser`), `workspace/use-agent.ts`, `workspace/chat-panel.tsx` | The balance refresh, the credits-used line and the `402` handling |

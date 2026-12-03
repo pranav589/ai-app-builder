@@ -213,3 +213,20 @@ export interface WorkspaceResponse {
   messages: unknown[]
 }
 
+
+/** One change to a user's credit balance (signup grant, top-up, or the charge for a run). `amount` is signed. */
+export interface CreditLedgerEntry {
+  id: number
+  kind: "signup" | "topup" | "usage"
+  amount: number
+  projectId: string | null
+  /** null when the entry isn't tied to a project, or the project has since been deleted. */
+  projectName: string | null
+  createdAt: string
+}
+
+export interface CreditLedgerPage {
+  entries: CreditLedgerEntry[]
+  /** Pass as `?cursor=` for the next page; null on the last one. */
+  nextCursor: number | null
+}

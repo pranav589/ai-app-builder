@@ -17,6 +17,7 @@ import { deviceRouter, packagerStatusRouter } from "./routes/device.routes"
 import { attachLiveSockets } from "./services/device/live-socket"
 import { imagekitRouter } from "./routes/imagekit.routes"
 import { publicRouter } from "./routes/public.routes"
+import { creditsRouter } from "./routes/credits.routes"
 import { warmPool } from "@/db"
 import { warmRenderGate } from "./services/verify/gates/render"
 import { failHeldRuns, failOrphanedQueuedRuns } from "@/lib/agent/run-store"
@@ -78,6 +79,7 @@ app.use("/api/device", deviceRouter)
 app.use(packagerStatusRouter)
 app.use("/api/imagekit", imagekitRouter)
 app.use("/api/public", publicRouter)
+app.use("/api/credits", creditsRouter)
 
 // Error handling
 app.use(errorHandler)
