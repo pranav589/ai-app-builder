@@ -33,3 +33,8 @@ export async function findSessionUser(token: string): Promise<IdentityUser | nul
 export async function endSession(token: string) {
   await db.delete(userSessions).where(eq(userSessions.tokenHash, hash(token)))
 }
+
+/** After a password reset: whoever held the old password (or a stolen cookie) must not stay signed in. */
+export async function endUserSessions(userId: string) {
+  await db.delete(userSessions).where(eq(userSessions.userId, userId))
+}

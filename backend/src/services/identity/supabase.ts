@@ -1,4 +1,4 @@
-import { endSession, findSessionUser, startSession } from "./sessions"
+import { endSession, endUserSessions, findSessionUser, startSession } from "./sessions"
 import { IdentityError, type IdentityProvider, type IdentitySession, type IdentityUser } from "./types"
 
 // Supabase Auth (SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY) checks the email and password; the
@@ -9,7 +9,7 @@ import { IdentityError, type IdentityProvider, type IdentitySession, type Identi
 type SupabaseUser = { id: string; email?: string; user_metadata?: { name?: string; full_name?: string; user_name?: string } }
 type SupabaseSession = { access_token?: string; user?: SupabaseUser }
 
-async function call<T>(path: string, init: { method?: "GET" | "POST"; body?: unknown; token?: string } = {}): Promise<T> {
+async function call<T>(path: string, init: { method?: "GET" | "POST" | "PUT"; body?: unknown; token?: string } = {}): Promise<T> {
   const headers: Record<string, string> = {
     apikey: process.env.SUPABASE_PUBLISHABLE_KEY!,
     "content-type": "application/json",
@@ -79,6 +79,20 @@ export const supabaseIdentity: IdentityProvider = {
   },
   async signIn({ email, password }) {
     return openSession(await call<SupabaseSession>("/token?grant_type=password", { body: { email, password } }))
+  },
+  async sendPasswordReset(email, redirectTo, codeChallenge) {
+    // PKCE like the social sign-ins: the emailed link carries only a code that the starting browser's verifier can redeem.
+    await call(`/recover?redirect_to=${encodeURIComponent(redirectTo)}`, {
+      body: { email, code_challenge: codeChallenge, code_challenge_method: "s256" },
+    })
+  },
+  async resetPassword(code, codeVerifier, password) {
+    const data = await call<SupabaseSession>("/token?grant_type=pkce", { body: { auth_code: code, code_verifier: codeVerifier } })
+    if (!data.access_token || !data.user) throw new IdentityError("Something went wrong. Try again.", 502, "no_session")
+    // Must finish before openSession, which closes this Supabase session.
+    await call("/user", { method: "PUT", token: data.access_token, body: { password } })
+    await endUserSessions(data.user.id)
+    return openSession(data)
   },
   oauthUrl(provider, redirectTo, codeChallenge) {
     const url = new URL(`${process.env.SUPABASE_URL}/auth/v1/authorize`)

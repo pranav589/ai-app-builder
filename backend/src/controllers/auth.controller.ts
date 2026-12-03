@@ -5,7 +5,7 @@ import { extractToken } from "../middleware/requireUser"
 import { SESSION_COOKIE, SESSION_COOKIE_OPTIONS } from "../services/session"
 import { ensureUser } from "../services/users"
 import { forgetSession } from "../services/current-user"
-import { validateCredentials } from "@app/shared/auth-validation"
+import { validateCredentials, validateEmail, validatePassword } from "@app/shared/auth-validation"
 import { overLimit } from "../services/app-backend/rate-limit"
 import { FRONTEND_URL } from "../services/frontend-url"
 import type { IdentitySession, OAuthProvider } from "../services/identity/types"
@@ -54,18 +54,29 @@ function failSignIn(res: Response, err: unknown, what: string) {
   res.status(500).json({ error: "Something went wrong. Try again." })
 }
 
-// The PKCE verifier of a sign-in in progress lives in this cookie, which only the browser that started it holds, so a
-// code from a link someone else made (login CSRF) can't be redeemed in a victim's browser.
+// The PKCE verifier of a flow in progress (social sign-in, password reset) lives in a cookie only the browser that
+// started it holds, so a code from a link someone else made (login CSRF) can't be redeemed in a victim's browser.
 const OAUTH_VERIFIER_COOKIE = "oauth_verifier"
-const OAUTH_VERIFIER_OPTIONS = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path: "/api/auth" }
+const RESET_VERIFIER_COOKIE = "reset_verifier"
+const VERIFIER_COOKIE_OPTIONS = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path: "/api/auth" }
 const OAUTH_VERIFIER_MAX_AGE_MS = 10 * 60 * 1000
+// As long as Supabase keeps a recovery link valid by default (an hour).
+const RESET_VERIFIER_MAX_AGE_MS = 60 * 60 * 1000
+
+/** Makes a fresh verifier and returns its S256 challenge for the provider; `keep()` stores the verifier in `cookie`. */
+function startPkce(res: Response, cookie: string, maxAge: number) {
+  const verifier = randomBytes(32).toString("base64url")
+  return {
+    challenge: createHash("sha256").update(verifier).digest("base64url"),
+    keep: () => void res.cookie(cookie, verifier, { ...VERIFIER_COOKIE_OPTIONS, maxAge }),
+  }
+}
 
 /** Sends the browser to the provider (through Supabase); it returns to the app's /auth/callback with a one-time code in the query. */
 export const oauthStart = (provider: OAuthProvider) => (_req: Request, res: Response) => {
-  const verifier = randomBytes(32).toString("base64url")
-  const challenge = createHash("sha256").update(verifier).digest("base64url")
-  res.cookie(OAUTH_VERIFIER_COOKIE, verifier, { ...OAUTH_VERIFIER_OPTIONS, maxAge: OAUTH_VERIFIER_MAX_AGE_MS })
-  res.redirect(302, identity.oauthUrl(provider, `${FRONTEND_URL}/auth/callback`, challenge))
+  const pkce = startPkce(res, OAUTH_VERIFIER_COOKIE, OAUTH_VERIFIER_MAX_AGE_MS)
+  pkce.keep()
+  res.redirect(302, identity.oauthUrl(provider, `${FRONTEND_URL}/auth/callback`, pkce.challenge))
 }
 
 /** The callback page posts the code it found in the query here; with this browser's verifier it becomes our own session. */
@@ -73,7 +84,7 @@ export async function oauthSignIn(req: Request, res: Response) {
   const code = String(req.body?.code || "")
   const verifier = String(req.cookies?.[OAUTH_VERIFIER_COOKIE] || "")
   // One attempt per verifier, whatever the outcome.
-  res.clearCookie(OAUTH_VERIFIER_COOKIE, OAUTH_VERIFIER_OPTIONS)
+  res.clearCookie(OAUTH_VERIFIER_COOKIE, VERIFIER_COOKIE_OPTIONS)
   if (!code || code.length > 512 || !verifier) {
     res.status(400).json({ error: "Sign-in didn't complete. Try again." })
     return
@@ -148,6 +159,63 @@ export async function signUp(req: Request, res: Response, next: NextFunction) {
     }
     console.error("sign-up failed", err)
     res.status(500).json({ error: "Something went wrong. Try again." })
+  }
+}
+
+const FORGOTS_PER_IP_PER_HOUR = 10
+const FORGOTS_PER_EMAIL_PER_HOUR = 3
+
+/** Always answers 200 for a well-formed address, so the response never says whether an account exists. */
+export async function forgotPassword(req: Request, res: Response) {
+  const email = String(req.body?.email || "").trim().toLowerCase()
+  const emailError = validateEmail(email)
+  if (emailError) {
+    res.status(400).json({ error: "Check the highlighted fields", fieldErrors: { email: emailError } })
+    return
+  }
+  if (overLimit(`forgot-ip:${req.ip}`, FORGOTS_PER_IP_PER_HOUR, 60 * 60 * 1000)) {
+    res.status(429).json({ error: "Too many reset requests from your network. Try again in an hour." })
+    return
+  }
+  // Per address, so nobody can fill a stranger's inbox; skipped quietly for the same reason as above.
+  if (overLimit(`forgot:${email}`, FORGOTS_PER_EMAIL_PER_HOUR, 60 * 60 * 1000)) {
+    res.json({ ok: true })
+    return
+  }
+
+  try {
+    const pkce = startPkce(res, RESET_VERIFIER_COOKIE, RESET_VERIFIER_MAX_AGE_MS)
+    await identity.sendPasswordReset(email, `${FRONTEND_URL}/auth/reset`, pkce.challenge)
+    // Only once the provider accepted it: a refused or throttled request sent no email, and replacing the verifier now would break the link from the last one that did go out.
+    pkce.keep()
+  } catch (err) {
+    // A 4xx from the provider can depend on the address (unknown, unconfirmed, throttled): don't pass it on.
+    if (!(err instanceof IdentityError && err.status < 500)) return failSignIn(res, err, "password reset request")
+  }
+  res.json({ ok: true })
+}
+
+/** The reset page posts the code from the emailed link and the new password; with this browser's verifier that sets the password and signs the person in. */
+export async function resetPassword(req: Request, res: Response) {
+  const code = String(req.body?.code || "")
+  const password = String(req.body?.password || "")
+  const passwordError = validatePassword(password, "sign-up")
+  if (passwordError) {
+    // Before the verifier is spent, so they can correct it and submit again.
+    res.status(400).json({ error: "Check the highlighted fields", fieldErrors: { password: passwordError } })
+    return
+  }
+  const verifier = String(req.cookies?.[RESET_VERIFIER_COOKIE] || "")
+  // One attempt per verifier, whatever the outcome.
+  res.clearCookie(RESET_VERIFIER_COOKIE, VERIFIER_COOKIE_OPTIONS)
+  if (!code || code.length > 512 || !verifier) {
+    res.status(400).json({ error: "This reset link can't be used here. Request a new one from the browser you will use to open it." })
+    return
+  }
+  try {
+    await finishSignIn(res, await identity.resetPassword(code, verifier, password))
+  } catch (err) {
+    failSignIn(res, err, "password reset")
   }
 }
 

@@ -1,6 +1,6 @@
 import { Router } from "express"
 import { requireTrustedOriginJson } from "../middleware/origin"
-import { getSession, oauthSignIn, oauthStart, signIn, signOut, signUp } from "../controllers/auth.controller"
+import { forgotPassword, getSession, oauthSignIn, oauthStart, resetPassword, signIn, signOut, signUp } from "../controllers/auth.controller"
 
 export const authRouter = Router()
 
@@ -11,3 +11,5 @@ authRouter.post("/oauth", requireTrustedOriginJson, oauthSignIn)
 authRouter.post("/sign-in", requireTrustedOriginJson, signIn)
 authRouter.post("/sign-up", requireTrustedOriginJson, signUp)
 authRouter.post("/sign-out", requireTrustedOriginJson, signOut)
+authRouter.post("/forgot", requireTrustedOriginJson, forgotPassword)
+authRouter.post("/reset", requireTrustedOriginJson, resetPassword)

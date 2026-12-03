@@ -39,6 +39,10 @@ export interface IdentityProvider {
   oauthUrl(provider: OAuthProvider, redirectTo: string, codeChallenge: string): string
   /** Redeems the code the browser got back from `oauthUrl` with its verifier, and turns the result into our own session. */
   signInWithCode(code: string, codeVerifier: string): Promise<IdentitySession>
+  /** Emails a reset link that returns to `redirectTo` with a one-time code, bound to `codeChallenge` like oauthUrl's. Says nothing about whether the address has an account. */
+  sendPasswordReset(email: string, redirectTo: string, codeChallenge: string): Promise<void>
+  /** Redeems the reset code with its verifier, sets the new password, and signs the person in with a fresh session; every older session of theirs ends. */
+  resetPassword(code: string, codeVerifier: string, password: string): Promise<IdentitySession>
   /** null when the token is no longer a live session; throws on a transient failure. */
   getSessionUser(token: string): Promise<IdentityUser | null>
   signOut(token: string): Promise<void>

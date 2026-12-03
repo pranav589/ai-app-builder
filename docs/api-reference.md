@@ -1128,6 +1128,26 @@ Redeems the code from the Google/GitHub redirect, together with the `oauth_verif
 **Response 200**: `{ "user": { ... } }`, sets the session cookie. The first sign-in creates the user with the free credits.
 **Error 400** `{ "error": "Sign-in didn't complete. Try again." }` (missing or over-long code, or no `oauth_verifier` cookie). **4xx/5xx from the identity service** with the same mapping as sign-in (a forged, expired or already-used code, or one paired with another flow's verifier, is `400`).
 
+### `POST /api/auth/forgot`
+Emails a password-reset link. Origin + JSON guard. Same PKCE shape as the social sign-ins: the backend makes a verifier, keeps it in the `reset_verifier` cookie (httpOnly, path `/api/auth`, 1 hour) and sends only its S256 challenge, so the link works only in the browser that asked for it. The link returns to the frontend's `/auth/reset` page with a one-time `code` in the query. Asking again replaces the verifier, so only the newest link works.
+
+**Sample request**
+```json
+{ "email": "pranav@example.com" }
+```
+**Response 200** `{ "ok": true }` for any well-formed address, whether or not it has an account (a 4xx from Supabase is swallowed so the answer never reveals that). More than 3 requests per address per hour also answer `200` but send nothing.
+**Error 400** `{ "error": "Check the highlighted fields", "fieldErrors": { "email": "..." } }`. **Error 429** more than 10 requests from one IP in an hour (counted in the server's memory). **503/502** when the sign-in service is down or fails (5xx), so the person isn't told an email went out when it didn't.
+
+### `POST /api/auth/reset`
+Sets the new password and signs the person in. Origin + JSON guard. The `reset_verifier` cookie is cleared on every attempt that gets past the password check, so a link gets one try; a weak password is refused first and leaves the cookie, so they can correct it. On success every older session of that user is deleted (`user_sessions`), then a fresh one is issued (the same cookie as a password sign-in).
+
+**Sample request**
+```json
+{ "code": "<code from the URL query>", "password": "a-new-password" }
+```
+**Response 200**: `{ "user": { ... } }`, sets the session cookie.
+**Error 400** `{ "error": "Check the highlighted fields", "fieldErrors": { "password": "Use at least 8 characters" } }`, or `{ "error": "This reset link can't be used here. ..." }` (missing/over-long code, or no `reset_verifier` cookie: the link was opened in another browser). **4xx/5xx from the identity service** with the same mapping as sign-in (an expired, used or foreign code is `400`).
+
 ### `POST /api/auth/sign-out`
 **Request**: none. **Response 200**: `{ "ok": true }`.
 
