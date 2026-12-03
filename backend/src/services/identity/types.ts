@@ -26,9 +26,15 @@ export type IdentitySession = { token: string; user: IdentityUser }
 /** Sign-up made the account but nobody is signed in until the emailed link is followed. */
 export type ConfirmationPending = { confirmationSent: true }
 
+export type OAuthProvider = "google" | "github"
+
 export interface IdentityProvider {
   signUp(input: { name: string; email: string; password: string }): Promise<IdentitySession | ConfirmationPending>
   signIn(input: { email: string; password: string }): Promise<IdentitySession>
+  /** Where to send the browser to sign in with `provider`; it comes back to `redirectTo` carrying a token for signInWithToken. */
+  oauthUrl(provider: OAuthProvider, redirectTo: string): string
+  /** Turns the token the browser got back from `oauthUrl` into our own session. Asks the provider who the token is for. */
+  signInWithToken(accessToken: string): Promise<IdentitySession>
   /** null when the token is no longer a live session; throws on a transient failure. */
   getSessionUser(token: string): Promise<IdentityUser | null>
   signOut(token: string): Promise<void>

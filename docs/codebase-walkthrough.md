@@ -776,7 +776,8 @@ shared helper function"]
 | `frontend/components/auth/auth-provider.tsx` | React context exposing the current user |
 | `backend/src/routes/auth.routes.ts`, `controllers/auth.controller.ts` | `/api/auth/{session,sign-in,sign-up,sign-out}` |
 | `backend/src/services/identity/index.ts`, `types.ts` | `identity`: the builder's sign-in provider behind the `IdentityProvider` interface |
-| `backend/src/services/identity/supabase.ts` | The Supabase Auth implementation: password check on sign-up/in, then hands off to `sessions.ts` |
+| `backend/src/services/identity/supabase.ts` | The Supabase Auth implementation: password check on sign-up/in, the Google and GitHub OAuth URL and the token check for the return (`oauthUrl`, `signInWithToken`), then hands off to `sessions.ts` |
+| `frontend/app/auth/callback/page.tsx`, `frontend/lib/auth-return.ts` | Where Google sign-in lands: reads the token from the URL fragment, posts it to `/api/auth/oauth`, then returns to the page the user was on |
 | `backend/src/services/identity/sessions.ts` | Issues, looks up and deletes our own sessions (`user_sessions`); stores only a SHA-256 of the token |
 | `backend/src/services/session.ts` | Cookie name and options |
 | `backend/src/services/users.ts` | `ensureUser`: creates the local `users` row (with the 30 signup credits, also written to `credit_ledger`) on first sight of an identity |

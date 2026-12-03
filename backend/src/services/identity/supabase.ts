@@ -6,10 +6,10 @@ import { IdentityError, type IdentityProvider, type IdentitySession, type Identi
 // tokens expire in about an hour and its refresh tokens rotate, which doesn't fit a 30-day
 // cookie that server-rendered pages can read but not update.
 
-type SupabaseUser = { id: string; email?: string; user_metadata?: { name?: string } }
+type SupabaseUser = { id: string; email?: string; user_metadata?: { name?: string; full_name?: string; user_name?: string } }
 type SupabaseSession = { access_token?: string; user?: SupabaseUser }
 
-async function call<T>(path: string, init: { body?: unknown; token?: string } = {}): Promise<T> {
+async function call<T>(path: string, init: { method?: "GET" | "POST"; body?: unknown; token?: string } = {}): Promise<T> {
   const headers: Record<string, string> = {
     apikey: process.env.SUPABASE_PUBLISHABLE_KEY!,
     "content-type": "application/json",
@@ -19,9 +19,9 @@ async function call<T>(path: string, init: { body?: unknown; token?: string } = 
   let res: Response
   try {
     res = await fetch(`${process.env.SUPABASE_URL}/auth/v1${path}`, {
-      method: "POST",
+      method: init.method ?? "POST",
       headers,
-      body: JSON.stringify(init.body ?? {}),
+      body: init.method === "GET" ? undefined : JSON.stringify(init.body ?? {}),
       cache: "no-store",
       signal: AbortSignal.timeout(10_000),
     })
@@ -53,11 +53,18 @@ function closeSupabaseSession(token: string) {
 
 async function openSession(data: SupabaseSession): Promise<IdentitySession> {
   const { access_token: accessToken, user } = data
+  if (accessToken && user && !user.email) {
+    // GitHub gives no address when the account has no verified one; we need it to tell accounts apart and to reach people.
+    closeSupabaseSession(accessToken)
+    throw new IdentityError("Your account has no verified email address. Verify one with the provider, or sign in another way.", 400, "no_email")
+  }
   if (!accessToken || !user?.email) {
     throw new IdentityError("Something went wrong. Try again.", 502, "no_session")
   }
   closeSupabaseSession(accessToken)
-  const identityUser: IdentityUser = { id: user.id, email: user.email, name: user.user_metadata?.name ?? null }
+  // Email sign-up stores `name`; Google sends `full_name`; GitHub often has no real name, only `user_name`.
+  const meta = user.user_metadata
+  const identityUser: IdentityUser = { id: user.id, email: user.email, name: meta?.name ?? meta?.full_name ?? meta?.user_name ?? null }
   return { token: await startSession(identityUser), user: identityUser }
 }
 
@@ -72,6 +79,17 @@ export const supabaseIdentity: IdentityProvider = {
   },
   async signIn({ email, password }) {
     return openSession(await call<SupabaseSession>("/token?grant_type=password", { body: { email, password } }))
+  },
+  oauthUrl(provider, redirectTo) {
+    const url = new URL(`${process.env.SUPABASE_URL}/auth/v1/authorize`)
+    url.searchParams.set("provider", provider)
+    url.searchParams.set("redirect_to", redirectTo)
+    return url.toString()
+  },
+  async signInWithToken(accessToken) {
+    // Whatever the browser sends is only a token: Supabase says whose it is, and rejects one that is forged or expired.
+    const user = await call<SupabaseUser>("/user", { method: "GET", token: accessToken })
+    return openSession({ access_token: accessToken, user })
   },
   getSessionUser: findSessionUser,
   signOut: endSession,
