@@ -4,8 +4,8 @@ import { beginConnectState, readConnectState, STATE_COOKIE } from "../services/a
 import { disconnectBackend, getBackendStatus, handlePreviewDataOp } from "../services/app-backend/backend.service"
 import { getProvider } from "../services/app-backend/registry"
 import { ConnectError } from "../services/app-backend/types"
+import { FRONTEND_URL } from "../services/frontend-url"
 
-const FRONTEND_URL = (process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "")
 const COOKIE_PATH = "/api/backend-providers"
 
 /** Back to the workspace, with the outcome the Connect control reads from the query. */

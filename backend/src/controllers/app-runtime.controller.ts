@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from "express"
 import { handleRuntimeDataOp } from "../services/app-backend/backend.service"
+import { FRONTEND_URL } from "../services/frontend-url"
 
-const FRONTEND_URL = (process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "")
 
 function requestAuth(req: Request) {
   const ip = (req.headers["x-forwarded-for"] as string)?.split(",")[0].trim() || req.ip || "unknown"

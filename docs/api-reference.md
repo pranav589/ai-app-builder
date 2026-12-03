@@ -1060,6 +1060,22 @@ Signed out: `{ "user": null }` (an unknown or expired token also clears the cook
 { "error": "Your account was created, but we couldn't finish setting it up. Please sign in." }
 ```
 
+### `GET /api/auth/google`
+**Auth**: none. **Response 302** to Supabase's Google authorize URL, which returns the browser to the frontend's `/auth/callback` page with an `access_token` in the URL fragment. The callback page then calls `POST /api/auth/oauth`.
+
+### `GET /api/auth/github`
+Same as `GET /api/auth/google`, for GitHub. An account with no verified email address comes back from `POST /api/auth/oauth` as `400` "Your account has no verified email address...".
+
+### `POST /api/auth/oauth`
+Turns the token from the Google redirect into our own session (the same cookie as a password sign-in). Origin + JSON guard.
+
+**Sample request**
+```json
+{ "accessToken": "<token from the URL fragment>" }
+```
+**Response 200**: `{ "user": { ... } }`, sets the session cookie. The first sign-in creates the user with the free credits.
+**Error 400** `{ "error": "Sign-in didn't complete. Try again." }` (missing or over-long token). **4xx/5xx from the identity service** with the same mapping as sign-in (a forged or expired token is `401`).
+
 ### `POST /api/auth/sign-out`
 **Request**: none. **Response 200**: `{ "ok": true }`.
 

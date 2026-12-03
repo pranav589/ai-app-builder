@@ -8,8 +8,8 @@ import {
   listReposForUser,
   streamPushProject,
 } from "../services/github/github.service"
+import { FRONTEND_URL } from "../services/frontend-url"
 
-const FRONTEND_URL = (process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "")
 
 export async function connect(req: Request, res: Response, next: NextFunction) {
   try {

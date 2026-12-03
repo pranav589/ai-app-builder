@@ -670,8 +670,14 @@ Notes on each:
   gets no session back, makes no one signed in and answers `202 { confirmationSent: true }` (the browser
   says "check your email"); the credits are only granted at the first confirmed sign-in (`ensureUser`).
   Sign-up is also limited to 5 per IP per hour, and a short list of disposable-email domains is refused
-  (`shared/auth-validation.ts`). Google/GitHub sign-in was removed with the CloudHike move; adding it back means
-  Supabase OAuth providers plus a new frontend flow.
+  (`shared/auth-validation.ts`). **Google sign-in** goes through Supabase's
+  OAuth: `GET /api/auth/google` redirects to Supabase, which sends the browser to Google and back to the
+  frontend's `/auth/callback` page with a token in the URL fragment (only the browser can see a fragment). The
+  page posts it to `POST /api/auth/oauth`, where the backend asks Supabase who the token belongs to
+  (`signInWithToken`, so nothing the browser says is trusted), closes the Supabase session and issues our own,
+  exactly as for a password sign-in. The first sign-in grants the free credits (`ensureUser`), and an email that
+  already has a password account is the same Supabase user, so it never gets them twice. GitHub sign-in is the same flow
+  (`GET /api/auth/github`; an account with no verified email is turned away with an explanation).
 - **App backends.** Several can coexist: each app's `app_backends.provider` names its adapter, and the
   op protocol (`app-ops.ts`) only ever sees `AppServices` (`contract.ts`), so generated app code and
   exports never change per provider.
@@ -985,7 +991,9 @@ uploads return a simulated URL and generation returns the pollinations URL direc
 Settings that are fine for local development but must change before real users arrive. Tick them off as they are done.
 
 - **Supabase Auth: Site URL.** Authentication → URL Configuration → Site URL is set to `http://localhost:3000` for now. Replace it with the production frontend URL (and add it to the redirect URLs), otherwise the link in the confirmation email sends people to localhost.
-- **Supabase Auth: "Confirm email".** Turn it on (Authentication → Providers → Email) so a sign-up needs a real inbox. The backend already handles it: sign-up answers `202 { confirmationSent: true }` and the credits are only granted at the first confirmed sign-in (§6, sign-in notes).
+- **Google sign-in setup.** In Google Cloud, create an OAuth client (type Web) and add Supabase's callback (`https://<project>.supabase.co/auth/v1/callback`) as an authorized redirect URI; put its client ID and secret into Supabase (Authentication → Providers → Google). In Authentication → URL Configuration → Redirect URLs allow the frontend's callback page: `http://localhost:3000/**` for now, and the production URL (`https://<your-domain>/**`) before launch. Without that entry Supabase ignores the requested redirect and sends people to the Site URL instead.
+- **GitHub sign-in setup.** In GitHub (Settings, Developer settings, OAuth Apps, New OAuth App) set the Authorization callback URL to Supabase's callback (`https://<project>.supabase.co/auth/v1/callback`), then put the client ID and secret into Supabase (Authentication, Providers, GitHub). This is a separate OAuth app from the one behind "Push to GitHub" (section 7), which uses our own callback and the `repo` scope. The Redirect URLs entry from the Google setup covers it.
+- **Supabase Auth: "Confirm email" (a security requirement now that Google/GitHub sign-in exist).** One email is one account whichever way it signs in (Supabase links a social login to the account with the same email, and `ensureUser` also matches by email, so credits are never granted twice). That is only safe if every email on an account has been proven: with confirmation off, someone could register `victim@gmail.com` with their own password, and when the real owner later signs in with Google they land in that same account while the attacker's password still works. Turn it on (Authentication → Providers → Email) so a sign-up needs a real inbox. The backend already handles it: sign-up answers `202 { confirmationSent: true }` and the credits are only granted at the first confirmed sign-in (§6, sign-in notes).
 - **Custom SMTP for Supabase Auth (not done yet).** Supabase's built-in email sender allows only a few emails an hour, so confirmation emails, and with them sign-ups, would start failing at any real volume. Set up a sender such as Resend or Amazon SES (Authentication → SMTP Settings), with the sending domain's SPF/DKIM records, before turning "Confirm email" on in production.
 - **Sign-up limit across servers.** The 5-sign-ups-per-IP-per-hour limit (`controllers/auth.controller.ts`) is counted in one server's memory. With more than one backend instance, or a restart, the count is not shared; move it to Redis or the database if sign-up abuse shows up.
 - **Credit top-ups (not built yet).** Without a way to buy credits, a user who runs out is blocked with no way forward (Razorpay is planned).

@@ -6,6 +6,8 @@ import { ensureUser } from "../services/users"
 import { forgetSession } from "../services/current-user"
 import { validateCredentials } from "@app/shared/auth-validation"
 import { overLimit } from "../services/app-backend/rate-limit"
+import { FRONTEND_URL } from "../services/frontend-url"
+import type { IdentitySession, OAuthProvider } from "../services/identity/types"
 
 // Each sign-up can mean a fresh set of free credits, so one network gets only a few an hour. Counted in this
 // process's memory (fine for a first brake; a second server instance would count on its own).
@@ -38,6 +40,38 @@ export async function getSession(req: Request, res: Response, next: NextFunction
   }
 }
 
+/** The shared end of every way in: make sure the user row exists (first sign-in grants the free credits), set our cookie. */
+async function finishSignIn(res: Response, { token, user: authUser }: IdentitySession) {
+  const user = await ensureUser(authUser)
+  res.cookie(SESSION_COOKIE, token, SESSION_COOKIE_OPTIONS)
+  res.json({ user })
+}
+
+function failSignIn(res: Response, err: unknown, what: string) {
+  if (err instanceof IdentityError) return sendIdentityError(res, err)
+  console.error(`${what} failed`, err)
+  res.status(500).json({ error: "Something went wrong. Try again." })
+}
+
+/** Sends the browser to the provider (through Supabase); it returns to the app's /auth/callback with a token in the URL fragment. */
+export const oauthStart = (provider: OAuthProvider) => (_req: Request, res: Response) => {
+  res.redirect(302, identity.oauthUrl(provider, `${FRONTEND_URL}/auth/callback`))
+}
+
+/** The callback page posts the token it found in the fragment here; it becomes our own session. */
+export async function oauthSignIn(req: Request, res: Response) {
+  const accessToken = String(req.body?.accessToken || "")
+  if (!accessToken || accessToken.length > 4096) {
+    res.status(400).json({ error: "Sign-in didn't complete. Try again." })
+    return
+  }
+  try {
+    await finishSignIn(res, await identity.signInWithToken(accessToken))
+  } catch (err) {
+    failSignIn(res, err, "oauth sign-in")
+  }
+}
+
 export async function signIn(req: Request, res: Response, next: NextFunction) {
   const body = req.body || {}
   const input = {
@@ -51,17 +85,9 @@ export async function signIn(req: Request, res: Response, next: NextFunction) {
   }
 
   try {
-    const { token, user: authUser } = await identity.signIn(input)
-    const user = await ensureUser(authUser)
-    res.cookie(SESSION_COOKIE, token, SESSION_COOKIE_OPTIONS)
-    res.json({ user })
+    await finishSignIn(res, await identity.signIn(input))
   } catch (err) {
-    if (err instanceof IdentityError) {
-      sendIdentityError(res, err)
-      return
-    }
-    console.error("sign-in failed", err)
-    res.status(500).json({ error: "Something went wrong. Try again." })
+    failSignIn(res, err, "sign-in")
   }
 }
 

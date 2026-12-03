@@ -84,3 +84,47 @@ describe("supabaseIdentity", () => {
     expect(err.status).toBe(503)
   })
 })
+
+describe("supabaseIdentity Google sign-in", () => {
+  it("builds the authorize URL with the provider and where to come back to", () => {
+    const url = new URL(supabaseIdentity.oauthUrl("google", "http://localhost:3000/auth/callback"))
+    expect(url.origin + url.pathname).toBe("https://proj.supabase.co/auth/v1/authorize")
+    expect(url.searchParams.get("provider")).toBe("google")
+    expect(url.searchParams.get("redirect_to")).toBe("http://localhost:3000/auth/callback")
+  })
+
+  it("asks Supabase who the token belongs to, and takes the name Google sends", async () => {
+    fetchMock
+      .mockResolvedValueOnce(reply(200, { id: "g1", email: "g@b.c", user_metadata: { full_name: "Grace Hopper" } }))
+      .mockResolvedValue(reply(204, null))
+    const session = await supabaseIdentity.signInWithToken("from-browser")
+
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe("https://proj.supabase.co/auth/v1/user")
+    expect(init.method).toBe("GET")
+    expect(init.body).toBeUndefined()
+    expect(init.headers.authorization).toBe("Bearer from-browser")
+    expect(session.user).toEqual({ id: "g1", email: "g@b.c", name: "Grace Hopper" })
+    expect(session.token).toBe("cookie-token")
+  })
+
+  it("builds the same URL for GitHub, and falls back to its username when there is no real name", async () => {
+    expect(new URL(supabaseIdentity.oauthUrl("github", "http://x/cb")).searchParams.get("provider")).toBe("github")
+    fetchMock.mockResolvedValueOnce(reply(200, { id: "h1", email: "h@b.c", user_metadata: { user_name: "octocat" } })).mockResolvedValue(reply(204, null))
+    const session = await supabaseIdentity.signInWithToken("gh-token")
+    expect(session.user.name).toBe("octocat")
+  })
+
+  it("explains it when the account has no verified email, and closes the provider session", async () => {
+    fetchMock.mockResolvedValueOnce(reply(200, { id: "h2", email: "", user_metadata: { user_name: "octocat" } })).mockResolvedValue(reply(204, null))
+    await expect(supabaseIdentity.signInWithToken("gh-token")).rejects.toMatchObject({ status: 400, code: "no_email" })
+    expect(startSession).not.toHaveBeenCalled()
+    expect(fetchMock.mock.calls[1][0]).toBe("https://proj.supabase.co/auth/v1/logout?scope=local")
+  })
+
+  it("refuses a token Supabase doesn't accept", async () => {
+    fetchMock.mockResolvedValueOnce(reply(401, { msg: "invalid JWT" }))
+    await expect(supabaseIdentity.signInWithToken("forged")).rejects.toMatchObject({ status: 401 })
+    expect(startSession).not.toHaveBeenCalled()
+  })
+})
