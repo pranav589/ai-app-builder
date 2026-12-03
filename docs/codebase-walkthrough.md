@@ -221,7 +221,6 @@ flowchart TD
 | `lib/verify/gates/render-core.ts` | Gate 4 itself, running only inside the worker: headless **jsdom mount of the actual preview bundle** — not a mock, the same code that renders in the browser. `handleHttp` runs a connected screen's `@/lib/api` calls (the same `"http"` RPC the real preview host answers) through the real op dispatcher on `app-backend/memory.ts`, over the same in-memory snapshot the legacy `db`/`kv` ops mutate; access rules are dropped there |
 | `lib/app-backend/memory.ts` | An in-memory `AppServices` provider (relations and delete rules, unique sets, derived values, queries with cursors). The render gate's backend, and a reference for what the CloudHike data API must answer; never shipped in an export |
 | `shared/app-runtime/rest-ops.ts` | `restToOp`: a REST call (`POST /collections/posts/query`) as the `{ op }` the dispatcher runs, so TypeScript on this side of the boundary needn't write the route table again |
-| `lib/verify/gates/bundle.ts` | A Metro-bundle-reachability gate, written but currently unused (would matter for a future "publish" feature) |
 | `lib/verify/run.ts` | `runChange` — the state machine: write → verify → repair (≤3 rounds) → commit. A repair is applied on top of the previous attempt (`onDraft`: that attempt's files are carried over, then the repair's own operations run against them), so it can be a small `edit_file` patch rather than a whole-file rewrite |
 | `lib/agent/generation-guard.ts` | If a regeneration attempt fails entirely, keeps the previously-working version of that screen instead of leaving it broken. Also decides which extra files a screen keeps: new parts it was split into (`components/<screen-id>/…`, `lib/` helpers) and, on a rebuild, side files earlier builds and edits stored |
 | `lib/agent/repair-cap.ts` | Caps how many repair attempts a single runtime crash can trigger, project-wide |
@@ -1334,12 +1333,6 @@ messages. It also tries a real record id and a deliberately missing id (tests th
 not-found path), then clicks up to 12 buttons one at a time via real synthesized
 `MouseEvent`s, stopping at the first one that throws. Only screens that changed, or
 that import something that changed, are mounted — not the whole app on every edit.
-
-### Bundle gate (`lib/verify/gates/bundle.ts`) — written, not wired in
-Fetches Metro's real bundle endpoint for iOS and Android, which would catch native-
-module/babel-resolution errors the headless jsdom gate can't see. Not in the active
-`GATES` list because it requires a running local Metro process (device preview);
-reserved for a future on-demand or device-preview-time check.
 
 ---
 

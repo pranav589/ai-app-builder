@@ -30,10 +30,9 @@ export function friendlyError(e: unknown) {
 }
 
 /**
- * Runs one queued agent run to the end. Called by the job queue's worker
- * route, or in-process when no queue is available. Everything is persisted as
- * it goes, so the browser can come and go. Returns false when the run was not
- * ours to take (a duplicate delivery or a run another worker holds).
+ * Runs one queued agent run to the end, inside the server that opened it (there is no job queue). Everything is
+ * persisted as it goes, so the browser can come and go. Returns false when the run was not ours to take (another
+ * execution already holds it).
  */
 export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: boolean }> {
   const tClaim = Date.now()

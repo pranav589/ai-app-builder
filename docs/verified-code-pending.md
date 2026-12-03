@@ -18,7 +18,7 @@ project (new and existing) runs the one pipeline. The `projects.engine` column i
 
 | From | Item | Blocked on |
 |---|---|---|
-| Phase 10, item 4 | `bundleGate()` exists but nothing calls it. | A "publish" action (none exists yet), or Phase 10b. |
+| Phase 10, item 4 | `bundleGate()` was never wired in and was deleted 2026-12-03: publish builds through EAS, which reports bundling errors itself. | — |
 | Phase 10 | Uncommitted: device lane, Start/Stop dialog, bundle gate, scripts. | Testing on a real phone (section 3) — now partly done, see below. |
 | Found 2026-11-17, Phase 3 eval | Every real project's main screen is already over the 300-line policy gate limit (`clearlist` 510, `rhythm` 980–1232, even the newest "Tickly" 356) — any edit to one almost always trips `file_too_long` on attempt 1 regardless of edit quality. **Fully addressed 2026-11-18**: `lib/agent/prompts.ts` `SCREEN_INSTRUCTIONS` keeps a *newly generated* screen under 280 lines, and `lib/verify/gates/policy.ts`'s line check now only blocks a file for getting *longer* than it already was, so pre-existing oversized screens can be edited again. See section 4. |  — |
 

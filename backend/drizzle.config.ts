@@ -8,7 +8,8 @@ export default defineConfig({
     // Migrations use the direct connection, not the pooler.
     url: (process.env.DIRECT_URL || process.env.DATABASE_URL)!,
   },
-  // The database is shared with other tables (projects, messages, ...) that are only
-  // mirrored in db/schema.ts for querying. Only ever let drizzle-kit manage `users` and the agent run tables.
-  tablesFilter: ["users", "user_sessions", "agent_runs", "agent_events", "provider_connections", "app_backends", "builds", "project_app_identities", "expo_connections", "web_deployments", "web_deploy_runs", "device_builds"],
+  // Only limits `drizzle-kit push`, `pull` and `studio`. `db:generate` diffs all of schema.ts against the last
+  // snapshot (which holds every table, projects and messages included), and `db:push` here is `drizzle-kit migrate`,
+  // which just applies the files in ./drizzle. Hand-written extras (partial indexes, triggers) live in db/sql.
+  tablesFilter: ["users", "user_sessions", "agent_runs", "agent_events", "provider_connections", "app_backends", "builds", "project_app_identities", "expo_connections", "web_deployments", "web_deploy_runs", "device_builds", "credit_ledger"],
 });
