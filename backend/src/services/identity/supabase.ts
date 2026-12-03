@@ -80,16 +80,18 @@ export const supabaseIdentity: IdentityProvider = {
   async signIn({ email, password }) {
     return openSession(await call<SupabaseSession>("/token?grant_type=password", { body: { email, password } }))
   },
-  oauthUrl(provider, redirectTo) {
+  oauthUrl(provider, redirectTo, codeChallenge) {
     const url = new URL(`${process.env.SUPABASE_URL}/auth/v1/authorize`)
     url.searchParams.set("provider", provider)
     url.searchParams.set("redirect_to", redirectTo)
+    // PKCE: Supabase answers with a one-time ?code=, not a token, and redeems it only for the matching verifier.
+    url.searchParams.set("code_challenge", codeChallenge)
+    url.searchParams.set("code_challenge_method", "s256")
     return url.toString()
   },
-  async signInWithToken(accessToken) {
-    // Whatever the browser sends is only a token: Supabase says whose it is, and rejects one that is forged or expired.
-    const user = await call<SupabaseUser>("/user", { method: "GET", token: accessToken })
-    return openSession({ access_token: accessToken, user })
+  async signInWithCode(code, codeVerifier) {
+    // Whatever the browser sends is only a code: Supabase rejects one that is forged, expired, used, or paired with another flow's verifier.
+    return openSession(await call<SupabaseSession>("/token?grant_type=pkce", { body: { auth_code: code, code_verifier: codeVerifier } }))
   },
   getSessionUser: findSessionUser,
   signOut: endSession,

@@ -14,14 +14,14 @@ const allowedOrigins = [
   ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL.replace(/\/+$/, "")] : []),
 ]
 
+/**
+ * Outside production, any origin: local dev runs frontend/backend on different ports with no fixed set of LAN
+ * addresses (this also drives index.ts's credentialed cors()). In production only the configured frontend is trusted,
+ * matched exactly: a prefix or suffix test on the string would also accept hosts like "http://10.evil.com".
+ */
 export function isAllowedOrigin(origin: string): boolean {
-  if (allowedOrigins.includes(origin)) return true
-  if (origin.endsWith(".local")) return true
-  if (origin.startsWith("http://192.168.") || origin.startsWith("http://10.")) return true
-  // Matches the permissiveness already baked into index.ts's cors() config: local dev
-  // runs frontend/backend on different ports with no fixed set of LAN addresses.
   if (process.env.NODE_ENV !== "production") return true
-  return false
+  return allowedOrigins.includes(origin)
 }
 
 /** Rejects cross-site requests. A request with no Origin (non-browser client, or a browser omitting it on some same-site requests) is allowed, same as the old isSameOrigin. */

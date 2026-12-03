@@ -17,6 +17,7 @@ import path from "node:path"
 import { withBackend } from "@/lib/app-project/with-backend"
 import { DEVICE_ROOT, exportExpoProject, METRO_PORT, readDeviceLaneState } from "@/lib/device/export"
 import { lanIPv4Stable } from "@/lib/device/lan"
+import { expoChildEnv } from "./child-env"
 import type { FileMap } from "@app/shared/verify/types"
 
 export type DeviceLaneStatus = {
@@ -129,8 +130,7 @@ export async function startDeviceLane(projectId: string, files: FileMap): Promis
   fs.mkdirSync(path.dirname(logPath), { recursive: true })
   const logFd = fs.openSync(logPath, "w")
 
-  const env = { ...process.env }
-  delete env.CI // CI mode hides the LAN URL and changes Metro's behavior
+  const env = expoChildEnv() // no CI: CI mode hides the LAN URL and changes Metro's behavior
   const child = spawn("npx", ["expo", "start", "--port", String(METRO_PORT)], {
     cwd: outDir,
     env,

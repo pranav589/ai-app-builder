@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import request from "supertest"
 
-const signInWithToken = vi.hoisted(() => vi.fn())
+const signInWithCode = vi.hoisted(() => vi.fn())
 const ensureUser = vi.hoisted(() => vi.fn())
 vi.mock("../../services/identity", async (importActual) => ({
   ...(await importActual<typeof import("../../services/identity")>()),
   identity: {
-    oauthUrl: (provider: string, redirectTo: string) => `https://auth.test/authorize?provider=${provider}&redirect_to=${redirectTo}`,
-    signInWithToken,
+    oauthUrl: (provider: string, redirectTo: string, challenge: string) => `https://auth.test/authorize?provider=${provider}&redirect_to=${redirectTo}&challenge=${challenge}`,
+    signInWithCode,
     signIn: vi.fn(),
     signUp: vi.fn(),
     getSessionUser: vi.fn(),
@@ -20,48 +20,79 @@ const { app } = await import("../../index")
 const { IdentityError } = await import("../../services/identity")
 
 beforeEach(() => {
-  signInWithToken.mockReset()
+  signInWithCode.mockReset()
   ensureUser.mockReset()
 })
 
+import { createHash } from "node:crypto"
+
+/** Starts a sign-in the way a browser does and returns the verifier cookie it was given plus the challenge it was sent to the provider. */
+async function startFlow(provider = "google") {
+  const res = await request(app).get(`/api/auth/${provider}`)
+  const cookie = (res.headers["set-cookie"] as unknown as string[]).find((c) => c.startsWith("oauth_verifier="))!
+  const verifier = cookie.split(";")[0].slice("oauth_verifier=".length)
+  return { res, cookie: cookie.split(";")[0], verifier, challenge: new URL(res.headers.location).searchParams.get("challenge") }
+}
+
 describe("Google sign-in", () => {
-  it("GET /api/auth/google sends the browser to the provider, coming back to the app's callback page", async () => {
-    const res = await request(app).get("/api/auth/google")
+  it("GET /api/auth/google sends the browser to the provider with a PKCE challenge, and keeps the verifier in an httpOnly cookie", async () => {
+    const { res, verifier, challenge } = await startFlow()
     expect(res.status).toBe(302)
-    expect(res.headers.location).toBe("https://auth.test/authorize?provider=google&redirect_to=http://localhost:3000/auth/callback")
+    expect(res.headers.location).toContain("https://auth.test/authorize?provider=google&redirect_to=http://localhost:3000/auth/callback&challenge=")
+    expect(verifier.length).toBeGreaterThanOrEqual(43)
+    expect(challenge).toBe(createHash("sha256").update(verifier).digest("base64url"))
+    const cookie = (res.headers["set-cookie"] as unknown as string[]).find((c) => c.startsWith("oauth_verifier="))!
+    expect(cookie).toMatch(/HttpOnly/i)
+    expect(cookie).toMatch(/Path=\/api\/auth/)
   })
 
   it("GET /api/auth/github does the same for GitHub", async () => {
-    const res = await request(app).get("/api/auth/github")
-    expect(res.status).toBe(302)
-    expect(res.headers.location).toBe("https://auth.test/authorize?provider=github&redirect_to=http://localhost:3000/auth/callback")
+    const { res } = await startFlow("github")
+    expect(res.headers.location).toContain("provider=github")
   })
 
-  it("POST /api/auth/oauth turns the token into our session cookie and the user", async () => {
-    const authUser = { id: "g1", email: "g@b.c", name: "Grace" }
-    signInWithToken.mockResolvedValueOnce({ token: "our-token", user: authUser })
-    ensureUser.mockResolvedValueOnce({ id: "g1", name: "Grace", email: "g@b.c", credits: 30 })
+  it("starts each sign-in with its own verifier", async () => {
+    expect((await startFlow()).verifier).not.toBe((await startFlow()).verifier)
+  })
 
-    const res = await request(app).post("/api/auth/oauth").send({ accessToken: "from-browser" })
+  it("POST /api/auth/oauth redeems the code with this browser's verifier and sets our session cookie", async () => {
+    const authUser = { id: "g1", email: "g@b.c", name: "Grace" }
+    signInWithCode.mockResolvedValueOnce({ token: "our-token", user: authUser })
+    ensureUser.mockResolvedValueOnce({ id: "g1", name: "Grace", email: "g@b.c", credits: 30 })
+    const { cookie, verifier } = await startFlow()
+
+    const res = await request(app).post("/api/auth/oauth").set("Cookie", cookie).send({ code: "from-browser" })
 
     expect(res.status).toBe(200)
     expect(res.body.user.credits).toBe(30)
-    expect(signInWithToken).toHaveBeenCalledWith("from-browser")
+    expect(signInWithCode).toHaveBeenCalledWith("from-browser", verifier)
     expect(ensureUser).toHaveBeenCalledWith(authUser)
     expect(String(res.headers["set-cookie"])).toContain("our-token")
   })
 
-  it("rejects a missing token without calling the provider", async () => {
-    const res = await request(app).post("/api/auth/oauth").send({})
+  // Login CSRF: the attacker makes a code in their own browser and gets a victim to open the callback with it. The
+  // victim's browser never started that flow, so it has no verifier.
+  it("refuses a code in a browser that didn't start the sign-in, without calling the provider", async () => {
+    const res = await request(app).post("/api/auth/oauth").send({ code: "attackers-code" })
     expect(res.status).toBe(400)
-    expect(signInWithToken).not.toHaveBeenCalled()
+    expect(signInWithCode).not.toHaveBeenCalled()
+    expect(String(res.headers["set-cookie"] ?? "")).not.toContain("anything_session")
   })
 
-  it("passes a rejected token on as the provider's own 4xx, with no cookie", async () => {
-    signInWithToken.mockRejectedValueOnce(new IdentityError("invalid JWT", 401))
-    const res = await request(app).post("/api/auth/oauth").send({ accessToken: "forged" })
-    expect(res.status).toBe(401)
-    expect(res.headers["set-cookie"]).toBeUndefined()
+  it("rejects a missing code without calling the provider", async () => {
+    const { cookie } = await startFlow()
+    const res = await request(app).post("/api/auth/oauth").set("Cookie", cookie).send({})
+    expect(res.status).toBe(400)
+    expect(signInWithCode).not.toHaveBeenCalled()
+  })
+
+  it("passes a rejected code on as the provider's own 4xx, with no session cookie, and spends the verifier either way", async () => {
+    signInWithCode.mockRejectedValueOnce(new IdentityError("invalid flow state", 400))
+    const { cookie } = await startFlow()
+    const res = await request(app).post("/api/auth/oauth").set("Cookie", cookie).send({ code: "forged" })
+    expect(res.status).toBe(400)
+    expect(String(res.headers["set-cookie"] ?? "")).not.toContain("anything_session")
+    expect(String(res.headers["set-cookie"])).toMatch(/oauth_verifier=;/)
     expect(ensureUser).not.toHaveBeenCalled()
   })
 })

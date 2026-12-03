@@ -31,10 +31,14 @@ export type OAuthProvider = "google" | "github"
 export interface IdentityProvider {
   signUp(input: { name: string; email: string; password: string }): Promise<IdentitySession | ConfirmationPending>
   signIn(input: { email: string; password: string }): Promise<IdentitySession>
-  /** Where to send the browser to sign in with `provider`; it comes back to `redirectTo` carrying a token for signInWithToken. */
-  oauthUrl(provider: OAuthProvider, redirectTo: string): string
-  /** Turns the token the browser got back from `oauthUrl` into our own session. Asks the provider who the token is for. */
-  signInWithToken(accessToken: string): Promise<IdentitySession>
+  /**
+   * Where to send the browser to sign in with `provider`; it comes back to `redirectTo` carrying a one-time code for
+   * signInWithCode. `codeChallenge` is the S256 challenge of a verifier only the browser that started the flow holds
+   * (PKCE), so a code obtained in some other browser can't be redeemed here.
+   */
+  oauthUrl(provider: OAuthProvider, redirectTo: string, codeChallenge: string): string
+  /** Redeems the code the browser got back from `oauthUrl` with its verifier, and turns the result into our own session. */
+  signInWithCode(code: string, codeVerifier: string): Promise<IdentitySession>
   /** null when the token is no longer a live session; throws on a transient failure. */
   getSessionUser(token: string): Promise<IdentityUser | null>
   signOut(token: string): Promise<void>

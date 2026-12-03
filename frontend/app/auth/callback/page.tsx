@@ -9,15 +9,15 @@ import { Spinner } from "@/components/ui/spinner"
 import { apiClient, getApiErrorMessage } from "@/lib/api-client"
 import { takeAuthReturnPath } from "@/lib/auth-return"
 
-/** Where Google sign-in lands: Supabase puts the token in the URL fragment, so only the browser can see it. */
+/** Where Google/GitHub sign-in lands: Supabase puts a one-time code in the query, which the backend redeems with the verifier it set in this browser's cookie. */
 export default function AuthCallbackPage() {
   const router = useRouter()
   const { refreshUser } = useAuth()
   const [error, setError] = React.useState<string | null>(null)
 
   const signIn = useMutation({
-    mutationFn: async (accessToken: string) => {
-      await apiClient.post("/api/auth/oauth", { accessToken })
+    mutationFn: async (code: string) => {
+      await apiClient.post("/api/auth/oauth", { code })
     },
     onSuccess: async () => {
       await refreshUser()
@@ -30,15 +30,15 @@ export default function AuthCallbackPage() {
   React.useEffect(() => {
     if (started.current) return
     started.current = true
-    const params = new URLSearchParams(window.location.hash.slice(1))
-    // Don't leave the token in the address bar or the browser history.
+    const params = new URLSearchParams(window.location.search)
+    // Don't leave the code in the address bar or the browser history.
     window.history.replaceState(null, "", window.location.pathname)
-    const accessToken = params.get("access_token")
-    if (!accessToken) {
+    const code = params.get("code")
+    if (!code) {
       setError(params.get("error_description")?.replace(/\+/g, " ") ?? "Sign-in didn't complete. Try again.")
       return
     }
-    signIn.mutate(accessToken)
+    signIn.mutate(code)
   }, [signIn])
 
   return (

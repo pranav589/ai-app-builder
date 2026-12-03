@@ -41,7 +41,7 @@ projectsRouter.post("/:projectId/repair", requireUser, requireTrustedOriginJson,
 // Versions
 projectsRouter.get("/:projectId/versions", requireUser, versionsController.list)
 projectsRouter.get("/:projectId/versions/:version/diff", requireUser, versionsController.diff)
-projectsRouter.post("/:projectId/versions/:version/restore", requireUser, versionsController.restore)
+projectsRouter.post("/:projectId/versions/:version/restore", requireUser, requireTrustedOrigin, versionsController.restore)
 
 // App backend (whichever provider it is on)
 projectsRouter.get("/:projectId/backend", requireUser, requireProjectOwner, backendController.getBackend)
