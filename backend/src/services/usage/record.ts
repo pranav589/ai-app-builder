@@ -17,12 +17,13 @@ export type RawUsage = {
 type CallMeta = { agent: string; model: string; ms?: number }
 
 export function usageRow(raw: RawUsage, meta: CallMeta): typeof llmUsage.$inferInsert {
-  const { runId, projectId, step, screenId } = currentUsageContext()
+  const { runId, projectId, step, screenId, repair } = currentUsageContext()
   return {
     runId,
     projectId,
     step,
     screenId,
+    isRepair: repair ?? false,
     agent: meta.agent,
     model: meta.model,
     inputTokens: raw.prompt_tokens ?? 0,

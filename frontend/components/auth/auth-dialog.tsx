@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { useMutation } from "@tanstack/react-query"
-import { AlertCircle, Eye, EyeOff, Gift, Sparkles } from "lucide-react"
+import { AlertCircle, Eye, EyeOff, Gift, MailCheck, Sparkles } from "lucide-react"
 
 import {
   validateEmail,
@@ -65,17 +65,20 @@ function AuthForm({
   const [values, setValues] = React.useState({ name: "", email: "", password: "" })
   const [errors, setErrors] = React.useState<FieldErrors>({})
   const [formError, setFormError] = React.useState<string | null>(null)
+  const [confirmationSentTo, setConfirmationSentTo] = React.useState<string | null>(null)
 
   const authMutation = useMutation({
     mutationFn: async (body: Record<string, unknown>) => {
-      const res = await apiClient.post<{ user: AuthUser; fieldErrors?: FieldErrors; error?: string }>(
+      const res = await apiClient.post<{ user?: AuthUser; confirmationSent?: true; fieldErrors?: FieldErrors; error?: string }>(
         `/api/auth/${mode}`,
         body
       )
       return res.data
     },
     onSuccess: (data) => {
-      onSuccess(data.user)
+      // With email confirmation on, sign-up makes the account but signs no one in until the emailed link is followed.
+      if (data.user) onSuccess(data.user)
+      else if (data.confirmationSent) setConfirmationSentTo(values.email.trim())
     },
     onError: (err) => {
       const data = getApiErrorData<{ fieldErrors?: FieldErrors; error?: string }>(err)
@@ -159,6 +162,25 @@ function AuthForm({
       </p>
     ) : null
 
+  if (confirmationSentTo) {
+    return (
+      <>
+        <DialogHeader className="items-center gap-3 text-center">
+          <span className="flex size-11 items-center justify-center rounded-(--r-md) bg-primary text-primary-foreground">
+            <MailCheck className="size-5" />
+          </span>
+          <DialogTitle className="text-2xl font-medium tracking-[-0.03em]">Check your email</DialogTitle>
+          <DialogDescription className="text-base">
+            We sent a confirmation link to <strong className="font-medium text-foreground">{confirmationSentTo}</strong>. Open it, then sign in to claim your free credits.
+          </DialogDescription>
+        </DialogHeader>
+        <Button className="h-11 rounded-(--r-md) text-base" onClick={() => onModeChange("sign-in")}>
+          Go to sign in
+        </Button>
+      </>
+    )
+  }
+
   return (
     <>
       <DialogHeader className="items-center gap-3 text-center">
@@ -179,7 +201,7 @@ function AuthForm({
         <div className="flex items-center gap-2 rounded-(--r-md) bg-muted px-3.5 py-2.5 text-sm">
           <Gift className="size-4 shrink-0 text-primary" />
           <span>
-            Get <strong className="font-medium">100 free credits</strong> when you join.
+            Get <strong className="font-medium">30 free credits</strong> when you join.
           </span>
         </div>
       )}

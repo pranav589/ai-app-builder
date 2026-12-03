@@ -342,6 +342,7 @@ export function ChatPanel({
   phase,
   busy,
   error,
+  creditsUsed,
   onSend,
   onApprove,
   onRetry,
@@ -360,6 +361,7 @@ export function ChatPanel({
   phase: AgentPhase
   busy: boolean
   error: AgentError | null
+  creditsUsed: number | null
   onSend: (text: string) => void
   onApprove: () => void
   onRetry: () => void
@@ -463,6 +465,10 @@ export function ChatPanel({
               )}
               {showActivity && <div className={cn(streaming?.text && "mt-2.5")}><ActivityLine text={status!} since={statusSince} /></div>}
             </AgentBlock>
+          )}
+
+          {creditsUsed !== null && !busy && (
+            <p className="text-xs text-muted-foreground">Used {creditsUsed} {creditsUsed === 1 ? "credit" : "credits"}</p>
           )}
 
           {error && (

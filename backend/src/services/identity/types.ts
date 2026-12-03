@@ -23,8 +23,11 @@ export class IdentityError extends Error {
 
 export type IdentitySession = { token: string; user: IdentityUser }
 
+/** Sign-up made the account but nobody is signed in until the emailed link is followed. */
+export type ConfirmationPending = { confirmationSent: true }
+
 export interface IdentityProvider {
-  signUp(input: { name: string; email: string; password: string }): Promise<IdentitySession>
+  signUp(input: { name: string; email: string; password: string }): Promise<IdentitySession | ConfirmationPending>
   signIn(input: { email: string; password: string }): Promise<IdentitySession>
   /** null when the token is no longer a live session; throws on a transient failure. */
   getSessionUser(token: string): Promise<IdentityUser | null>

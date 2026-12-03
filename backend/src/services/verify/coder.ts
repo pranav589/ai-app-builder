@@ -5,7 +5,7 @@ import { VERIFIED_CODER_INSTRUCTIONS } from "./prompts"
 import type { ModelAdapter, Turn } from "./run"
 import { logTiming } from "../timing"
 import { rawUsageOf, recordModelCall } from "../usage/record"
-import { COMPACT_NUDGE, looksLikeCutoff, retryDelayMs } from "./retry"
+import { compactNudge, looksLikeCutoff, retryDelayMs } from "./retry"
 import { CODER_TOOLS, stopAfterToolCalls, type ToolCallLog } from "./tools"
 
 const agentsByMode = new Map<ToolCallingMode, Agent>()
@@ -54,7 +54,7 @@ export const coderAdapter: ModelAdapter = async (turns, onDelta) => {
     const started = Date.now()
     try {
       const context: ToolCallLog = []
-      const input = toInput(compact ? [...turns, { role: "user", content: COMPACT_NUDGE }] : turns)
+      const input = toInput(compact ? [...turns, { role: "user", content: compactNudge(compact) }] : turns)
       const result = await runAgent(agent(), input, { maxTurns: 1, context })
       const text = typeof result.finalOutput === "string" ? result.finalOutput : ""
       if (onDelta) {

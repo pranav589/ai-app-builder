@@ -11,6 +11,7 @@ import {
   finishRun,
   holdRun,
   openRun,
+  runningTasksOf,
   silentRun,
   streamRun,
   type RunInput,
@@ -26,6 +27,7 @@ import type { ElementEdit } from "@app/shared/preview/protocol"
 import { logTiming } from "../timing"
 import { withUsageContext } from "../usage/context"
 import { refreshDeviceBuild } from "../device/device.service"
+import { creditShortfall } from "../credits/credits.service"
 
 export type AgentActionInput = {
   action: RunInput["action"]
@@ -107,6 +109,14 @@ export async function handleAgentAction(
   if (!task) {
     const resp = eventStreamResponse([{ type: "phase", phase: status }, { type: "done" }])
     return { type: "stream", response: resp }
+  }
+
+  const running = await runningTasksOf(userId)
+  const short = await creditShortfall(userId, task, running)
+  if (short) {
+    const what = task === "generate" ? "building this app" : "this"
+    const others = running.length ? ", counting your other project that is still working" : ""
+    return { type: "json", status: 402, body: { error: `Not enough credits: ${what} needs at least ${short.needed}${others}, and you have ${Math.max(short.balance, 0)}.`, outOfCredits: true, needed: short.needed, balance: short.balance } }
   }
 
   const run = await openRun(projectId, "agent", { task, action, ...extra })

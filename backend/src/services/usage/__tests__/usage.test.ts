@@ -36,6 +36,12 @@ describe("usageRow", () => {
     expect(row).toMatchObject({ runId: "r1", projectId: "p1", step: "shell", agent: "Shell", model: "m", inputTokens: 100, outputTokens: 40, cachedTokens: 30, reasoningTokens: 12, costInr: 0.5, promptCostInr: 0.2, completionCostInr: 0.3, ms: 1235 })
   })
 
+  it("marks a repair call so it is never billed", () => {
+    const row = withUsageContext({ runId: "r1", repair: true }, () => usageRow({ prompt_tokens: 1, completion_tokens: 1 }, { agent: "a", model: "m" }))
+    expect(row.isRepair).toBe(true)
+    expect(usageRow({ prompt_tokens: 1, completion_tokens: 1 }, { agent: "a", model: "m" }).isRepair).toBe(false)
+  })
+
   it("leaves cost null when the gateway sends none", () => {
     expect(usageRow({ prompt_tokens: 1, completion_tokens: 1 }, { agent: "a", model: "m" })).toMatchObject({ costInr: null, promptCostInr: null, completionCostInr: null, ms: null, cachedTokens: 0 })
   })

@@ -207,7 +207,7 @@ flowchart TD
 | File | Role |
 |---|---|
 | `shared/verify/types.ts` | Shared contracts: `Workspace`, `ChangeSet`, `Diagnostic`, `RunState` |
-| `lib/verify/coder.ts` | `coderAdapter` — calls the coder model once, **non-streaming** (tool calls come back reliably that way), with the tools `write_file`, `edit_file`, `delete_file`, `patch_manifest`, `ask_question`, to produce a `ChangeSet`. Retries on failure (longer waits for a gateway outage, `retry.ts`) and re-asks for a smaller rewrite when a reply was cut off. With an `onDelta` it reveals each written file once the whole reply has arrived |
+| `lib/verify/coder.ts` | `coderAdapter` — calls the coder model once, **non-streaming** (tool calls come back reliably that way), with the tools `write_file`, `edit_file`, `delete_file`, `patch_manifest`, `ask_question`, to produce a `ChangeSet`. Retries on failure (longer waits for a gateway outage, `retry.ts`) and re-asks for a smaller rewrite when a reply was cut off (the gateway kills a reply still being written after about 30s; the coder's client has no SDK-level retry so this is seen at ~30s, and the second rewrite asks for less than the first, `compactNudge` in `retry.ts`). The coder prompt also asks for a short reply up front (about 4,000 tokens across all files). With an `onDelta` it reveals each written file once the whole reply has arrived |
 | `lib/verify/prompts.ts` | The coder and repair prompts |
 | `lib/verify/protocol.ts` | Fallback parser for a tagged reply that has no tool call. The normal path is `lib/verify/tools.ts` (`toolCallsToChangeSet`) |
 | `lib/verify/workspace.ts` | `applyChangeSet` — actually applies a `ChangeSet` to an in-memory `Workspace`; converts to/from the DB's `AppDoc` shape |
@@ -779,7 +779,8 @@ shared helper function"]
 | `backend/src/services/identity/supabase.ts` | The Supabase Auth implementation: password check on sign-up/in, then hands off to `sessions.ts` |
 | `backend/src/services/identity/sessions.ts` | Issues, looks up and deletes our own sessions (`user_sessions`); stores only a SHA-256 of the token |
 | `backend/src/services/session.ts` | Cookie name and options |
-| `backend/src/services/users.ts` | `ensureUser`: creates the local `users` row (with the signup credits) on first sight of an identity |
+| `backend/src/services/users.ts` | `ensureUser`: creates the local `users` row (with the 30 signup credits, also written to `credit_ledger`) on first sight of an identity |
+| `backend/src/services/credits/credits.service.ts` | `creditShortfall` (checked before a run starts: a minimum balance per task, plus the minimum of every run already going in the user's other projects, from `runningTasksOf` in `agent/run-store.ts`) and `chargeRun` (after a successful run: its `llm_usage` cost × `CREDIT_MARGIN`, one ledger row per run, deducted from `users.credits`; repair calls, `is_repair`, are never billed) |
 | `backend/src/services/current-user.ts` | `getCurrentUser`, used by every protected route; throws `ServiceUnavailableError` if the session or user lookup fails twice. Caches a confirmed session for 30s; `forgetSession` drops it on sign-out |
 
 **How to explain it to someone technical**: "Supabase Auth is only the password
@@ -931,8 +932,29 @@ flowchart TD
 |---|---|
 | `lib/usage/context.ts` | `withUsageContext` / `currentUsageContext`: the implicit run, project, step and screen ids |
 | `lib/usage/record.ts` | `usageRow`, `rawUsageOf`, `recordModelCall`: shape one call into a row and insert it |
-| `db/sql/llm-usage.sql`, `db/schema.ts` | The `llm_usage` table and its `(project_id, created_at)` and `run_id` indexes |
+| `db/sql/llm-usage.sql`, `db/schema.ts` | The `llm_usage` table (including `is_repair`) and its `(project_id, created_at)` and `run_id` indexes |
 | `lib/agent/agents.ts`, `lib/verify/coder.ts`, `lib/app-backend/cloudhike/provision.ts` | The call sites that record usage |
+
+---
+
+## 16b. Credits
+
+**What it does**: every new user gets 30 free credits, and building and editing spends them. One credit is about one rupee of what the user pays; top-ups are not built yet.
+
+**How it works**:
+- **Before a run:** the agent endpoint checks the balance against a minimum for the task (3 for a plan, chat message, edit or backend setup; 15 for a build after approval), plus the minimum of every run already going in the user's other projects. Short of that, it answers `402` and nothing runs.
+- **After a run:** a successful run is charged the summed gateway cost of its non-repair model calls × `CREDIT_MARGIN` (default 4), rounded up. Repair calls, which only fix our own failed drafts, and failed runs are free. The charge happens before the `done` event, and a `credits` event tells the browser what it cost. A run that has started always finishes, so the balance can end slightly below zero.
+- **Ledger:** each change (signup grant, run charge) is a `credit_ledger` row. A partial unique index allows one charge per run, so a run can never bill twice. `users.credits` is the running balance.
+- **In the browser:** the workspace refreshes the signed-in user when a run ends so the header balance is current, shows "Used N credits" under the chat, and shows the `402` message with no Retry button.
+
+**Files involved**:
+
+| File | Role |
+|---|---|
+| `backend/src/services/credits/credits.service.ts` | `creditShortfall`, `chargeRun`, `creditsForCost` |
+| `backend/src/services/agent/agent.service.ts`, `execute.ts` | The check before a run starts, and the charge before `done` |
+| `backend/db/schema.ts`, `backend/drizzle/0011_signup_credits_30.sql` | `credit_ledger` and the 30-credit default |
+| `frontend/components/auth/auth-provider.tsx` (`refreshUser`), `workspace/use-agent.ts`, `workspace/chat-panel.tsx` | The balance refresh, the credits-used line and the `402` handling |
 
 ---
 

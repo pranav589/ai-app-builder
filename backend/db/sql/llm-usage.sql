@@ -24,3 +24,6 @@ create index if not exists llm_usage_run on llm_usage (run_id);
 -- The table first shipped without the split of cost_inr into its input and output parts.
 alter table llm_usage add column if not exists prompt_cost_inr double precision;
 alter table llm_usage add column if not exists completion_cost_inr double precision;
+
+-- Calls that only fix our own failed drafts are recorded but never billed (services/credits).
+alter table llm_usage add column if not exists is_repair boolean not null default false;

@@ -9,6 +9,7 @@ import { repairPrompt } from "./prompts"
 import { parseReply } from "./protocol"
 import { describeToolCalls, toolCallsToChangeSet, type ToolCallLog } from "./tools"
 import { logTiming } from "../timing"
+import { withUsageContext } from "../usage/context"
 
 export const MAX_REPAIRS = 3
 
@@ -85,7 +86,8 @@ export async function runChange(base: Workspace, userPrompt: string, model: Mode
 
   for (let n = 1; n <= maxRepairs + 1; n++) {
     emit(n === 1 ? "writing" : "repairing", n === 1 ? undefined : `round ${n - 1} of ${maxRepairs}`)
-    const out = await model(turns, opts.onDelta)
+    // Every call after the first only fixes our own failed draft, so it is recorded but not billed to the user.
+    const out = await (n === 1 ? model(turns, opts.onDelta) : withUsageContext({ repair: true }, () => model(turns, opts.onDelta)))
     turns.push({ role: "assistant", content: out.toolCalls?.length ? describeToolCalls(out.toolCalls) : out.text })
     const parsed = out.toolCalls?.length ? { ...toolCallsToChangeSet(out.toolCalls, ""), problems: [] as string[] } : parseReply(out.text)
 

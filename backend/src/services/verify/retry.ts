@@ -23,9 +23,8 @@ export function retryDelayMs(attempt: number, error: unknown): number | null {
  * The AI gateway cuts a request that is still generating after about 30 seconds and answers an empty
  * 500 (measured: output up to ~5,000 tokens at ~200 tokens/s returns, 6,500 or more dies at 30s, streaming
  * or not). Resending the same request fails the same way, so a 5xx that arrives near that mark means "your
- * reply was too long", not "the gateway is down". The SDK client also retries once by itself, so one failed call
- * usually shows up here after about 60s (two cut-off requests), not 30s. A real outage answers in seconds, and a
- * rate limit (429) is never this.
+ * reply was too long", not "the gateway is down". The coder's client doesn't retry on its own (agent/config.ts),
+ * so the failure shows up here at about 30s. A real outage answers in seconds, and a rate limit (429) is never this.
  */
 export function looksLikeCutoff(error: unknown, elapsedMs: number): boolean {
   const status = (error as { status?: unknown } | null)?.status
@@ -34,6 +33,12 @@ export function looksLikeCutoff(error: unknown, elapsedMs: number): boolean {
   return isGatewayError(error) && elapsedMs >= 25_000 && elapsedMs <= 100_000
 }
 
-/** Sent in place of a plain retry after a cutoff: the same change, written small enough to finish in time. */
-export const COMPACT_NUDGE =
-  "Your last attempt was cut off because it took too long to write (the AI provider stops a reply after about 30 seconds, roughly 5,000 tokens of code). Make the same change again, written much smaller: put the screen's parts into small files under components/<screen-id>/ (one component per file, each under 120 lines) and keep the screen file itself under 120 lines. Keep only the data and styling the screen needs, no long comments, no repeated blocks. Call the same tools."
+/**
+ * Sent in place of a plain retry after a cutoff: the same change, written small enough to finish in time. What
+ * counts is the total across every file in the reply (splitting one long file into several saves no time), and the
+ * first rewrite alone wasn't small enough to stop a second cutoff, so the second asks for less again.
+ */
+export const compactNudge = (attempt: number) => {
+  const budget = attempt > 1 ? "about 2,000 tokens (roughly 120 lines of code) in total" : "about 3,500 tokens (roughly 200 lines of code) in total"
+  return `Your last attempt was cut off because it took too long to write (the AI provider stops a reply after about 30 seconds). Make the same change again, written much smaller: ${budget}, counting every file you write. Splitting into more files does not help; write less. Keep only what the screen needs: at most 4 items in any list of sample data, one simple version of each section, a plain chart made of Views instead of a drawn one, no long comments, no repeated blocks. Call the same tools.`
+}
