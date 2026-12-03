@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { IdentityError } from "../types"
 
 const startSession = vi.fn(async () => "cookie-token")
-vi.mock("../sessions", () => ({ startSession, findSessionUser: vi.fn(), endSession: vi.fn() }))
+const endUserSessions = vi.fn(async () => undefined)
+vi.mock("../sessions", () => ({ startSession, endUserSessions, findSessionUser: vi.fn(), endSession: vi.fn() }))
 
 const fetchMock = vi.fn()
 vi.stubGlobal("fetch", fetchMock)
@@ -20,6 +21,7 @@ const signedIn = {
 beforeEach(() => {
   fetchMock.mockReset()
   startSession.mockClear()
+  endUserSessions.mockClear()
 })
 
 describe("supabaseIdentity", () => {
@@ -124,6 +126,42 @@ describe("supabaseIdentity Google sign-in", () => {
   it("refuses a code Supabase doesn't accept, such as one paired with another flow's verifier", async () => {
     fetchMock.mockResolvedValueOnce(reply(400, { msg: "invalid flow state, no valid flow state found" }))
     await expect(supabaseIdentity.signInWithCode("someone-elses-code", "my-verifier")).rejects.toMatchObject({ status: 400 })
+    expect(startSession).not.toHaveBeenCalled()
+  })
+})
+
+describe("supabaseIdentity password reset", () => {
+  it("asks Supabase to email a recovery link that returns to the app, bound to the PKCE challenge", async () => {
+    fetchMock.mockResolvedValueOnce(reply(200, {}))
+    await supabaseIdentity.sendPasswordReset("a@b.c", "http://localhost:3000/auth/reset", "challenge-1")
+
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe("https://proj.supabase.co/auth/v1/recover?redirect_to=http%3A%2F%2Flocalhost%3A3000%2Fauth%2Freset")
+    expect(init.method).toBe("POST")
+    expect(JSON.parse(init.body)).toEqual({ email: "a@b.c", code_challenge: "challenge-1", code_challenge_method: "s256" })
+  })
+
+  it("redeems the code, sets the password with that session, ends older sessions, then signs in with our own", async () => {
+    fetchMock.mockResolvedValueOnce(reply(200, signedIn)).mockResolvedValueOnce(reply(200, {})).mockResolvedValue(reply(204, null))
+    const session = await supabaseIdentity.resetPassword("code", "verifier", "new-password")
+
+    expect(fetchMock.mock.calls[0][0]).toBe("https://proj.supabase.co/auth/v1/token?grant_type=pkce")
+    const [url, init] = fetchMock.mock.calls[1]
+    expect(url).toBe("https://proj.supabase.co/auth/v1/user")
+    expect(init.method).toBe("PUT")
+    expect(init.headers.authorization).toBe("Bearer sb-access")
+    expect(JSON.parse(init.body)).toEqual({ password: "new-password" })
+    expect(endUserSessions).toHaveBeenCalledWith("u1")
+    expect(session.token).toBe("cookie-token")
+    // Supabase's own session is closed only after the password change used it.
+    expect(fetchMock.mock.calls[2][0]).toBe("https://proj.supabase.co/auth/v1/logout?scope=local")
+  })
+
+  it("changes nothing when the code is refused", async () => {
+    fetchMock.mockResolvedValueOnce(reply(400, { msg: "invalid flow state" }))
+    await expect(supabaseIdentity.resetPassword("bad", "v", "new-password")).rejects.toMatchObject({ status: 400 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(endUserSessions).not.toHaveBeenCalled()
     expect(startSession).not.toHaveBeenCalled()
   })
 })

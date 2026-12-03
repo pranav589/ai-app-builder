@@ -14,7 +14,7 @@ vi.mock("@/db", async () => ({
   },
 }))
 
-const { endSession, findSessionUser, startSession } = await import("../sessions")
+const { endSession, endUserSessions, findSessionUser, startSession } = await import("../sessions")
 
 beforeEach(() => {
   inserted.length = 0
@@ -56,6 +56,11 @@ describe("sessions", () => {
 
   it("ends a session by deleting its row", async () => {
     await endSession("tok")
+    expect(deleteWhere).toHaveBeenCalledOnce()
+  })
+
+  it("ends every session of a user in one delete, for a password reset", async () => {
+    await endUserSessions("u1")
     expect(deleteWhere).toHaveBeenCalledOnce()
   })
 })

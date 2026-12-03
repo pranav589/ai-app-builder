@@ -26,6 +26,7 @@ import { Spinner } from "@/components/ui/spinner"
 import type { AuthMode, AuthUser } from "@/components/auth/auth-provider"
 import { apiClient, getApiErrorData, getApiErrorMessage } from "@/lib/api-client"
 import { rememberAuthReturnPath } from "@/lib/auth-return"
+import { ForgotPasswordForm } from "@/components/auth/forgot-password-form"
 
 type Props = {
   open: boolean
@@ -84,6 +85,7 @@ function AuthForm({
   const [errors, setErrors] = React.useState<FieldErrors>({})
   const [formError, setFormError] = React.useState<string | null>(null)
   const [confirmationSentTo, setConfirmationSentTo] = React.useState<string | null>(null)
+  const [forgotten, setForgotten] = React.useState(false)
 
   const authMutation = useMutation({
     mutationFn: async (body: Record<string, unknown>) => {
@@ -179,6 +181,10 @@ function AuthForm({
         {errors[field]}
       </p>
     ) : null
+
+  if (forgotten) {
+    return <ForgotPasswordForm initialEmail={values.email} onBack={() => setForgotten(false)} onBusyChange={(b) => onBusyChange?.(b)} />
+  }
 
   if (confirmationSentTo) {
     return (
@@ -276,7 +282,19 @@ function AuthForm({
         </div>
 
         <div className="grid gap-1.5">
-          <Label htmlFor="auth-password">Password</Label>
+          <div className="flex items-center justify-between">
+            <Label htmlFor="auth-password">Password</Label>
+            {!isSignUp && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setForgotten(true)}
+                className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              >
+                Forgot password?
+              </button>
+            )}
+          </div>
           <div className="relative">
             <Input
               {...fieldProps("password")}

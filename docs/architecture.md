@@ -693,6 +693,12 @@ Notes on each:
   exactly as for a password sign-in. The first sign-in grants the free credits (`ensureUser`), and an email that
   already has a password account is the same Supabase user, so it never gets them twice. GitHub sign-in is the same flow
   (`GET /api/auth/github`; an account with no verified email is turned away with an explanation).
+  **Password reset** reuses that PKCE pattern with its own `reset_verifier` cookie: `POST /api/auth/forgot`
+  asks Supabase (`/recover`) to email a link that returns to the frontend's `/auth/reset` page with a code, and
+  `POST /api/auth/reset` redeems it (`resetPassword`), sets the new password with that short-lived Supabase
+  session, deletes all of the user's `user_sessions` rows and signs them in with a new one. The request side
+  answers 200 whether or not the address has an account and is limited per address and per IP. Needs
+  `{FRONTEND_URL}/auth/reset` in Supabase's Authentication → URL Configuration redirect allow-list.
 - **App backends.** Several can coexist: each app's `app_backends.provider` names its adapter, and the
   op protocol (`app-ops.ts`) only ever sees `AppServices` (`contract.ts`), so generated app code and
   exports never change per provider.
