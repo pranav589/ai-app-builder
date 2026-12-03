@@ -264,7 +264,7 @@ one endpoint. **Response is a Server-Sent Events stream**, not a single JSON bod
 
 - **Auth**: required + project ownership
 - **Request body**: `{ action, text?, screenId?, element?, provider?, services? }`
-  - `action` is one of `start`, `resume`, `message`, `approve`, `backend` (anything else is `400 "Bad request"`).
+  - `action` is one of `start`, `resume`, `rejoin`, `message`, `approve`, `backend` (anything else is `400 "Bad request"`).
   - `text` is trimmed; required (non-empty) for `message`, at most 4000 characters for any action (`MAX_PROMPT_LENGTH`).
   - `screenId` / `element` attach the chat message to a screen or to a tapped canvas element (`shared/agent/element-context.ts`), so "this" or "it" means something specific. The server routes such a message straight to a targeted edit, with no classification call.
   - `provider` is a backend provider id from `shared/app-backend/providers.ts` (`cloudhike` or `supabase`, default `cloudhike`); `services` lists the services to set up. Both are used only by `action: "backend"`.
@@ -274,6 +274,7 @@ one endpoint. **Response is a Server-Sent Events stream**, not a single JSON bod
 | `start` / `resume` | Opens (or reconnects to) the run the project's state calls for, without saving a message. Project status `draft` or `planning` → `plan` task; `generating` → `generate` task (continues an interrupted build); otherwise a `plan` task only if the last chat message is the user's. If a run is already live these **join it** (a snapshot, then live events) instead of returning 409. If there is nothing to do, a short stream of `phase` + `done` comes back. |
 | `message` | Saves the user's message, then runs a `plan` task: the router, API gate and planner (see `docs/architecture.md` §3). |
 | `approve` | Saves the approval message (`text`, default "Looks good, start building."), then runs a `generate` task. `409` if the project has no plan yet. |
+| `rejoin` | What a page sends when it opens on a project that was planning or building. Joins a run that is going (like `start`/`resume`), but never starts work: with no run going it answers `error` (`retryable: true`, "The agent stopped responding. Retry to pick up where it left off.") + `done` for a project marked planning or building (its run was cut off by a restart or crash), or a `phase` + `done` otherwise. Retry then sends `resume`. |
 | `backend` | Runs a `backend` task: provisions the project's backend on `provider` and converts the app's data layer. `409` + `reconnect: true` if the creator hasn't linked that provider account. |
 
 **Credits**: a run only starts if the balance covers a minimum for its task (3 for a plan, chat message, edit or backend setup; 15 to build after approval), otherwise `402 { "error": "Not enough credits: ...", "outOfCredits": true, "needed": 15, "balance": 4 }`. Runs already going in the user's other projects have not been charged yet, so their minimums are added to `needed` (two builds at once need 30). The charge comes after a run that succeeds: the gateway cost of its model calls (`llm_usage`) times `CREDIT_MARGIN` (default 4), rounded up, one credit per rupee. Calls that only repair our own failed draft (`llm_usage.is_repair`) are not billed, and a failed run costs nothing, and the balance may end slightly below zero because the cost isn't known up front. New users start with 30 credits.

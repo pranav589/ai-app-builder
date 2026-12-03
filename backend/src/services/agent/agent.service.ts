@@ -6,6 +6,7 @@ import { parseElementRef } from "@app/shared/agent/element-context"
 import { latestPlan, saveUserMessage, applyCanvasEdits as orchestratorCanvasEdits, repairFile } from "./orchestrator"
 import {
   activeRun,
+  DEAD_MESSAGE,
   eventStreamResponse,
   failQueuedRun,
   finishRun,
@@ -16,7 +17,7 @@ import {
   streamRun,
   type RunInput,
 } from "./run-store"
-import type { AgentPhase } from "@app/shared/agent/types"
+import type { AgentEvent, AgentPhase } from "@app/shared/agent/types"
 import { MAX_PROMPT_LENGTH } from "@app/shared/project-rules"
 import { DEFAULT_BACKEND_PROVIDER, parseServices, providerInfo } from "@app/shared/app-backend/providers"
 import { getProvider } from "../app-backend/registry"
@@ -29,8 +30,9 @@ import { withUsageContext } from "../usage/context"
 import { refreshDeviceBuild } from "../device/device.service"
 import { creditShortfall } from "../credits/credits.service"
 
+/** `rejoin` is what a page that just opened sends: it joins a run that is going, or reports one that was cut off, but never starts work. */
 export type AgentActionInput = {
-  action: RunInput["action"]
+  action: RunInput["action"] | "rejoin"
   text?: string
   screenId?: string
   element?: unknown
@@ -50,7 +52,7 @@ export async function handleAgentAction(
 ): Promise<AgentActionResult> {
   const t0 = Date.now()
   const action = body.action
-  const ACTIONS = ["start", "resume", "message", "approve", "backend"]
+  const ACTIONS = ["start", "resume", "rejoin", "message", "approve", "backend"]
   if (!ACTIONS.includes(action)) {
     return { type: "json", status: 400, body: { error: "Bad request" } }
   }
@@ -72,7 +74,7 @@ export async function handleAgentAction(
   }
 
   if (live) {
-    if (live.kind === "agent" && (action === "start" || action === "resume")) {
+    if (live.kind === "agent" && (action === "start" || action === "resume" || action === "rejoin")) {
       const resp = await streamRun(live.id, { join: true, signal })
       return { type: "stream", response: resp }
     }
@@ -80,6 +82,15 @@ export async function handleAgentAction(
   }
 
   const status = (project.status ?? "draft") as AgentPhase
+
+  // A project still marked as planning or building with no run going was cut off (the server restarted or died). Say so
+  // and offer Retry rather than starting a build nobody asked for, and spending credits on it; Retry sends `resume`,
+  // which does start the work, for this project only.
+  if (action === "rejoin") {
+    const cutOff = status === "planning" || status === "generating"
+    const events: AgentEvent[] = cutOff ? [{ type: "error", message: DEAD_MESSAGE, retryable: true }, { type: "done" }] : [{ type: "phase", phase: status }, { type: "done" }]
+    return { type: "stream", response: eventStreamResponse(events) }
+  }
 
   let task: RunInput["task"] | null = null
   let extra: Partial<RunInput> = {}

@@ -19,14 +19,14 @@ type CanvasEditResponse = {
   extraFiles?: Record<string, string>
 }
 
-type Action = "start" | "resume" | "message" | "approve" | "backend"
+type Action = "start" | "resume" | "rejoin" | "message" | "approve" | "backend"
 type Request = { action: Action; text?: string; screenId?: string; element?: ElementRef; provider?: BackendProviderId; services?: string[] }
 
 export type AgentError = { message: string; retry?: Request }
 
-// A retry re-attaches or continues; the user's message is already saved.
+// A retry re-attaches or continues; the user's message is already saved. Retrying a rejoin is what starts the work again.
 const retryFor = (req: Request): Request =>
-  req.action === "message" || req.action === "approve" ? { action: "resume" } : req
+  req.action === "message" || req.action === "approve" || req.action === "rejoin" ? { action: "resume" } : req
 
 const RUNNING: AgentPhase[] = ["draft", "planning", "generating"]
 // Streaming code is pushed to the screen (and the Code tab) this often.
@@ -305,13 +305,13 @@ export function useAgent({
     [projectId, handle, flushCode, refreshBackend, agentMutation, refreshUser]
   )
 
-  // Start working as soon as the workspace opens on a fresh project, or
-  // re-attach to a run that was going when the page was reloaded.
+  // Start working as soon as the workspace opens on a fresh project, or re-attach to a run that was going when the page
+  // was reloaded (or learn it was cut off, with a Retry button).
   const started = React.useRef(false)
   React.useEffect(() => {
     if (started.current) return
     started.current = true
-    if (RUNNING.includes(initialPhase)) void send({ action: initialPhase === "draft" ? "start" : "resume" })
+    if (RUNNING.includes(initialPhase)) void send({ action: initialPhase === "draft" ? "start" : "rejoin" })
   }, [initialPhase, send])
 
   const sendMessage = React.useCallback(

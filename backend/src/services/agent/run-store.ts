@@ -143,6 +143,9 @@ export async function claimRun(runId: string): Promise<AgentRunRow | null> {
   return row ?? null
 }
 
+/** The runs this process is working on, with what stops each one's heartbeat. */
+const held = new Map<string, () => void>()
+
 /** Keeps the run alive while it works. */
 export function holdRun(runId: string) {
   const beat = () =>
@@ -152,7 +155,27 @@ export function holdRun(runId: string) {
       .where(and(eq(agentRuns.id, runId), eq(agentRuns.status, "running")))
       .catch((e) => console.error("agent run heartbeat failed", runId, e))
   const timer = setInterval(beat, HEARTBEAT_MS)
-  return () => clearInterval(timer)
+  const release = () => {
+    clearInterval(timer)
+    held.delete(runId)
+  }
+  held.set(runId, release)
+  return release
+}
+
+const STOPPED_MESSAGE = "The server restarted while this was running. Retry to pick up where it left off."
+
+/**
+ * For a clean shutdown (a deploy, a restart): ends this process's runs now, so each project shows its Retry button
+ * at once instead of after a dead heartbeat times out. Nothing is resumed on its own: a project is only picked up
+ * again when its owner retries, which keeps a restart from spending on builds nobody is watching.
+ */
+export async function failHeldRuns(): Promise<number> {
+  const ids = [...held.keys()]
+  for (const release of [...held.values()]) release()
+  let failed = 0
+  for (const id of ids) if (await failRun(id, "stopped: the server shut down", STOPPED_MESSAGE, "active")) failed++
+  return failed
 }
 
 export async function finishRun(runId: string, status: Exclude<AgentRunStatus, "queued" | "running">, error?: string) {
@@ -166,14 +189,14 @@ export async function finishRun(runId: string, status: Exclude<AgentRunStatus, "
  * Fails a run on behalf of a dead worker: the conditional update makes sure
  * only one caller wins, and only the winner writes the closing events.
  */
-async function failRun(runId: string, reason: string, message: string, only: "stale" | "queued") {
+async function failRun(runId: string, reason: string, message: string, only: "stale" | "queued" | "active") {
   const [row] = await db
     .update(agentRuns)
     .set({ status: "failed", error: reason.slice(0, 2000), finishedAt: sql`now()` })
     .where(
       and(
         eq(agentRuns.id, runId),
-        only === "stale" ? and(inArray(agentRuns.status, ACTIVE), staleCondition) : eq(agentRuns.status, "queued")
+        only === "stale" ? and(inArray(agentRuns.status, ACTIVE), staleCondition) : only === "active" ? inArray(agentRuns.status, ACTIVE) : eq(agentRuns.status, "queued")
       )
     )
     .returning({ id: agentRuns.id })
@@ -186,7 +209,7 @@ async function failRun(runId: string, reason: string, message: string, only: "st
   return true
 }
 
-const DEAD_MESSAGE = "The agent stopped responding. Retry to pick up where it left off."
+export const DEAD_MESSAGE = "The agent stopped responding. Retry to pick up where it left off."
 
 async function expireStaleRuns(projectId: string) {
   const stale = await db

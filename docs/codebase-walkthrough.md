@@ -1038,6 +1038,18 @@ sequenceDiagram
   (`failOrphanedQueuedRuns`), so a project doesn't keep rejoining it; finished runs are
   kept for two days.
 
+  **When the server restarts or dies mid-run, nothing is resumed on its own.** A restart
+  would otherwise spend AI credits on builds nobody is watching, all at once. Instead:
+  on a clean shutdown (a deploy) the server ends its in-flight runs at once
+  (`failHeldRuns`, called from the SIGTERM/SIGINT handler in `index.ts`) with a retryable
+  error; after a hard crash a run is declared dead once its heartbeat is 90s old. Either
+  way the project is left marked planning or building, with no run going. When its owner
+  opens it, the page sends `rejoin` (join a run that is going, or report one that was cut
+  off, but never start anything) and shows "The agent stopped responding" with a Retry
+  button. Retry sends `resume`, which starts a new run for that project only; a build
+  keeps every screen that finished and does just the rest. Other projects stay as they
+  are until their own owners retry.
+
 ---
 
 ## D2. The orchestrator's planning flow

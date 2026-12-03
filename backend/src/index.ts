@@ -18,7 +18,7 @@ import { attachLiveSockets } from "./services/device/live-socket"
 import { imagekitRouter } from "./routes/imagekit.routes"
 import { publicRouter } from "./routes/public.routes"
 import { warmPool } from "@/db"
-import { failOrphanedQueuedRuns } from "@/lib/agent/run-store"
+import { failHeldRuns, failOrphanedQueuedRuns } from "@/lib/agent/run-store"
 import { errorHandler } from "./middleware/errorHandler"
 import { isAllowedOrigin } from "./middleware/origin"
 
@@ -91,4 +91,14 @@ if (process.env.NODE_ENV !== "test") {
       .catch((e) => console.error("clearing orphaned agent runs failed", e))
   })
   attachLiveSockets(server)
+
+  // A deploy or restart: end the runs in flight now so their projects offer Retry straight away.
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.once(signal, () => {
+      failHeldRuns()
+        .then((n) => n && console.warn(`ended ${n} running agent run(s) for the shutdown; their owners can retry`))
+        .catch((e) => console.error("ending agent runs for the shutdown failed", e))
+        .finally(() => process.exit(0))
+    })
+  }
 }
