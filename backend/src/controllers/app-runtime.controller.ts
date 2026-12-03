@@ -4,9 +4,10 @@ import { FRONTEND_URL } from "../services/frontend-url"
 
 
 function requestAuth(req: Request) {
-  const ip = (req.headers["x-forwarded-for"] as string)?.split(",")[0].trim() || req.ip || "unknown"
+  // req.ip honours `trust proxy`: the address the trusted proxy saw. The first X-Forwarded-For entry is whatever the
+  // client sent, so keying the rate limit on it would let a caller pick a fresh bucket per request.
   return {
-    ip,
+    ip: req.ip || "unknown",
     appKey: String(req.headers["x-app-key"] || ""),
     appSession: String(req.headers["x-app-session"] || ""),
     projectId: String(req.params.projectId || ""),

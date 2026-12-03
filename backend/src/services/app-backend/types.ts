@@ -57,6 +57,12 @@ export interface BackendProvider {
     resetRedirect: string
   }): AppServices
 
+  /**
+   * Optional: throws an AppBackendError when a stored env points this server at somewhere it must not connect. Called
+   * before the env is used, for providers whose env values come from something the creator can edit.
+   */
+  checkEnv?(env: AppEnv): Promise<void>
+
   /** A stored upload, for serving from our origin. Throws a 404 AppBackendError when it doesn't exist. */
   readFile(env: AppEnv, key: string): Promise<{ body: Uint8Array; type: string }>
 

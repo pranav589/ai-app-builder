@@ -75,6 +75,24 @@ describe("policyGate", () => {
     expect(policyGate(ws({ "hooks/useWeather.ts": xhr })).diagnostics.some((d) => d.code === "network")).toBe(true)
   })
 
+  it("flags reaching Function through a constructor chain", () => {
+    for (const body of [
+      'fetch.constructor("return process")()',
+      'globalThis.matchMedia.constructor.constructor("return 1")',
+      'window["constructor"]',
+      "({}).__proto__",
+    ]) {
+      const code = "export default function Home() {\n  " + body + "\n  return null\n}"
+      const r = policyGate(ws({ "app/home.tsx": code }))
+      expect(r.diagnostics.some((d) => d.code === "eval"), body).toBe(true)
+    }
+  })
+
+  it("allows a class's own constructor", () => {
+    const code = "class Box { constructor(public n: number) {} }\nexport default function Home() {\n  new Box(1)\n  return null\n}"
+    expect(policyGate(ws({ "app/home.tsx": code })).diagnostics.some((d) => d.code === "eval")).toBe(false)
+  })
+
   it("flags eval", () => {
     const code = `export default function Home() {\n  eval("1+1")\n  return null\n}`
     const r = policyGate(ws({ "app/home.tsx": code }))

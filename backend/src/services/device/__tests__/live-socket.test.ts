@@ -1,5 +1,5 @@
 import http from "node:http"
-import type { AddressInfo } from "node:net"
+import net, { type AddressInfo } from "node:net"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import WebSocket from "ws"
 
@@ -28,6 +28,18 @@ describe("live socket", () => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/api/device/proj1/live?hash=abc`)
     await new Promise((r) => ws.once("open", r))
     expect(prime).toHaveBeenCalledWith("proj1")
+    ws.close()
+  })
+
+  it("closes a socket whose request target can't be parsed, and keeps serving others", async () => {
+    const port = await listen()
+    const raw = net.connect(port, "127.0.0.1")
+    const closed = new Promise<void>((resolve) => raw.once("close", () => resolve()))
+    raw.write("GET //[ HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    await closed
+
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/device/proj2/live`)
+    await new Promise((r) => ws.once("open", r))
     ws.close()
   })
 

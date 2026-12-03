@@ -1,7 +1,15 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
 
-function publishWebhookSecret(): string | undefined {
-  return process.env.PUBLISH_WEBHOOK_SECRET
+/**
+ * The server-wide PUBLISH_WEBHOOK_SECRET never leaves the server. Each project gets a key derived
+ * from it, and that derived key is what is stored in the builder's GitHub repo. Builders control
+ * their own repo's workflows, so a shared secret there would let any builder sign callbacks for
+ * every other project.
+ */
+export function projectWebhookSecret(projectId: string): string | undefined {
+  const master = process.env.PUBLISH_WEBHOOK_SECRET
+  if (!master) return undefined
+  return createHmac("sha256", master).update(`publish-webhook:${projectId}`).digest("hex")
 }
 
 /**
@@ -15,10 +23,16 @@ export function createPublishWebhookSignature(rawBody: string, secret: string, t
 
 /**
  * Checks `x-publish-signature: t=<unix seconds>,v1=<hex>`, where v1 is
- * HMAC-SHA256 of `<t>.<raw body>` keyed with PUBLISH_WEBHOOK_SECRET.
+ * HMAC-SHA256 of `<t>.<raw body>` keyed with the secret derived for `projectId`, so a signature
+ * only authenticates events for the project whose key signed it.
  */
-export function verifyPublishWebhookSignature(rawBody: string, header: string | null, toleranceSeconds = 300): boolean {
-  const key = publishWebhookSecret()
+export function verifyPublishWebhookSignature(
+  rawBody: string,
+  header: string | null,
+  projectId: string,
+  toleranceSeconds = 300
+): boolean {
+  const key = projectWebhookSecret(projectId)
   if (!key || !header) return false
 
   let t = ""

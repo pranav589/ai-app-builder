@@ -18,6 +18,7 @@ import { attachLiveSockets } from "./services/device/live-socket"
 import { imagekitRouter } from "./routes/imagekit.routes"
 import { publicRouter } from "./routes/public.routes"
 import { warmPool } from "@/db"
+import { warmRenderGate } from "./services/verify/gates/render"
 import { failHeldRuns, failOrphanedQueuedRuns } from "@/lib/agent/run-store"
 import { errorHandler } from "./middleware/errorHandler"
 import { isAllowedOrigin } from "./middleware/origin"
@@ -86,6 +87,7 @@ if (process.env.NODE_ENV !== "test") {
   const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`Backend server listening on port ${PORT}`)
     warmPool().catch((e) => console.error("warming the database pool failed", e))
+    void warmRenderGate()
     failOrphanedQueuedRuns()
       .then((n) => n && console.warn(`failed ${n} agent run(s) left queued by a previous server`))
       .catch((e) => console.error("clearing orphaned agent runs failed", e))

@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from "express"
+import multer from "multer"
 import { ServiceUnavailableError } from "../services/current-user"
 import { AppBackendError } from "../services/app-backend/contract"
 
@@ -9,6 +10,13 @@ export function errorHandler(err: unknown, req: Request, res: Response, next: Ne
 
   if (err instanceof ServiceUnavailableError) {
     res.status(503).json({ error: err.message || "Service unavailable" })
+    return
+  }
+
+  if (err instanceof multer.MulterError) {
+    const tooLarge = err.code === "LIMIT_FILE_SIZE"
+    const tooMany = err.code === "LIMIT_FILE_COUNT" || err.code === "LIMIT_UNEXPECTED_FILE" || err.code === "LIMIT_PART_COUNT"
+    res.status(tooLarge ? 413 : 400).json({ error: tooLarge ? "A file is too large." : tooMany ? "Too many files attached." : "That upload isn't valid." })
     return
   }
 

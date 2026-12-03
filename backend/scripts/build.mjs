@@ -8,8 +8,10 @@
 import { build } from "esbuild"
 
 await build({
-  entryPoints: ["src/server.ts"],
-  outfile: "dist/index.js",
+  // The render gate's child process (src/services/verify/gates/render.ts) runs its own bundle, so the screens it
+  // executes live outside the server's process.
+  entryPoints: { index: "src/server.ts", "render-worker": "src/services/verify/gates/render-worker.ts" },
+  outdir: process.env.BUILD_OUTDIR || "dist",
   bundle: true,
   platform: "node",
   format: "esm",

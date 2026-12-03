@@ -83,6 +83,7 @@ export async function publishBuild(opts: PublishBuildOptions): Promise<void> {
     const commitMsg = `Publish ${platform.toUpperCase()} ${format.toUpperCase()} v${version}`
 
     await dispatchProjectWorkflow({
+      projectId,
       githubToken,
       expoToken,
       repoOwner,

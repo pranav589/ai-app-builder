@@ -1,411 +1,136 @@
-// Mounts every changed screen headlessly, using the SAME preview bundle the
-// live canvas runs (public/preview/runtime.js), so the gate and what the
-// user actually sees behave identically. A jsdom window loads the real
-// bundle; this file plays "host" over the same bridge protocol
-// (lib/preview/protocol.ts) the browser side (components/workspace/app-runtime.tsx)
-// speaks, answering RPCs with a tiny in-memory store instead of a real backend.
+// The render gate: mounts the screens a change touched in a headless jsdom window and reports what broke.
 //
-// jsdom's own postMessage doesn't set MessageEvent.source, which the bundle's
-// bridge relies on (`if (e.source !== window.parent) return`) to accept a
-// message; a standalone jsdom window does have `window.parent === window`
-// (verified by hand), so host -> frame messages are dispatched manually as
-// MessageEvents with `source` set to the window itself, satisfying that
-// check without touching jsdom internals. Frame -> host messages use the
-// bundle's own (real) postMessage call, which jsdom delivers to our
-// listener just fine; we don't check `source` on that side.
+// The screens are AI-written code, and a jsdom window is not a security boundary: anything it hands the page leads
+// back to the host's Function constructor, and from there to process.env and the disk. So the window lives in a child
+// process (render-worker.ts + render-core.ts), never in the API process. The child gets none of the API's environment
+// and, where Node has a permission model, may read only its own code, node_modules and the preview bundle, and may not
+// start processes. Node's permission model has no switch for the network, so the worker can still make outbound
+// requests: deploy it somewhere that restricts egress if that matters.
+//
+// One check runs at a time, as before (the window is shared and a check mounts it screen by screen); the child is
+// started on first use and reused, and a check that hangs or kills it fails and gets a fresh child next time.
 
-import { readFileSync } from "node:fs"
+import { fork, type ChildProcess } from "node:child_process"
+import { existsSync } from "node:fs"
 import path from "node:path"
-import { JSDOM } from "jsdom"
+import { fileURLToPath } from "node:url"
 
-import { BRIDGE_TAG, type FrameMessage, type HostMessage } from "@app/shared/preview/protocol"
-import { compileForPreview, importsOf, isCodeFile, projectExports, resolveProjectImport } from "@app/shared/app-project/project"
-import type { DataModel } from "@app/shared/app-runtime/data-model-types"
-import { restToOp } from "@app/shared/app-runtime/rest-ops"
-import type { AppTheme } from "@app/shared/app-runtime/theme"
-import type { Diagnostic, GateResult, Workspace } from "@app/shared/verify/types"
-import { runAppOp } from "../../app-backend/app-ops"
-import { memoryServices } from "../../app-backend/memory"
+import type { GateResult, Workspace } from "@app/shared/verify/types"
 import { BACKEND_ROOT } from "./backend-root"
+import type { RenderJob, RenderReply } from "./render-worker"
 
+// A check mounts every screen several times; this only has to catch a screen stuck in a loop.
+const CHECK_TIMEOUT_MS = 90_000
+
+// scripts/build.mjs puts render-worker.js beside the server bundle; from source (dev, tests) the TypeScript file runs through tsx.
+const WORKER_FILE = fileURLToPath(new URL(import.meta.url.endsWith(".js") ? "./render-worker.js" : "./render-worker.ts", import.meta.url))
 const RUNTIME_JS_PATH = process.env.PREVIEW_RUNTIME_JS_PATH || path.join(BACKEND_ROOT, "../frontend/public/preview/runtime.js")
-const MAX_PRESSES_PER_SCREEN = 12
-const READY_TIMEOUT_MS = 5000
-const SETTLE_MS = 40
 
-type Rec = Record<string, unknown> & { id: string; createdAt: string }
-type Snapshot = { collections: Record<string, Rec[]>; settings: Record<string, unknown>; user: { name: string; email: string } | null }
+/** Only what the worker needs: none of the API's keys, database URLs or tokens. */
+const workerEnv = (): NodeJS.ProcessEnv => ({ PREVIEW_RUNTIME_JS_PATH: RUNTIME_JS_PATH })
 
-type Env = {
-  win: Window & typeof globalThis
-  post: (msg: HostMessage) => void
-  /** The current check's state; only one check runs at a time (the module-level lock below). */
-  current: { onFrameMessage: (m: FrameMessage) => void } | null
+/** Node's permission-model flags: read access to the worker's own files and nothing else, no child processes. Null where this Node has none. */
+function isolationArgs(workerFile: string): string[] | null {
+  const flag = ["--permission", "--experimental-permission"].find((f) => process.allowedNodeEnvironmentFlags.has(f))
+  if (!flag) return null
+  const reads = [workerFile, path.join(BACKEND_ROOT, "package.json"), RUNTIME_JS_PATH]
+  // Workspaces hoist dependencies, so jsdom can be in any ancestor's node_modules.
+  for (let dir = BACKEND_ROOT; ; dir = path.dirname(dir)) {
+    const modules = path.join(dir, "node_modules")
+    if (existsSync(modules)) reads.push(path.join(modules, "*"))
+    if (path.dirname(dir) === dir) break
+  }
+  return [flag, ...reads.map((p) => `--allow-fs-read=${p}`)]
 }
 
-let envPromise: Promise<Env> | null = null
+let warned = false
 
-function getEnv(): Promise<Env> {
-  envPromise ??= createEnv().catch((e) => {
-    envPromise = null
-    throw e
+export function spawnRenderWorker(file: string): ChildProcess {
+  const fromSource = file.endsWith(".ts")
+  const isolation = fromSource ? null : isolationArgs(file)
+  if (!fromSource && !isolation && !warned) {
+    warned = true
+    console.warn("[render-gate] This Node has no permission model: the render worker has no secrets in its environment but can read any file the API can.")
+  }
+  const child = fork(file, [], {
+    cwd: BACKEND_ROOT,
+    env: workerEnv(),
+    // tsx loads the TypeScript source (dev, tests); that needs to start its own helper process, so it can't run isolated.
+    execArgv: fromSource ? ["--import", "tsx"] : (isolation ?? []),
+    stdio: ["ignore", "inherit", "inherit", "ipc"],
   })
-  return envPromise
+  // The worker alone must not keep the API (or a test run) alive.
+  child.unref()
+  child.channel?.unref()
+  return child
 }
 
-async function createEnv(): Promise<Env> {
-  const dom = new JSDOM(`<!doctype html><html><head></head><body><div id="root"></div></body></html>`, {
-    runScripts: "dangerously",
-    pretendToBeVisual: true,
-    url: "http://localhost/",
-  })
-  const win = dom.window as unknown as Window & typeof globalThis
+type Worker = { child: ChildProcess; settle: ((reply: RenderReply | null) => void) | null }
 
-  // Not implemented by jsdom; the bundle (or React) touches these.
-  class NoopResizeObserver {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
+let worker: Worker | null = null
+let nextId = 0
+let lock: Promise<unknown> = Promise.resolve()
+
+function startWorker(): Worker {
+  const w: Worker = { child: spawnRenderWorker(WORKER_FILE), settle: null }
+  w.child.on("message", (reply: RenderReply) => w.settle?.(reply))
+  const gone = () => {
+    if (worker === w) worker = null
+    w.settle?.(null)
   }
-  ;(win as unknown as { ResizeObserver: unknown }).ResizeObserver = NoopResizeObserver
-  ;(win as unknown as { matchMedia: unknown }).matchMedia = () => ({
-    matches: false,
-    media: "",
-    addListener() {},
-    removeListener() {},
-    addEventListener() {},
-    removeEventListener() {},
-    dispatchEvent() {
-      return true
-    },
-  })
-  // Hooks may call public APIs, but a render check must not depend on the network: the request stays pending, so the
-  // screen is checked in its loading state.
-  ;(win as unknown as { fetch: () => Promise<never> }).fetch = () => new Promise<never>(() => {})
-  // React 19 reports event-handler errors through the global reportError.
-  ;(win as unknown as { reportError: (e: unknown) => void }).reportError = (err: unknown) => {
-    win.dispatchEvent(new win.ErrorEvent("error", { message: err instanceof Error ? err.message : String(err), error: err }))
-  }
+  w.child.on("exit", gone)
+  w.child.on("error", gone)
+  return w
+}
 
-  const env: Env = {
-    win,
-    post: (msg) => win.dispatchEvent(new win.MessageEvent("message", { data: { ...msg, __app: BRIDGE_TAG }, source: win })),
-    current: null,
-  }
+const failed = (message: string, t0: number): GateResult => ({
+  gate: "render",
+  ok: false,
+  ms: performance.now() - t0,
+  diagnostics: [{ gate: "render", code: "render_error", severity: "error", message }],
+})
 
-  win.addEventListener("message", (e: MessageEvent) => {
-    const m = e.data as (FrameMessage & { __app?: string }) | null
-    if (!m || m.__app !== BRIDGE_TAG) return
-    env.current?.onFrameMessage(m)
-  })
+type Job = { ws: Workspace; changed?: string[] } | { warm: true }
 
-  const ready = new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("The preview bundle never reported ready.")), READY_TIMEOUT_MS)
-    env.current = {
-      onFrameMessage: (m) => {
-        if (m.kind === "ready") {
-          clearTimeout(timer)
-          resolve()
-        }
-      },
+async function run(job: Job): Promise<GateResult> {
+  const t0 = performance.now()
+  const w = (worker ??= startWorker())
+  const id = ++nextId
+
+  const outcome = await new Promise<RenderReply | "gone" | "timeout">((resolve) => {
+    const timer = setTimeout(() => resolve("timeout"), CHECK_TIMEOUT_MS)
+    w.settle = (reply) => {
+      clearTimeout(timer)
+      resolve(reply ?? "gone")
+    }
+    try {
+      w.child.send({ id, ...job, crashFirstScreen: process.env.NODE_ENV !== "production" && process.env.VERIFY_DEBUG_INJECT === "crash" } as RenderJob, (err) => err && w.settle?.(null))
+    } catch {
+      w.settle(null)
     }
   })
+  w.settle = null
 
-  ;(win as unknown as { __PREVIEW_CFG__: unknown }).__PREVIEW_CFG__ = { mode: "interactive", route: "/", platform: "ios", appName: "Verify" }
-  const script = win.document.createElement("script")
-  script.textContent = readFileSync(RUNTIME_JS_PATH, "utf8")
-  win.document.body.appendChild(script)
-  await ready
-  env.current = null
-  return env
+  if (typeof outcome === "object" && outcome.id === id) return outcome.result
+
+  // Stuck mid-mount, or gone: its state is unknown, so the next check gets a fresh one.
+  w.child.kill("SIGKILL")
+  if (worker === w) worker = null
+  return failed(
+    outcome === "timeout"
+      ? `The render check didn't finish within ${CHECK_TIMEOUT_MS / 1000} seconds. A screen is probably stuck in a loop or rendering forever.`
+      : "The render check stopped unexpectedly while mounting the screens. A screen may be exhausting memory or crashing the renderer.",
+    t0
+  )
 }
 
-// ---------------------------------------------------------------- in-memory backend
-
-const newId = () => `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
-
-function makeSnapshot(ws: Workspace): Snapshot {
-  const collections: Record<string, Rec[]> = {}
-  let settings: Record<string, unknown> = {}
-  let user: Snapshot["user"] = null
-  try {
-    const seed = JSON.parse(ws.files["data/seed.json"] ?? "{}") as {
-      collections?: Record<string, Record<string, unknown>[]>
-      settings?: Record<string, unknown>
-      user?: { name: string; email: string }
-    }
-    for (const [name, rows] of Object.entries(seed.collections ?? {})) {
-      collections[name] = rows.map((r, i) => ({ ...r, id: String(r.id ?? `${name}-${i + 1}`), createdAt: (r.createdAt as string) ?? new Date().toISOString() }))
-    }
-    settings = seed.settings ?? {}
-    user = seed.user ?? null
-  } catch {
-    // No seed yet (e.g. a brand new app mid-build); render with empty data.
-  }
-  return { collections, settings, user }
-}
-
-/**
- * The data model the screens were written against, read from the app's own data/schema.json. Access rules are
- * dropped: this gate checks that screens render and run their data flow, not who may do what, and the sample
- * user is signed in while seed rows have no owner, so owner rules would fail every edit of seed data.
- */
-function gateModel(ws: Workspace): DataModel {
-  let collections: DataModel["collections"] = []
-  try {
-    const schema = JSON.parse(ws.files["data/schema.json"] ?? "[]") as Omit<DataModel["collections"][number], "seed">[]
-    collections = schema.map(({ access: _access, ...c }) => ({ ...c, seed: [] }))
-  } catch {
-    // No schema yet (a brand new app mid-build): no collections are declared.
-  }
-  return { collections, settings: {}, user: { name: "", email: "" }, hash: "" }
-}
-
-/** A connected screen's @/lib/api call (axios -> "http" RPC, see shims/api.ts), run through the real op dispatcher on an in-memory provider, so filters, pages, expanded relations and counts behave as they will against a database. */
-async function handleHttp(snap: Snapshot, model: DataModel, args: Record<string, unknown>): Promise<unknown> {
-  const op = restToOp(String(args.method ?? "GET"), String(args.url ?? ""), args.data)
-  // A route the server doesn't have used to answer null here; keep that, so an unsupported call doesn't block a mount.
-  if (!op) return null
-  return runAppOp({ services: memoryServices(snap, model), model, session: "render-gate", declaredOnly: false }, op)
-}
-
-function handleRpc(snap: Snapshot, method: string, args: Record<string, unknown>): unknown {
-  const collection = typeof args.collection === "string" ? args.collection : ""
-  switch (method) {
-    case "db.insert": {
-      const rec: Rec = { ...(args.values as Record<string, unknown>), id: newId(), createdAt: new Date().toISOString() }
-      snap.collections[collection] = [rec, ...(snap.collections[collection] ?? [])]
-      return rec
-    }
-    case "db.update": {
-      const rows = snap.collections[collection] ?? []
-      const i = rows.findIndex((r) => r.id === args.id)
-      if (i === -1) throw new Error("That item no longer exists.")
-      rows[i] = { ...rows[i], ...(args.patch as Record<string, unknown>), id: String(args.id), updatedAt: new Date().toISOString() }
-      return rows[i]
-    }
-    case "db.remove":
-      snap.collections[collection] = (snap.collections[collection] ?? []).filter((r) => r.id !== args.id)
-      return null
-    case "kv.set":
-      snap.settings[String(args.key)] = args.value
-      return null
-    default:
-      // auth.*, storage.upload, theme.set, ui.*: no-ops. Not meaningful headless, and never block a mount.
-      return null
-  }
-}
-
-const FALLBACK_THEME: AppTheme = {
-  id: "default",
-  name: "Default",
-  mode: "light",
-  radius: "soft",
-  colors: {
-    primary: "#2f5bea",
-    onPrimary: "#ffffff",
-    primarySoft: "#e8eefd",
-    accent: "#f59e0b",
-    onAccent: "#111111",
-    background: "#f6f7f9",
-    surface: "#ffffff",
-    surfaceAlt: "#f0f1f4",
-    text: "#111318",
-    textMuted: "#5f6470",
-    border: "#e4e6ea",
-    success: "#16a34a",
-    warning: "#d97706",
-    danger: "#dc2626",
-  },
-}
-
-function activeTheme(ws: Workspace): AppTheme {
-  try {
-    const pkg = JSON.parse(ws.files["theme/themes.json"] ?? "{}") as { activeId?: string; themes?: AppTheme[] }
-    const themes = pkg.themes ?? []
-    return themes.find((t) => t.id === pkg.activeId) ?? themes[0] ?? FALLBACK_THEME
-  } catch {
-    return FALLBACK_THEME
-  }
-}
-
-// ---------------------------------------------------------------- routes to check
-
-const SCREEN_PATH = /^app\/.+\.(tsx|ts|jsx|js)$/
-const isLayoutOrEntry = (p: string) => /_layout\.(tsx|ts|jsx|js)$/.test(p) || p === "app/index.tsx"
-
-function pathnameOf(screenPath: string): string {
-  const segs = screenPath
-    .slice(4)
-    .replace(/\.(tsx|ts|jsx|js)$/, "")
-    .split("/")
-  const url = segs.filter((s) => !/^\(.*\)$/.test(s))
-  if (url[url.length - 1] === "index") url.pop()
-  return "/" + url.join("/")
-}
-
-/** Only changed screens, and screens that import a changed component/lib file (transitively one level). */
-function screensToCheck(ws: Workspace, changed?: string[]): string[] {
-  const screens = Object.keys(ws.files).filter((p) => SCREEN_PATH.test(p) && !isLayoutOrEntry(p))
-  if (!changed) return screens
-  const changedSet = new Set(changed)
-  return screens.filter((p) => {
-    if (changedSet.has(p)) return true
-    const code = ws.files[p]
-    if (!code) return false
-    return importsOf(code).some((spec) => {
-      if (!spec.startsWith("@/") && !spec.startsWith(".")) return false
-      const resolved = resolveProjectImport(p, spec, ws.files)
-      return resolved !== null && changedSet.has(resolved)
-    })
-  })
-}
-
-// ---------------------------------------------------------------- the gate
-
-/** VERIFY_DEBUG_INJECT=crash (ignored in production): throws from the first checked screen, to prove this gate blocks it. */
-function debugInject(code: string): string {
-  if (process.env.NODE_ENV === "production" || process.env.VERIFY_DEBUG_INJECT !== "crash") return code
-  return `throw new Error("VERIFY_DEBUG_INJECT=crash");\n${code}`
-}
-
-export async function renderGate(ws: Workspace, changed?: string[]): Promise<GateResult> {
-  const next = lock.then(() => check(ws, changed))
+const queued = (job: Parameters<typeof run>[0]) => {
+  const next = lock.then(() => run(job))
   lock = next.catch(() => {})
   return next
 }
 
-let lock: Promise<unknown> = Promise.resolve()
+export const renderGate = (ws: Workspace, changed?: string[]): Promise<GateResult> => queued({ ws, changed })
 
-async function check(ws: Workspace, changed?: string[]): Promise<GateResult> {
-  const t0 = performance.now()
-  const screens = screensToCheck(ws, changed)
-  if (!screens.length) return { gate: "render", ok: true, ms: performance.now() - t0, diagnostics: [] }
-
-  let env: Env
-  try {
-    env = await getEnv()
-  } catch (e) {
-    return { gate: "render", ok: false, ms: performance.now() - t0, diagnostics: [{ gate: "render", code: "bundle_load", severity: "error", message: `The preview bundle failed to load: ${e instanceof Error ? e.message : String(e)}` }] }
-  }
-
-  const exports = projectExports(ws.files)
-  const compiled: Record<string, string> = {}
-  for (const [p, code] of Object.entries(ws.files)) {
-    if (!isCodeFile(p) && !p.endsWith(".json")) continue
-    try {
-      compiled[p] = compileForPreview(p, code, exports)
-    } catch {
-      // A file that doesn't compile is caught by the parse gate already; skip it here.
-    }
-  }
-  let injected = false
-  for (const s of screens) {
-    if (compiled[s] === undefined) continue
-    if (!injected) {
-      compiled[s] = debugInject(compiled[s])
-      injected = true
-    }
-  }
-
-  const theme = activeTheme(ws)
-  const diagnostics: Diagnostic[] = []
-
-  env.post({ kind: "modules", modules: compiled, planned: [] })
-  env.post({ kind: "theme", theme, themes: [theme] })
-
-  const seedBase = makeSnapshot(ws)
-  const model = gateModel(ws)
-  let askedServer = false
-  let snap: Snapshot = { collections: structuredClone(seedBase.collections), settings: { ...seedBase.settings }, user: seedBase.user }
-  const pushData = () => env.post({ kind: "data", data: { collections: snap.collections, settings: snap.settings, user: snap.user, signedIn: !!snap.user } })
-  pushData()
-
-  const firstSeedId = (): string | null => {
-    for (const rows of Object.values(seedBase.collections)) if (rows[0]) return rows[0].id
-    return null
-  }
-
-  const mount = async (route: string, press?: number) => {
-    const errors: { message: string; file?: string }[] = []
-    const logged: string[] = []
-    const consoleError = console.error
-    console.error = (...args: unknown[]) => logged.push(args.map((a) => (a instanceof Error ? a.message : String(a))).join(" "))
-    env.current = {
-      onFrameMessage: (m) => {
-        if (m.kind === "error") errors.push({ message: m.message, file: m.file })
-        else if (m.kind === "rpc") {
-          // An "http" call goes through the real dispatcher, which is async; the legacy db./kv. calls are plain functions.
-          if (m.method === "http") askedServer = true
-          const run = m.method === "http" ? handleHttp(snap, model, m.args) : Promise.resolve().then(() => handleRpc(snap, m.method, m.args))
-          run.then(
-            (result) => {
-              env.post({ kind: "rpc-result", id: m.id, result: result ?? null })
-              if (/^(db\.|kv\.)/.test(m.method)) pushData()
-            },
-            (e) => env.post({ kind: "rpc-result", id: m.id, result: null, error: e instanceof Error ? e.message : String(e) })
-          )
-        }
-      },
-    }
-    try {
-      env.post({ kind: "reset", route })
-      await new Promise((r) => setTimeout(r, SETTLE_MS))
-      // The screen's own content, excluding header/tab-bar chrome (router.tsx testID="pv-screen-body"); a blank check against the whole page would always see the header's title text.
-      const body = env.win.document.querySelector('[data-testid="pv-screen-body"]')
-      const pressables = body ? [...body.querySelectorAll('[role="button"]')] : []
-      let pressedLabel: string | undefined
-      if (press !== undefined && pressables[press]) {
-        const el = pressables[press] as HTMLElement
-        pressedLabel = (el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 60)
-        el.dispatchEvent(new env.win.MouseEvent("click", { bubbles: true, cancelable: true, view: env.win }))
-        await new Promise((r) => setTimeout(r, SETTLE_MS))
-      }
-      const blank = !errors.length && !!body && !body.textContent?.trim() && !body.querySelector("input, textarea, img")
-      for (const l of logged) if (/Maximum update depth|Too many re-renders/.test(l)) errors.push({ message: l.slice(0, 300) })
-      return { errors, blank, buttons: pressables.length, pressedLabel }
-    } finally {
-      console.error = consoleError
-      env.current = null
-    }
-  }
-
-  const describe = (screen: string, label: string, r: Awaited<ReturnType<typeof mount>>) => {
-    for (const err of r.errors.slice(0, 1)) {
-      diagnostics.push({ gate: "render", code: label.startsWith("press") ? "press_error" : "render_error", severity: "error", file: err.file ?? screen, message: `Screen "${screen}" ${label}: ${err.message}` })
-    }
-    if (r.blank) diagnostics.push({ gate: "render", code: "blank_screen", severity: "error", file: screen, message: `Screen "${screen}" ${label} rendered nothing visible. Show content, a loading state or an EmptyState.` })
-  }
-
-  for (const screen of screens.sort()) {
-    const route = pathnameOf(screen)
-    const before = diagnostics.length
-
-    const onOpen = await mount(route)
-    describe(screen, "on open", onOpen)
-
-    const sampleId = firstSeedId()
-    if (sampleId) {
-      describe(screen, `with params {"id":"${sampleId}"}`, await mount(`${route}?id=${encodeURIComponent(sampleId)}`))
-      describe(screen, `with an id that doesn't exist`, await mount(`${route}?id=missing-00000000`))
-    }
-
-    if (diagnostics.length === before) {
-      for (let i = 0; i < Math.min(onOpen.buttons, MAX_PRESSES_PER_SCREEN); i++) {
-        const r = await mount(route, i)
-        if (r.errors.length) {
-          describe(screen, `press "${r.pressedLabel ?? `button ${i + 1}`}"`, { ...r, blank: false })
-          break
-        }
-      }
-    }
-  }
-
-  // The app's React Query cache lives in the shared window and would answer the next check's queries with this one's data (a key like ["posts"] is common), so a window that made server calls is dropped.
-  if (askedServer) {
-    envPromise = null
-    env.win.close()
-  }
-  const blocking = diagnostics.filter((d) => d.severity === "error")
-  return { gate: "render", ok: blocking.length === 0, ms: performance.now() - t0, diagnostics }
-}
+/** Starts the worker and loads its window ahead of the first build. Never throws: a failure just means the first check is slow. */
+export const warmRenderGate = (): Promise<void> => queued({ warm: true }).then(() => {}, () => {})

@@ -1,6 +1,7 @@
 import type { BackendProvider } from "../types"
 import { syncSchema } from "../postgres-data/data"
 import { isConnectConfigured } from "./config"
+import { assertPublicEnvTargets } from "./env-targets"
 import { authorizeUrl, completeConnect, forgetConnection, hasConnection } from "./connect"
 import { runBackendSetup } from "./provision"
 import { appServices } from "./services"
@@ -21,6 +22,7 @@ export const cloudhikeProvider: BackendProvider = {
   },
   provision: runBackendSetup,
   syncSchema,
+  checkEnv: assertPublicEnvTargets,
   runtime: appServices,
   readFile,
   selfHost,

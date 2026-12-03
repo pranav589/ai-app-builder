@@ -14,7 +14,14 @@ const PATH = /^\/api\/device\/([^/]+)\/live$/
 export function attachLiveSockets(server: Server) {
   const wss = new WebSocketServer({ noServer: true })
   server.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url ?? "", "http://localhost")
+    // The request target is the client's: a malformed one (e.g. "//[") makes URL throw, and nothing catches an
+    // exception thrown from this listener.
+    let url: URL
+    try {
+      url = new URL(req.url ?? "", "http://localhost")
+    } catch {
+      return socket.destroy()
+    }
     const projectId = PATH.exec(url.pathname)?.[1]
     if (!projectId) return socket.destroy()
     wss.handleUpgrade(req, socket, head, (ws) => {

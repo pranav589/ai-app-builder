@@ -8,6 +8,7 @@ import { modelSchemaHash } from "@app/shared/app-runtime/data-model"
 import { convertBackend } from "../agent/backend-conversion"
 import { activeRun } from "../agent/run-store"
 import { backendInfo, getBackend, readEnv, setDocBackend } from "./app-backend"
+import type { AppEnv } from "./contract"
 import { appOpFailure, runAppOp } from "./app-ops"
 import { overLimit } from "./rate-limit"
 import { listProviders, providerFor } from "./registry"
@@ -57,10 +58,17 @@ async function currentModel(projectId: string) {
 }
 
 /** Runs one { op, ...args } call against the row's provider. */
+/** The row's env, after its provider confirms the connection targets in it are ones this server may reach. */
+async function readCheckedEnv(row: AppBackendRow): Promise<AppEnv> {
+  const env = readEnv(row)
+  await providerFor(row).checkEnv?.(env)
+  return env
+}
+
 async function runOp(row: AppBackendRow, projectId: string, body: unknown, session: string, appUrl: string, declaredOnly: boolean) {
   const op = typeof (body as { op?: unknown })?.op === "string" ? (body as { op: string }).op : ""
   try {
-    const env = readEnv(row)
+    const env = await readCheckedEnv(row)
     const model = await currentModel(projectId)
     const provider = providerFor(row)
 
@@ -106,7 +114,7 @@ export async function handleRuntimeDataOp(projectId: string, ip: string, appKey:
 export async function handleServeAppFile(projectId: string, fileKey: string) {
   const row = await getBackend(projectId)
   if (!row || row.status !== "ready" || !row.envEnc) throw httpError("Not found", 404)
-  return providerFor(row).readFile(readEnv(row), fileKey)
+  return providerFor(row).readFile(await readCheckedEnv(row), fileKey)
 }
 
 /** After a build changed the data model: add the new tables to a connected app's database. Never fails the build. */
@@ -118,7 +126,7 @@ export async function syncBackendSchema(projectId: string) {
     // The structure's own hash, not the plan's: an edit that adds a field must sync, a re-seed must not.
     const schemaHash = data && modelSchemaHash(data)
     if (!data || schemaHash === row.schemaHash) return
-    await providerFor(row).syncSchema(readEnv(row), data)
+    await providerFor(row).syncSchema(await readCheckedEnv(row), data)
     await db.update(appBackends).set({ schemaHash, updatedAt: new Date() }).where(eq(appBackends.projectId, projectId))
   } catch (e) {
     console.error("syncing the app's backend tables failed", projectId, e)

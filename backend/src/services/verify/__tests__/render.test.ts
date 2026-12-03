@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest"
-import { renderGate } from "@/lib/verify/gates/render"
-import type { Workspace } from "@app/shared/verify/types"
+import { execFileSync, type ChildProcess } from "node:child_process"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import path from "node:path"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { renderGate, spawnRenderWorker, warmRenderGate } from "@/lib/verify/gates/render"
+import { BACKEND_ROOT } from "@/lib/verify/gates/backend-root"
+import type { RenderReply } from "@/lib/verify/gates/render-worker"
+import type { GateResult, Workspace } from "@app/shared/verify/types"
 import { platformFiles } from "@/lib/app-project/templates"
 import { fallbackThemes } from "@app/shared/app-runtime/theme"
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
@@ -406,4 +411,155 @@ export default function Home() {
     expect(r.ok).toBe(false)
     expect(r.diagnostics[0]).toMatchObject({ code: "render_error" })
   }, 15000)
+})
+
+// The gate runs generated code inside the backend process, so nothing handed to that code may be an
+// object or function from the backend's own realm: its `.constructor` is the backend's Function, which
+// reaches `process` and the server's secrets. Each probe reports `typeof process` as seen through one
+// handle the gate gives the page; "undefined" means the handle belongs to the page's own realm.
+//
+// This closes only what the gate itself injects. jsdom's own built-ins (console, timers, document, window,
+// location, ...) are still backend-realm objects, so a jsdom window remains no isolation boundary: running the gate
+// in a separate process with an empty environment and no file access is the real fix.
+describe("renderGate isolation from the backend realm", () => {
+  // `fn` is how the probe reaches a Function constructor from the handle under test.
+  const probe = (fn: string) => `export default function Home() {
+  const F = ${fn}
+  throw new Error("probe:" + F("return typeof process")())
+}
+`
+  // A bridge message is received by page code, so its payload is probed from inside a listener.
+  const listenerProbe = `const w = window as any
+w.__probe = "no message seen"
+w.addEventListener("message", (e: any) => {
+  w.__probe = e.data.constructor.constructor("return typeof process")()
+})
+export default function Home() {
+  throw new Error("probe:" + w.__probe)
+}
+`
+  const g = "(globalThis as any)"
+  const handles: [string, string][] = [
+    ["fetch", `${g}.fetch.constructor`],
+    ["matchMedia", `${g}.matchMedia.constructor`],
+    ["ResizeObserver", `${g}.ResizeObserver.constructor`],
+    ["reportError", `${g}.reportError.constructor`],
+    ["preview config object", `${g}.__PREVIEW_CFG__.constructor.constructor`],
+  ]
+
+  it.each(handles)("gives generated code no backend-realm %s", async (_name, handle) => {
+    const r = await renderGate(baseWorkspace(probe(handle)), ["app/home.tsx"])
+    const message = r.diagnostics.map((d) => d.message).join("\n")
+    expect(message).toContain("probe:undefined")
+  }, 15000)
+
+  it("gives generated code no backend-realm objects in bridge messages", async () => {
+    const r = await renderGate(baseWorkspace(listenerProbe), ["app/home.tsx"])
+    const message = r.diagnostics.map((d) => d.message).join("\n")
+    expect(message).toContain("probe:undefined")
+  }, 15000)
+})
+
+// The window runs in a child process: everything above can still be escaped through jsdom's own built-ins, so what
+// matters is what the process they escape into can reach. Each probe runs code in the page that reaches the worker's
+// real Function constructor, the way hostile generated code would.
+const probeScreen = (body: string) => `export default function Home() {
+  let out = ""
+  try {
+    out = String(console.log.constructor(${JSON.stringify(body)})())
+  } catch (e) {
+    out = "ERR:" + (e as { code?: string }).code
+  }
+  throw new Error("probe:" + out)
+}
+`
+const probeMessage = (r: GateResult) => r.diagnostics.map((d) => d.message).join("\n")
+
+describe("renderGate runs in a separate, secret-free process", () => {
+  it("is not the API process and does not see the API's environment", async () => {
+    process.env.RENDER_CANARY = "api-secret"
+    try {
+      const pid = await renderGate(baseWorkspace(probeScreen("return String(process.pid)")), ["app/home.tsx"])
+      expect(probeMessage(pid)).toContain("probe:")
+      expect(probeMessage(pid)).not.toContain("probe:" + process.pid)
+
+      const env = await renderGate(baseWorkspace(probeScreen("return String(process.env.RENDER_CANARY)")), ["app/home.tsx"])
+      expect(probeMessage(env)).toContain("probe:undefined")
+    } finally {
+      delete process.env.RENDER_CANARY
+    }
+  }, 20000)
+
+  it("fails a check whose worker dies, and the next check gets a fresh worker", async () => {
+    const crashed = await renderGate(baseWorkspace(probeScreen("process.exit(1)")), ["app/home.tsx"])
+    expect(crashed.ok).toBe(false)
+    expect(probeMessage(crashed)).toContain("stopped unexpectedly")
+
+    const code = `import { Text } from "react-native"
+export default function Home() {
+  return <Text>Fine</Text>
+}
+`
+    expect((await renderGate(baseWorkspace(code), ["app/home.tsx"])).ok).toBe(true)
+  }, 30000)
+})
+
+// The production bundle, started the way the server starts it: Node's permission model limits the worker to its own
+// files, node_modules and the preview bundle, and forbids starting processes.
+describe.skipIf(!["--permission", "--experimental-permission"].some((f) => process.allowedNodeEnvironmentFlags.has(f)))(
+  "the built render worker under Node's permission model",
+  () => {
+    let outdir = ""
+    let secret = ""
+    let child: ChildProcess
+
+    beforeAll(() => {
+      outdir = mkdtempSync(path.join(BACKEND_ROOT, ".tmp-render-worker-"))
+      secret = path.join(BACKEND_ROOT, `.tmp-secret-${process.pid}.env`)
+      writeFileSync(secret, "TOP_SECRET")
+      execFileSync(process.execPath, ["scripts/build.mjs"], { cwd: BACKEND_ROOT, env: { ...process.env, BUILD_OUTDIR: path.basename(outdir) } })
+      child = spawnRenderWorker(path.join(outdir, "render-worker.js"))
+    }, 60000)
+
+    afterAll(() => {
+      child?.kill()
+      rmSync(outdir, { recursive: true, force: true })
+      rmSync(secret, { force: true })
+    })
+
+    const check = (code: string) =>
+      new Promise<GateResult>((resolve) => {
+        child.once("message", (reply: RenderReply) => resolve(reply.result))
+        child.send({ id: 1, ws: baseWorkspace(code), changed: ["app/home.tsx"], crashFirstScreen: false })
+      })
+
+    it("still renders screens", async () => {
+      const code = `import { Text } from "react-native"
+export default function Home() {
+  return <Text>Fine</Text>
+}
+`
+      expect((await check(code)).ok).toBe(true)
+    }, 30000)
+
+    it("cannot read a file outside what it was given", async () => {
+      const r = await check(probeScreen("return process.getBuiltinModule('node:fs').readFileSync(" + JSON.stringify(secret) + ", 'utf8')"))
+      expect(probeMessage(r)).toContain("probe:ERR:ERR_ACCESS_DENIED")
+    }, 30000)
+
+    it("cannot start a process", async () => {
+      const r = await check(probeScreen("return process.getBuiltinModule('node:child_process').execSync('echo hi')"))
+      expect(probeMessage(r)).toContain("probe:ERR:ERR_ACCESS_DENIED")
+    }, 30000)
+  }
+)
+
+describe("warmRenderGate", () => {
+  it("loads the worker's window ahead of time and never throws", async () => {
+    await expect(warmRenderGate()).resolves.toBeUndefined()
+    const code = `import { Text } from "react-native"\nexport default function Home() {\n  return <Text>Fine</Text>\n}\n`
+    const t0 = performance.now()
+    expect((await renderGate(baseWorkspace(code), ["app/home.tsx"])).ok).toBe(true)
+    expect(performance.now() - t0).toBeLessThan(1500)
+  }, 30000)
 })

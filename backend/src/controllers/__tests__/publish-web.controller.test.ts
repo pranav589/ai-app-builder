@@ -3,6 +3,7 @@ import request from "supertest"
 
 const m = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
+  getProjectForUser: vi.fn(),
   getGithubAccess: vi.fn(),
   getExpoAccess: vi.fn(),
   claimWebDeployment: vi.fn(),
@@ -13,6 +14,7 @@ const m = vi.hoisted(() => ({
 }))
 
 vi.mock("../../services/current-user", async (orig) => ({ ...(await orig<typeof import("../../services/current-user")>()), getCurrentUser: m.getCurrentUser }))
+vi.mock("@/db/projects", async (orig) => ({ ...(await orig<typeof import("@/db/projects")>()), getProjectForUser: m.getProjectForUser }))
 vi.mock("../../services/github/connect", async (orig) => ({ ...(await orig<typeof import("../../services/github/connect")>()), getAccess: m.getGithubAccess, markRevoked: vi.fn() }))
 vi.mock("../../services/publish/expo-connect", async (orig) => ({ ...(await orig<typeof import("../../services/publish/expo-connect")>()), getAccess: m.getExpoAccess }))
 vi.mock("../../services/publish/web-deploy", async (orig) => ({
@@ -42,6 +44,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   m.limit.mockReset()
   m.getCurrentUser.mockResolvedValue({ id: "u1" })
+  m.getProjectForUser.mockResolvedValue({ id: "p1" })
 })
 
 describe("GET /api/projects/:id/publish/web", () => {
@@ -51,6 +54,14 @@ describe("GET /api/projects/:id/publish/web", () => {
     const res = await request(app).get(URL).set(auth)
     expect(res.status).toBe(200)
     expect(res.body.deployment).toMatchObject({ status: "ready", url: "https://my-app.expo.app" })
+  })
+
+  it("404s without reading deployment data for a project the user does not own", async () => {
+    m.getProjectForUser.mockResolvedValue(null)
+    const res = await request(app).get(URL).set(auth)
+    expect(res.status).toBe(404)
+    expect(m.getWebDeployment).not.toHaveBeenCalled()
+    expect(m.listWebDeployRuns).not.toHaveBeenCalled()
   })
 })
 

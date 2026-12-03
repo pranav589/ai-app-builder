@@ -216,7 +216,8 @@ flowchart TD
 | `lib/verify/gates/parse.ts` | Gate 1: is the code syntactically valid / in the expected file shape |
 | `lib/verify/gates/policy.ts` | Gate 2: ownership rules, allowed imports, the 300-line limit, forbidden APIs, hard-coded colors, Reanimated dependency arrays, plus the two data-layer rules in `data-boundary.ts` (`data_layer_boundary`) and `loading-state.ts` (`missing_loading_state`), listed under §8 |
 | `lib/verify/gates/typecheck.ts` | Gate 3: a **real** `tsc` LanguageService check against `vendor/type-bundle` (a pinned, isolated `node_modules`) |
-| `lib/verify/gates/render.ts` | Gate 4: headless **jsdom mount of the actual preview bundle** — not a mock, the same code that renders in the browser. `handleHttp` runs a connected screen's `@/lib/api` calls (the same `"http"` RPC the real preview host answers) through the real op dispatcher on `app-backend/memory.ts`, over the same in-memory snapshot the legacy `db`/`kv` ops mutate; access rules are dropped there |
+| `lib/verify/gates/render.ts` | Gate 4's entry: starts and reuses the render **worker process** (empty environment; Node permission model in production), sends it each check, and answers a hung or dead worker with a failed check. `render-worker.ts` is that process's entry |
+| `lib/verify/gates/render-core.ts` | Gate 4 itself, running only inside the worker: headless **jsdom mount of the actual preview bundle** — not a mock, the same code that renders in the browser. `handleHttp` runs a connected screen's `@/lib/api` calls (the same `"http"` RPC the real preview host answers) through the real op dispatcher on `app-backend/memory.ts`, over the same in-memory snapshot the legacy `db`/`kv` ops mutate; access rules are dropped there |
 | `lib/app-backend/memory.ts` | An in-memory `AppServices` provider (relations and delete rules, unique sets, derived values, queries with cursors). The render gate's backend, and a reference for what the CloudHike data API must answer; never shipped in an export |
 | `shared/app-runtime/rest-ops.ts` | `restToOp`: a REST call (`POST /collections/posts/query`) as the `{ op }` the dispatcher runs, so TypeScript on this side of the boundary needn't write the route table again |
 | `lib/verify/gates/bundle.ts` | A Metro-bundle-reachability gate, written but currently unused (would matter for a future "publish" feature) |
@@ -519,7 +520,8 @@ flowchart TD
 |---|---|
 | `components/workspace/backend-connect.tsx` | The "Connect Backend" UI flow |
 | `shared/app-backend/providers.ts` | The provider catalogue (labels, services, required services) both sides read, plus `parseServices` |
-| `lib/app-backend/types.ts` | `BackendProvider`: what every provider adapter implements (account link, provisioning, runtime, self-host) |
+| `lib/app-backend/types.ts` | `BackendProvider`: what every provider adapter implements (account link, provisioning, runtime, self-host, and an optional `checkEnv` that `backend.service.ts` runs before using a stored env) |
+| `lib/app-backend/cloudhike/env-targets.ts` | `assertPublicEnvTargets`: CloudHike project env values are builder-editable, so `DATABASE_URL`/`DIRECT_URL` (postgres) and `AUTH_URL`/`S3_ENDPOINT` (https) must use those schemes and resolve only to public addresses (reusing `api-probe/safe-get.ts` `isPublicAddress`), and a Postgres `?host=`/`?hostaddr=` override is refused. Checked at setup before the tables are created and again whenever the stored env is used |
 | `lib/app-backend/registry.ts` | `getProvider(id)` / `providerFor(row)`: the one place providers are listed |
 | `lib/app-backend/contract.ts` | `AppServices` (data/auth/upload) and `AppBackendError`: the provider-neutral contract the op dispatcher runs on. No imports (a copy ships in exports) |
 | `lib/app-backend/app-ops.ts` | The one `{ op }` dispatcher (list/insert/auth.*/upload/...) shared by the preview route, the public route and the self-host server. It is also the single place a collection's access rules are enforced (who may read/create/update/delete, owner scoping, a 30 s per-app session cache); a collection without an `access` setting takes the unchanged "open" path |
@@ -715,7 +717,7 @@ sequenceDiagram
 | `lib/publish/run-web-deploy.ts` | Orchestrates web deploy: workspaces app doc → patches app.json → dispatches `eas-web-deploy.yml` workflow |
 | `lib/publish/app-identity.ts` | Stable Android package name and iOS bundle identifier persistence (`project_app_identities`) |
 | `lib/publish/github-secrets.ts` | Libsodium `crypto_box_seal` encryption for GitHub Actions repository secrets |
-| `lib/publish/webhook-auth.ts` | Stripe-style HMAC-SHA256 signature generation and verification for publish webhooks |
+| `lib/publish/webhook-auth.ts` | Stripe-style HMAC-SHA256 signature generation and verification for publish webhooks, keyed per project: `projectWebhookSecret(projectId)` derives the key from the server's `PUBLISH_WEBHOOK_SECRET`, and `dispatch.ts` stores that derived key (never the server secret) in the builder's repo |
 | `lib/publish/expo-connect.ts` | Personal Access Token validation via Expo GraphQL API, AES-GCM encryption, and connection management |
 | `lib/publish/builds.ts` | Query helpers for build row lifecycle (`createQueuedBuild`, `markDispatched`, `markReady`, `markFailed`) |
 | `lib/publish/run-publish.ts` | End-to-end native publish orchestration: assemble files → patch `app.json` → dispatch via `dispatchProjectWorkflow` |

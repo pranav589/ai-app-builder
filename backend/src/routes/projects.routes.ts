@@ -12,8 +12,12 @@ import * as githubController from "../controllers/github.controller"
 import * as publishController from "../controllers/publish.controller"
 import * as exportController from "../controllers/export.controller"
 import * as projectEventsController from "../controllers/project-events.controller"
+import { MAX_ASSET_BYTES, MAX_ASSETS } from "@app/shared/project-rules"
 
-const upload = multer({ limits: { fileSize: 12 * 1024 * 1024 } })
+// Memory storage buffers every part before the controller runs, so these limits are what bound a request's memory:
+// the assets plus the design file, each capped at the asset size. The controller's own count and size checks only run
+// after everything is already in memory.
+const upload = multer({ limits: { fileSize: MAX_ASSET_BYTES, files: MAX_ASSETS + 1, fields: 10, parts: MAX_ASSETS + 11 } })
 
 export const projectsRouter = Router()
 
@@ -61,9 +65,9 @@ projectsRouter.post("/:projectId/github/push", requireUser, requireTrustedOrigin
 
 // Publish
 projectsRouter.post("/:projectId/publish", requireUser, requireTrustedOriginJson, publishController.publishNative)
-projectsRouter.get("/:projectId/builds", requireUser, publishController.listProjectBuilds)
+projectsRouter.get("/:projectId/builds", requireUser, requireProjectOwner, publishController.listProjectBuilds)
 projectsRouter.post("/:projectId/builds/:buildId/retry", requireUser, requireTrustedOriginJson, publishController.retryProjectBuild)
 projectsRouter.post("/:projectId/builds/:buildId/stop", requireUser, requireTrustedOriginJson, requireProjectOwner, publishController.stopProjectBuild)
-projectsRouter.get("/:projectId/publish/web", requireUser, publishController.getWebDeploy)
+projectsRouter.get("/:projectId/publish/web", requireUser, requireProjectOwner, publishController.getWebDeploy)
 projectsRouter.post("/:projectId/publish/web", requireUser, requireTrustedOriginJson, publishController.triggerWebDeploy)
 projectsRouter.delete("/:projectId/publish/web", requireUser, requireTrustedOrigin, requireProjectOwner, publishController.stopWebDeploy)

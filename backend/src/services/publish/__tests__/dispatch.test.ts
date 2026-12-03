@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { dispatchProjectWorkflow } from "../dispatch"
+import { projectWebhookSecret } from "../webhook-auth"
 
 const {
   mockGetRepo,
@@ -80,6 +81,7 @@ describe("dispatchProjectWorkflow", () => {
     const onFailed = vi.fn().mockResolvedValue(undefined)
 
     const res = await dispatchProjectWorkflow({
+      projectId: "p1",
       githubToken: "gh_tok",
       expoToken: "expo_tok",
       repoOwner: "testowner",
@@ -108,8 +110,9 @@ describe("dispatchProjectWorkflow", () => {
       "testowner",
       "testrepo",
       "PUBLISH_WEBHOOK_SECRET",
-      "test_webhook_secret"
+      projectWebhookSecret("p1")
     )
+    expect(projectWebhookSecret("p1")).not.toBe("test_webhook_secret")
     expect(mockDispatchWorkflow).toHaveBeenCalledWith(
       "gh_tok",
       "testowner",
@@ -129,6 +132,7 @@ describe("dispatchProjectWorkflow", () => {
 
     await expect(
       dispatchProjectWorkflow({
+        projectId: "p1",
         githubToken: "gh_tok",
         expoToken: "expo_tok",
         repoOwner: "testowner",

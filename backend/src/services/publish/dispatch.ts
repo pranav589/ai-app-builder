@@ -2,6 +2,7 @@ import { db, projectGithubLinks, type ProjectGithubLinkRow } from "@/db"
 import { dispatchWorkflow, getRepo, listWorkflowRuns } from "@/lib/github/api"
 import { pushProject } from "@/lib/github/push"
 import { upsertRepoSecret } from "./github-secrets"
+import { projectWebhookSecret } from "./webhook-auth"
 
 export async function correlateWorkflowRun(
   githubToken: string,
@@ -31,6 +32,7 @@ export async function correlateWorkflowRun(
 }
 
 export async function dispatchProjectWorkflow(opts: {
+  projectId: string
   githubToken: string
   expoToken: string
   repoOwner: string
@@ -84,7 +86,7 @@ export async function dispatchProjectWorkflow(opts: {
         })
     }
 
-    const webhookSecret = process.env.PUBLISH_WEBHOOK_SECRET || ""
+    const webhookSecret = projectWebhookSecret(opts.projectId)
     if (!webhookSecret) {
       throw new Error("PUBLISH_WEBHOOK_SECRET is not configured on server.")
     }
