@@ -177,7 +177,7 @@ async function checkAndFix(
     const whole = attempt === MAX_FIXES - 1
     console.warn(`[fix] ${path} attempt ${attempt + 1} (${whole ? "whole file" : "patch"}):`, blocking(problems))
     try {
-      const { toolCalls } = await withUsageContext({ step: "shell-fix" }, () => runWithTools(fixer, fixPrompt(path, current, problems, whole ? "file" : "patch")))
+      const { toolCalls } = await withUsageContext({ step: "shell-fix", repair: true }, () => runWithTools(fixer, fixPrompt(path, current, problems, whole ? "file" : "patch")))
       let candidate: string | null = null
       const matchesPath = (p: string) => p === path || p.endsWith(path.split("/").pop()!)
       for (const call of toolCalls) {

@@ -8,6 +8,7 @@ import { providerInfo, type BackendProviderId, type BackendProviderStatus } from
 import type { DataModel } from "@app/shared/app-runtime/data-model"
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
 import type { ElementEdit, ElementRef } from "@app/shared/preview/protocol"
+import { useAuth } from "@/components/auth/auth-provider"
 import { apiClient, getApiErrorData, getApiErrorStatus } from "@/lib/api-client"
 import type { ChatMessage } from "./types"
 
@@ -67,6 +68,7 @@ export function useAgent({
   const [name, setName] = React.useState(initialName)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<AgentError | null>(null)
+  const [creditsUsed, setCreditsUsed] = React.useState<number | null>(null)
   const [themes, setThemes] = React.useState<ThemePackage | null>(initialThemes)
   const [dataModel, setDataModel] = React.useState<DataModel | null>(initialData)
   const [files, setFiles] = React.useState<Record<string, string>>(initialFiles)
@@ -196,6 +198,9 @@ export function useAgent({
           setError({ message: e.message })
           setStreaming(null)
           break
+        case "credits":
+          setCreditsUsed(e.used)
+          break
         case "done":
           setStatus(null)
           setStatusSince(null)
@@ -205,6 +210,8 @@ export function useAgent({
     },
     [scheduleFlush]
   )
+
+  const { refreshUser } = useAuth()
 
   const agentMutation = useMutation({
     mutationFn: async (req: Request) => {
@@ -223,6 +230,7 @@ export function useAgent({
   const send = React.useCallback(
     async (req: Request) => {
       setError(null)
+      setCreditsUsed(null)
       setBusy(true)
       setStatus(
         req.action === "approve" ? "Starting the build" : req.action === "message" ? "Sending" : req.action === "backend" && req.provider ? `Connecting to ${providerInfo(req.provider).label}` : "Connecting to the agent"
@@ -243,7 +251,8 @@ export function useAgent({
           // elsewhere, revoked on the provider's side): resync it so the header and the
           // Connect dialog show what's actually true, instead of repeating the same failure.
           if (req.action === "backend") void refreshBackend()
-          setError({ message: data?.error ?? "The agent couldn't start. Please try again.", retry: status === 409 ? undefined : req })
+          // 409 (busy) and 402 (out of credits) won't succeed on a plain retry.
+          setError({ message: data?.error ?? "The agent couldn't start. Please try again.", retry: status === 409 || status === 402 ? undefined : req })
           return
         }
         const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
@@ -290,9 +299,10 @@ export function useAgent({
         setStatus(null)
         setStatusSince(null)
         setStreaming((s) => (s && s.text ? s : null))
+        void refreshUser()
       }
     },
-    [projectId, handle, flushCode, refreshBackend, agentMutation]
+    [projectId, handle, flushCode, refreshBackend, agentMutation, refreshUser]
   )
 
   // Start working as soon as the workspace opens on a fresh project, or
@@ -482,6 +492,7 @@ export function useAgent({
     setName,
     busy,
     error,
+    creditsUsed,
     themes,
     dataModel,
     files,

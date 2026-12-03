@@ -276,6 +276,8 @@ one endpoint. **Response is a Server-Sent Events stream**, not a single JSON bod
 | `approve` | Saves the approval message (`text`, default "Looks good, start building."), then runs a `generate` task. `409` if the project has no plan yet. |
 | `backend` | Runs a `backend` task: provisions the project's backend on `provider` and converts the app's data layer. `409` + `reconnect: true` if the creator hasn't linked that provider account. |
 
+**Credits**: a run only starts if the balance covers a minimum for its task (3 for a plan, chat message, edit or backend setup; 15 to build after approval), otherwise `402 { "error": "Not enough credits: ...", "outOfCredits": true, "needed": 15, "balance": 4 }`. Runs already going in the user's other projects have not been charged yet, so their minimums are added to `needed` (two builds at once need 30). The charge comes after a run that succeeds: the gateway cost of its model calls (`llm_usage`) times `CREDIT_MARGIN` (default 4), rounded up, one credit per rupee. Calls that only repair our own failed draft (`llm_usage.is_repair`) are not billed, and a failed run costs nothing, and the balance may end slightly below zero because the cost isn't known up front. New users start with 30 credits.
+
 **Sample request — chat message**
 ```json
 { "action": "message", "text": "Make the login screen use a card layout", "screenId": "login" }
@@ -311,6 +313,7 @@ is the `AgentEvent` union in `shared/agent/types.ts`:
 | `run_state` | `state`, `round?` | Verified-engine state: `received`, `routed`, `planned`, `writing`, `verifying`, `repairing`, `committed`, `answered`, `needs_user`, `failed` |
 | `attempt` | `n`, `modelMs`, `gatesMs`, `ok`, `failedAt?`, `diagnostics?`, `tokens?` | One model call plus its gate run (`failedAt` is `manifest`, `parse`, `policy`, `tsc`, `render`, `bundle` or `uiFreeze`) |
 | `error` | `message`, `retryable` | The run failed; it is followed by `done` |
+| `credits` | `used` | What the run cost, in credits; sent just before `done`, only for a successful run that cost something |
 | `busy` | none | Another run holds the project |
 | `done` | none | Terminal event; the stream closes after it |
 

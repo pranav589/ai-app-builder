@@ -1,8 +1,8 @@
 import { eq } from "drizzle-orm";
-import { db, users, type User } from "@/db";
+import { creditLedger, db, users, type User } from "@/db";
 import type { IdentityUser } from "@/lib/identity";
 
-export const SIGNUP_CREDITS = 100;
+export const SIGNUP_CREDITS = 30;
 
 export type PublicUser = Pick<User, "id" | "name" | "email" | "credits">;
 
@@ -22,7 +22,7 @@ export async function ensureUser(auth: IdentityUser): Promise<PublicUser> {
   const [existing] = await db.select().from(users).where(eq(users.id, auth.id)).limit(1);
   if (existing) return toPublic(existing);
 
-  await db
+  const created = await db
     .insert(users)
     .values({
       id: auth.id,
@@ -30,7 +30,11 @@ export async function ensureUser(auth: IdentityUser): Promise<PublicUser> {
       name: auth.name?.trim() || email.split("@")[0],
       credits: SIGNUP_CREDITS,
     })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ id: users.id });
+  if (created.length) {
+    await db.insert(creditLedger).values({ userId: auth.id, amount: SIGNUP_CREDITS, kind: "signup" });
+  }
 
   const [byId] = await db.select().from(users).where(eq(users.id, auth.id)).limit(1);
   if (byId) return toPublic(byId);

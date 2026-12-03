@@ -103,6 +103,7 @@ The architecture is cleanly separated into three npm workspaces:
 | API probe | `backend/src/services/api-probe/` | `safeGet` (SSRF-safe GET) and response sampling for the "use this public API" flow (§6) |
 | Design language | `shared/agent/default-design.ts`, `shared/agent/design-presets/`, `agent/design-pick.ts` | Default `design.md`, ten presets, and the one-shot preset picker run at project creation (§11) |
 | Images | `backend/src/services/image-library/`, `backend/src/services/imagekit/`, `agent/seed-images.ts`, `/api/imagekit/*` | Curated seed-image library (Postgres full-text search over photos hosted on ImageKit) used when a build fills data, plus AI image generation, URL transforms and uploads for the canvas image editor (§9a) |
+| Credits | `backend/src/services/credits/` | Prepaid credits: a minimum balance is checked before a run starts, and a successful run is charged its `llm_usage` cost × `CREDIT_MARGIN` (default 4), with repair calls free. Every change is a `credit_ledger` row; `users.credits` is the running balance (§9) |
 | Usage metering | `backend/src/services/usage/` | One `llm_usage` row per model call: tokens, gateway cost, latency, tagged with run, step and screen (§9) |
 | Live status | `backend/src/services/http/` | `sse.ts` framing and `project-events.ts`: one Postgres `LISTEN` connection fanned out to `status-stream` SSE clients (§8) |
 | Verified-code gateway | `backend/src/services/verify/**` | `ChangeSet` application, gates, bounded repair, commit |
@@ -868,7 +869,8 @@ mechanisms create tables, split by `drizzle.config.ts` `tablesFilter`:
   | `status-notify.sql` | the `pg_notify('project_status')` triggers behind `status-stream` (§8) |
   | `agent-jobs.sql`, `app-backends.sql` | `create table if not exists` definitions of tables Drizzle also manages (`agent_runs` / `agent_events`; `provider_connections` / `app_backends`). `app-backends.sql` additionally `add column if not exists`-es every column, so a table made by an older copy catches up |
 - **Model-call usage** (`llm_usage`, `backend/src/services/usage/`): every model call stores one row with its
-  tokens (input, output, cached, reasoning), the cost the AI gateway reports (`usage.cost`, INR, plus its
+  tokens (input, output, cached, reasoning), whether it was a repair of our own failed draft (`is_repair`: set
+  by `runChange` for every call after the first and by the shell fixer, and never billed), the cost the AI gateway reports (`usage.cost`, INR, plus its
   input and output parts from `cost_details`), the agent,
   the model and the latency. The agents SDK drops the gateway's cost field, so `recordModelCall` reads the raw
   usage itself: from the reply's `providerData` for non-streaming calls (`runWithTools`, the coders,

@@ -11,7 +11,7 @@ vi.mock("@/lib/agent/config", () => ({
 }))
 
 const { coderAdapter } = await import("@/lib/verify/coder")
-const { COMPACT_NUDGE } = await import("@/lib/verify/retry")
+const { compactNudge } = await import("@/lib/verify/retry")
 
 const ok = { finalOutput: "done", rawResponses: [] }
 const cutoff = () => {
@@ -39,7 +39,12 @@ describe("coderAdapter cutoff handling", () => {
     expect(reply.text).toBe("done")
     expect(runAgent).toHaveBeenCalledTimes(2)
     expect(lastUserText(0)).not.toContain("cut off")
-    expect(lastUserText(1)).toContain(COMPACT_NUDGE.slice(0, 40))
+    expect(lastUserText(1)).toContain(compactNudge(1).slice(0, 40))
+  })
+
+  it("asks for a smaller budget the second time", () => {
+    expect(compactNudge(1)).toContain("3,500 tokens")
+    expect(compactNudge(2)).toContain("2,000 tokens")
   })
 
   it("makes at most two smaller rewrites before treating the failure like any other", async () => {

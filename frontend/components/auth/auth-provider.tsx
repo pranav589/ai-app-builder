@@ -26,6 +26,8 @@ type AuthContextValue = {
   isPending: boolean
   openAuthDialog: (options?: OpenOptions) => void
   signOut: () => Promise<void>
+  /** Re-reads the signed-in user, so the credit balance in the headers is current after a run. */
+  refreshUser: () => Promise<void>
 }
 
 const AuthContext = React.createContext<AuthContextValue | null>(null)
@@ -41,15 +43,17 @@ type InitResult = { user: AuthUser | null }
 // Runs once per page load (shared across React Strict Mode's double effect).
 let initPromise: Promise<InitResult> | null = null
 
+async function fetchSession(): Promise<InitResult> {
+  try {
+    const res = await apiClient.get<{ user?: AuthUser | null }>("/api/auth/session")
+    return { user: res.data.user ?? null }
+  } catch {
+    return { user: null }
+  }
+}
+
 function initAuth(): Promise<InitResult> {
-  initPromise ??= (async () => {
-    try {
-      const res = await apiClient.get<{ user?: AuthUser | null }>("/api/auth/session")
-      return { user: res.data.user ?? null }
-    } catch {
-      return { user: null }
-    }
-  })()
+  initPromise ??= fetchSession()
   return initPromise
 }
 
@@ -103,9 +107,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     queryClient.setQueryData<InitResult>(["auth-session"], { user: null })
   }, [signOutMutation, queryClient])
 
+  const refreshUser = React.useCallback(async () => {
+    const next = await fetchSession()
+    // A failed read comes back as signed-out; keep the current user rather than log them out over a blip.
+    if (next.user) queryClient.setQueryData<InitResult>(["auth-session"], next)
+  }, [queryClient])
+
   const value = React.useMemo(
-    () => ({ user, isPending, openAuthDialog, signOut }),
-    [user, isPending, openAuthDialog, signOut]
+    () => ({ user, isPending, openAuthDialog, signOut, refreshUser }),
+    [user, isPending, openAuthDialog, signOut, refreshUser]
   )
 
   return (

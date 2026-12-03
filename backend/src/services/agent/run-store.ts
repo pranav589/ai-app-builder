@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { EventEmitter } from "node:events"
 import { and, asc, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm"
 
-import { agentEvents, agentRuns, db, type AgentRunRow, type AgentRunStatus } from "@/db"
+import { agentEvents, agentRuns, db, projects, type AgentRunRow, type AgentRunStatus } from "@/db"
 import { foldSnapshot, type LiveRun } from "./registry"
 import { sseEvent, sseHeaders } from "@/lib/http/sse"
 import type { AgentEvent } from "@app/shared/agent/types"
@@ -52,6 +52,16 @@ const staleCondition = sql`(
 )`
 
 // ---------------------------------------------------------------- lock
+
+/** The tasks of this user's runs that are going right now, in any of their projects (a dead worker's run doesn't count). */
+export async function runningTasksOf(userId: string): Promise<RunInput["task"][]> {
+  const rows = await db
+    .select({ input: agentRuns.input })
+    .from(agentRuns)
+    .innerJoin(projects, eq(projects.id, agentRuns.projectId))
+    .where(and(eq(projects.userId, userId), eq(agentRuns.kind, "agent"), inArray(agentRuns.status, ACTIVE), sql`not ${staleCondition}`))
+  return rows.flatMap((r) => ((r.input as RunInput | null)?.task ? [(r.input as RunInput).task] : []))
+}
 
 export async function activeRun(projectId: string): Promise<AgentRunRow | null> {
   const [row] = await db

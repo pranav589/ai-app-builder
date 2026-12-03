@@ -126,4 +126,6 @@ export type AgentEvent =
   | { type: "attempt"; n: number; modelMs: number; gatesMs: number; ok: boolean; failedAt?: GateName; diagnostics?: string; tokens?: { prompt?: number; completion?: number } }
   | { type: "error"; message: string; retryable: boolean }
   | { type: "busy" }
+  /** What this run cost the user, sent just before `done` (not sent for a free run). */
+  | { type: "credits"; used: number }
   | { type: "done" }

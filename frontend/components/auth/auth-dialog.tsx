@@ -179,7 +179,7 @@ function AuthForm({
         <div className="flex items-center gap-2 rounded-(--r-md) bg-muted px-3.5 py-2.5 text-sm">
           <Gift className="size-4 shrink-0 text-primary" />
           <span>
-            Get <strong className="font-medium">100 free credits</strong> when you join.
+            Get <strong className="font-medium">30 free credits</strong> when you join.
           </span>
         </div>
       )}

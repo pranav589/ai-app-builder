@@ -16,24 +16,31 @@ import { OpenAIChatCompletionsModel, setTracingDisabled } from "@openai/agents"
 setTracingDisabled(true)
 
 let client: OpenAI | null = null
+let coderClient: OpenAI | null = null
 let model: OpenAIChatCompletionsModel | null = null
 let fastModel: OpenAIChatCompletionsModel | null = null
 let coderModel: OpenAIChatCompletionsModel | null = null
 
 export class AgentConfigError extends Error {}
 
-function getClient() {
-  if (client) return client
+function createClient(maxRetries: number) {
   const apiKey = process.env.AI_API_KEY
   const baseURL = process.env.AI_BASE_URL
   if (!apiKey || !baseURL || !process.env.AI_MODEL) {
     throw new AgentConfigError("AI_API_KEY, AI_BASE_URL and AI_MODEL must be set")
   }
-  // The gateway can sit silent for a long time before the first token, so the
-  // timeout is generous; one retry covers transient gateway errors.
-  client = new OpenAI({ apiKey, baseURL, timeout: 180_000, maxRetries: 1 })
-  return client
+  // The gateway can sit silent for a long time before the first token, so the timeout is generous.
+  return new OpenAI({ apiKey, baseURL, timeout: 180_000, maxRetries })
 }
+
+// One retry covers transient gateway errors.
+const getClient = () => (client ??= createClient(1))
+
+/**
+ * The coder never retries inside the SDK: a reply the gateway cuts off at ~30s fails the same way again, so
+ * the SDK's own retry only doubled the wait (~62s) before the coder (verify/coder.ts) could ask for a smaller rewrite.
+ */
+const getCoderClient = () => (coderClient ??= createClient(0))
 
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high"
 const EFFORTS: ReasoningEffort[] = ["none", "minimal", "low", "medium", "high"]
@@ -108,8 +115,7 @@ export function getFastModel() {
  * main model is used.
  */
 export function getCoderModel() {
-  const name = process.env.AI_MODEL_CODER?.trim()
-  if (!name) return getModel()
-  coderModel ??= named(new OpenAIChatCompletionsModel(getClient(), name), name)
+  const name = process.env.AI_MODEL_CODER?.trim() || process.env.AI_MODEL!
+  coderModel ??= named(new OpenAIChatCompletionsModel(getCoderClient(), name), name)
   return coderModel
 }

@@ -6,7 +6,7 @@ export const users = pgTable("users", {
   id: text("id").primaryKey(),
   name: text("name"),
   email: text("email").notNull(),
-  credits: integer("credits").notNull().default(100),
+  credits: integer("credits").notNull().default(30),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -129,6 +129,8 @@ export const llmUsage = pgTable(
     projectId: text("project_id"),
     step: text("step"),
     screenId: text("screen_id"),
+    /** A call that only fixed our own failed draft: never billed. */
+    isRepair: boolean("is_repair").notNull().default(false),
     agent: text("agent").notNull(),
     model: text("model").notNull(),
     inputTokens: integer("input_tokens").notNull().default(0),
@@ -142,6 +144,24 @@ export const llmUsage = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index("llm_usage_project_created").on(t.projectId, t.createdAt), index("llm_usage_run").on(t.runId)]
+);
+
+// Every change to users.credits: signup grant, top-up, or the charge for one agent run (services/credits).
+// No foreign keys: billing history outlives a deleted user. Managed by drizzle (migration 0011 also adds the one-charge-per-run partial unique index).
+export const creditLedger = pgTable(
+  "credit_ledger",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    userId: text("user_id").notNull(),
+    /** Signed: positive adds credits, negative spends them. */
+    amount: integer("amount").notNull(),
+    kind: text("kind").$type<"signup" | "topup" | "usage">().notNull(),
+    runId: text("run_id"),
+    projectId: text("project_id"),
+    costInr: doublePrecision("cost_inr"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("credit_ledger_user_created").on(t.userId, t.createdAt)]
 );
 
 // ---------------------------------------------------------------- app snapshots
