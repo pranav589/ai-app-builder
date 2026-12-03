@@ -20,6 +20,7 @@ import { cn } from "cn"
 import type { AgentPhase, AppPlan, BuildProgress } from "@app/shared/agent/types"
 import { elementLabel } from "@app/shared/agent/element-context"
 import type { ElementRef } from "@app/shared/preview/protocol"
+import { estimateBuildCredits } from "@app/shared/credits"
 import { MAX_PROMPT_LENGTH } from "@app/shared/project-rules"
 import { Button } from "@/components/ui/button"
 import type { AgentError } from "./use-agent"
@@ -107,6 +108,7 @@ function PlanCard({
   const awaiting = current && phase === "awaiting_approval"
   const approved = current && (phase === "generating" || phase === "ready")
   const d = plan.design
+  const estimate = estimateBuildCredits(plan.screens.length)
 
   return (
     <div className={cn("mt-3 overflow-hidden rounded-(--r-md) border bg-background", awaiting ? "border-primary/40 shadow-[0_0_0_3px_color-mix(in_oklch,var(--action),transparent_92%)]" : "border-border")}>
@@ -201,6 +203,9 @@ function PlanCard({
           <Button size="sm" variant="ghost" className="h-8 rounded-(--r-sm) px-3" disabled={busy} onClick={onRequestChanges}>
             Request changes
           </Button>
+          <span className="ml-auto text-xs text-muted-foreground">
+            Building costs about {estimate.low}–{estimate.high} credits
+          </span>
         </div>
       )}
     </div>

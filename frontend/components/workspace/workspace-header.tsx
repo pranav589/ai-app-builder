@@ -7,7 +7,6 @@ import {
   AlertCircle,
   Check,
   ChevronDown,
-  Coins,
   Copy,
   Download,
   FolderOpen,
@@ -15,18 +14,15 @@ import {
   Globe,
   Link2,
   Lock,
-  LogOut,
   Pencil,
   Rocket,
   Settings,
   Share2,
   Smartphone,
-  User,
 } from "lucide-react"
 import { cn } from "cn"
 
 import { Logo } from "@/components/logo"
-import { useAuth } from "@/components/auth/auth-provider"
 import type { BackendInfo } from "@app/shared/agent/types"
 import type { BackendProviderId, BackendProviderStatus } from "@app/shared/app-backend/providers"
 import { apiClient, getApiErrorMessage } from "@/lib/api-client"
@@ -40,7 +36,7 @@ import { PublishDialog } from "./publish-dialog"
 import { VersionsMenu } from "./versions-menu"
 import { statusLabel } from "@app/shared/project-status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { AccountMenu } from "@/components/auth/account-menu"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -259,43 +255,6 @@ function ShareDialog({
   )
 }
 
-function UserMenu() {
-  const { user, signOut } = useAuth()
-  if (!user) return null
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger className="rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
-        <Avatar className="size-8 cursor-pointer">
-          <AvatarFallback className="text-xs">{(user.name ?? user.email).charAt(0).toUpperCase()}</AvatarFallback>
-        </Avatar>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
-        <div className="px-2 py-1.5">
-          <p className="truncate text-sm font-medium">{user.name}</p>
-          <p className="truncate text-xs text-muted-foreground">{user.email}</p>
-        </div>
-        <div className="mx-1 mb-1 flex items-center justify-between rounded-md bg-muted px-2 py-1.5 text-sm">
-          <span className="flex items-center gap-1.5 text-muted-foreground">
-            <Coins className="size-3.5" /> Credits
-          </span>
-          <span className="font-medium">{user.credits}</span>
-        </div>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem>
-          <User /> Profile
-        </DropdownMenuItem>
-        <DropdownMenuItem>
-          <Settings /> Settings
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => signOut()}>
-          <LogOut /> Sign out
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
 export type StageTab = "preview" | "canvas" | "code" | "changes"
 
 const STAGE_TABS: { id: StageTab; label: string }[] = [
@@ -506,7 +465,7 @@ export function WorkspaceHeader({
         </Button>
 
         <span className="mx-0.5 hidden h-5 w-px bg-border sm:block" />
-        <UserMenu />
+        <AccountMenu compact />
       </div>
 
       <ShareDialog

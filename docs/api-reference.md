@@ -1153,6 +1153,27 @@ Sets the new password and signs the person in. Origin + JSON guard. The `reset_v
 
 ---
 
+## Credits
+
+### `GET /api/credits/ledger`
+**Auth**: required. The signed-in user's credit history, newest first (`credit_ledger`, see `docs/codebase-walkthrough.md` §16b). Paged by ledger id.
+
+**Query**: `cursor` (optional): the `nextCursor` of the previous page; `limit` (optional, default 20, at most 50). Values that aren't positive integers are ignored.
+
+**Response 200**
+```json
+{
+  "entries": [
+    { "id": 42, "kind": "usage", "amount": -11, "projectId": "prj_1", "projectName": "Notes", "createdAt": "2026-12-03T10:00:00.000Z" },
+    { "id": 1, "kind": "signup", "amount": 30, "projectId": null, "projectName": null, "createdAt": "2026-12-01T08:00:00.000Z" }
+  ],
+  "nextCursor": null
+}
+```
+`kind` is `signup`, `topup` or `usage`; `amount` is signed (negative spends). `projectName` is `null` for entries without a project and for a project that has since been deleted. `nextCursor` is `null` on the last page. **Error 401** when signed out.
+
+---
+
 ## Images (ImageKit)
 
 Used by the canvas element editor's image section (`frontend/components/workspace/element-editor/image-section.tsx`) to generate, transform and upload the image a selected element shows. The chosen URL is then saved through `POST /api/projects/[projectId]/canvas-edit` as an `imageSrc` edit. All three routes require a signed-in user. Configuration (`backend/src/services/imagekit/index.ts`): `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT` (the `NEXT_PUBLIC_IMAGEKIT_*` names are accepted as fallbacks). Without a private key the routes still answer, with a simulated URL instead of a real upload, so local development works without credentials.

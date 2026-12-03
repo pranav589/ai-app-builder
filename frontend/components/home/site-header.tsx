@@ -1,20 +1,12 @@
 "use client"
 
 import Link from "next/link"
-import { Menu as MenuIcon, LogOut, Settings, User } from "lucide-react"
+import { Menu as MenuIcon } from "lucide-react"
 
-import { Coins } from "lucide-react"
 import { Logo } from "@/components/logo"
+import { AccountMenu } from "@/components/auth/account-menu"
 import { useAuth } from "@/components/auth/auth-provider"
 import { Button } from "@/components/ui/button"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import {
   Sheet,
   SheetContent,
@@ -22,7 +14,7 @@ import {
 } from "@/components/ui/sheet"
 
 export function SiteHeader() {
-  const { user, isPending, openAuthDialog, signOut } = useAuth()
+  const { user, isPending, openAuthDialog } = useAuth()
   // Only links that land somewhere on this page.
   const NAV_LINKS = [
     { label: "How it works", href: "#how-it-works" },
@@ -52,38 +44,7 @@ export function SiteHeader() {
           {isPending ? (
             <div className="h-11 w-44" aria-hidden />
           ) : user ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger className="outline-none">
-                <Avatar className="cursor-pointer">
-                                    <AvatarFallback>
-                    {(user.name ?? user.email).charAt(0).toUpperCase()}
-                  </AvatarFallback>
-                </Avatar>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                <div className="px-2 py-1.5">
-                  <p className="truncate text-sm font-medium">{user.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">{user.email}</p>
-                </div>
-                <div className="mx-1 mb-1 flex items-center justify-between rounded-md bg-muted px-2 py-1.5 text-sm">
-                  <span className="flex items-center gap-1.5 text-muted-foreground">
-                    <Coins className="size-3.5" /> Credits
-                  </span>
-                  <span className="font-medium">{user.credits}</span>
-                </div>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem>
-                  <User /> Profile
-                </DropdownMenuItem>
-                <DropdownMenuItem>
-                  <Settings /> Settings
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => signOut()}>
-                  <LogOut /> Sign out
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <AccountMenu />
           ) : (
             <div className="hidden items-center gap-2 sm:flex">
               <Button
