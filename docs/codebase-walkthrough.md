@@ -448,35 +448,37 @@ flowchart TD
 Each project builds independently (its own S3 prefix, its own manifest route), so two people
 can build and preview two different projects at the same time.
 
-**Live updates (the phone is told, you reopen).** Once the app is open on the phone, it is told
-within a few seconds of a change that a new version is ready:
+**Live updates (Fast Refresh, nothing to reopen).** Once the app is open on the phone, an edit shows
+up on it within about a second, and the app keeps its state:
 
-1. The app's device entry (`device-entry.js`, added only to the exported project) opens a WebSocket to
-   `/api/device/<id>/live` and waits. It reconnects on its own and, on reconnect, says which bundle it runs.
-2. When a project's files change, `refreshDeviceBuild` runs a *hot update*: a long-lived Metro for that
-   project (started when the phone connects) bundles the change in about a second and the new bundle is
-   kept in memory.
-3. The server sends `{type: "update", hash}` to every connected phone, and the entry shows an
-   "Update ready" alert. Expo Go can't reload a running app with a fresh manifest (see
-   `docs/architecture.md`), so you close and reopen the project in Expo Go; its manifest now points at the
-   hot bundle on this server instead of S3.
-4. Shortly after edits stop, a normal full build runs so S3 and `built_version` catch up.
-
-Changing a font, image or `app.json` isn't a hot update; it triggers a full build instead.
+1. The manifest Expo Go opens is a *development* one: it points at
+   `/api/device/<id>/metro/device-entry.bundle?dev=true…`, which this server forwards to a Metro dev server
+   running for that project on localhost (started when the QR dialog opens, or by the manifest request).
+2. React Native opens its Fast Refresh socket at `/hot` on this server; the first message names the bundle,
+   so the server knows the project and joins the socket to that project's Metro.
+3. When a project's files change, `refreshDeviceBuild` writes the changed files into the export. Metro sees
+   them and pushes the update over `/hot`; nothing else is needed.
+4. A change to `app.json` or `package.json` (read only at load) makes the device entry (`device-entry.js`,
+   added only to the exported project, listening on `/api/device/<id>/live`) reload the app.
+5. Shortly after edits stop, a normal full build still runs so S3 and `built_version` catch up. That build
+   is the fallback the manifest serves if the live preview can't start; a phone running it gets an
+   "Update ready" alert when a newer one lands and must reopen the project (see `docs/architecture.md`).
 
 **Files involved**:
 
 | File | Role |
 |---|---|
-| `lib/device/export.ts` | `syncExpoProject` / `exportExpoProject` — writes only the changed files of a project out as a real Expo project under `.device/<id>/`, with the live-reload entry as its `main` |
+| `lib/device/export.ts` | `syncExpoProject` / `exportExpoProject` — writes only the changed files of a project out as a real Expo project under `.device/<id>/`, with the device entry as its `main` and the live preview's asset plugin (`device-assets.js`) beside it |
 | `lib/device/child-env.ts` | `expoChildEnv`: the environment for the Expo/Metro child processes (`build.ts`, `hot.ts`, `lane.ts`). An allowlist (PATH, home/temp dirs, proxy settings, `EXPO_*` except credentials), so the server's database URL, LLM/S3 keys and encryption key are not inherited. `hot.ts` also starts Metro with `--localhost` |
-| `lib/device/hot.ts` | Per-project warm Metro (capped, idle-reaped), the in-memory hot bundle, and the list of connected phones to signal |
-| `lib/device/live-socket.ts`, `lib/device/live-entry.ts` | The public WebSocket the phone connects to, and the tiny client the phone runs |
-| `lib/device/device.service.ts` | `refreshDeviceBuild` (debounced, hot vs full), the manifest/bundle serving rules |
+| `lib/device/hot.ts` | Per-project Metro dev server for the live preview (capped, idle-reaped, restarted if its asset base changes), open Fast Refresh sockets, and the device entries to notify |
+| `lib/device/metro-proxy.ts` | Forwards the phone's bundle/source-map/asset requests to the project's Metro (streamed, gzipped); everything else Metro serves is refused |
+| `lib/device/hmr-proxy.ts` | Joins the phone's `/hot` socket to its project's Metro, routing by the bundle URL in `register-entrypoints` |
+| `lib/device/live-socket.ts`, `lib/device/live-entry.ts` | The public WebSockets (`/hot`, `/api/device/:id/live`), and the tiny client the phone runs (reloads on config change; "Update ready" on the production fallback); `live-entry.ts` also holds the asset plugin's source |
+| `lib/device/device.service.ts` | `refreshDeviceBuild` (debounced: sync into the live Metro, or a full build), starting/warming the live preview, the manifest serving rules (live first, build as fallback) |
 | `lib/device/build.ts` | Runs `expo export` for the one platform picked in the dialog (iPhone/Android, stored in `device_builds.platform`) and uploads its output to S3 in parallel, gzipping the JS bundle — only files whose hash changed since the previous build (`locations.json` maps the rest to where they already are); logs prepare/export/upload timings and how many files were reused; tracks status in the `device_builds` table. `warmDeviceExport` runs one throwaway export after a project's first build so its first QR code isn't a cold export |
-| `lib/device/manifest.ts` | Builds the Expo Updates protocol manifest (presigned S3 URLs) a ready build serves to Expo Go |
+| `lib/device/manifest.ts` | Builds the Expo Updates protocol manifests Expo Go opens: the development one for the live preview, and the production one (presigned S3 URLs) for a ready build |
 | `backend/src/routes/projects.routes.ts`, `controllers/device.controller.ts` | Authenticated `GET` / `POST` / `DELETE /api/projects/:id/device-build` (status, start for `android` or `ios`, stop) |
-| `backend/src/routes/device.routes.ts`, `controllers/device.controller.ts` | **Public, unauthenticated**: `GET /api/device/:id/manifest` (what Expo Go actually fetches) and `GET /api/device/:id/bundle/:hash` (the hot-update bundle). The live WebSocket `/api/device/:id/live` is attached to the HTTP server in `lib/device/live-socket.ts` |
+| `backend/src/routes/device.routes.ts`, `controllers/device.controller.ts` | **Public, unauthenticated**: `GET /api/device/:id/manifest` (what Expo Go actually fetches) and `GET /api/device/:id/metro/*` (the live preview's bundle and assets). The WebSockets `/hot` and `/api/device/:id/live` are attached to the HTTP server in `lib/device/live-socket.ts` |
 | `components/workspace/expo-qr.tsx` | The "Test on your phone" dialog: triggers a build, follows its status over SSE (`useProjectStatusStream`), renders the QR for the ready manifest URL |
 
 **Still around, not currently reachable from the dialog**: `lib/device/lane.ts` (a local

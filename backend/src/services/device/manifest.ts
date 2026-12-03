@@ -1,26 +1,31 @@
 // Builds the Expo Updates manifest (docs.expo.dev/technical-specs/expo-updates-1) Expo Go
-// expects from the public GET /api/device/[projectId]/manifest route, from a ready build's
-// S3 output (lib/device/build.ts). Modeled on Expo's own reference implementation
-// (github.com/expo/custom-expo-updates-server) and @expo/cli's ExpoGoManifestHandlerMiddleware,
-// with one deliberate difference found by this project's own real-device POC: a fresh `id` and
-// `createdAt` on every response, always -- Expo Go stores manifests in SQLite with
-// UNIQUE(scope_key, commit_time) and crashes (SQLiteConstraintException) on a repeat of the
-// same pair, which a content-derived id (the reference server's approach) would risk on a
-// second launch of the same build.
+// expects from the public GET /api/device/[projectId]/manifest route: a development one for the
+// live preview (Metro behind this server, hot.ts), or a production one from a ready build's S3
+// output (build.ts) when the live preview can't start. Modeled on Expo's own reference
+// implementation (github.com/expo/custom-expo-updates-server) and @expo/cli's
+// ExpoGoManifestHandlerMiddleware, with one deliberate difference found by this project's own
+// real-device POC: a fresh `id` and `createdAt` on every response, always -- Expo Go stores
+// manifests in SQLite with UNIQUE(scope_key, commit_time) and crashes (SQLiteConstraintException)
+// on a repeat of the same pair, which a content-derived id (the reference server's approach) would
+// risk on a second launch of the same build.
 
 import { randomUUID } from "node:crypto"
+import fs from "node:fs"
 import path from "node:path"
 import FormData from "form-data"
 
 import { slug as slugify } from "@app/shared/app-project/scaffold"
 import { SDK_RUNTIME_VERSION, SDK_VERSION } from "@/lib/device/export"
 import { getObjectJson, getObjectText, signedDownloadUrl } from "@/lib/storage"
+import { DEVICE_ENTRY } from "./live-entry"
 
 export type DeviceManifestPlatform = "ios" | "android"
 
 type ExportMetadata = {
   fileMetadata: Partial<Record<DeviceManifestPlatform, { bundle: string; assets: { path: string; ext: string }[] }>>
 }
+
+type ExpoClient = Record<string, unknown> & { slug?: string; extra?: object; experiments?: { reactCompiler?: boolean } }
 
 const ASSET_CONTENT_TYPE: Record<string, string> = {
   png: "image/png",
@@ -40,18 +45,44 @@ function assetKey(assetPath: string): string {
   return assetPath.split(/[\\/]/).pop()!
 }
 
+/**
+ * The project's app.json as the manifest's expoClient. Metro fills `sdkVersion` in via
+ * @expo/config's full resolution (from the installed `expo` package version); raw app.json never
+ * has it, since modern apps use `runtimeVersion` instead. Expo Go's native side still requires the
+ * field to be present on this older manifest shape.
+ */
+function expoClientOf(appJsonText: string): ExpoClient {
+  const appJson = JSON.parse(appJsonText)
+  return { sdkVersion: SDK_VERSION, ...(appJson.expo ?? appJson) }
+}
+
+/**
+ * The fields both manifests share. Expo Go hands expoClient to the running app as
+ * Constants.expoConfig, so `deviceLive` tells the device entry (live-entry.ts) where to listen.
+ * The scope key is stable across rebuilds, so Expo Go's "recently opened" list treats repeat
+ * builds as the same app rather than creating a new entry each time.
+ */
+function manifestBase(expoClient: ExpoClient, opts: { projectId: string; projectName: string; liveUrl: string }) {
+  return {
+    id: randomUUID(),
+    createdAt: new Date().toISOString(),
+    runtimeVersion: SDK_RUNTIME_VERSION,
+    metadata: {},
+    expoClient: { ...expoClient, extra: { ...expoClient.extra, deviceLive: { url: opts.liveUrl } } },
+    scopeKey: `@anonymous/${expoClient.slug ?? slugify(opts.projectName)}-${opts.projectId}`,
+  }
+}
+
 /** null when this build's export didn't include `platform`. */
 export async function buildDeviceManifest(opts: {
   s3Prefix: string
   platform: DeviceManifestPlatform
   projectId: string
   projectName: string
-  /** A newer bundle than the build's, served by this server; its assets are still the build's. */
-  hot?: { hash: string; url: string }
   /** Where the phone's live-update client (live-entry.ts) connects. */
   liveUrl: string
-}): Promise<{ contentType: string; body: Buffer; launchHash: string; hot: boolean } | null> {
-  const { s3Prefix, platform, projectId, projectName, hot, liveUrl } = opts
+}): Promise<{ contentType: string; body: Buffer; launchHash: string } | null> {
+  const { s3Prefix, platform } = opts
 
   const [metadataText, appJsonText, hashesText, locations] = await Promise.all([
     getObjectText(`${s3Prefix}metadata.json`),
@@ -66,16 +97,9 @@ export async function buildDeviceManifest(opts: {
   const fileMeta = metadata.fileMetadata[platform]
   if (!fileMeta) return null
 
-  const appJson = JSON.parse(appJsonText)
-  // Metro fills `sdkVersion` in via @expo/config's full resolution (from the installed `expo`
-  // package version); raw app.json never has it, since modern apps use `runtimeVersion` instead.
-  // Expo Go's native side still requires the field to be present on this older manifest shape.
-  const expoClient = { sdkVersion: SDK_VERSION, ...(appJson.expo ?? appJson) }
-  const slug = expoClient.slug ?? slugify(projectName)
-
   const bundleRelKey = fileMeta.bundle.split("\\").join("/")
   const [launchAssetUrl, assets] = await Promise.all([
-    hot ? hot.url : signedDownloadUrl(at(bundleRelKey), SIGNED_URL_TTL_SECONDS),
+    signedDownloadUrl(at(bundleRelKey), SIGNED_URL_TTL_SECONDS),
     Promise.all(
       fileMeta.assets.map(async (a) => {
         const relKey = a.path.split("\\").join("/")
@@ -93,34 +117,83 @@ export async function buildDeviceManifest(opts: {
     ),
   ])
 
-  const launchHash = hot ? hot.hash : hashes[bundleRelKey]
-  // The app's own config is what Expo Go hands the running app as Constants.expoConfig; the
-  // running bundle's hash lets the live-reload client tell "newer" from "what I'm already running".
-  const expoClientWithLive = { ...expoClient, extra: { ...expoClient.extra, deviceLive: { url: liveUrl, hash: launchHash } } }
+  const launchHash = hashes[bundleRelKey]
+  const { expoClient, scopeKey, ...base } = manifestBase(expoClientOf(appJsonText), opts)
   const manifest = {
-    id: randomUUID(),
-    createdAt: new Date().toISOString(),
-    runtimeVersion: SDK_RUNTIME_VERSION,
+    ...base,
     // Not Metro's fixed "bundle": Expo Go caches downloaded assets by key and skips the download
     // when it already has that key, so a fixed key made it run whichever bundle it fetched first
     // (another project's, or a stale build). expo export's filename embeds a content hash.
     launchAsset: {
-      key: hot ? `hot-${hot.hash}` : path.posix.basename(bundleRelKey, path.posix.extname(bundleRelKey)),
+      key: path.posix.basename(bundleRelKey, path.posix.extname(bundleRelKey)),
       contentType: "application/javascript",
       url: launchAssetUrl,
       hash: launchHash,
     },
     assets,
-    metadata: {},
-    extra: {
-      expoClient: expoClientWithLive,
-      // Stable across rebuilds of the same project, so Expo Go's "recently opened" list treats
-      // repeat builds as the same app rather than creating a new entry each time.
-      scopeKey: `@anonymous/${slug}-${projectId}`,
-    },
+    extra: { expoClient, scopeKey },
   }
 
-  return { ...encodeManifestMultipart(manifest), launchHash, hot: Boolean(hot) }
+  return { ...encodeManifestMultipart(manifest), launchHash }
+}
+
+/** Whether the export's app.json turns the React Compiler on, which is one of the bundle's options. */
+export const usesReactCompiler = (projectDir: string) =>
+  Boolean(expoClientOf(fs.readFileSync(path.join(projectDir, "app.json"), "utf8")).experiments?.reactCompiler)
+
+/** The live preview's development bundle as Metro serves it, behind this server's proxy at `metroBase`. */
+export function devBundleUrl(metroBase: string, platform: DeviceManifestPlatform, reactCompiler: boolean): string {
+  // The options `expo start` puts in its own manifest, except lazy: a lazily bundled import() is
+  // fetched from the origin root, where this server can't tell which project it belongs to.
+  const query = new URLSearchParams({
+    platform,
+    dev: "true",
+    hot: "false",
+    lazy: "false",
+    "transform.engine": "hermes",
+    "transform.bytecode": "1",
+    "transform.routerRoot": "app",
+    ...(reactCompiler ? { "transform.reactCompiler": "true" } : {}),
+    unstable_transformProfile: "hermes-stable",
+  })
+  return `${metroBase}/${path.posix.basename(DEVICE_ENTRY, ".js")}.bundle?${query}`
+}
+
+/**
+ * A development manifest (what `expo start` serves) for the live preview: Expo Go loads the bundle
+ * from `metroBase` with Fast Refresh on, and fetches assets from Metro as the app asks for them, so
+ * there's nothing to list or sign.
+ */
+export function buildDevDeviceManifest(opts: {
+  projectDir: string
+  platform: DeviceManifestPlatform
+  projectId: string
+  projectName: string
+  /** host[:port] the phone reaches this server at. */
+  host: string
+  metroBase: string
+  liveUrl: string
+}): { contentType: string; body: Buffer } {
+  const { projectDir, platform, projectId, host, metroBase } = opts
+  const client = expoClientOf(fs.readFileSync(path.join(projectDir, "app.json"), "utf8"))
+  const { expoClient, scopeKey, ...base } = manifestBase(client, opts)
+  const manifest = {
+    ...base,
+    launchAsset: {
+      // Fresh each time, for the same reason the production manifest's key names the content.
+      key: `dev-${randomUUID()}`,
+      contentType: "application/javascript",
+      url: devBundleUrl(metroBase, platform, Boolean(client.experiments?.reactCompiler)),
+    },
+    assets: [],
+    extra: {
+      expoClient: { ...expoClient, hostUri: host },
+      // `developer` is what makes Expo Go run the app in development mode (Fast Refresh, dev menu).
+      expoGo: { debuggerHost: host, developer: { tool: "expo-cli", projectRoot: projectId }, packagerOpts: { dev: true }, mainModuleName: path.posix.basename(DEVICE_ENTRY, ".js") },
+      scopeKey,
+    },
+  }
+  return encodeManifestMultipart(manifest)
 }
 
 function encodeManifestMultipart(manifest: unknown): { contentType: string; body: Buffer } {

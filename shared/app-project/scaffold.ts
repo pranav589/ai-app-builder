@@ -10,9 +10,17 @@ export const metroConfigGeneric = () => `const { getDefaultConfig } = require("e
 module.exports = getDefaultConfig(__dirname)
 `
 
+// DEVICE_ASSET_BASE is set only for the live preview's Metro (backend services/device/hot.ts): the phone
+// reaches that Metro through a path on the backend, and the plugin (device-assets.js, written next to this
+// file by the device export) makes asset URLs absolute so they keep that path. It's part of the cache key
+// because the URLs end up inside cached asset modules.
 export const metroConfigForDevice = (projectId: string) => `const { getDefaultConfig } = require("expo/metro-config")
 const config = getDefaultConfig(__dirname)
 config.cacheVersion = ${JSON.stringify(projectId)}
+if (process.env.DEVICE_ASSET_BASE) {
+  config.cacheVersion += "|" + process.env.DEVICE_ASSET_BASE
+  config.transformer.assetPlugins = [...(config.transformer.assetPlugins ?? []), require.resolve("./device-assets.js")]
+}
 module.exports = config
 `
 

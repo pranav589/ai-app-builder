@@ -22,7 +22,7 @@ import { and, eq } from "drizzle-orm"
 import { db, deviceBuilds } from "@/db"
 import { withBackend } from "@/lib/app-project/with-backend"
 import { DEVICE_ROOT, DeviceDepsMissingError, exportExpoProject } from "@/lib/device/export"
-import { clearHot } from "./hot"
+import { notifyPhones } from "./hot"
 import { killTree } from "./kill-tree"
 import { expoChildEnv } from "./child-env"
 import { getObjectJson, putObject } from "@/lib/storage"
@@ -215,12 +215,12 @@ async function runBuild(projectId: string, files: FileMap, currentVersion: numbe
 
     if (runs.get(projectId) !== run) return
     runs.delete(projectId)
-    // This build now covers everything the hot bundle did; a stale hot one would shadow it in the manifest.
-    clearHot(projectId, currentVersion)
     await db
       .update(deviceBuilds)
       .set({ status: "ready", s3Prefix, builtVersion: currentVersion, error: null, updatedAt: new Date(), finishedAt: new Date() })
       .where(eq(deviceBuilds.projectId, projectId))
+    // Only a phone running a production build acts on this (live-entry.ts): one on the live preview already has these edits.
+    notifyPhones(projectId, { type: "build" })
   } catch (e) {
     if (runs.get(projectId) !== run) return
     runs.delete(projectId)
