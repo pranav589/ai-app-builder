@@ -42,6 +42,19 @@ beforeEach(() => {
   runtime.mockClear()
 })
 
+describe("rate limiting", () => {
+  it("keys the limit on the address the proxy saw, so a caller can't reset it by rotating the first X-Forwarded-For entry", async () => {
+    getBackend.mockResolvedValue({ ...ready, projectId: "rl-spoof" })
+    let last = 0
+    // 241 calls inside the 240-per-minute window, each claiming a different client first; the proxy appended the real one.
+    for (let i = 0; i < 241; i++) {
+      const res = await request(app).post("/api/app-runtime/rl-spoof/data").set({ "x-app-key": "the-app-key", "x-forwarded-for": `10.9.${i >> 8}.${i & 255}, 203.0.113.7` }).send({ op: "version" })
+      last = res.status
+    }
+    expect(last).toBe(429)
+  }, 60000)
+})
+
 describe("POST /api/app-runtime/:projectId/data", () => {
   it("runs the call for the right app key, and allows any origin", async () => {
     const res = await call({ "x-app-key": "the-app-key", "x-app-session": "tok" })

@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from "express"
 import { getPublicProjectBySlug, listPublicProjects } from "../services/projects/projects.service"
+import { remixPublicProject } from "../services/projects/remix"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 
 export async function list(req: Request, res: Response, next: NextFunction) {
@@ -35,3 +36,16 @@ export async function getBySlug(req: Request, res: Response, next: NextFunction)
   }
 }
 
+
+export async function remix(req: Request, res: Response, next: NextFunction) {
+  try {
+    const result = await remixPublicProject(String(req.params.slug || ""), req.user!.id)
+    if (!result) {
+      res.status(404).json({ error: "This app isn't available." })
+      return
+    }
+    res.json(result)
+  } catch (err) {
+    next(err)
+  }
+}

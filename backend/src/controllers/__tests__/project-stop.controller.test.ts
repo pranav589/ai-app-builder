@@ -8,6 +8,7 @@ const m = vi.hoisted(() => ({
   cancelActiveBuild: vi.fn(),
   cancelWebDeployment: vi.fn(),
   cancelDeviceBuild: vi.fn(),
+  listBuildsForProject: vi.fn(),
   limit: vi.fn(),
 }))
 
@@ -17,6 +18,7 @@ vi.mock("../../services/publish/builds", async (orig) => ({
   ...(await orig<typeof import("../../services/publish/builds")>()),
   getBuild: m.getBuild,
   cancelActiveBuild: m.cancelActiveBuild,
+  listBuildsForProject: m.listBuildsForProject,
 }))
 vi.mock("../../services/publish/web-deploy", async (orig) => ({
   ...(await orig<typeof import("../../services/publish/web-deploy")>()),
@@ -38,6 +40,22 @@ beforeEach(() => {
   m.limit.mockReset()
   m.getCurrentUser.mockResolvedValue({ id: "u1" })
   m.getProjectForUser.mockResolvedValue({ id: "p1" })
+})
+
+describe("GET /api/projects/:id/builds", () => {
+  it("lists builds for the owner", async () => {
+    m.listBuildsForProject.mockResolvedValue([{ id: "b1" }])
+    const res = await request(app).get("/api/projects/p1/builds").set(auth)
+    expect(res.status).toBe(200)
+    expect(res.body.builds).toEqual([{ id: "b1" }])
+  })
+
+  it("404s without reading builds for a project the user does not own", async () => {
+    m.getProjectForUser.mockResolvedValue(null)
+    const res = await request(app).get("/api/projects/p1/builds").set(auth)
+    expect(res.status).toBe(404)
+    expect(m.listBuildsForProject).not.toHaveBeenCalled()
+  })
 })
 
 describe("POST /api/projects/:id/builds/:buildId/stop", () => {

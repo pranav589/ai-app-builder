@@ -18,4 +18,5 @@ export type PublicProject = {
   themeColor: string | null
   previewScreens: unknown
   publicSlug: string
+  isTemplate: boolean
 }

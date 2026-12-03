@@ -73,6 +73,7 @@ export async function runWebDeploy(opts: RunWebDeployOptions): Promise<void> {
     const commitMsg = "Publish Web App (EAS Hosting)"
 
     await dispatchProjectWorkflow({
+      projectId,
       githubToken,
       expoToken,
       repoOwner,

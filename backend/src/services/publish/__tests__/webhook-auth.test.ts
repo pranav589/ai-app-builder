@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   createPublishWebhookSignature,
+  projectWebhookSecret,
   verifyPublishWebhookSignature,
 } from "../webhook-auth"
 
@@ -16,36 +17,56 @@ describe("webhook-auth", () => {
     process.env.PUBLISH_WEBHOOK_SECRET = originalEnv
   })
 
+  const key = (projectId: string) => projectWebhookSecret(projectId) as string
+
+  it("derives a distinct key per project and never exposes the server secret", () => {
+    expect(key("p1")).not.toBe(key("p2"))
+    expect(key("p1")).not.toBe(testSecret)
+    expect(key("p1")).toBe(key("p1"))
+  })
+
+  it("has no key when the server secret is not configured", () => {
+    delete process.env.PUBLISH_WEBHOOK_SECRET
+    expect(projectWebhookSecret("p1")).toBeUndefined()
+    expect(verifyPublishWebhookSignature("{}", "t=1,v1=00", "p1")).toBe(false)
+  })
+
   it("verifies a valid signature successfully", () => {
     const body = JSON.stringify({ buildId: "b1", status: "ready" })
+    const sig = createPublishWebhookSignature(body, key("p1"))
+    expect(verifyPublishWebhookSignature(body, sig, "p1")).toBe(true)
+  })
+
+  it("rejects a signature made with another project's key", () => {
+    const body = JSON.stringify({ buildId: "b1", status: "ready" })
+    const sig = createPublishWebhookSignature(body, key("p2"))
+    expect(verifyPublishWebhookSignature(body, sig, "p1")).toBe(false)
+  })
+
+  it("rejects a signature made with the server-wide secret itself", () => {
+    const body = JSON.stringify({ buildId: "b1", status: "ready" })
     const sig = createPublishWebhookSignature(body, testSecret)
-    expect(verifyPublishWebhookSignature(body, sig)).toBe(true)
+    expect(verifyPublishWebhookSignature(body, sig, "p1")).toBe(false)
   })
 
   it("fails verification if the body was altered", () => {
     const body = JSON.stringify({ buildId: "b1", status: "ready" })
-    const sig = createPublishWebhookSignature(body, testSecret)
+    const sig = createPublishWebhookSignature(body, key("p1"))
     const alteredBody = JSON.stringify({ buildId: "b1", status: "failed" })
-    expect(verifyPublishWebhookSignature(alteredBody, sig)).toBe(false)
-  })
-
-  it("fails verification if secret does not match", () => {
-    const body = JSON.stringify({ buildId: "b1", status: "ready" })
-    const sig = createPublishWebhookSignature(body, "different_secret")
-    expect(verifyPublishWebhookSignature(body, sig)).toBe(false)
+    expect(verifyPublishWebhookSignature(alteredBody, sig, "p1")).toBe(false)
   })
 
   it("fails verification if header is expired beyond tolerance", () => {
     const body = JSON.stringify({ buildId: "b1", status: "ready" })
     const oldTimestamp = Math.floor(Date.now() / 1000) - 400
-    const sig = createPublishWebhookSignature(body, testSecret, oldTimestamp)
-    expect(verifyPublishWebhookSignature(body, sig, 300)).toBe(false)
+    const sig = createPublishWebhookSignature(body, key("p1"), oldTimestamp)
+    expect(verifyPublishWebhookSignature(body, sig, "p1", 300)).toBe(false)
   })
 
   it("fails verification if header is missing or malformed", () => {
     const body = JSON.stringify({ buildId: "b1" })
-    expect(verifyPublishWebhookSignature(body, null)).toBe(false)
-    expect(verifyPublishWebhookSignature(body, "")).toBe(false)
-    expect(verifyPublishWebhookSignature(body, "malformed")).toBe(false)
+    expect(verifyPublishWebhookSignature(body, null, "p1")).toBe(false)
+    expect(verifyPublishWebhookSignature(body, "", "p1")).toBe(false)
+    expect(verifyPublishWebhookSignature(body, "malformed", "p1")).toBe(false)
   })
 })

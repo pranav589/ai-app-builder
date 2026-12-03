@@ -165,7 +165,7 @@ export async function startProjectBuild(userId: string, projectId: string, body:
   return { ok: true, buildId: queuedBuild.id }
 }
 
-export async function listBuilds(userId: string, projectId: string) {
+export async function listBuilds(projectId: string) {
   const builds = await listBuildsForProject(projectId)
   return { builds }
 }
@@ -247,7 +247,7 @@ export async function retryBuild(userId: string, projectId: string, buildId: str
   return { ok: true, buildId: queuedBuild.id }
 }
 
-export async function getWebDeploymentStatus(userId: string, projectId: string) {
+export async function getWebDeploymentStatus(projectId: string) {
   const deployment = await getWebDeployment(projectId)
   const runs = await listWebDeployRuns(projectId)
   return { deployment, runs }
@@ -310,23 +310,27 @@ export async function triggerWebDeployment(userId: string, projectId: string) {
   return { ok: true, deployment: claim.deployment }
 }
 
-export async function handlePublishWebhookEvent(rawBody: string, sigHeader: string | null) {
-  if (!verifyPublishWebhookSignature(rawBody, sigHeader)) {
-    throw Object.assign(new Error("Invalid webhook signature"), { status: 401 })
-  }
+const INVALID_WEBHOOK_SIGNATURE = () => Object.assign(new Error("Invalid webhook signature"), { status: 401 })
 
-  let payload: Record<string, unknown>
+function parseWebhookBody(rawBody: string): Record<string, unknown> {
   try {
-    payload = JSON.parse(rawBody) as Record<string, unknown>
+    return JSON.parse(rawBody) as Record<string, unknown>
   } catch {
     throw Object.assign(new Error("Invalid JSON body"), { status: 400 })
   }
+}
+
+export async function handlePublishWebhookEvent(rawBody: string, sigHeader: string | null) {
+  if (!sigHeader) throw INVALID_WEBHOOK_SIGNATURE() // skip the lookup for unsigned requests
+  const payload = parseWebhookBody(rawBody)
 
   const buildId = typeof payload.buildId === "string" ? payload.buildId : ""
   if (!buildId) throw Object.assign(new Error("Missing buildId"), { status: 400 })
 
+  // The signature key is bound to the build's own project, never to ids the sender supplies. An
+  // unknown build answers like a bad signature so ids cannot be probed without a valid key.
   const build = await getBuild(buildId)
-  if (!build) throw Object.assign(new Error("Build not found"), { status: 404 })
+  if (!build || !verifyPublishWebhookSignature(rawBody, sigHeader, build.projectId)) throw INVALID_WEBHOOK_SIGNATURE()
 
   if (build.status === "ready" || build.status === "failed") {
     return { ok: true, alreadyFinished: true }
@@ -366,25 +370,15 @@ export async function handlePublishWebhookEvent(rawBody: string, sigHeader: stri
 }
 
 export async function handleWebWebhookEvent(rawBody: string, sigHeader: string | null) {
-  if (!verifyPublishWebhookSignature(rawBody, sigHeader)) {
-    throw Object.assign(new Error("Invalid webhook signature"), { status: 401 })
-  }
+  if (!sigHeader) throw INVALID_WEBHOOK_SIGNATURE()
+  const payload = parseWebhookBody(rawBody)
 
-  let payload: Record<string, unknown>
-  try {
-    payload = JSON.parse(rawBody) as Record<string, unknown>
-  } catch {
-    throw Object.assign(new Error("Invalid JSON body"), { status: 400 })
-  }
-
-  const projectId = typeof payload.projectId === "string" ? payload.projectId : ""
   const runId = typeof payload.runId === "string" ? payload.runId : ""
-  if (!projectId || !runId) {
-    throw Object.assign(new Error("Missing projectId or runId"), { status: 400 })
-  }
+  if (!runId) throw Object.assign(new Error("Missing runId"), { status: 400 })
 
   const [run] = await db.select().from(webDeployRuns).where(eq(webDeployRuns.id, runId)).limit(1)
-  if (!run) throw Object.assign(new Error("Deploy run not found"), { status: 404 })
+  if (!run || !verifyPublishWebhookSignature(rawBody, sigHeader, run.projectId)) throw INVALID_WEBHOOK_SIGNATURE()
+  const projectId = run.projectId
 
   const easProjectId = typeof payload.easProjectId === "string" ? payload.easProjectId : null
   const expoOwner = typeof payload.expoOwner === "string" ? payload.expoOwner : null

@@ -8,6 +8,7 @@ import { rawUsageOf, recordModelCall } from "@/lib/usage/record"
 import { syncSchema } from "../postgres-data/data"
 import { ProvisionError, runProvisionSession } from "../provision-session"
 import { getAccess, markRevoked, type CloudHikeAccess } from "./connect"
+import { assertPublicEnvTargets } from "./env-targets"
 import { CloudHikeRateLimitError, CloudHikeRevokedError, parseEnv, withMcp, type McpSession, type McpTool } from "./mcp"
 
 // The backend agent: sets up CloudHike for a generated app through CloudHike's
@@ -228,6 +229,10 @@ export async function runBackendSetup(run: LiveRun, projectId: string, userId: s
           }
           const missing = missingEnv(env, services)
           if (missing.length) throw new SetupFailed(`These services aren't ready on CloudHike yet: ${missing.join(", ")}. Try again in a minute.`)
+          // The setup connects to these next (to create the tables), so refuse before it does.
+          await assertPublicEnvTargets(env).catch((e) => {
+            throw new SetupFailed(e instanceof Error ? e.message : "CloudHike returned connection settings I can't use.")
+          })
           return { externalProjectId: done.projectId, externalProjectName: done.projectName ?? appName, env }
         })
       } catch (e) {

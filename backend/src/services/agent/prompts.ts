@@ -8,7 +8,7 @@ import { THEME_COLOR_KEYS, THEME_TOKEN_DOCS, type AppTheme } from "@app/shared/a
 import { ALLOWED_PACKAGES, screenHref, screenPath } from "@app/shared/app-project/project"
 import { PLATFORM_API_DOCS } from "@/lib/app-project/templates"
 import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
-import { ICON_VOCABULARY } from "@app/shared/app-project/icons"
+import { ICON_VOCABULARY, MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { IMAGE_LIBRARY_CATEGORIES } from "@app/shared/image-library/categories"
 import { MAX_SCREENS } from "./protocol"
 
@@ -69,6 +69,7 @@ Whenever you propose a plan or change it in any way, after your prose, call prop
       "keyElements": ["4-8 concrete UI elements with real content, e.g. 'Today's progress ring (3 of 5 habits done)'"],
       "navigatesTo": ["ids of screens reachable from here"],
       "presentation": "tab" | "stack" | "modal",
+      "icon": "tab screens only, one of: ${MANIFEST_ICON_NAMES}",
       "layout": ${LAYOUT_ARCHETYPE_IDS.map((l) => `"${l}"`).join(" | ")}
     }
   ]
@@ -92,6 +93,7 @@ Planning rules:
 - Order screens in the order a new user meets them; this is also the build order.
 - Use mobile-native patterns: bottom tab bar for 3-5 top-level sections, stacks for detail views, sheets for quick create/edit.
 - presentation: "tab" for each top-level section in the bottom tab bar (either 0 or 3-5 tab screens), "stack" for screens pushed on top (details, onboarding, sign-in, settings sub-pages), "modal" for create/edit flows that slide up as a sheet.
+- icon: every tab screen gets its own icon that says what the section is (Profile is a person, Budgets a pie chart, a library a book); never the same icon twice, and "home-outline" only for a real home screen.
 - Colors must have good contrast (text on background, white text on primary). Choose a palette that fits the product's mood instead of defaulting to blue.
 - Keep screen ids stable across revisions: when a screen is unchanged or only edited, keep its id; give new screens new ids.
 - The plan you pass to propose_plan is always the full plan, never a diff.

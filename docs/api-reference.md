@@ -180,7 +180,7 @@ fields are returned (no `prompt`, `assets`, or `userId`).
 ```json
 {
   "projects": [
-    { "id": "proj-...", "name": "Recipe Tracker", "tagline": null, "themeColor": "#8b5cf6", "previewScreens": { "...": "..." }, "publicSlug": "app-9f8e7d6c5b" }
+    { "id": "proj-...", "name": "Recipe Tracker", "tagline": null, "themeColor": "#8b5cf6", "previewScreens": { "...": "..." }, "publicSlug": "app-9f8e7d6c5b", "isTemplate": false }
   ]
 }
 ```
@@ -215,13 +215,35 @@ doesn't exist or the project has since been made private.
 
 ---
 
+### `POST /api/public/projects/[slug]/remix`
+Copies a public project's app (screens, data model, themes, code, design.md) into a
+new private project owned by the caller, saved as version 1. The source's prompt,
+uploaded assets, chat history and backend data are not copied.
+
+- **Auth**: required (any signed-in user)
+- **Request**: no body
+
+**Response 200**
+```json
+{ "projectId": "proj-1700000000222-a1b2c3" }
+```
+
+**Error 404** — the slug doesn't exist, the project is no longer public, or it has no built screens
+```json
+{ "error": "This app isn't available." }
+```
+
+---
+
 ### `POST /api/projects`
 Create a project from a prompt (+ optional assets). This is what the homepage
 prompt box submits to.
 
 - **Auth**: required
 - **Request**: `multipart/form-data` (not JSON) — `prompt` (string), `assets`
-  (repeatable file fields, bounded by count and total size), and an optional
+  (repeatable file fields, at most 8, each at most 10 MB and 25 MB in total; multer
+  refuses a request beyond that before the handler runs: `400` "Too many files attached."
+  or `413` "A file is too large."), and an optional
   single `designDoc` file (a `.md` / `.txt` design system the app will follow;
   stored as text on the project, not as an asset; 400 if empty or over 40 KB).
   When no `designDoc` is sent, a fast model call picks the design preset that best
@@ -610,7 +632,7 @@ authorized by cookies. The caller proves itself with the project's app key.
 - **Ops**: same as above except `init` (rejected as an unknown operation; schema setup stays
   creator-only).
 - **Limits**: only collections the app's data model declares (`404 Unknown collection.` on
-  others; a `snapshot` returns `[]` for them); 240 requests/minute per project and caller IP (`429`).
+  others; a `snapshot` returns `[]` for them); 240 requests/minute per project and caller IP (`429`); the IP is Express's `req.ip` (the address the trusted proxy saw), never the client-supplied first `X-Forwarded-For` entry.
 
 **Sample request**
 ```http
@@ -1172,7 +1194,7 @@ Serves a stored asset (image, etc.) by key, scoped to a project.
 ## Publish / EAS Builds
 
 ### `POST /api/projects/[projectId]/publish`
-Initiates a new native build (`.aab` / `.apk` / `.ipa`) for an Expo project. Pushes the project files and build configurations (`eas.json`, `.github/workflows/eas-build.yml`, `.github/scripts/report-build.js`) to the user's connected GitHub repository, registers secrets (`EXPO_TOKEN`, `PUBLISH_WEBHOOK_SECRET`) via sealed box encryption, and triggers `workflow_dispatch`.
+Initiates a new native build (`.aab` / `.apk` / `.ipa`) for an Expo project. Pushes the project files and build configurations (`eas.json`, `.github/workflows/eas-build.yml`, `.github/scripts/report-build.js`) to the user's connected GitHub repository, registers secrets (`EXPO_TOKEN`, and `PUBLISH_WEBHOOK_SECRET` set to the project's derived webhook key, never the server's secret) via sealed box encryption, and triggers `workflow_dispatch`.
 
 - **Auth**: required (user must own project)
 - **CSRF guard**: required (`requireTrustedOriginJson`)
@@ -1210,7 +1232,7 @@ Initiates a new native build (`.aab` / `.apk` / `.ipa`) for an Expo project. Pus
 ### `GET /api/projects/[projectId]/builds`
 Lists all build attempts for a project, ordered latest first. Refetched by `PublishDialog` whenever `GET /api/projects/[projectId]/status-stream` reports a change.
 
-- **Auth**: required (user must own project)
+- **Auth**: required (user must own project; `404` for any other project)
 
 **Response 200**
 ```json
@@ -1278,7 +1300,7 @@ Marks a build that is still `queued`, `dispatching` or `building` as `failed` wi
 ### `POST /api/publish/webhook`
 Webhook called by the GitHub Actions runner (`.github/scripts/report-build.js`) upon completion or failure of an EAS build.
 
-- **Auth**: verified via Stripe-style HMAC-SHA256 signature in `x-publish-signature: t=<timestamp>,v1=<hmac>` header using `PUBLISH_WEBHOOK_SECRET`. No user session.
+- **Auth**: verified via Stripe-style HMAC-SHA256 signature in `x-publish-signature: t=<timestamp>,v1=<hmac>` header. The key is derived per project from `PUBLISH_WEBHOOK_SECRET` (`HMAC(secret, "publish-webhook:<projectId>")`) and is the value stored as the repo's `PUBLISH_WEBHOOK_SECRET` Actions secret, so a signature only authenticates events for the project that owns the build/run. A missing signature, an unknown id and a bad signature all answer `401`. No user session.
 - **Idempotent**: always returns 200 if the build was already marked terminal (`ready` or `failed`).
 
 `status` is `ready` only with an `artifactUrl`; anything else (including `ready` with no artifact) marks the build `failed` with `error` or a default message. `easProjectId` / `expoOwner`, when present, are saved on the project's app identity.
@@ -1314,7 +1336,7 @@ Webhook called by the GitHub Actions runner (`.github/scripts/report-build.js`) 
 ---
 
 ### `POST /api/projects/[projectId]/publish/web`
-Initiates a new web deployment to Expo EAS Hosting for an Expo project. Pushes the project files and web deploy configurations (`eas.json`, `.github/workflows/eas-web-deploy.yml`, `.github/scripts/report-web-deploy.js`) to the user's connected GitHub repository, registers secrets (`EXPO_TOKEN`, `PUBLISH_WEBHOOK_SECRET`), and triggers `workflow_dispatch`.
+Initiates a new web deployment to Expo EAS Hosting for an Expo project. Pushes the project files and web deploy configurations (`eas.json`, `.github/workflows/eas-web-deploy.yml`, `.github/scripts/report-web-deploy.js`) to the user's connected GitHub repository, registers secrets (`EXPO_TOKEN`, and `PUBLISH_WEBHOOK_SECRET` set to the project's derived webhook key), and triggers `workflow_dispatch`.
 
 - **Auth**: required (user must own project)
 - **CSRF guard**: required (`requireTrustedOriginJson`)
@@ -1349,7 +1371,7 @@ Initiates a new web deployment to Expo EAS Hosting for an Expo project. Pushes t
 ### `GET /api/projects/[projectId]/publish/web`
 Returns the current web deployment record for a project. Refetched by `PublishDialog` and `PreviewPanel` whenever `status-stream` reports a change.
 
-- **Auth**: required (user must own project)
+- **Auth**: required (user must own project; `404` for any other project)
 
 **Response 200**
 ```json
@@ -1397,10 +1419,10 @@ Marks the in-flight web deployment (status `queued`, `dispatching`, `building` o
 ### `POST /api/publish/web-webhook`
 Webhook called by the GitHub Actions runner (`.github/scripts/report-web-deploy.js`) for mid-workflow stage pings (`stage: "deploying"`) and terminal deploy outcomes (`status: "ready"` or `"failed"`).
 
-- **Auth**: verified via Stripe-style HMAC-SHA256 signature in `x-publish-signature: t=<timestamp>,v1=<hmac>` header using `PUBLISH_WEBHOOK_SECRET`. No user session.
+- **Auth**: verified via Stripe-style HMAC-SHA256 signature in `x-publish-signature: t=<timestamp>,v1=<hmac>` header. The key is derived per project from `PUBLISH_WEBHOOK_SECRET` (`HMAC(secret, "publish-webhook:<projectId>")`) and is the value stored as the repo's `PUBLISH_WEBHOOK_SECRET` Actions secret, so a signature only authenticates events for the project that owns the build/run. A missing signature, an unknown id and a bad signature all answer `401`. No user session.
 - **Idempotent**: always returns 200 if the deployment was already marked terminal (`ready` or `failed`).
 
-Both `projectId` and `runId` (the `RUN_ID` the workflow was dispatched with; it ties the report to one run so a late report from a superseded run can't overwrite a newer deployment) are required. `status: "ready"` counts only with a `url`; otherwise the run is marked `failed`.
+`runId` (the `RUN_ID` the workflow was dispatched with; it ties the report to one run so a late report from a superseded run can't overwrite a newer deployment) is required. The project is always the run's own: a `projectId` in the body is ignored. `status: "ready"` counts only with a `url`; otherwise the run is marked `failed`.
 
 **Sample request (Terminal)**
 ```json

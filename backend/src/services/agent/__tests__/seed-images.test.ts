@@ -54,6 +54,15 @@ describe("fillSeedImages", () => {
     expect(recordMiss).not.toHaveBeenCalled()
   })
 
+  it("searches by the title or name, not whichever string field the record lists first", async () => {
+    findLibraryImage.mockResolvedValue(null)
+    const data = baseData()
+    data.collections[0].seed = [{ id: "f1", cast: "Amy Adams", title: "Arrival", photo: "" }]
+
+    await fillSeedImages(data)
+    expect(findLibraryImage).toHaveBeenCalledWith("Arrival", "Products", expect.anything(), "shoes")
+  })
+
   it("records a miss and leaves the field blank when the library returns nothing", async () => {
     findLibraryImage.mockResolvedValue(null)
 

@@ -65,7 +65,7 @@ export async function publishNative(req: Request, res: Response, next: NextFunct
 export async function listProjectBuilds(req: Request, res: Response, next: NextFunction) {
   try {
     const projectId = String(req.params.projectId || "")
-    const result = await listBuilds(req.user!.id, projectId)
+    const result = await listBuilds(projectId)
     res.json(result)
   } catch (err) {
     next(err)
@@ -86,7 +86,7 @@ export async function retryProjectBuild(req: Request, res: Response, next: NextF
 export async function getWebDeploy(req: Request, res: Response, next: NextFunction) {
   try {
     const projectId = String(req.params.projectId || "")
-    const result = await getWebDeploymentStatus(req.user!.id, projectId)
+    const result = await getWebDeploymentStatus(projectId)
     res.json(result)
   } catch (err) {
     next(err)

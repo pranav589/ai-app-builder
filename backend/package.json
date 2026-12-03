@@ -16,7 +16,8 @@
     "db:sql": "node --env-file=.env scripts/migrate-sql.mjs",
     "db:diff": "node scripts/schema-diff.mjs",
     "device:deps": "node --import tsx scripts/device-deps.ts",
-    "eval:apps": "node --env-file=.env --import tsx scripts/eval-apps.ts"
+    "eval:apps": "node --env-file=.env --import tsx scripts/eval-apps.ts",
+    "seed:templates": "node --env-file=.env --import tsx scripts/seed-templates.ts"
   },
   "dependencies": {
     "@app/shared": "*",

@@ -19,6 +19,9 @@ const FORBIDDEN: { re: RegExp; code: string; message: string; allowed?: (file: s
   { re: /\bfetch\s*\(/, code: "network", allowed: isHook, message: `Network calls belong in a hook (hooks/use<Name>.ts), not in a screen or component: put the request in a hook and import it. Use local state (Zustand/useState) for the app's own data.` },
   { re: /\bXMLHttpRequest\b|\bWebSocket\b/, code: "network", message: "Network APIs aren't allowed in app code." },
   { re: /\beval\s*\(|\bnew\s+Function\s*\(/, code: "eval", message: "eval and new Function aren't allowed." },
+  // Defence in depth only: the render gate runs this code in-process, and reaching Function through a constructor chain
+  // is how code escapes a jsdom window. A deny-list can't be exhaustive, so this is not the isolation boundary.
+  { re: /\.\s*constructor\s*(?:\(|\.\s*constructor\b)|\[\s*["'`]constructor["'`]\s*\]|__proto__/, code: "eval", message: "Reaching Function through .constructor or __proto__ isn't allowed." },
 ]
 
 const lineOf = (code: string, index: number) => code.slice(0, index).split("\n").length
