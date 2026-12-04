@@ -44,7 +44,8 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { StoreReadinessNote, StoreSettingsPanel } from "./store-settings-panel"
-import { StoreSubmitDialog } from "./store-submit-dialog"
+// TEMP: store submission is hidden until it is tested against the real stores.
+// import { StoreSubmitDialog } from "./store-submit-dialog"
 import { UpdatesPanel } from "./updates-panel"
 
 const SEMVER_REGEX = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/
@@ -135,7 +136,7 @@ export function PublishDialog({
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null)
   const [activeTab, setActiveTab] = React.useState<"mobile" | "web" | "updates" | "store">("mobile")
   const [copiedUrl, setCopiedUrl] = React.useState(false)
-  const [submitBuild, setSubmitBuild] = React.useState<BuildRow | null>(null)
+  // const [submitBuild, setSubmitBuild] = React.useState<BuildRow | null>(null)
 
   const handleCopyUrl = (url: string) => {
     navigator.clipboard.writeText(url)
@@ -645,12 +646,12 @@ export function PublishDialog({
                               </a>
                             )}
 
-                            {isReady && build.format !== "apk" && (
+                            {/* {isReady && build.format !== "apk" && (
                               <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => setSubmitBuild(build)}>
                                 <Send className="size-3 mr-1" />
                                 Submit
                               </Button>
-                            )}
+                            )} */}
 
                             {isInProgress && (
                               <Button
@@ -1094,7 +1095,7 @@ export function PublishDialog({
           )}
         </DialogFooter>
 
-        <StoreSubmitDialog
+        {/* <StoreSubmitDialog
           projectId={projectId}
           build={submitBuild}
           onOpenChange={(next) => !next && setSubmitBuild(null)}
@@ -1102,7 +1103,7 @@ export function PublishDialog({
             setSubmitBuild(null)
             setActiveTab("store")
           }}
-        />
+        /> */}
       </DialogContent>
     </Dialog>
   )
