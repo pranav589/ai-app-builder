@@ -1403,7 +1403,7 @@ Retries a failed build by inserting a **new** build row (preserving historical f
 ---
 
 ### `POST /api/projects/[projectId]/builds/[buildId]/stop`
-Marks a build that is still `queued`, `dispatching` or `building` as `failed` with `"Stopped by you."`, which frees the platform/format slot so a new build (or **Retry**) can start. It does not cancel the GitHub Actions run, so a late report from that run is ignored once the build has finished.
+Marks a build that is still `queued`, `dispatching` or `building` as `failed` with `"Stopped by you."`, which frees the platform/format slot so a new build (or **Retry**) can start. It also asks GitHub to cancel the build's Actions run (best effort: a run that already ended, or a GitHub error, is ignored and the answer is still `200`). An EAS build already handed to Expo keeps going on Expo's servers. A late report from the run is ignored once the build has finished.
 
 - **Auth**: required (user must own project)
 - **CSRF guard**: required (`requireTrustedOriginJson`)
@@ -1523,7 +1523,7 @@ Returns the current web deployment record for a project. Refetched by `PublishDi
 ---
 
 ### `DELETE /api/projects/[projectId]/publish/web`
-Marks the in-flight web deployment (status `queued`, `dispatching`, `building` or `deploying`) and its current run as `failed` with `"Stopped by you."`, so a stuck deployment stops blocking new ones. The last live `url` is kept. It does not cancel the GitHub Actions run; if that run later reports success, the deployment becomes `ready` again.
+Marks the in-flight web deployment (status `queued`, `dispatching`, `building` or `deploying`) and its current run as `failed` with `"Stopped by you."`, so a stuck deployment stops blocking new ones. The last live `url` is kept. It also asks GitHub to cancel the run's Actions workflow (best effort, as for builds).
 
 - **Auth**: required (user must own project)
 

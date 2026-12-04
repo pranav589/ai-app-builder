@@ -241,9 +241,10 @@ export async function markWebFailed(
 }
 
 /** Fails the deployment's current run only while it is still in flight. Returns false when there is nothing to stop. */
-export async function cancelWebDeployment(projectId: string, error: string): Promise<boolean> {
+/** Fails the project's in-flight deployment; returns its run (so the caller can cancel the GitHub run), or null when none was going. */
+export async function cancelWebDeployment(projectId: string, error: string): Promise<WebDeployRunRow | null> {
   const [run] = await db
-    .select({ id: webDeployRuns.id })
+    .select({ run: webDeployRuns })
     .from(webDeployRuns)
     .innerJoin(webDeployments, eq(webDeployments.currentRunId, webDeployRuns.id))
     .where(
@@ -253,7 +254,7 @@ export async function cancelWebDeployment(projectId: string, error: string): Pro
       )
     )
     .limit(1)
-  if (!run) return false
-  await markWebFailed(projectId, run.id, error)
-  return true
+  if (!run) return null
+  await markWebFailed(projectId, run.run.id, error)
+  return run.run
 }

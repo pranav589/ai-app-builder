@@ -199,6 +199,13 @@ jobs:
       - name: Configure updates
         run: node .github/scripts/configure-updates.js
 
+      - name: Report building stage
+        continue-on-error: true
+        env:
+          PUBLISH_WEBHOOK_SECRET: \${{ secrets.PUBLISH_WEBHOOK_SECRET }}
+          BUILD_ID: \${{ inputs.build_id }}
+        run: node .github/scripts/report-build.js --building
+
       - name: Run EAS Build
         id: eas-build
         continue-on-error: true
@@ -217,6 +224,17 @@ jobs:
           GITHUB_REPOSITORY: \${{ github.repository }}
           GITHUB_RUN_ID: \${{ github.run_id }}
         run: node .github/scripts/report-build.js
+
+      - name: Save report for Tendril
+        # Kept as a run artifact so Tendril can still read the result if the report above couldn't reach it
+        # (services/publish/report-sweeper.ts).
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tendril-report
+          path: tendril-report.json
+          if-no-files-found: ignore
+          retention-days: 7
 `
 }
 
@@ -271,9 +289,37 @@ function extractJson(text) {
   return null
 }
 
+async function post(bodyStr, secret) {
+  const timestamp = Math.floor(Date.now() / 1000)
+  const hmac = crypto.createHmac("sha256", secret).update(\`\${timestamp}.\${bodyStr}\`).digest("hex")
+  const signature = \`t=\${timestamp},v1=\${hmac}\`
+  try {
+    const res = await fetch(WEBHOOK_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-publish-signature": signature,
+      },
+      body: bodyStr,
+    })
+    console.log(\`Webhook response: \${res.status} \${res.statusText}\`)
+    console.log("Response text:", await res.text())
+  } catch (e) {
+    console.error("Failed to post build report:", e)
+    process.exit(1)
+  }
+}
+
 async function main() {
   const buildId = process.env.BUILD_ID
   const secret = process.env.PUBLISH_WEBHOOK_SECRET
+
+  // Mid-workflow ping: the EAS build is starting.
+  if (process.argv.includes("--building")) {
+    if (!secret) process.exit(1)
+    await post(JSON.stringify({ buildId, stage: "building" }), secret)
+    return
+  }
   const serverUrl = process.env.GITHUB_SERVER_URL || "https://github.com"
   const repo = process.env.GITHUB_REPOSITORY
   const runId = process.env.GITHUB_RUN_ID
@@ -377,26 +423,9 @@ async function main() {
     process.exit(1)
   }
 
-  const timestamp = Math.floor(Date.now() / 1000)
-  const hmac = crypto.createHmac("sha256", secret).update(\`\${timestamp}.\${bodyStr}\`).digest("hex")
-  const signature = \`t=\${timestamp},v1=\${hmac}\`
-
-  try {
-    const res = await fetch(WEBHOOK_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-publish-signature": signature,
-      },
-      body: bodyStr,
-    })
-    console.log(\`Webhook response: \${res.status} \${res.statusText}\`)
-    const resText = await res.text()
-    console.log("Response text:", resText)
-  } catch (e) {
-    console.error("Failed to post build report:", e)
-    process.exit(1)
-  }
+  // Saved first: if the post below fails, Tendril reads it from the run's artifact instead.
+  fs.writeFileSync("tendril-report.json", bodyStr)
+  await post(bodyStr, secret)
 }
 
 main().catch((e) => {

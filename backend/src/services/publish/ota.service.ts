@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { and, eq } from "drizzle-orm"
-import { db, projectGithubLinks } from "@/db"
+import { db, projectGithubLinks, type OtaUpdateRow } from "@/db"
 import { dispatchProjectWorkflow } from "./dispatch"
 import { buildUpdateReportScript, buildUpdateWorkflowYaml } from "./eas-update-config"
 import { nativeExportFiles } from "./native-export"
@@ -103,6 +103,12 @@ export async function handleUpdateWebhookEvent(rawBody: string, sigHeader: strin
   // Keyed by the update's own project, never by anything the sender says; an unknown id answers like a bad signature.
   const update = await getUpdate(updateId)
   if (!update || !verifyPublishWebhookSignature(rawBody, sigHeader, update.projectId)) throw INVALID_SIGNATURE()
+  return applyUpdateReport(update, payload)
+}
+
+/** Records an update's result; shared by the webhook and the report sweeper. A finished update is never reopened. */
+export async function applyUpdateReport(update: OtaUpdateRow, payload: Record<string, unknown>) {
+  const updateId = update.id
   if (update.status === "ready" || update.status === "failed") return { ok: true, alreadyFinished: true }
 
   const workflowRunUrl = typeof payload.workflowRunUrl === "string" ? payload.workflowRunUrl : null

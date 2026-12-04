@@ -9,6 +9,8 @@ import {
   type NewBuildRow,
 } from "@/db"
 
+const IN_FLIGHT: BuildStatus[] = ["queued", "dispatching", "building"]
+
 export async function createQueuedBuild(data: {
   id: string
   projectId: string
@@ -108,7 +110,8 @@ export async function markBuilding(
   }
   if (opts.easBuildId) values.easBuildId = opts.easBuildId
 
-  await db.update(builds).set(values).where(eq(builds.id, buildId))
+  // A late "building" ping must never reopen a build that already finished.
+  await db.update(builds).set(values).where(and(eq(builds.id, buildId), inArray(builds.status, ["queued", "dispatching"])))
 }
 
 export async function markReady(
@@ -127,7 +130,8 @@ export async function markReady(
   if (opts.easBuildId) values.easBuildId = opts.easBuildId
   if (opts.workflowRunUrl) values.workflowRunUrl = opts.workflowRunUrl
 
-  await db.update(builds).set(values).where(eq(builds.id, buildId))
+  // Only while in flight: the webhook and the report sweeper can both deliver a result, and the first one wins.
+  await db.update(builds).set(values).where(and(eq(builds.id, buildId), inArray(builds.status, IN_FLIGHT)))
 }
 
 export async function markFailed(
@@ -148,7 +152,8 @@ export async function markFailed(
   if (opts.easBuildId) values.easBuildId = opts.easBuildId
   if (opts.workflowRunUrl) values.workflowRunUrl = opts.workflowRunUrl
 
-  await db.update(builds).set(values).where(eq(builds.id, buildId))
+  // Only while in flight: the webhook and the report sweeper can both deliver a result, and the first one wins.
+  await db.update(builds).set(values).where(and(eq(builds.id, buildId), inArray(builds.status, IN_FLIGHT)))
 }
 
 /** Fails the build only while it is still in flight, so a late "ready" is never overwritten. */

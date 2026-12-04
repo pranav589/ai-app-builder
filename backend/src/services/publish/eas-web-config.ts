@@ -154,6 +154,17 @@ jobs:
           GITHUB_REPOSITORY: \${{ github.repository }}
           GITHUB_RUN_ID: \${{ github.run_id }}
         run: node .github/scripts/report-web-deploy.js
+
+      - name: Save report for Tendril
+        # Kept as a run artifact so Tendril can still read the result if the report above couldn't reach it
+        # (services/publish/report-sweeper.ts).
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tendril-report
+          path: tendril-report.json
+          if-no-files-found: ignore
+          retention-days: 7
 `
 }
 
@@ -362,6 +373,8 @@ async function main() {
   const bodyStr = JSON.stringify(payload)
   console.log("Reporting deploy result:", bodyStr)
 
+  // Saved first: if the post below fails, Tendril reads it from the run's artifact instead.
+  fs.writeFileSync("tendril-report.json", bodyStr)
   await postPayload(bodyStr, secret)
 }
 

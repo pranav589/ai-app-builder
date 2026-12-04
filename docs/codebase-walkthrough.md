@@ -728,6 +728,7 @@ sequenceDiagram
 | `lib/publish/builds.ts` | Query helpers for build row lifecycle (`createQueuedBuild`, `markDispatched`, `markReady`, `markFailed`) |
 | `lib/publish/run-publish.ts` | End-to-end native publish orchestration: `nativeExportFiles` → add the build workflow and report script → dispatch via `dispatchProjectWorkflow`, storing the build's native hash |
 | `lib/publish/native-export.ts`, `lib/publish/native-hash.ts` | The files a build and an OTA update both push (export, patched app.json, eas.json, `configure-updates.js`) and the hash of their native make-up |
+| `lib/publish/reports.ts`, `lib/publish/report-sweeper.ts` | Applying a build / web-deploy report once trusted (shared by the signed webhooks and the sweeper), and the sweeper that reads `tendril-report` artifacts from finished GitHub runs whose webhook never arrived |
 | `lib/publish/publish-context.ts` | Checks shared by native build, web deploy and OTA update (built project, GitHub link + workflow scope, Expo), GitHub error mapping, and the webhook URL helper |
 | `lib/publish/ota.service.ts`, `ota-updates.ts`, `eas-update-config.ts`, `controllers/ota.controller.ts` | Over-the-air updates: publish (refused with `needs_new_build` when the native hash differs from the installed build's), history, the `eas-update.yml` workflow and its report script, and the signed `update-webhook` |
 | `components/workspace/updates-panel.tsx`, `hooks/use-ota-updates.ts` | The Updates tab of the publish dialog |
