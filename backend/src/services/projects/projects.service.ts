@@ -20,7 +20,6 @@ import {
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { slug } from "@app/shared/app-project/scaffold"
 import { buildExportFileMap, zipFileMap } from "../app-project/zip-export"
-import { workspaceFromDoc } from "../verify/workspace"
 
 export {
   listProjectsForUser,
@@ -53,8 +52,7 @@ export async function getProjectExportZip(
   if (!project) return null
 
   const doc = readAppDoc(project.previewScreens)
-  const { files } = workspaceFromDoc(doc)
-  const exported = await buildExportFileMap(project.id, project.name, files, { selfHost: true })
+  const exported = await buildExportFileMap(project.id, project.name, doc, { selfHost: true })
   const zip = await zipFileMap(exported.files, exported.binaries)
   const filename = `${slug(project.name)}.zip`
 

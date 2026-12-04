@@ -1,9 +1,10 @@
 import JSZip from "jszip"
 import type { FileMap } from "@app/shared/verify/types"
-import { readAppDoc } from "@app/shared/app-runtime/app-doc"
+import { readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
 import { workspaceFromDoc } from "@/lib/verify/workspace"
 import { readmeFile, scaffoldFiles } from "@app/shared/app-project/scaffold"
 import { withBackend } from "./with-backend"
+import { TENDRIL_META_PATH, tendrilMetaFile } from "./tendril-meta"
 import { storeExportFiles } from "../store/store-settings.service"
 
 /** Files that aren't text (app icon, splash image), by path. Kept apart from FileMap, which is text everywhere else. */
@@ -27,15 +28,20 @@ export function assertProjectBuilt(previewScreens: unknown) {
  * backend provider gets the backend-calling `lib/backend` (see with-backend.ts).
  * The creator's store settings (name, icon, splash, permission texts) are applied
  * to app.json, with the images as binaries, so ZIP, GitHub and publish all agree.
+ * Apps with a manifest also carry `.tendril/project.json`, so a repo can be imported back.
  * `selfHost` (ZIP and GitHub, which people take and run themselves) adds the
  * provider's server they can run instead of using the builder's, plus the
  * README that explains both.
  */
-export async function buildExportFileMap(projectId: string, projectName: string, files: FileMap, opts: { selfHost?: boolean } = {}): Promise<ExportBundle> {
+export async function buildExportFileMap(projectId: string, projectName: string, doc: AppDoc, opts: { selfHost?: boolean } = {}): Promise<ExportBundle> {
+  const { files } = workspaceFromDoc(doc)
   assertAppBuilt(files)
   const backend = await withBackend(projectId, files)
   const selfHost = opts.selfHost && backend.provider ? backend.provider.selfHost() : null
   const exported: FileMap = { ...backend.files, ...scaffoldFiles(null), "README.md": readmeFile(projectName, selfHost?.readme ?? "") }
+  // What a repo needs to be imported back as a project (see tendril-meta.ts).
+  const meta = tendrilMetaFile(doc, files, projectName)
+  if (meta) exported[TENDRIL_META_PATH] = meta
   const store = await storeExportFiles(projectId, exported["app.json"] ?? "")
   if (exported["app.json"]) exported["app.json"] = store.appJson
   const binaries = store.binaries

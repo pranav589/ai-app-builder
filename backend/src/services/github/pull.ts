@@ -9,7 +9,8 @@ import { commitSnapshot } from "../versions/store"
 import { formatDiagnostics, verifyChange } from "../verify/pipeline"
 import { docFromWorkspace, workspaceFromDoc } from "../verify/workspace"
 import { getBlob, getCommit, getRef, getTreeRecursive, GithubApiError } from "./api"
-import { getAccess, markRevoked } from "./connect"
+import { getAccess } from "./connect"
+import { guardGithub, refuse } from "./errors"
 import { diffTrees, isMachineManaged, isPullable } from "./sync-rules"
 
 // Brings changes made on the linked repo back into the project, as a new version. Only the app's source files come
@@ -18,8 +19,6 @@ import { diffTrees, isMachineManaged, isPullable } from "./sync-rules"
 
 const MAX_FILES = 50
 const MAX_FILE_BYTES = 200_000
-
-const refuse = (status: number, code: string, message: string) => Object.assign(new Error(message), { status, code })
 
 export async function pullFromGithub(userId: string, projectId: string): Promise<GithubPullResult> {
   const access = await getAccess(userId)
@@ -43,30 +42,24 @@ export async function pullFromGithub(userId: string, projectId: string): Promise
 
   const { token } = access
   const { repoOwner: owner, repoName: repo, lastCommitSha } = link
-  let head: string
-  let headTree
-  let baseTree
-  try {
+  const fetched = await guardGithub(userId, async () => {
     const ref = await getRef(token, owner, repo, `heads/${link.lastBranch}`)
     if (!ref) throw refuse(409, "branch_missing", `The branch ${link.lastBranch} no longer exists on GitHub.`)
-    head = ref.object.sha
-    if (head === lastCommitSha) return { status: "up_to_date" }
-    headTree = await getTreeRecursive(token, owner, repo, (await getCommit(token, owner, repo, head)).tree.sha)
+    if (ref.object.sha === lastCommitSha) return null
+    const head = ref.object.sha
+    const headTree = await getTreeRecursive(token, owner, repo, (await getCommit(token, owner, repo, head)).tree.sha)
     try {
-      baseTree = await getTreeRecursive(token, owner, repo, (await getCommit(token, owner, repo, lastCommitSha)).tree.sha)
+      const baseTree = await getTreeRecursive(token, owner, repo, (await getCommit(token, owner, repo, lastCommitSha)).tree.sha)
+      return { head, headTree, baseTree }
     } catch (err) {
       if (err instanceof GithubApiError && (err.status === 404 || err.status === 422)) {
         throw refuse(409, "history_changed", "Tendril's last push is no longer in the repository (its history was rewritten), so what changed can't be told. Push from Tendril to overwrite it.")
       }
       throw err
     }
-  } catch (err) {
-    if (err instanceof GithubApiError && (err.status === 401 || err.code === "auth_expired")) {
-      await markRevoked(userId)
-      throw refuse(401, "auth_expired", "GitHub authorization has expired. Please reconnect GitHub.")
-    }
-    throw err
-  }
+  })
+  if (!fetched) return { status: "up_to_date" }
+  const { head, headTree, baseTree } = fetched
 
   const changes = diffTrees(baseTree, headTree)
   const pulled = changes.filter((c) => isPullable(c.path))

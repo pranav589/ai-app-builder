@@ -66,6 +66,7 @@ projectsRouter.delete("/:projectId/device-build", requireUser, requireTrustedOri
 projectsRouter.get("/:projectId/status-stream", requireUser, requireProjectOwner, projectEventsController.streamProjectStatus)
 
 // GitHub
+projectsRouter.post("/import/github", requireUser, requireTrustedOriginJson, githubController.importRepo)
 projectsRouter.get("/:projectId/github", requireUser, githubController.getLink)
 projectsRouter.post("/:projectId/github/push", requireUser, requireTrustedOriginJson, githubController.push)
 projectsRouter.post("/:projectId/github/pull", requireUser, requireTrustedOrigin, requireProjectOwner, githubController.pull)

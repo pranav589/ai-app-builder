@@ -647,11 +647,14 @@ sequenceDiagram
 | `lib/github/api.ts` | GitHub Git Database API client (`listRepos`, `createRepo`, `createTree`, `createCommit`, `updateRef`, etc.) |
 | `lib/github/push.ts` | `pushProject` orchestration (builds on the branch's tree, deletes only stale app files, refuses on conflicting repo edits with `RemoteDivergedError`), and commit message formatting |
 | `lib/github/sync-rules.ts` | Pure rules for a linked repo: `diffTrees`, `conflictingChanges` (what a push would clobber), `staleOwnedPaths` (what a push deletes), `isPullable`, `isMachineManaged` (package.json, lockfile, `.github/`) |
+| `lib/github/import.ts`, `lib/github/errors.ts` | `importFromGithub`: a new project from a repository Tendril exported (the repo's app source + `.tendril/project.json`), checked by `verifyChange`; `refuse` and `guardGithub` (expired-token handling) shared with pull |
+| `lib/app-project/tendril-meta.ts` | `tendrilMetaFile` (what every export carries for import) and `readTendrilMeta` (strict reader for an untrusted repo's copy) |
 | `lib/github/pull.ts` | `pullFromGithub`: the repo's changes to app source since the last push, checked by `verifyChange` and committed as a new version |
 | `lib/http/sse.ts` | Generic Server-Sent Events headers and event encoder |
 | `backend/src/routes/github.routes.ts`, `controllers/github.controller.ts` | `GET /api/github/connect` (starts the OAuth redirect, skipped when already connected with the needed scopes), `/callback` (completes it and stores the encrypted token), `/status` (configured / connected / login) and `/repos` (the repository picker) |
 | `backend/src/routes/projects.routes.ts`, `controllers/github.controller.ts`, `lib/github/github.service.ts` | `GET /api/projects/:id/github` (the project's repo link and a suggested commit message) and `POST /api/projects/:id/github/push` (runs the push and streams SSE progress) |
 | `components/workspace/github-push-dialog.tsx` | Push dialog with connection states, repository/branch controls, and live step progress |
+| `components/home/import-github-dialog.tsx`, `hooks/use-github.ts` | **Import** in "Your projects": connect GitHub (returning to the home page), pick or type `owner/name`, and open the new project; also the shared GitHub status, repo list and import hooks |
 | `components/workspace/github-sync.tsx`, `hooks/use-github-pull.ts` | **Pull changes** in the push dialog of a linked project, and the "repository has changes" prompt (pull, or overwrite) shown when a push is refused |
 | `db/schema.ts` | `github_connections` and `project_github_links` tables |
 

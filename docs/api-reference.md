@@ -945,6 +945,7 @@ Download the full project as a standalone, runnable Expo project in a `.zip` arc
   - `Cache-Control: no-store`
 - **Error 409** `{ "error": "Build the app before exporting or publishing it." }`: the project has no app files yet (its plan was never approved and built). The same 409 comes from `GET/POST .../github*`, `POST .../publish`, `POST .../builds/:buildId/retry` and `POST .../publish/web`; the publish routes check it before creating a build or deployment row. The workspace header disables Export and Publish until a screen has been built.
 - **Store settings** (icon, splash, name, permission texts) are applied to `app.json`, and the images are included under `assets/store/` (see "Store settings").
+- **`.tendril/project.json`** (apps with a manifest) carries the manifest, theme, data model and the files Tendril owns, so the repo or ZIP can be imported back as a project (see `POST /api/projects/import/github`). Every export, GitHub push and publish includes it.
 - **Connected apps generated since the state-management redesign**: the stored project already has
   `lib/api.ts`/`lib/api-config.ts` and screens calling the REST routes above (connecting a backend
   converts them -- see `docs/architecture.md` §6), so the zip just contains those files as stored;
@@ -965,9 +966,9 @@ Download the full project as a standalone, runnable Expo project in a `.zip` arc
 ### `GET /api/github/connect`
 Initiate GitHub OAuth flow with `repo` scope. Sets signed `gh_connect` state cookie and redirects to GitHub.
 
-- **Auth**: required; the project named by `projectId` must be the caller's (404 otherwise)
-- **Query**: `?projectId=<projectId>&reconnect=1`
-- **Response 303**: Redirects to `https://github.com/login/oauth/authorize?...`. Without `reconnect=1`, an account that is already connected with every required scope skips GitHub and redirects straight to `/workspace/<projectId>?github=connected`. If the server has no GitHub OAuth app configured it redirects to `?github=error&reason=not_configured`.
+- **Auth**: required
+- **Query**: `?projectId=<projectId>&reconnect=1`. `projectId` is optional: with one, the flow returns to that project's workspace; without (connecting from the home page, to import), it returns to `/`.
+- **Response 303**: Redirects to `https://github.com/login/oauth/authorize?...`. Without `reconnect=1`, an account that is already connected with every required scope skips GitHub and redirects straight back with `?github=connected` (to `/workspace/<projectId>` or `/`). If the server has no GitHub OAuth app configured it redirects to `?github=error&reason=not_configured`.
 
 ### `GET /api/github/callback`
 GitHub OAuth callback handler. Verifies state against `gh_connect` cookie, exchanges code for token, fetches user profile, and stores encrypted token in `github_connections`.
@@ -1081,6 +1082,19 @@ Push full project to GitHub, streaming real-time SSE progress events.
     ```json
     data: { "type": "error", "code": "remote_diverged", "message": "The repository has changes that aren't in Tendril yet: app/home.tsx. Pull them in, or overwrite them.", "files": ["app/home.tsx"] }
     ```
+
+### `POST /api/projects/import/github`
+Creates a new project from a repository Tendril exported (`.tendril/project.json` at its root). Repositories Tendril didn't export are refused for now.
+
+- **Auth**: required. Origin + JSON guard. No credits are used (no AI is involved).
+- **Request**
+```json
+{ "repo": "octocat/my-app", "branch": "main" }
+```
+`repo` is `owner/name` or a github.com URL; `branch` is optional (the repo's default branch).
+- **What is imported**: the app's source files (screens, components, hooks, lib, stores) come from the repo's own files, so edits made on GitHub come along. The manifest, theme, data model and the files Tendril owns (config, layouts, per-project modules) come from `.tendril/project.json`. The result goes through the same checks as an AI build (parse, policy, type-check, render) before anything is created. The project starts at version 1 ("Imported from GitHub @ <sha>"), linked to the repo and branch, with the head commit as its push baseline. Store settings (icon, privacy URL, permission texts) and backend connections are not imported.
+- **Response 200**: `{ "projectId": "proj-1733400000000-a1b2c3" }`
+- **Errors** (`{ "error": "<code>", "message": "..." }`): `400 invalid_repo`, `409 not_connected`, `401 auth_expired`, `404 repo_not_found`, `404 branch_missing`, `422 not_tendril_repo`, `422 invalid_project_file` (not valid JSON, a different version, an invalid manifest, theme or data model, or an unsafe path), `422 unsupported_backend` (the app was connected to a backend), `422 import_rejected` (a manifest screen's file is missing, a source file is binary or over 200 KB, or the checks failed; the message carries the diagnostics), `413 too_many_files` (over 300 source files).
 
 ### `POST /api/projects/[projectId]/github/pull`
 Brings edits made on the linked repo back into the project as a new version.

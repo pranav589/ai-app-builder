@@ -1,11 +1,15 @@
 import JSZip from "jszip"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import { cloudhikeProvider } from "@/lib/app-backend/cloudhike"
 import { buildExportFileMap, excludeServerFromTsconfig, zipFileMap } from "../zip-export"
 import { withBackend } from "../with-backend"
 
 vi.mock("../with-backend", () => ({ withBackend: vi.fn() }))
 vi.mock("../../store/store-settings.service", () => ({ storeExportFiles: vi.fn(async (_id: string, appJson: string) => ({ appJson, binaries: {} })) }))
+
+/** A doc whose workspace is exactly `files` (no screens, so each file is a plain project file). */
+const docOf = (files: Record<string, string>, extra: Partial<AppDoc> = {}): AppDoc => ({ v: 2, screens: [], files, backend: { provider: "local" }, ...extra })
 
 const notConnected = (files: Record<string, string>) => ({ files, provider: null })
 const connected = (files: Record<string, string>) => ({
@@ -24,7 +28,7 @@ describe("zip-export", () => {
       "package.json": '{"name": "test"}',
     }
     vi.mocked(withBackend).mockImplementation(async (_id, files) => notConnected(files))
-    const { files: result } = await buildExportFileMap("p1", "My Cool App", inputFiles)
+    const { files: result } = await buildExportFileMap("p1", "My Cool App", docOf(inputFiles))
 
     expect(result["app/index.tsx"]).toBe(inputFiles["app/index.tsx"])
     expect(result["package.json"]).toBe(inputFiles["package.json"])
@@ -38,7 +42,7 @@ describe("zip-export", () => {
 
   it("a connected app's ZIP/GitHub export also gets the self-host server, env templates and README steps", async () => {
     vi.mocked(withBackend).mockImplementation(async (_id, files) => connected(files))
-    const { files: result } = await buildExportFileMap("p1", "My Cool App", { "app/index.tsx": "x" }, { selfHost: true })
+    const { files: result } = await buildExportFileMap("p1", "My Cool App", docOf({ "app/index.tsx": "x" }), { selfHost: true })
 
     expect(result["lib/backend/index.ts"]).toBe("remote backend")
     expect(result["server/index.ts"]).toContain("createServer")
@@ -51,7 +55,7 @@ describe("zip-export", () => {
 
   it("a connected app's APK/web build gets the backend but not the server or its README", async () => {
     vi.mocked(withBackend).mockImplementation(async (_id, files) => connected(files))
-    const { files: result } = await buildExportFileMap("p1", "My Cool App", { "app/index.tsx": "x" })
+    const { files: result } = await buildExportFileMap("p1", "My Cool App", docOf({ "app/index.tsx": "x" }))
 
     expect(result["lib/backend/index.ts"]).toBe("remote backend")
     expect(Object.keys(result).some((p) => p.startsWith("server/"))).toBe(false)
@@ -61,12 +65,12 @@ describe("zip-export", () => {
 
   it("an app that isn't connected gets no server even for a ZIP/GitHub export", async () => {
     vi.mocked(withBackend).mockImplementation(async (_id, files) => notConnected(files))
-    const { files: result } = await buildExportFileMap("p1", "My Cool App", { "app/index.tsx": "x" }, { selfHost: true })
+    const { files: result } = await buildExportFileMap("p1", "My Cool App", docOf({ "app/index.tsx": "x" }), { selfHost: true })
     expect(Object.keys(result).some((p) => p.startsWith("server/"))).toBe(false)
   })
 
   it("refuses a project that was never built, with a message the UI can show", async () => {
-    await expect(buildExportFileMap("p1", "My Cool App", {})).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Build the app/) })
+    await expect(buildExportFileMap("p1", "My Cool App", docOf({}))).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Build the app/) })
     expect(withBackend).not.toHaveBeenCalled()
   })
 

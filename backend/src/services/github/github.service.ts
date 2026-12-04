@@ -6,7 +6,6 @@ import { defaultCommitMessage, pushProject, RemoteDivergedError, type PushBranch
 import { getAccess, getConnection, markRevoked } from "./connect"
 import { GithubApiError, listRepos } from "./api"
 import { isConnectConfigured } from "./config"
-import { workspaceFromDoc } from "../verify/workspace"
 import { sseEvent } from "../http/sse"
 
 export async function getGithubConfigAndStatus(userId?: string) {
@@ -57,8 +56,7 @@ export async function getProjectGithubInfo(userId: string, projectId: string) {
     .limit(1)
 
   const doc = readAppDoc(project.previewScreens)
-  const { files } = workspaceFromDoc(doc)
-  const exported = await buildExportFileMap(projectId, project.name, files, { selfHost: true })
+  const exported = await buildExportFileMap(projectId, project.name, doc, { selfHost: true })
   const fileCount = Object.keys(exported.files).length + Object.keys(exported.binaries).length
   const isFirstPush = !link
   const suggestedMessage = defaultCommitMessage(fileCount, project.name, isFirstPush)
@@ -118,8 +116,7 @@ export async function streamPushProject(
     .limit(1)
 
   const doc = readAppDoc(project.previewScreens)
-  const { files } = workspaceFromDoc(doc)
-  const exported = await buildExportFileMap(projectId, project.name, files, { selfHost: true })
+  const exported = await buildExportFileMap(projectId, project.name, doc, { selfHost: true })
 
   return new ReadableStream<Uint8Array>({
     async start(controller) {
