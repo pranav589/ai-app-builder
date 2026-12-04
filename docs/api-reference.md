@@ -1574,6 +1574,38 @@ Webhook called by the GitHub Actions runner (`.github/scripts/report-web-deploy.
 
 ---
 
+## Over-the-air updates (EAS Update)
+
+### `GET /api/projects/[projectId]/updates`
+**Auth**: required, owner only. **Response 200** (`OtaUpdatesView`):
+```json
+{
+  "updates": [
+    { "id": "uuid", "message": "Fixed the empty list", "status": "ready", "groupId": "eas-group-uuid", "workflowRunUrl": "https://github.com/alice/notes/actions/runs/1", "error": null, "createdAt": "2026-12-04T10:00:00.000Z", "finishedAt": "2026-12-04T10:03:00.000Z" }
+  ],
+  "build": { "id": "build-uuid", "platform": "android", "version": "1.2.0", "finishedAt": "2026-12-03T18:00:00.000Z" }
+}
+```
+`build` is the newest ready build made since updates were turned on (it has a native hash); `null` until one exists. At most 20 updates, newest first. `status` is `queued | dispatching | publishing | ready | failed`.
+
+### `POST /api/projects/[projectId]/updates`
+**Auth**: required, owner only. Origin + JSON guard. **Body** `{ "message": "Fixed the empty list" }` (optional, at most 200 characters; defaults to "Update from Tendril").
+
+Publishes the current app to installed production builds by dispatching `eas-update.yml` in the linked repo, at the installed build's version. **Response 200** `{ "ok": true, "updateId": "uuid" }`.
+
+**Errors** (`{ "error": "<code>", "message": "..." }` unless noted): `400 { "error": "Keep the update message under 200 characters." }`; the same `409`s as `POST .../publish` (not built, `not_linked`, `github_not_connected`, `github_workflow_scope_missing`, `expo_not_connected`); `409 no_updatable_build` (no ready build since updates were turned on); `409 update_in_progress`; `409 needs_new_build` (the change alters dependencies or native config, so it can only ship in a new build); GitHub failures mapped as for builds.
+
+### `POST /api/publish/update-webhook`
+Called by `.github/scripts/report-update.js` when the update workflow ends. Same signature scheme and per-project key as `POST /api/publish/webhook`; an unknown `updateId` answers like a bad signature (`401`). Idempotent: a report for an update already `ready` or `failed` returns `200 { "ok": true, "alreadyFinished": true }`.
+
+**Sample request**
+```json
+{ "updateId": "uuid", "status": "ready", "groupId": "eas-group-uuid", "error": null, "workflowRunUrl": "https://github.com/alice/notes/actions/runs/1" }
+```
+`status` is the publish step's outcome (`ready` or `failed`); `groupId` is read from `eas update --json` when present and may be `null`. **Errors**: `400` (bad JSON or missing `updateId`), `401`.
+
+---
+
 ## Expo Connect
 
 ### `POST /api/expo/connect`

@@ -52,7 +52,8 @@ describe("pruneProject", () => {
     const files = { "package.json": BASE_PACKAGE_JSON, "app.json": BASE_APP_JSON, "app/home.tsx": `import { View } from "react-native"\n` }
     const pruned = pruneProject(files)
     const pkg = JSON.parse(pruned["package.json"])
-    expect(pkg.dependencies).toEqual({ expo: "~58.0.25", react: "19.3.0", "react-native-reanimated": "4.7.1" })
+    // expo-linking stays: expo-router needs it as a peer even though no screen imports it.
+    expect(pkg.dependencies).toEqual({ expo: "~58.0.25", react: "19.3.0", "react-native-reanimated": "4.7.1", "expo-linking": "~58.0.17" })
     const app = JSON.parse(pruned["app.json"])
     expect(app.expo.plugins).toEqual(["expo-router", "expo-font"])
   })

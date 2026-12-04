@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  buildConfigureUpdatesScript,
   buildEasJson,
   buildReportScript,
   buildWorkflowYaml,
@@ -104,6 +105,35 @@ describe("eas-config", () => {
       expect(yaml).toContain("continue-on-error: true")
       expect(yaml).toContain("if: always()")
       expect(yaml).toContain(".github/scripts/report-build.js")
+    })
+  })
+
+  describe("over-the-air updates", () => {
+    const identity = { androidPackage: "com.a.notes", iosBundleId: "com.a.notes" }
+
+    it("puts every build profile on the production update channel", () => {
+      const eas = JSON.parse(buildEasJson())
+      for (const profile of ["production-aab", "production-apk", "production-ipa"]) expect(eas.build[profile].channel).toBe("production")
+    })
+
+    it("sets the fingerprint runtime version, and the update URL once the EAS project is known", () => {
+      const first = JSON.parse(patchAppJsonForPublish('{"expo":{"name":"Notes"}}', identity, "1.0.0")).expo
+      expect(first.runtimeVersion).toEqual({ policy: "fingerprint" })
+      expect(first.updates).toBeUndefined()
+      const later = JSON.parse(patchAppJsonForPublish('{"expo":{"name":"Notes"}}', { ...identity, easProjectId: "p-123" }, "1.0.1")).expo
+      expect(later.updates).toEqual({ url: "https://u.expo.dev/p-123" })
+    })
+
+    it("adds expo-updates and configures updates after eas init, before the build", () => {
+      const yaml = buildWorkflowYaml()
+      const order = ["npx expo install expo-updates expo-linking", "eas init", "configure-updates.js", "eas build --platform"].map((s) => yaml.indexOf(s))
+      expect(order.every((i) => i > 0)).toBe(true)
+      expect([...order].sort((a, b) => a - b)).toEqual(order)
+      expect(yaml).toContain("git add package.json package-lock.json")
+    })
+
+    it("ships a configure script that is valid JavaScript", () => {
+      expect(() => new Function("require", buildConfigureUpdatesScript())).not.toThrow()
     })
   })
 

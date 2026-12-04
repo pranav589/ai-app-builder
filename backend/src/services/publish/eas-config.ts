@@ -17,6 +17,15 @@ export function profileName(
   throw new Error(`Invalid platform/format combination: ${platform}/${format}`)
 }
 
+/** The EAS Update channel production builds listen on, and updates are published to. */
+export const UPDATE_CHANNEL = "production"
+
+// Expo works out a build's runtime version from its native make-up, so an update that needs a native change never
+// reaches a build it would break (docs.expo.dev/versions/latest/sdk/updates, runtime version policies).
+const RUNTIME_VERSION = { policy: "fingerprint" }
+
+export const updatesUrl = (easProjectId: string) => `https://u.expo.dev/${easProjectId}`
+
 export function buildEasJson(): string {
   const easConfig = {
     cli: {
@@ -31,6 +40,7 @@ export function buildEasJson(): string {
         // missing/out-of-sync lockfile. Disable that enforcement so it falls back
         // to a normal `npm install`.
         env: { EAS_NO_FROZEN_LOCKFILE: "1" },
+        channel: UPDATE_CHANNEL,
         android: {
           buildType: "app-bundle",
         },
@@ -38,6 +48,7 @@ export function buildEasJson(): string {
       "production-apk": {
         autoIncrement: true,
         env: { EAS_NO_FROZEN_LOCKFILE: "1" },
+        channel: UPDATE_CHANNEL,
         android: {
           buildType: "apk",
         },
@@ -45,6 +56,7 @@ export function buildEasJson(): string {
       "production-ipa": {
         autoIncrement: true,
         env: { EAS_NO_FROZEN_LOCKFILE: "1" },
+        channel: UPDATE_CHANNEL,
         ios: {
           buildConfiguration: "Release",
         },
@@ -88,6 +100,8 @@ export function patchAppJsonForPublish(
   const expo: Record<string, unknown> = {
     ...rawExpo,
     version,
+    runtimeVersion: RUNTIME_VERSION,
+    ...(identity.easProjectId ? { updates: { ...(rawExpo.updates as object | undefined), url: updatesUrl(identity.easProjectId) } } : {}),
     android: {
       ...rawAndroid,
       package: identity.androidPackage,
@@ -156,15 +170,21 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Add expo-updates
+        # Lets the build receive over-the-air updates. expo install picks the version that matches the app's SDK.
+        # expo-linking too: expo-router needs it as a peer, and --legacy-peer-deps skips peers while EAS's own install
+        # adds them, which made the runner's and EAS's fingerprints (the runtime version) differ.
+        run: npx expo install expo-updates expo-linking -- --legacy-peer-deps
+
       - name: Commit regenerated lockfile if out of sync
         # EAS Build runs "npm ci", which fails if package-lock.json doesn't exactly match
         # package.json. We never commit a lockfile ourselves, so make sure the one npm just
         # generated above is pushed back before eas build runs, so EAS always sees one in sync.
         run: |
-          if ! git diff --quiet -- package-lock.json; then
+          if ! git diff --quiet -- package.json package-lock.json; then
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add package-lock.json
+            git add package.json package-lock.json
             git commit -m "chore: sync package-lock.json for EAS build [skip ci]"
             git push origin HEAD:\${{ github.ref_name }}
           else
@@ -175,6 +195,9 @@ jobs:
         run: |
           eas whoami || true
           eas init --non-interactive --force 2>&1 || true
+
+      - name: Configure updates
+        run: node .github/scripts/configure-updates.js
 
       - name: Run EAS Build
         id: eas-build
@@ -194,6 +217,25 @@ jobs:
           GITHUB_REPOSITORY: \${{ github.repository }}
           GITHUB_RUN_ID: \${{ github.run_id }}
         run: node .github/scripts/report-build.js
+`
+}
+
+/**
+ * Runs in CI after `eas init`: points app.json's update URL at the EAS project, which on a project's first build only
+ * exists from that moment on. Leaves app.json alone when there is no project id to use.
+ */
+export function buildConfigureUpdatesScript(): string {
+  return `const fs = require("node:fs")
+const app = JSON.parse(fs.readFileSync("app.json", "utf8"))
+const projectId = app.expo && app.expo.extra && app.expo.extra.eas && app.expo.extra.eas.projectId
+if (!projectId) {
+  console.log("No EAS project id in app.json; leaving updates unconfigured")
+} else {
+  app.expo.runtimeVersion = app.expo.runtimeVersion || ${JSON.stringify(RUNTIME_VERSION)}
+  app.expo.updates = Object.assign({}, app.expo.updates, { url: "https://u.expo.dev/" + projectId })
+  fs.writeFileSync("app.json", JSON.stringify(app, null, 2) + "\\n")
+  console.log("Updates configured for EAS project", projectId)
+}
 `
 }
 

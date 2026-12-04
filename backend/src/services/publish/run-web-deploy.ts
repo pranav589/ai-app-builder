@@ -12,6 +12,7 @@ import {
   patchAppJsonForWebDeploy,
 } from "./eas-web-config"
 import { markWebDispatched, markWebFailed } from "./web-deploy"
+import { publishWebhookUrl } from "./publish-context"
 
 export type RunWebDeployOptions = {
   projectId: string
@@ -53,15 +54,7 @@ export async function runWebDeploy(opts: RunWebDeployOptions): Promise<void> {
     exportFiles["eas.json"] = buildEasJson()
     exportFiles[".github/workflows/eas-web-deploy.yml"] = buildWebDeployWorkflowYaml()
 
-    // Reuses PUBLISH_WEBHOOK_URL's host (e.g. a Cloudflare/ngrok tunnel in local dev) so the web
-    // deploy webhook stays reachable without needing a second tunnel URL configured separately.
-    const webhookUrl =
-      process.env.PUBLISH_WEB_WEBHOOK_URL ||
-      (process.env.PUBLISH_WEBHOOK_URL
-        ? process.env.PUBLISH_WEBHOOK_URL.replace(/\/api\/publish\/webhook\/?$/, "/api/publish/web-webhook")
-        : process.env.NEXT_PUBLIC_APP_URL
-        ? `${process.env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, "")}/api/publish/web-webhook`
-        : "http://localhost:3000/api/publish/web-webhook")
+    const webhookUrl = publishWebhookUrl("web-webhook", process.env.PUBLISH_WEB_WEBHOOK_URL)
     exportFiles[".github/scripts/report-web-deploy.js"] = buildWebDeployReportScript({ webhookUrl })
 
     const [linked] = await db

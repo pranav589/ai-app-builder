@@ -377,6 +377,8 @@ export const builds = pgTable(
     artifactUrl: text("artifact_url"),
     error: text("error"),
     needsIosCredentials: integer("needs_ios_credentials").notNull().default(0),
+    /** services/publish/native-hash.ts of what was built: an OTA update must match it. Null for builds before OTA. */
+    nativeHash: text("native_hash"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     dispatchedAt: timestamp("dispatched_at", { withTimezone: true }),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
@@ -391,6 +393,43 @@ export const builds = pgTable(
 
 export type BuildRow = typeof builds.$inferSelect;
 export type NewBuildRow = typeof builds.$inferInsert;
+
+export type OtaUpdateStatus = "queued" | "dispatching" | "publishing" | "ready" | "failed";
+
+// An over-the-air update (EAS Update) pushed to the project's installed production builds. Published by a GitHub
+// Actions workflow in the creator's repo, like builds; one in flight per project.
+export const otaUpdates = pgTable(
+  "ota_updates",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    message: text("message").notNull(),
+    status: text("status").$type<OtaUpdateStatus>().notNull().default("queued"),
+    /** Equal to the native hash of the build it targets (checked before publishing). */
+    nativeHash: text("native_hash").notNull(),
+    /** The EAS update group id, once published. */
+    groupId: text("group_id"),
+    workflowRunId: text("workflow_run_id"),
+    workflowRunUrl: text("workflow_run_url"),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    dispatchedAt: timestamp("dispatched_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("ota_updates_one_active_per_project")
+      .on(t.projectId)
+      .where(sql`status in ('queued', 'dispatching', 'publishing')`),
+    index("ota_updates_project_created").on(t.projectId, t.createdAt),
+  ]
+);
+
+export type OtaUpdateRow = typeof otaUpdates.$inferSelect;
 
 export const projectAppIdentities = pgTable("project_app_identities", {
   projectId: text("project_id")
