@@ -6,6 +6,7 @@ import {
   buildWorkflowYaml,
   patchAppJsonForPublish,
   profileName,
+  saveReportJs,
 } from "../eas-config"
 
 describe("eas-config", () => {
@@ -143,6 +144,15 @@ describe("eas-config", () => {
       expect(script).toContain("https://example.com/api/publish/webhook")
       expect(script).toContain("x-publish-signature")
       expect(script).toContain("PUBLISH_WEBHOOK_SECRET")
+    })
+  })
+
+  describe("saveReportJs", () => {
+    it("logs a failed save and carries on to the post", () => {
+      const fs = { writeFileSync: () => { throw new Error("disk full") } }
+      const console = { error: () => {} }
+      const run = new Function("fs", "console", "body", `${saveReportJs("body")}; return "posted"`)
+      expect(run(fs, console, "{}")).toBe("posted")
     })
   })
 })

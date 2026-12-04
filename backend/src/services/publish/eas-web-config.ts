@@ -1,4 +1,4 @@
-import type { AppIdentity } from "./eas-config"
+import { saveReportJs, type AppIdentity } from "./eas-config"
 
 export function patchAppJsonForWebDeploy(
   appJsonText: string,
@@ -374,7 +374,7 @@ async function main() {
   console.log("Reporting deploy result:", bodyStr)
 
   // Saved first: if the post below fails, Tendril reads it from the run's artifact instead.
-  fs.writeFileSync("tendril-report.json", bodyStr)
+  ${saveReportJs("bodyStr")}
   await postPayload(bodyStr, secret)
 }
 
