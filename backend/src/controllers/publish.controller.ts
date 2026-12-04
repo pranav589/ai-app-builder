@@ -15,6 +15,11 @@ import {
 } from "../services/publish/publish.service"
 import { ExpoConnectError } from "../services/publish/expo-connect"
 
+/** A webhook route's body as the exact text that was signed (the route is mounted with express.raw). */
+export function webhookBody(req: Request): string {
+  return Buffer.isBuffer(req.body) ? req.body.toString("utf8") : typeof req.body === "string" ? req.body : JSON.stringify(req.body)
+}
+
 export async function expoStatus(req: Request, res: Response, next: NextFunction) {
   try {
     const result = await getExpoUserStatus(req.user?.id)
@@ -105,7 +110,7 @@ export async function triggerWebDeploy(req: Request, res: Response, next: NextFu
 
 export async function webhook(req: Request, res: Response, next: NextFunction) {
   try {
-    const raw = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : typeof req.body === "string" ? req.body : JSON.stringify(req.body)
+    const raw = webhookBody(req)
     const sigHeader = String(req.headers["x-publish-signature"] || "")
     const result = await handlePublishWebhookEvent(raw, sigHeader)
     res.json(result)
@@ -116,7 +121,7 @@ export async function webhook(req: Request, res: Response, next: NextFunction) {
 
 export async function webWebhook(req: Request, res: Response, next: NextFunction) {
   try {
-    const raw = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : typeof req.body === "string" ? req.body : JSON.stringify(req.body)
+    const raw = webhookBody(req)
     const sigHeader = String(req.headers["x-publish-signature"] || "")
     const result = await handleWebWebhookEvent(raw, sigHeader)
     res.json(result)

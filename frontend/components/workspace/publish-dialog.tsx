@@ -17,6 +17,7 @@ import {
   KeyRound,
   RefreshCw,
   Rocket,
+  Send,
   Smartphone,
   Square,
   Store,
@@ -43,6 +44,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { StoreReadinessNote, StoreSettingsPanel } from "./store-settings-panel"
+import { UpdatesPanel } from "./updates-panel"
 
 const SEMVER_REGEX = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/
 
@@ -130,7 +132,7 @@ export function PublishDialog({
   const [format, setFormat] = React.useState<BuildFormat>("apk")
   const [version, setVersion] = React.useState("1.0.0")
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null)
-  const [activeTab, setActiveTab] = React.useState<"mobile" | "web" | "store">("mobile")
+  const [activeTab, setActiveTab] = React.useState<"mobile" | "web" | "updates" | "store">("mobile")
   const [copiedUrl, setCopiedUrl] = React.useState(false)
 
   const handleCopyUrl = (url: string) => {
@@ -313,7 +315,7 @@ export function PublishDialog({
 
         <Tabs
           value={activeTab}
-          onValueChange={(val) => setActiveTab(val as "mobile" | "web" | "store")}
+          onValueChange={(val) => setActiveTab(val as "mobile" | "web" | "updates" | "store")}
           className="flex flex-col flex-1 min-h-0 min-w-0 w-full overflow-hidden"
         >
           <TabsList variant="line" className="h-10 w-full shrink-0 justify-start gap-6 border-b border-border p-0">
@@ -324,6 +326,10 @@ export function PublishDialog({
             <TabsTrigger value="web" className="flex-none gap-1.5 px-0.5 after:bottom-[-1px] focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none">
               <Globe className="size-3.5" />
               Web
+            </TabsTrigger>
+            <TabsTrigger value="updates" className="flex-none gap-1.5 px-0.5 after:bottom-[-1px] focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none">
+              <Send className="size-3.5" />
+              Updates
             </TabsTrigger>
             <TabsTrigger value="store" className="flex-none gap-1.5 px-0.5 after:bottom-[-1px] focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none">
               <Store className="size-3.5" />
@@ -1051,6 +1057,10 @@ export function PublishDialog({
             </div>
           </TabsContent>
 
+          <TabsContent value="updates" className="flex-1 min-h-0 min-w-0 flex flex-col pt-3 overflow-hidden">
+            <UpdatesPanel projectId={projectId} />
+          </TabsContent>
+
           <TabsContent value="store" className="flex-1 min-h-0 min-w-0 flex flex-col pt-3 overflow-hidden">
             <StoreSettingsPanel projectId={projectId} />
           </TabsContent>
@@ -1060,7 +1070,7 @@ export function PublishDialog({
           <Button variant="ghost" className="h-10 px-4 text-sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          {activeTab === "store" ? null : activeTab === "mobile" ? (
+          {activeTab === "store" || activeTab === "updates" ? null : activeTab === "mobile" ? (
             <Button className="h-10 gap-2 px-5 text-sm" disabled={!canPublish} onClick={() => publishMutation.mutate()}>
               {publishMutation.isPending && <Spinner className="size-4" />}
               <Rocket className="size-4" />

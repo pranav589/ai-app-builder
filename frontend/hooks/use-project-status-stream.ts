@@ -3,16 +3,17 @@
 import * as React from "react"
 import { useQueryClient } from "@tanstack/react-query"
 
-type StatusEvent = { table: "device_builds" | "builds" | "web_deployments" | "web_deploy_runs" } | { resync: true }
+type StatusEvent = { table: "device_builds" | "builds" | "web_deployments" | "web_deploy_runs" | "ota_updates" } | { resync: true }
 
 const KEYS = {
   device_builds: "device-build",
   builds: "project-builds",
   web_deployments: "project-web-deploy",
   web_deploy_runs: "project-web-deploy",
+  ota_updates: "project-updates",
 } as const
 
-const ALL_KEYS = ["device-build", "project-builds", "project-web-deploy"] as const
+const ALL_KEYS = ["device-build", "project-builds", "project-web-deploy", "project-updates"] as const
 
 const QUIET_MS = 300
 const MAX_WAIT_MS = 1000

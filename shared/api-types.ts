@@ -260,3 +260,23 @@ export interface StoreSettingsUpdate {
   permissionText?: Record<string, string>
   bundleId?: string
 }
+
+export type OtaUpdateStatus = "queued" | "dispatching" | "publishing" | "ready" | "failed"
+
+/** An over-the-air update pushed to the project's installed production builds. */
+export interface OtaUpdateRow {
+  id: string
+  message: string
+  status: OtaUpdateStatus
+  groupId: string | null
+  workflowRunUrl: string | null
+  error: string | null
+  createdAt: string
+  finishedAt: string | null
+}
+
+/** GET /api/projects/:id/updates. `build` is the installed build updates reach; null until one exists. */
+export interface OtaUpdatesView {
+  updates: OtaUpdateRow[]
+  build: { id: string; platform: BuildPlatform; version: string; finishedAt: string | null } | null
+}

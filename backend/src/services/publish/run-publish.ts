@@ -5,19 +5,10 @@ import {
   type BuildFormat,
   type BuildPlatform,
 } from "@/db"
-import { readAppDoc } from "@app/shared/app-runtime/app-doc"
-import { buildExportFileMap } from "@/lib/app-project/zip-export"
-import { workspaceFromDoc } from "@/lib/verify/workspace"
-import { ensureAppIdentity } from "./app-identity"
+import { nativeExportFiles } from "./native-export"
 import { markDispatched, markFailed } from "./builds"
 import { dispatchProjectWorkflow } from "./dispatch"
-import {
-  buildEasJson,
-  buildReportScript,
-  buildWorkflowYaml,
-  patchAppJsonForPublish,
-  profileName,
-} from "./eas-config"
+import { buildReportScript, buildWorkflowYaml, profileName } from "./eas-config"
 
 export type PublishBuildOptions = {
   projectId: string
@@ -51,19 +42,7 @@ export async function publishBuild(opts: PublishBuildOptions): Promise<void> {
   } = opts
 
   try {
-    const doc = readAppDoc(previewScreens)
-    const { files } = workspaceFromDoc(doc)
-    const appJsonText = files["app.json"] || ""
-
-    const identity = await ensureAppIdentity(projectId, userId, appJsonText)
-
-    const { files: exportFiles, binaries: exportBinaries } = await buildExportFileMap(projectId, projectName, files)
-    exportFiles["app.json"] = patchAppJsonForPublish(
-      exportFiles["app.json"] || appJsonText,
-      identity,
-      version
-    )
-    exportFiles["eas.json"] = buildEasJson()
+    const { files: exportFiles, binaries: exportBinaries, nativeHash } = await nativeExportFiles({ projectId, userId, projectName, previewScreens, version })
     exportFiles[".github/workflows/eas-build.yml"] = buildWorkflowYaml()
 
     const webhookUrl =
@@ -99,7 +78,7 @@ export async function publishBuild(opts: PublishBuildOptions): Promise<void> {
         format,
         profile,
       },
-      onDispatched: (info) => markDispatched(buildId, info),
+      onDispatched: (info) => markDispatched(buildId, { ...info, nativeHash }),
       onFailed: (error) => markFailed(buildId, { error }),
     })
   } catch (err) {

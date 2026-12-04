@@ -1,7 +1,6 @@
 import { and, eq } from "drizzle-orm"
 import { db, projectGithubLinks, projects, webDeployRuns, type BuildFormat, type BuildPlatform } from "@/db"
-import { GithubApiError } from "../github/api"
-import { getAccess as getGithubAccess, markRevoked as markGithubRevoked } from "../github/connect"
+import { getAccess as getGithubAccess } from "../github/connect"
 import { cancelActiveBuild, createQueuedBuild, getActiveBuildForTarget, getBuild, listBuildsForProject, markFailed, markReady } from "./builds"
 import {
   ExpoConnectError,
@@ -12,6 +11,7 @@ import {
   saveToken,
 } from "./expo-connect"
 import { publishBuild } from "./run-publish"
+import { requirePublishContext, requireWorkflowScope, runPublishAndMapErrors } from "./publish-context"
 import { assertProjectBuilt } from "../app-project/zip-export"
 import { runWebDeploy } from "./run-web-deploy"
 import { cancelWebDeployment, claimWebDeployment, getWebDeployment, listWebDeployRuns, markWebBuilding, markWebDeploying, markWebFailed, markWebReady } from "./web-deploy"
@@ -19,52 +19,6 @@ import { updateEasProject } from "./app-identity"
 import { verifyPublishWebhookSignature } from "./webhook-auth"
 
 const SEMVER_REGEX = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/
-
-/** The connected GitHub token needs 'workflow' scope to dispatch an Actions build/deploy. */
-function requireWorkflowScope(scope: string) {
-  const scopes = scope.split(/[\s,]+/)
-  if (!scopes.includes("workflow")) {
-    throw Object.assign(
-      new Error(
-        "GitHub Actions workflow permission ('workflow' scope) is required to publish builds. Please reconnect your GitHub account in the Push dialog to grant workflow permissions."
-      ),
-      { status: 409, code: "github_workflow_scope_missing" }
-    )
-  }
-}
-
-/**
- * Awaits the actual publish/web-deploy dispatch (it was fire-and-forget here before, which
- * silently dropped this exact error mapping and the revoked-token bookkeeping -- the old
- * Next.js route awaited it too, for the same reason: the caller needs to know right away
- * whether the dispatch itself failed, not just that a build/run row was queued).
- */
-async function runPublishAndMapErrors(userId: string, run: () => Promise<unknown>) {
-  try {
-    await run()
-  } catch (err) {
-    if (err instanceof GithubApiError) {
-      if (err.status === 401 || err.code === "auth_expired") {
-        await markGithubRevoked(userId)
-        throw Object.assign(new Error("GitHub authorization has expired. Please reconnect GitHub."), {
-          status: 401,
-          code: "github_auth_expired",
-        })
-      }
-      if (err.status === 404) {
-        throw Object.assign(
-          new Error("GitHub returned 404 Not Found. This usually occurs when GitHub token lacks the 'workflow' scope. Please reconnect GitHub in the Push dialog."),
-          { status: 502, code: "github_not_found" }
-        )
-      }
-      throw Object.assign(new Error(err.message), { status: 502, code: err.code || "github_error" })
-    }
-    throw Object.assign(new Error(err instanceof Error ? err.message : "Failed to publish build"), {
-      status: 500,
-      code: "publish_failed",
-    })
-  }
-}
 
 export async function saveExpoUserToken(userId: string, token: string) {
   return await saveToken(userId, token)
@@ -100,35 +54,7 @@ export async function startProjectBuild(userId: string, projectId: string, body:
     throw Object.assign(new Error("Version must be a valid semver string (e.g. 1.0.0)."), { status: 400, code: "invalid_version" })
   }
 
-  const [project] = await db
-    .select({ name: projects.name, previewScreens: projects.previewScreens })
-    .from(projects)
-    .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
-    .limit(1)
-
-  if (!project) throw Object.assign(new Error("Project not found."), { status: 404 })
-  assertProjectBuilt(project.previewScreens)
-
-  const [linked] = await db
-    .select()
-    .from(projectGithubLinks)
-    .where(and(eq(projectGithubLinks.projectId, projectId), eq(projectGithubLinks.userId, userId)))
-    .limit(1)
-
-  if (!linked) {
-    throw Object.assign(new Error("Project is not linked to GitHub. Please push to GitHub first before publishing."), { status: 409, code: "not_linked" })
-  }
-
-  const githubAccess = await getGithubAccess(userId)
-  if (!githubAccess) {
-    throw Object.assign(new Error("GitHub account not connected or authorization expired."), { status: 409, code: "github_not_connected" })
-  }
-  requireWorkflowScope(githubAccess.scope)
-
-  const expoAccess = await getExpoAccess(userId)
-  if (!expoAccess) {
-    throw Object.assign(new Error("Expo account not connected."), { status: 409, code: "expo_not_connected" })
-  }
+  const { project, linked, githubAccess, expoAccess } = await requirePublishContext(userId, projectId)
 
   const active = await getActiveBuildForTarget(projectId, platform, format)
   if (active) {
@@ -257,35 +183,7 @@ export async function getWebDeploymentStatus(projectId: string) {
 }
 
 export async function triggerWebDeployment(userId: string, projectId: string) {
-  const [project] = await db
-    .select({ name: projects.name, previewScreens: projects.previewScreens })
-    .from(projects)
-    .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
-    .limit(1)
-
-  if (!project) throw Object.assign(new Error("Project not found."), { status: 404 })
-  assertProjectBuilt(project.previewScreens)
-
-  const [linked] = await db
-    .select()
-    .from(projectGithubLinks)
-    .where(and(eq(projectGithubLinks.projectId, projectId), eq(projectGithubLinks.userId, userId)))
-    .limit(1)
-
-  if (!linked) {
-    throw Object.assign(new Error("Project is not linked to GitHub. Please push to GitHub first before publishing."), { status: 409, code: "not_linked" })
-  }
-
-  const githubAccess = await getGithubAccess(userId)
-  if (!githubAccess) {
-    throw Object.assign(new Error("GitHub account not connected or authorization expired."), { status: 409, code: "github_not_connected" })
-  }
-  requireWorkflowScope(githubAccess.scope)
-
-  const expoAccess = await getExpoAccess(userId)
-  if (!expoAccess) {
-    throw Object.assign(new Error("Expo account not connected."), { status: 409, code: "expo_not_connected" })
-  }
+  const { project, linked, githubAccess, expoAccess } = await requirePublishContext(userId, projectId)
 
   const claim = await claimWebDeployment({
     projectId,

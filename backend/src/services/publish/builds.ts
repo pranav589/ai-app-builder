@@ -77,6 +77,7 @@ export async function markDispatched(
   opts: {
     workflowRunId?: string | null
     workflowRunUrl?: string | null
+    nativeHash?: string
   }
 ): Promise<void> {
   const [existing] = await db.select().from(builds).where(eq(builds.id, buildId)).limit(1)
@@ -89,6 +90,7 @@ export async function markDispatched(
   }
   if (opts.workflowRunId !== undefined) values.workflowRunId = opts.workflowRunId
   if (opts.workflowRunUrl !== undefined) values.workflowRunUrl = opts.workflowRunUrl
+  if (opts.nativeHash !== undefined) values.nativeHash = opts.nativeHash
 
   if (Object.keys(values).length > 0) {
     await db.update(builds).set(values).where(eq(builds.id, buildId))
