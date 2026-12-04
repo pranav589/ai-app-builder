@@ -41,12 +41,11 @@ export async function runWebDeploy(opts: RunWebDeployOptions): Promise<void> {
 
   try {
     const doc = readAppDoc(previewScreens)
-    const { files } = workspaceFromDoc(doc)
-    const appJsonText = files["app.json"] || ""
+    const appJsonText = workspaceFromDoc(doc).files["app.json"] || ""
 
     const identity = await ensureAppIdentity(projectId, userId, appJsonText)
 
-    const { files: exportFiles, binaries: exportBinaries } = await buildExportFileMap(projectId, projectName, files)
+    const { files: exportFiles, binaries: exportBinaries } = await buildExportFileMap(projectId, projectName, doc)
     exportFiles["app.json"] = patchAppJsonForWebDeploy(
       exportFiles["app.json"] || appJsonText,
       identity

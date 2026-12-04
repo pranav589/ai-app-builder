@@ -18,11 +18,11 @@ export async function nativeExportFiles(opts: {
   previewScreens: unknown
   version: string
 }): Promise<{ files: FileMap; binaries: BinaryMap; nativeHash: string }> {
-  const { files: workspace } = workspaceFromDoc(readAppDoc(opts.previewScreens))
-  const appJsonText = workspace["app.json"] || ""
+  const doc = readAppDoc(opts.previewScreens)
+  const appJsonText = workspaceFromDoc(doc).files["app.json"] || ""
   const identity = await ensureAppIdentity(opts.projectId, opts.userId, appJsonText)
 
-  const { files, binaries } = await buildExportFileMap(opts.projectId, opts.projectName, workspace)
+  const { files, binaries } = await buildExportFileMap(opts.projectId, opts.projectName, doc)
   files["app.json"] = patchAppJsonForPublish(files["app.json"] || appJsonText, identity, opts.version)
   files["eas.json"] = buildEasJson()
   files[".github/scripts/configure-updates.js"] = buildConfigureUpdatesScript()

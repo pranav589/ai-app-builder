@@ -8,22 +8,24 @@ import {
   listReposForUser,
   streamPushProject,
 } from "../services/github/github.service"
+import { importFromGithub } from "../services/github/import"
 import { pullFromGithub } from "../services/github/pull"
 import { FRONTEND_URL } from "../services/frontend-url"
+
+/** Where the OAuth flow returns to: the project's workspace, or the home page when it started there (importing). */
+function backUrl(projectId: string, q: Record<string, string>) {
+  const u = new URL(projectId ? `${FRONTEND_URL}/workspace/${encodeURIComponent(projectId)}` : `${FRONTEND_URL}/`)
+  for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v)
+  return u.toString()
+}
 
 
 export async function connect(req: Request, res: Response, next: NextFunction) {
   try {
     const projectId = String(req.query.projectId || "")
 
-    const backUrl = (q: Record<string, string>) => {
-      const u = new URL(`${FRONTEND_URL}/workspace/${encodeURIComponent(projectId)}`)
-      for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v)
-      return u.toString()
-    }
-
     if (!isConnectConfigured()) {
-      res.redirect(303, backUrl({ github: "error", reason: "not_configured" }))
+      res.redirect(303, backUrl(projectId, { github: "error", reason: "not_configured" }))
       return
     }
 
@@ -31,7 +33,7 @@ export async function connect(req: Request, res: Response, next: NextFunction) {
     const access = await getAccess(req.user!.id)
     const hasAllScopes = Boolean(access) && GITHUB_SCOPE.split(/\s+/).every((s) => access!.scope.split(/[\s,]+/).includes(s))
     if (!isReconnect && access && hasAllScopes) {
-      res.redirect(303, backUrl({ github: "connected" }))
+      res.redirect(303, backUrl(projectId, { github: "connected" }))
       return
     }
 
@@ -65,21 +67,15 @@ export async function callback(req: Request, res: Response, next: NextFunction) 
       return
     }
 
-    const backUrl = (q: Record<string, string>) => {
-      const u = new URL(`${FRONTEND_URL}/workspace/${encodeURIComponent(state.p)}`)
-      for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v)
-      return u.toString()
-    }
-
     if (req.query.error) {
       const reason = req.query.error === "access_denied" ? "denied" : "failed"
-      res.redirect(303, backUrl({ github: "error", reason }))
+      res.redirect(303, backUrl(state.p, { github: "error", reason }))
       return
     }
 
     const code = String(req.query.code || "")
     if (!code) {
-      res.redirect(303, backUrl({ github: "error", reason: "failed" }))
+      res.redirect(303, backUrl(state.p, { github: "error", reason: "failed" }))
       return
     }
 
@@ -93,11 +89,11 @@ export async function callback(req: Request, res: Response, next: NextFunction) 
           : e instanceof ConnectError && (e.code === "incorrect_client_credentials" || e.code === "invalid_client")
             ? "not_configured"
             : "failed"
-      res.redirect(303, backUrl({ github: "error", reason }))
+      res.redirect(303, backUrl(state.p, { github: "error", reason }))
       return
     }
 
-    res.redirect(303, backUrl({ github: "connected" }))
+    res.redirect(303, backUrl(state.p, { github: "connected" }))
   } catch (err) {
     next(err)
   }
@@ -130,6 +126,14 @@ export async function getLink(req: Request, res: Response, next: NextFunction) {
       return
     }
     res.json(result)
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function importRepo(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await importFromGithub(req.user!.id, req.body ?? {}))
   } catch (err) {
     next(err)
   }

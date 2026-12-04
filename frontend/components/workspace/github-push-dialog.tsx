@@ -33,6 +33,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useGithubRepos, useGithubStatus } from "@/hooks/use-github"
 import { PullChanges, RemoteChanges } from "./github-sync"
 
 const PUSH_STEPS: { id: PushStep; label: string }[] = [
@@ -82,16 +83,7 @@ export function GithubPushDialog({
 }) {
   const queryClient = useQueryClient()
 
-  const statusQuery = useQuery({
-    queryKey: ["github-status"],
-    queryFn: async () => {
-      const res = await apiClient.get<{ configured: boolean; connected: boolean; login?: string }>(
-        "/api/github/status"
-      )
-      return res.data
-    },
-    enabled: open,
-  })
+  const statusQuery = useGithubStatus(open)
 
   const linkQuery = useQuery({
     queryKey: ["project-github", projectId],
@@ -110,24 +102,7 @@ export function GithubPushDialog({
     enabled: open && Boolean(statusQuery.data?.connected),
   })
 
-  const reposQuery = useQuery({
-    queryKey: ["github-repos"],
-    queryFn: async () => {
-      const res = await apiClient.get<{
-        repos: Array<{
-          id: number
-          name: string
-          full_name: string
-          owner: { login: string }
-          private: boolean
-          default_branch?: string
-          html_url: string
-        }>
-      }>("/api/github/repos")
-      return res.data
-    },
-    enabled: open && Boolean(statusQuery.data?.connected) && !linkQuery.data?.link,
-  })
+  const reposQuery = useGithubRepos(open && Boolean(statusQuery.data?.connected) && !linkQuery.data?.link)
 
   // Form states
   const [targetTab, setTargetTab] = React.useState<"create" | "existing">("create")

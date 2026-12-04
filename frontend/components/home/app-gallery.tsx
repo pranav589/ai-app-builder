@@ -9,6 +9,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { apiClient } from "@/lib/api-client"
+import { ImportFromGithub } from "./import-github-dialog"
 import { ProjectCard } from "./project-card"
 import { PublicProjectCard } from "./public-project-card"
 import { PublicPreviewDialog } from "./public-preview-dialog"
@@ -99,16 +100,19 @@ export function AppGallery() {
       <section id="gallery" className="mx-auto max-w-7xl scroll-mt-16 px-6 pb-24 lg:px-10">
         <div className="mb-10 flex items-center justify-between">
           <h2 className="text-3xl font-medium tracking-[-0.03em]">Your projects</h2>
-          <Button
-            variant="outline"
-            className="h-11 rounded-(--r-sm) px-6 text-base"
-            onClick={() => {
-              window.scrollTo({ top: 0, behavior: "smooth" })
-              document.querySelector<HTMLTextAreaElement>("textarea")?.focus({ preventScroll: true })
-            }}
-          >
-            <Plus /> New project
-          </Button>
+          <div className="flex items-center gap-3">
+            <ImportFromGithub />
+            <Button
+              variant="outline"
+              className="h-11 rounded-(--r-sm) px-6 text-base"
+              onClick={() => {
+                window.scrollTo({ top: 0, behavior: "smooth" })
+                document.querySelector<HTMLTextAreaElement>("textarea")?.focus({ preventScroll: true })
+              }}
+            >
+              <Plus /> New project
+            </Button>
+          </div>
         </div>
 
         {mine === null ? (
