@@ -15,6 +15,7 @@ class MockGithubApiError extends Error {
 }
 
 vi.mock("../api", () => ({
+  createBlob: vi.fn(),
   createRepo: vi.fn(),
   getRef: vi.fn(),
   createTree: vi.fn(),
@@ -70,6 +71,28 @@ describe("pushProject orchestration", () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it("uploads binary files as blobs and puts them in the tree by sha", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47])
+    vi.mocked(api.getRef).mockResolvedValueOnce({ ref: "refs/heads/main", object: { sha: "parent", type: "commit" } })
+    vi.mocked(api.createBlob).mockResolvedValueOnce({ sha: "blob_sha_icon" })
+    vi.mocked(api.createTree).mockResolvedValueOnce({ sha: "tree_sha" })
+    vi.mocked(api.createCommit).mockResolvedValueOnce({ sha: "c1", html_url: "", tree: { sha: "tree_sha" } })
+    vi.mocked(api.updateRef).mockResolvedValueOnce({ ref: "refs/heads/main", object: { sha: "c1", type: "commit" } })
+
+    await pushProject(token, {
+      target: { kind: "existing", owner: "o", name: "r" },
+      branch: { mode: "existing" },
+      message: "m",
+      files,
+      binaries: { "assets/store/icon.png": png },
+    })
+
+    expect(api.createBlob).toHaveBeenCalledWith(token, "o", "r", png)
+    const tree = vi.mocked(api.createTree).mock.calls[0][3]
+    expect(tree).toContainEqual({ path: "assets/store/icon.png", mode: "100644", type: "blob", sha: "blob_sha_icon" })
+    expect(tree).toContainEqual({ path: "README.md", mode: "100644", type: "blob", content: "# Readme" })
   })
 
   it("scenario 1: pushes to a new empty repository (no parent commit, creates branch ref)", async () => {

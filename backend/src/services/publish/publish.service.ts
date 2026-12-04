@@ -12,6 +12,7 @@ import {
   saveToken,
 } from "./expo-connect"
 import { publishBuild } from "./run-publish"
+import { assertProjectBuilt } from "../app-project/zip-export"
 import { runWebDeploy } from "./run-web-deploy"
 import { cancelWebDeployment, claimWebDeployment, getWebDeployment, listWebDeployRuns, markWebBuilding, markWebDeploying, markWebFailed, markWebReady } from "./web-deploy"
 import { updateEasProject } from "./app-identity"
@@ -106,6 +107,7 @@ export async function startProjectBuild(userId: string, projectId: string, body:
     .limit(1)
 
   if (!project) throw Object.assign(new Error("Project not found."), { status: 404 })
+  assertProjectBuilt(project.previewScreens)
 
   const [linked] = await db
     .select()
@@ -214,6 +216,7 @@ export async function retryBuild(userId: string, projectId: string, buildId: str
     .limit(1)
 
   if (!project) throw Object.assign(new Error("Project not found."), { status: 404 })
+  assertProjectBuilt(project.previewScreens)
 
   const newBuildId = crypto.randomUUID()
   const queuedBuild = await createQueuedBuild({
@@ -261,6 +264,7 @@ export async function triggerWebDeployment(userId: string, projectId: string) {
     .limit(1)
 
   if (!project) throw Object.assign(new Error("Project not found."), { status: 404 })
+  assertProjectBuilt(project.previewScreens)
 
   const [linked] = await db
     .select()

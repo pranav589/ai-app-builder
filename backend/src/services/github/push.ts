@@ -1,5 +1,7 @@
 import type { FileMap } from "@app/shared/verify/types"
+import type { BinaryMap } from "../app-project/zip-export"
 import {
+  createBlob,
   createCommit,
   createRef,
   createRepo,
@@ -26,6 +28,7 @@ export type PushOptions = {
   branch: PushBranch
   message: string
   files: FileMap
+  binaries?: BinaryMap
   linked?: { repoOwner: string; repoName: string; lastBranch: string; lastCommitSha?: string | null } | null
   onProgress?: (step: PushStep) => void
 }
@@ -53,7 +56,7 @@ export function defaultCommitMessage(fileCount: number, projectName: string, isF
 }
 
 export async function pushProject(token: string, opts: PushOptions): Promise<PushResult> {
-  const { target, branch, message, files, linked, onProgress } = opts
+  const { target, branch, message, files, binaries = {}, linked, onProgress } = opts
 
   // 1. resolving-repo
   onProgress?.("resolving-repo")
@@ -110,10 +113,15 @@ export async function pushProject(token: string, opts: PushOptions): Promise<Pus
 
   // 3. building-tree (no base_tree: full-tree overwrite)
   onProgress?.("building-tree")
-  const treeEntries = buildTreeEntries(files)
+  const makeTree = async () => {
+    const blobs = await Promise.all(
+      Object.entries(binaries).map(async ([path, bytes]): Promise<TreeEntry> => ({ path, mode: "100644", type: "blob", sha: (await createBlob(token, owner, repoName, bytes)).sha }))
+    )
+    return createTree(token, owner, repoName, [...buildTreeEntries(files), ...blobs])
+  }
   let tree: { sha: string }
   try {
-    tree = await createTree(token, owner, repoName, treeEntries)
+    tree = await makeTree()
   } catch (err) {
     if (
       err instanceof GithubApiError &&
@@ -124,7 +132,7 @@ export async function pushProject(token: string, opts: PushOptions): Promise<Pus
       const init = await initEmptyRepo(token, owner, repoName, targetBranch)
       parentCommitSha = init.commitSha
       existingRefExists = true
-      tree = await createTree(token, owner, repoName, treeEntries)
+      tree = await makeTree()
     } else {
       throw err
     }

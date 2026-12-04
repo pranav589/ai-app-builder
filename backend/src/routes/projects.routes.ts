@@ -12,12 +12,16 @@ import * as githubController from "../controllers/github.controller"
 import * as publishController from "../controllers/publish.controller"
 import * as exportController from "../controllers/export.controller"
 import * as projectEventsController from "../controllers/project-events.controller"
+import * as storeController from "../controllers/store.controller"
 import { MAX_ASSET_BYTES, MAX_ASSETS } from "@app/shared/project-rules"
 
 // Memory storage buffers every part before the controller runs, so these limits are what bound a request's memory:
 // the assets plus the design file, each capped at the asset size. The controller's own count and size checks only run
 // after everything is already in memory.
 const upload = multer({ limits: { fileSize: MAX_ASSET_BYTES, files: MAX_ASSETS + 1, fields: 10, parts: MAX_ASSETS + 11 } })
+
+// Store icon and splash: one PNG each, small enough to keep in memory.
+const storeImage = multer({ limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 5, parts: 6 } }).single("file")
 
 export const projectsRouter = Router()
 
@@ -66,6 +70,10 @@ projectsRouter.post("/:projectId/github/push", requireUser, requireTrustedOrigin
 // Publish
 projectsRouter.post("/:projectId/publish", requireUser, requireTrustedOriginJson, publishController.publishNative)
 projectsRouter.get("/:projectId/builds", requireUser, requireProjectOwner, publishController.listProjectBuilds)
+projectsRouter.get("/:projectId/store-settings", requireUser, requireProjectOwner, storeController.getSettings)
+projectsRouter.put("/:projectId/store-settings", requireUser, requireTrustedOriginJson, requireProjectOwner, storeController.putSettings)
+projectsRouter.post("/:projectId/store-settings/icon", requireUser, requireTrustedOrigin, requireProjectOwner, storeImage, storeController.uploadImage("icon"))
+projectsRouter.post("/:projectId/store-settings/splash", requireUser, requireTrustedOrigin, requireProjectOwner, storeImage, storeController.uploadImage("splash"))
 projectsRouter.post("/:projectId/builds/:buildId/retry", requireUser, requireTrustedOriginJson, publishController.retryProjectBuild)
 projectsRouter.post("/:projectId/builds/:buildId/stop", requireUser, requireTrustedOriginJson, requireProjectOwner, publishController.stopProjectBuild)
 projectsRouter.get("/:projectId/publish/web", requireUser, requireProjectOwner, publishController.getWebDeploy)

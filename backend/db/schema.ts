@@ -407,6 +407,25 @@ export const projectAppIdentities = pgTable("project_app_identities", {
 export type ProjectAppIdentityRow = typeof projectAppIdentities.$inferSelect;
 export type NewProjectAppIdentityRow = typeof projectAppIdentities.$inferInsert;
 
+// What the creator sets for the store build: home-screen name, icon and splash (S3 keys), the texts iOS shows when
+// the app asks for a permission, and the listing URLs. Applied to app.json on every export (services/store).
+export const projectStoreSettings = pgTable("project_store_settings", {
+  projectId: text("project_id")
+    .primaryKey()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  displayName: text("display_name"),
+  iconKey: text("icon_key"),
+  splashKey: text("splash_key"),
+  splashBackground: text("splash_background"),
+  privacyUrl: text("privacy_url"),
+  supportUrl: text("support_url"),
+  /** Keyed by permission id from shared/app-project/store-readiness.ts. */
+  permissionText: jsonb("permission_text").$type<Record<string, string>>().notNull().default({}),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type ProjectStoreSettingsRow = typeof projectStoreSettings.$inferSelect;
+
 export const expoConnections = pgTable("expo_connections", {
   userId: text("user_id")
     .primaryKey()

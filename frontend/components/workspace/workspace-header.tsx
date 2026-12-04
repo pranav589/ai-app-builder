@@ -308,6 +308,7 @@ export function WorkspaceHeader({
   tab,
   onTabChange,
   showTabs,
+  built,
 }: {
   projectId: string
   name: string
@@ -326,7 +327,10 @@ export function WorkspaceHeader({
   onTabChange: (tab: StageTab) => void
   /** Desktop only: small screens switch panes from a bottom bar instead. */
   showTabs: boolean
+  /** At least one screen has been built: before that an export can't run and a build would fail. */
+  built: boolean
 }) {
+  const notBuiltTitle = built ? undefined : "Build the app first: approve the plan to start."
   const [designOpen, setDesignOpen] = React.useState(false)
   // The tab's badge: how many files the current version changed.
   const currentVersion = useVersions(projectId).data?.current ?? null
@@ -443,13 +447,14 @@ export function WorkspaceHeader({
             <DropdownMenuGroup>
               <DropdownMenuLabel>Export code</DropdownMenuLabel>
               <DropdownMenuItem
-                disabled={zipMutation.isPending}
+                disabled={!built || zipMutation.isPending}
+                title={notBuiltTitle}
                 onClick={() => zipMutation.mutate()}
               >
                 {zipMutation.isPending ? <Spinner className="size-4" /> : <Download />}
                 Download as ZIP
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setGithubOpen(true)}>
+              <DropdownMenuItem disabled={!built} title={notBuiltTitle} onClick={() => setGithubOpen(true)}>
                 <Github /> Push to GitHub
               </DropdownMenuItem>
             </DropdownMenuGroup>
@@ -458,7 +463,8 @@ export function WorkspaceHeader({
 
         <Button
           className="hidden h-9 gap-2 px-4 font-semibold md:inline-flex"
-          title="Publish a native build (.apk / .aab / .ipa)"
+          title={notBuiltTitle ?? "Publish a native build (.apk / .aab / .ipa)"}
+          disabled={!built}
           onClick={() => setPublishOpen(true)}
         >
           <Rocket /> Publish

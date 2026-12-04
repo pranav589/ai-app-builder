@@ -1,3 +1,4 @@
+import type { BinaryMap } from "../app-project/zip-export"
 import { db, projectGithubLinks, type ProjectGithubLinkRow } from "@/db"
 import { dispatchWorkflow, getRepo, listWorkflowRuns } from "@/lib/github/api"
 import { pushProject } from "@/lib/github/push"
@@ -39,6 +40,7 @@ export async function dispatchProjectWorkflow(opts: {
   repoName: string
   linked: ProjectGithubLinkRow | undefined
   exportFiles: Record<string, string>
+  exportBinaries: BinaryMap
   commitMessage: string
   workflowFileName: string
   workflowInputs: Record<string, string>
@@ -58,6 +60,7 @@ export async function dispatchProjectWorkflow(opts: {
       branch: { mode: "new", name: targetBranch },
       message: opts.commitMessage,
       files: opts.exportFiles,
+      binaries: opts.exportBinaries,
       linked: opts.linked,
     })
 

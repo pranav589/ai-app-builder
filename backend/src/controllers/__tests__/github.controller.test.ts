@@ -6,7 +6,7 @@ const m = vi.hoisted(() => ({ getCurrentUser: vi.fn(), limit: vi.fn() }))
 vi.mock("../../services/current-user", async (orig) => ({ ...(await orig<typeof import("../../services/current-user")>()), getCurrentUser: m.getCurrentUser }))
 vi.mock("../../services/app-project/zip-export", async (orig) => ({
   ...(await orig<typeof import("../../services/app-project/zip-export")>()),
-  buildExportFileMap: async () => ({ "a.ts": "", "b.ts": "" }),
+  buildExportFileMap: async () => ({ files: { "a.ts": "", "b.ts": "" }, binaries: {} }),
 }))
 vi.mock("@/db", async (orig) => ({
   ...(await orig<typeof import("@/db")>()),

@@ -5,6 +5,7 @@ import { buildExportFileMap, excludeServerFromTsconfig, zipFileMap } from "../zi
 import { withBackend } from "../with-backend"
 
 vi.mock("../with-backend", () => ({ withBackend: vi.fn() }))
+vi.mock("../../store/store-settings.service", () => ({ storeExportFiles: vi.fn(async (_id: string, appJson: string) => ({ appJson, binaries: {} })) }))
 
 const notConnected = (files: Record<string, string>) => ({ files, provider: null })
 const connected = (files: Record<string, string>) => ({
@@ -23,7 +24,7 @@ describe("zip-export", () => {
       "package.json": '{"name": "test"}',
     }
     vi.mocked(withBackend).mockImplementation(async (_id, files) => notConnected(files))
-    const result = await buildExportFileMap("p1", "My Cool App", inputFiles)
+    const { files: result } = await buildExportFileMap("p1", "My Cool App", inputFiles)
 
     expect(result["app/index.tsx"]).toBe(inputFiles["app/index.tsx"])
     expect(result["package.json"]).toBe(inputFiles["package.json"])
@@ -37,7 +38,7 @@ describe("zip-export", () => {
 
   it("a connected app's ZIP/GitHub export also gets the self-host server, env templates and README steps", async () => {
     vi.mocked(withBackend).mockImplementation(async (_id, files) => connected(files))
-    const result = await buildExportFileMap("p1", "My Cool App", { "app/index.tsx": "x" }, { selfHost: true })
+    const { files: result } = await buildExportFileMap("p1", "My Cool App", { "app/index.tsx": "x" }, { selfHost: true })
 
     expect(result["lib/backend/index.ts"]).toBe("remote backend")
     expect(result["server/index.ts"]).toContain("createServer")
@@ -50,7 +51,7 @@ describe("zip-export", () => {
 
   it("a connected app's APK/web build gets the backend but not the server or its README", async () => {
     vi.mocked(withBackend).mockImplementation(async (_id, files) => connected(files))
-    const result = await buildExportFileMap("p1", "My Cool App", { "app/index.tsx": "x" })
+    const { files: result } = await buildExportFileMap("p1", "My Cool App", { "app/index.tsx": "x" })
 
     expect(result["lib/backend/index.ts"]).toBe("remote backend")
     expect(Object.keys(result).some((p) => p.startsWith("server/"))).toBe(false)
@@ -60,8 +61,13 @@ describe("zip-export", () => {
 
   it("an app that isn't connected gets no server even for a ZIP/GitHub export", async () => {
     vi.mocked(withBackend).mockImplementation(async (_id, files) => notConnected(files))
-    const result = await buildExportFileMap("p1", "My Cool App", { "app/index.tsx": "x" }, { selfHost: true })
+    const { files: result } = await buildExportFileMap("p1", "My Cool App", { "app/index.tsx": "x" }, { selfHost: true })
     expect(Object.keys(result).some((p) => p.startsWith("server/"))).toBe(false)
+  })
+
+  it("refuses a project that was never built, with a message the UI can show", async () => {
+    await expect(buildExportFileMap("p1", "My Cool App", {})).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/Build the app/) })
+    expect(withBackend).not.toHaveBeenCalled()
   })
 
   it("zipFileMap creates a valid ZIP buffer that can be loaded back", async () => {
@@ -80,6 +86,12 @@ describe("zip-export", () => {
     expect(readmeFile).not.toBeNull()
     expect(await indexFile!.async("string")).toBe("export default function Screen() {}")
     expect(await readmeFile!.async("string")).toBe("# Readme Content")
+  })
+
+  it("zipFileMap keeps binary files byte for byte", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff])
+    const unzipped = await JSZip.loadAsync(await zipFileMap({ "README.md": "x" }, { "assets/store/icon.png": png }))
+    expect(Buffer.from(await unzipped.file("assets/store/icon.png")!.async("uint8array"))).toEqual(png)
   })
 })
 

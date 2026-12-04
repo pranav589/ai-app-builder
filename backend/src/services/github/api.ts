@@ -10,12 +10,12 @@ export class GithubApiError extends Error {
   }
 }
 
+/** A text file inline (`content`), or any file by the sha of a blob made with createBlob. */
 export type TreeEntry = {
   path: string
   mode: "100644" | "100755" | "040000" | "160000" | "120000"
   type: "blob" | "tree" | "commit"
-  content: string
-}
+} & ({ content: string } | { sha: string })
 
 export type GithubRepo = {
   id: number
@@ -145,6 +145,15 @@ export async function getRef(token: string, owner: string, repo: string, ref: st
 
 export async function getCommit(token: string, owner: string, repo: string, commitSha: string): Promise<GithubCommit> {
   return githubFetch<GithubCommit>(token, `/repos/${owner}/${repo}/git/commits/${commitSha}`)
+}
+
+/** Uploads one file's bytes; inline tree content can only carry text. */
+export async function createBlob(token: string, owner: string, repo: string, content: Buffer): Promise<{ sha: string }> {
+  return githubFetch<{ sha: string }>(token, `/repos/${owner}/${repo}/git/blobs`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ content: content.toString("base64"), encoding: "base64" }),
+  })
 }
 
 export async function createTree(token: string, owner: string, repo: string, tree: TreeEntry[]): Promise<{ sha: string }> {

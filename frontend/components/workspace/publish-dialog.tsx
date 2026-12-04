@@ -19,6 +19,7 @@ import {
   Rocket,
   Smartphone,
   Square,
+  Store,
   Terminal,
 } from "lucide-react"
 
@@ -41,6 +42,7 @@ import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { StoreReadinessNote, StoreSettingsPanel } from "./store-settings-panel"
 
 const SEMVER_REGEX = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/
 
@@ -128,7 +130,7 @@ export function PublishDialog({
   const [format, setFormat] = React.useState<BuildFormat>("apk")
   const [version, setVersion] = React.useState("1.0.0")
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null)
-  const [activeTab, setActiveTab] = React.useState<"mobile" | "web">("mobile")
+  const [activeTab, setActiveTab] = React.useState<"mobile" | "web" | "store">("mobile")
   const [copiedUrl, setCopiedUrl] = React.useState(false)
 
   const handleCopyUrl = (url: string) => {
@@ -311,7 +313,7 @@ export function PublishDialog({
 
         <Tabs
           value={activeTab}
-          onValueChange={(val) => setActiveTab(val as "mobile" | "web")}
+          onValueChange={(val) => setActiveTab(val as "mobile" | "web" | "store")}
           className="flex flex-col flex-1 min-h-0 min-w-0 w-full overflow-hidden"
         >
           <TabsList variant="line" className="h-10 w-full shrink-0 justify-start gap-6 border-b border-border p-0">
@@ -323,6 +325,10 @@ export function PublishDialog({
               <Globe className="size-3.5" />
               Web
             </TabsTrigger>
+            <TabsTrigger value="store" className="flex-none gap-1.5 px-0.5 after:bottom-[-1px] focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none">
+              <Store className="size-3.5" />
+              Store
+            </TabsTrigger>
           </TabsList>
 
           <TabsContent
@@ -331,6 +337,7 @@ export function PublishDialog({
           >
             {/* Left: build form */}
             <div className="flex flex-col min-h-0 overflow-y-auto pr-1 space-y-4">
+              <StoreReadinessNote projectId={projectId} onOpenStore={() => setActiveTab("store")} />
               {isLinked && (
                 <div className="flex items-center gap-2 rounded-(--r-md) border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                   <GitBranch className="size-3.5 shrink-0 text-primary" />
@@ -1043,13 +1050,17 @@ export function PublishDialog({
               </div>
             </div>
           </TabsContent>
+
+          <TabsContent value="store" className="flex-1 min-h-0 min-w-0 flex flex-col pt-3 overflow-hidden">
+            <StoreSettingsPanel projectId={projectId} />
+          </TabsContent>
         </Tabs>
 
         <DialogFooter className="mx-0 mb-0 shrink-0 border-t border-border bg-transparent px-0 pt-4 pb-0">
           <Button variant="ghost" className="h-10 px-4 text-sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          {activeTab === "mobile" ? (
+          {activeTab === "store" ? null : activeTab === "mobile" ? (
             <Button className="h-10 gap-2 px-5 text-sm" disabled={!canPublish} onClick={() => publishMutation.mutate()}>
               {publishMutation.isPending && <Spinner className="size-4" />}
               <Rocket className="size-4" />

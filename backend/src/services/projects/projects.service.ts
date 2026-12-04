@@ -54,8 +54,8 @@ export async function getProjectExportZip(
 
   const doc = readAppDoc(project.previewScreens)
   const { files } = workspaceFromDoc(doc)
-  const exportFiles = await buildExportFileMap(project.id, project.name, files, { selfHost: true })
-  const zip = await zipFileMap(exportFiles)
+  const exported = await buildExportFileMap(project.id, project.name, files, { selfHost: true })
+  const zip = await zipFileMap(exported.files, exported.binaries)
   const filename = `${slug(project.name)}.zip`
 
   return { buffer: zip, filename }

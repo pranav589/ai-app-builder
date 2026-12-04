@@ -942,6 +942,8 @@ Download the full project as a standalone, runnable Expo project in a `.zip` arc
   - `Content-Type: application/zip`
   - `Content-Disposition: attachment; filename="<project-slug>.zip"`
   - `Cache-Control: no-store`
+- **Error 409** `{ "error": "Build the app before exporting or publishing it." }`: the project has no app files yet (its plan was never approved and built). The same 409 comes from `GET/POST .../github*`, `POST .../publish`, `POST .../builds/:buildId/retry` and `POST .../publish/web`; the publish routes check it before creating a build or deployment row. The workspace header disables Export and Publish until a screen has been built.
+- **Store settings** (icon, splash, name, permission texts) are applied to `app.json`, and the images are included under `assets/store/` (see "Store settings").
 - **Connected apps generated since the state-management redesign**: the stored project already has
   `lib/api.ts`/`lib/api-config.ts` and screens calling the REST routes above (connecting a backend
   converts them -- see `docs/architecture.md` §6), so the zip just contains those files as stored;
@@ -1258,6 +1260,51 @@ Serves a stored asset (image, etc.) by key, scoped to a project.
   `content-security-policy: default-src 'none'; sandbox`
 
 **Error 404** (plain text, not JSON): `Not found`
+
+---
+
+## Store settings
+
+Applied to every export (ZIP, GitHub push, native and web publish). Owner only (`404` otherwise).
+
+### `GET /api/projects/[projectId]/store-settings`
+**Auth**: required. Creates the project's bundle ID on first call if it has none (see `docs/codebase-walkthrough.md` §11).
+
+**Response 200** (`StoreSettingsView` in `shared/api-types.ts`)
+```json
+{
+  "displayName": null,
+  "appName": "Pocket Notes",
+  "privacyUrl": null,
+  "supportUrl": null,
+  "splashBackground": "#1A1A2E",
+  "permissionText": { "photos": "Pick a cover photo for a note." },
+  "iconUrl": "https://<signed S3 URL, 10 minutes>",
+  "splashUrl": null,
+  "bundleId": "com.pranavb.pocketnotes",
+  "bundleIdLocked": false,
+  "permissions": [{ "id": "photos", "label": "Photo library", "hint": "Pick a photo for your profile." }, { "id": "camera", "label": "Camera", "hint": "Take a photo of your receipt." }],
+  "readiness": [
+    { "id": "privacy", "level": "warn", "message": "No privacy policy URL: both app stores ask for one in the listing." },
+    { "id": "permission:camera", "level": "warn", "message": "Camera: explain why the app needs it, ..." }
+  ]
+}
+```
+`permissions` lists only what the app's config plugins ask for. `readiness` items are warnings for now.
+
+### `PUT /api/projects/[projectId]/store-settings`
+**Auth**: required. Origin + JSON guard. Omitted fields stay as they are; an empty string clears a text field.
+
+**Sample request**
+```json
+{ "displayName": "Pocket Notes", "privacyUrl": "https://example.com/privacy", "supportUrl": "", "splashBackground": "#1A1A2E", "permissionText": { "photos": "Pick a cover photo." }, "bundleId": "com.pranavb.notes" }
+```
+**Response 200**: the updated `StoreSettingsView`. **Error 400** `{ "error": "<message>" }`: a URL that isn't `https://`, a colour that isn't `#RRGGBB`, a name over 30 characters, a permission text over 300 characters, an unknown permission id, or an invalid bundle ID. **Error 409**: the bundle ID is locked (a native build has succeeded) or another project uses it. A refused bundle ID saves nothing.
+
+### `POST /api/projects/[projectId]/store-settings/icon` and `.../splash`
+**Auth**: required. Origin guard. `multipart/form-data` with one `file` (PNG, at most 5 MB). The icon must be exactly 1024×1024.
+
+**Response 200** `{ "settings": StoreSettingsView, "warning": "This icon has an alpha channel. ..." | null }`: the warning is set for an icon PNG with an alpha channel (the App Store rejects transparent icons; an RGBA file can still be fully opaque, so it isn't refused). **Error 400**: no file, not a PNG, or an icon of the wrong size. **Error 413**: over 5 MB.
 
 ---
 

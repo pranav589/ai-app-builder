@@ -230,3 +230,33 @@ export interface CreditLedgerPage {
   /** Pass as `?cursor=` for the next page; null on the last one. */
   nextCursor: number | null
 }
+
+/** GET /api/projects/:id/store-settings: what the store build will use, and what is still missing. */
+export interface StoreSettingsView {
+  /** null means the app's own name (`appName`) is used. */
+  displayName: string | null
+  appName: string
+  privacyUrl: string | null
+  supportUrl: string | null
+  splashBackground: string | null
+  permissionText: Record<string, string>
+  /** Short-lived signed URLs for showing the uploaded images; null when none is uploaded. */
+  iconUrl: string | null
+  splashUrl: string | null
+  bundleId: string
+  /** True once a native build has succeeded: the stores tie the app to its bundle ID. */
+  bundleIdLocked: boolean
+  /** The permissions this app asks for, so the dialog shows only those. */
+  permissions: { id: string; label: string; hint: string }[]
+  readiness: { id: string; level: "error" | "warn"; message: string }[]
+}
+
+/** PUT /api/projects/:id/store-settings. Omitted fields stay as they are; an empty string clears a text field. */
+export interface StoreSettingsUpdate {
+  displayName?: string
+  privacyUrl?: string
+  supportUrl?: string
+  splashBackground?: string
+  permissionText?: Record<string, string>
+  bundleId?: string
+}

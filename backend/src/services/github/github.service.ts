@@ -58,8 +58,8 @@ export async function getProjectGithubInfo(userId: string, projectId: string) {
 
   const doc = readAppDoc(project.previewScreens)
   const { files } = workspaceFromDoc(doc)
-  const exportFiles = await buildExportFileMap(projectId, project.name, files, { selfHost: true })
-  const fileCount = Object.keys(exportFiles).length
+  const exported = await buildExportFileMap(projectId, project.name, files, { selfHost: true })
+  const fileCount = Object.keys(exported.files).length + Object.keys(exported.binaries).length
   const isFirstPush = !link
   const suggestedMessage = defaultCommitMessage(fileCount, project.name, isFirstPush)
 
@@ -119,7 +119,7 @@ export async function streamPushProject(
 
   const doc = readAppDoc(project.previewScreens)
   const { files } = workspaceFromDoc(doc)
-  const exportFiles = await buildExportFileMap(projectId, project.name, files, { selfHost: true })
+  const exported = await buildExportFileMap(projectId, project.name, files, { selfHost: true })
 
   return new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -128,7 +128,8 @@ export async function streamPushProject(
           target,
           branch,
           message,
-          files: exportFiles,
+          files: exported.files,
+          binaries: exported.binaries,
           linked,
           onProgress: (step) => {
             controller.enqueue(sseEvent({ type: "step", step }))
