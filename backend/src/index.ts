@@ -19,6 +19,7 @@ import { imagekitRouter } from "./routes/imagekit.routes"
 import { publicRouter } from "./routes/public.routes"
 import { creditsRouter } from "./routes/credits.routes"
 import { warmPool } from "@/db"
+import { startReportSweeper } from "./services/publish/report-sweeper"
 import { warmRenderGate } from "./services/verify/gates/render"
 import { failHeldRuns, failOrphanedQueuedRuns } from "@/lib/agent/run-store"
 import { errorHandler } from "./middleware/errorHandler"
@@ -91,6 +92,8 @@ if (process.env.NODE_ENV !== "test") {
     console.log(`Backend server listening on port ${PORT}`)
     warmPool().catch((e) => console.error("warming the database pool failed", e))
     void warmRenderGate()
+    // Picks up publish results whose webhook never arrived (services/publish/report-sweeper.ts).
+    startReportSweeper()
     failOrphanedQueuedRuns()
       .then((n) => n && console.warn(`failed ${n} agent run(s) left queued by a previous server`))
       .catch((e) => console.error("clearing orphaned agent runs failed", e))

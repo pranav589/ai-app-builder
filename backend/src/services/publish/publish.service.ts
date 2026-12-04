@@ -1,7 +1,8 @@
 import { and, eq } from "drizzle-orm"
 import { db, projectGithubLinks, projects, webDeployRuns, type BuildFormat, type BuildPlatform } from "@/db"
 import { getAccess as getGithubAccess } from "../github/connect"
-import { cancelActiveBuild, createQueuedBuild, getActiveBuildForTarget, getBuild, listBuildsForProject, markFailed, markReady } from "./builds"
+import { cancelWorkflowRun } from "../github/api"
+import { cancelActiveBuild, createQueuedBuild, getActiveBuildForTarget, getBuild, listBuildsForProject } from "./builds"
 import {
   ExpoConnectError,
   forgetConnection,
@@ -11,11 +12,11 @@ import {
   saveToken,
 } from "./expo-connect"
 import { publishBuild } from "./run-publish"
+import { applyBuildReport, applyWebReport } from "./reports"
 import { requirePublishContext, requireWorkflowScope, runPublishAndMapErrors } from "./publish-context"
 import { assertProjectBuilt } from "../app-project/zip-export"
 import { runWebDeploy } from "./run-web-deploy"
-import { cancelWebDeployment, claimWebDeployment, getWebDeployment, listWebDeployRuns, markWebBuilding, markWebDeploying, markWebFailed, markWebReady } from "./web-deploy"
-import { updateEasProject } from "./app-identity"
+import { cancelWebDeployment, claimWebDeployment, getWebDeployment, listWebDeployRuns } from "./web-deploy"
 import { verifyPublishWebhookSignature } from "./webhook-auth"
 
 const SEMVER_REGEX = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/
@@ -234,41 +235,7 @@ export async function handlePublishWebhookEvent(rawBody: string, sigHeader: stri
   const build = await getBuild(buildId)
   if (!build || !verifyPublishWebhookSignature(rawBody, sigHeader, build.projectId)) throw INVALID_WEBHOOK_SIGNATURE()
 
-  if (build.status === "ready" || build.status === "failed") {
-    return { ok: true, alreadyFinished: true }
-  }
-
-  const status = typeof payload.status === "string" ? payload.status.toLowerCase() : ""
-  const easBuildId = typeof payload.easBuildId === "string" ? payload.easBuildId : null
-  const artifactUrl = typeof payload.artifactUrl === "string" ? payload.artifactUrl : null
-  const workflowRunUrl = typeof payload.workflowRunUrl === "string" ? payload.workflowRunUrl : null
-  const error = typeof payload.error === "string" ? payload.error : null
-  const needsIosCredentials =
-    Boolean(payload.needsIosCredentials) || Boolean(payload.iosCredentialsMissing) ? 1 : 0
-
-  const easProjectId = typeof payload.easProjectId === "string" ? payload.easProjectId : null
-  const expoOwner = typeof payload.expoOwner === "string" ? payload.expoOwner : null
-
-  if (easProjectId || expoOwner) {
-    await updateEasProject(build.projectId, { easProjectId, expoOwner }).catch(() => {})
-  }
-
-  if (status === "ready" && artifactUrl) {
-    await markReady(buildId, {
-      artifactUrl,
-      easBuildId,
-      workflowRunUrl,
-    })
-    return { ok: true, status: "ready" }
-  } else {
-    await markFailed(buildId, {
-      error: error || (status === "ready" && !artifactUrl ? "Artifact URL missing from completed build" : "Build failed"),
-      easBuildId,
-      needsIosCredentials,
-      workflowRunUrl,
-    })
-    return { ok: true, status: "failed" }
-  }
+  return applyBuildReport(build, payload)
 }
 
 export async function handleWebWebhookEvent(rawBody: string, sigHeader: string | null) {
@@ -280,45 +247,26 @@ export async function handleWebWebhookEvent(rawBody: string, sigHeader: string |
 
   const [run] = await db.select().from(webDeployRuns).where(eq(webDeployRuns.id, runId)).limit(1)
   if (!run || !verifyPublishWebhookSignature(rawBody, sigHeader, run.projectId)) throw INVALID_WEBHOOK_SIGNATURE()
-  const projectId = run.projectId
-
-  const easProjectId = typeof payload.easProjectId === "string" ? payload.easProjectId : null
-  const expoOwner = typeof payload.expoOwner === "string" ? payload.expoOwner : null
-  if (easProjectId || expoOwner) {
-    await updateEasProject(projectId, { easProjectId, expoOwner }).catch(() => {})
-  }
-
-  const stage = typeof payload.stage === "string" ? payload.stage.toLowerCase() : ""
-  if (stage === "building") {
-    await markWebBuilding(projectId, runId)
-    return { ok: true, stage: "building" }
-  }
-  if (stage === "deploying") {
-    await markWebDeploying(projectId, runId)
-    return { ok: true, stage: "deploying" }
-  }
-
-  const status = typeof payload.status === "string" ? payload.status.toLowerCase() : ""
-  const url = typeof payload.url === "string" ? payload.url : null
-  const error = typeof payload.error === "string" ? payload.error : null
-  const workflowRunUrl = typeof payload.workflowRunUrl === "string" ? payload.workflowRunUrl : null
-
-  if (status === "ready" && url) {
-    await markWebReady(projectId, runId, { url, workflowRunUrl })
-    return { ok: true, status: "ready", url }
-  } else {
-    await markWebFailed(
-      projectId,
-      runId,
-      error || (status === "ready" && !url ? "Deployment completed but no live URL was returned" : "Web deployment failed"),
-      { workflowRunUrl }
-    )
-    return { ok: true, status: "failed" }
-  }
+  return applyWebReport(run, payload)
 }
 
 
 const STOPPED = "Stopped by you."
+
+/**
+ * Stop also cancels the GitHub Actions run, so it stops using the creator's Actions minutes. Best effort: our row is
+ * already marked stopped, and a run that already ended (409) or can't be reached is left as is. An EAS build already
+ * handed to Expo's servers keeps going there; cancelling that needs the creator's Expo dashboard.
+ */
+async function cancelGithubRun(userId: string, owner: string | null, repo: string | null, runId: string | null) {
+  if (!owner || !repo || !runId) return
+  try {
+    const access = await getGithubAccess(userId)
+    if (access) await cancelWorkflowRun(access.token, owner, repo, runId)
+  } catch (e) {
+    console.warn("cancelling the GitHub Actions run failed", runId, e instanceof Error ? e.message : e)
+  }
+}
 
 export async function stopBuild(projectId: string, buildId: string) {
   const build = await getBuild(buildId)
@@ -328,12 +276,15 @@ export async function stopBuild(projectId: string, buildId: string) {
   if (!(await cancelActiveBuild(buildId, STOPPED))) {
     throw Object.assign(new Error("This build is not running."), { status: 409, code: "not_running" })
   }
+  await cancelGithubRun(build.userId, build.repoOwner, build.repoName, build.workflowRunId)
   return { ok: true }
 }
 
 export async function stopWebDeployment(projectId: string) {
-  if (!(await cancelWebDeployment(projectId, STOPPED))) {
+  const run = await cancelWebDeployment(projectId, STOPPED)
+  if (!run) {
     throw Object.assign(new Error("No web deployment is running."), { status: 409, code: "not_running" })
   }
+  await cancelGithubRun(run.userId, run.repoOwner, run.repoName, run.workflowRunId)
   return { ok: true }
 }

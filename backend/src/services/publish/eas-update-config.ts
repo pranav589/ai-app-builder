@@ -70,6 +70,17 @@ jobs:
           GITHUB_REPOSITORY: \${{ github.repository }}
           GITHUB_RUN_ID: \${{ github.run_id }}
         run: node .github/scripts/report-update.js
+
+      - name: Save report for Tendril
+        # Kept as a run artifact so Tendril can still read the result if the report above couldn't reach it
+        # (services/publish/report-sweeper.ts).
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tendril-report
+          path: tendril-report.json
+          if-no-files-found: ignore
+          retention-days: 7
 `
 }
 
@@ -112,6 +123,8 @@ async function main() {
   }
   const body = JSON.stringify(payload)
   console.log("Reporting update result:", body)
+  // Saved first: if the post below fails, Tendril reads it from the run's artifact instead.
+  fs.writeFileSync("tendril-report.json", body)
 
   if (!secret) {
     console.error("PUBLISH_WEBHOOK_SECRET is not set")

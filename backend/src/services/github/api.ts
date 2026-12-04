@@ -286,3 +286,30 @@ export async function listWorkflowRuns(
   )
 }
 
+
+export async function getWorkflowRun(token: string, owner: string, repo: string, runId: string): Promise<WorkflowRun> {
+  return githubFetch<WorkflowRun>(token, `/repos/${owner}/${repo}/actions/runs/${runId}`)
+}
+
+export type RunArtifact = { id: number; name: string; expired: boolean }
+
+export async function listRunArtifacts(token: string, owner: string, repo: string, runId: string): Promise<RunArtifact[]> {
+  const res = await githubFetch<{ artifacts: RunArtifact[] }>(token, `/repos/${owner}/${repo}/actions/runs/${runId}/artifacts?per_page=100`)
+  return res.artifacts ?? []
+}
+
+/** An artifact's zip. GitHub answers with a redirect to short-lived storage, which fetch follows (dropping our token). */
+export async function downloadArtifactZip(token: string, owner: string, repo: string, artifactId: number): Promise<Buffer> {
+  const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/actions/artifacts/${artifactId}/zip`, {
+    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "Tendril-App-Builder" },
+    cache: "no-store",
+    signal: AbortSignal.timeout(30_000),
+  })
+  if (!res.ok) throw new GithubApiError(`Downloading artifact ${artifactId} failed`, res.status)
+  return Buffer.from(await res.arrayBuffer())
+}
+
+/** Asks GitHub to cancel a run that is still going. A run that already finished answers 409, which callers can ignore. */
+export async function cancelWorkflowRun(token: string, owner: string, repo: string, runId: string): Promise<void> {
+  await githubFetch(token, `/repos/${owner}/${repo}/actions/runs/${runId}/cancel`, { method: "POST" })
+}
