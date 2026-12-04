@@ -1,10 +1,11 @@
 "use client"
 
 import * as React from "react"
-import { Coins, LogOut, Settings, User } from "lucide-react"
+import { Coins, KeyRound, LogOut, Settings, User } from "lucide-react"
 
 import { useAuth } from "@/components/auth/auth-provider"
 import { CreditHistoryDialog } from "@/components/credits/credit-history-dialog"
+import { StoreCredentialsDialog } from "@/components/store/store-credentials-dialog"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
   DropdownMenu,
@@ -19,6 +20,7 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
   const { user, signOut } = useAuth()
   // The dialog lives outside the menu: the menu's content unmounts the moment it closes.
   const [historyOpen, setHistoryOpen] = React.useState(false)
+  const [keysOpen, setKeysOpen] = React.useState(false)
   if (!user) return null
 
   return (
@@ -44,6 +46,9 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
           <DropdownMenuItem>
             <User /> Profile
           </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setKeysOpen(true)}>
+            <KeyRound /> Store keys
+          </DropdownMenuItem>
           <DropdownMenuItem>
             <Settings /> Settings
           </DropdownMenuItem>
@@ -54,6 +59,7 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
         </DropdownMenuContent>
       </DropdownMenu>
       <CreditHistoryDialog open={historyOpen} onOpenChange={setHistoryOpen} balance={user.credits} />
+      <StoreCredentialsDialog open={keysOpen} onOpenChange={setKeysOpen} />
     </>
   )
 }

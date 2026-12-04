@@ -94,7 +94,7 @@ export async function requirePublishContext(userId: string, projectId: string) {
  * native build's PUBLISH_WEBHOOK_URL with its path swapped (so one tunnel in local dev serves every report), else the
  * public app URL.
  */
-export function publishWebhookUrl(route: "web-webhook" | "update-webhook", override: string | undefined): string {
+export function publishWebhookUrl(route: "web-webhook" | "update-webhook" | "submit-webhook", override: string | undefined): string {
   if (override) return override
   if (process.env.PUBLISH_WEBHOOK_URL) return process.env.PUBLISH_WEBHOOK_URL.replace(/\/api\/publish\/webhook\/?$/, `/api/publish/${route}`)
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "")

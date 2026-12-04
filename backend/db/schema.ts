@@ -431,6 +431,67 @@ export const otaUpdates = pgTable(
 
 export type OtaUpdateRow = typeof otaUpdates.$inferSelect;
 
+export type StoreCredentialKind = "apple_asc_key" | "google_play_sa";
+
+// A creator's App Store Connect API key or Google Play service-account key, used to submit their builds to the
+// stores. Per user, so one key serves all their apps. `secretEnc` is services/crypto/secret-box.ts ciphertext.
+export const storeCredentials = pgTable(
+  "store_credentials",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<StoreCredentialKind>().notNull(),
+    label: text("label").notNull(),
+    secretEnc: text("secret_enc").notNull(),
+    /** Safe to show: the ASC key id, or the service account's email. */
+    publicId: text("public_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    lastValidatedAt: timestamp("last_validated_at", { withTimezone: true }),
+  },
+  (t) => [index("store_credentials_user").on(t.userId)]
+);
+
+export type StoreCredentialRow = typeof storeCredentials.$inferSelect;
+
+export type StoreSubmissionStatus = "queued" | "dispatching" | "submitting" | "submitted" | "failed";
+
+// A build sent to App Store Connect or Google Play with `eas submit`, by a workflow in the creator's repo.
+export const storeSubmissions = pgTable(
+  "store_submissions",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    buildId: text("build_id")
+      .notNull()
+      .references(() => builds.id, { onDelete: "cascade" }),
+    platform: text("platform").$type<BuildPlatform>().notNull(),
+    /** Google Play track; null for iOS (TestFlight). */
+    track: text("track"),
+    status: text("status").$type<StoreSubmissionStatus>().notNull().default("queued"),
+    workflowRunId: text("workflow_run_id"),
+    workflowRunUrl: text("workflow_run_url"),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    dispatchedAt: timestamp("dispatched_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("store_submissions_one_active_per_build")
+      .on(t.buildId)
+      .where(sql`status in ('queued', 'dispatching', 'submitting')`),
+    index("store_submissions_project_created").on(t.projectId, t.createdAt),
+  ]
+);
+
+export type StoreSubmissionRow = typeof storeSubmissions.$inferSelect;
+
 export const projectAppIdentities = pgTable("project_app_identities", {
   projectId: text("project_id")
     .primaryKey()
@@ -458,6 +519,8 @@ export const projectStoreSettings = pgTable("project_store_settings", {
   splashBackground: text("splash_background"),
   privacyUrl: text("privacy_url"),
   supportUrl: text("support_url"),
+  /** The app's Apple ID in App Store Connect (a number); `eas submit` needs it to run without prompts. */
+  ascAppId: text("asc_app_id"),
   /** Keyed by permission id from shared/app-project/store-readiness.ts. */
   permissionText: jsonb("permission_text").$type<Record<string, string>>().notNull().default({}),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

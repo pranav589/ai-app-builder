@@ -17,7 +17,7 @@ import { requirePublishContext, requireWorkflowScope, runPublishAndMapErrors } f
 import { assertProjectBuilt } from "../app-project/zip-export"
 import { runWebDeploy } from "./run-web-deploy"
 import { cancelWebDeployment, claimWebDeployment, getWebDeployment, listWebDeployRuns } from "./web-deploy"
-import { verifyPublishWebhookSignature } from "./webhook-auth"
+import { readSignedReport } from "./webhook-auth"
 
 const SEMVER_REGEX = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/
 
@@ -213,41 +213,17 @@ export async function triggerWebDeployment(userId: string, projectId: string) {
   return { ok: true, deployment: claim.deployment }
 }
 
-const INVALID_WEBHOOK_SIGNATURE = () => Object.assign(new Error("Invalid webhook signature"), { status: 401 })
-
-function parseWebhookBody(rawBody: string): Record<string, unknown> {
-  try {
-    return JSON.parse(rawBody) as Record<string, unknown>
-  } catch {
-    throw Object.assign(new Error("Invalid JSON body"), { status: 400 })
-  }
-}
-
 export async function handlePublishWebhookEvent(rawBody: string, sigHeader: string | null) {
-  if (!sigHeader) throw INVALID_WEBHOOK_SIGNATURE() // skip the lookup for unsigned requests
-  const payload = parseWebhookBody(rawBody)
-
-  const buildId = typeof payload.buildId === "string" ? payload.buildId : ""
-  if (!buildId) throw Object.assign(new Error("Missing buildId"), { status: 400 })
-
-  // The signature key is bound to the build's own project, never to ids the sender supplies. An
-  // unknown build answers like a bad signature so ids cannot be probed without a valid key.
-  const build = await getBuild(buildId)
-  if (!build || !verifyPublishWebhookSignature(rawBody, sigHeader, build.projectId)) throw INVALID_WEBHOOK_SIGNATURE()
-
-  return applyBuildReport(build, payload)
+  const { row, payload } = await readSignedReport(rawBody, sigHeader, "buildId", getBuild)
+  return applyBuildReport(row, payload)
 }
 
 export async function handleWebWebhookEvent(rawBody: string, sigHeader: string | null) {
-  if (!sigHeader) throw INVALID_WEBHOOK_SIGNATURE()
-  const payload = parseWebhookBody(rawBody)
-
-  const runId = typeof payload.runId === "string" ? payload.runId : ""
-  if (!runId) throw Object.assign(new Error("Missing runId"), { status: 400 })
-
-  const [run] = await db.select().from(webDeployRuns).where(eq(webDeployRuns.id, runId)).limit(1)
-  if (!run || !verifyPublishWebhookSignature(rawBody, sigHeader, run.projectId)) throw INVALID_WEBHOOK_SIGNATURE()
-  return applyWebReport(run, payload)
+  const { row, payload } = await readSignedReport(rawBody, sigHeader, "runId", async (id) => {
+    const [run] = await db.select().from(webDeployRuns).where(eq(webDeployRuns.id, id)).limit(1)
+    return run
+  })
+  return applyWebReport(row, payload)
 }
 
 

@@ -35,3 +35,7 @@ create trigger web_deploy_runs_notify after insert or update on web_deploy_runs
 drop trigger if exists ota_updates_notify on ota_updates;
 create trigger ota_updates_notify after insert or update on ota_updates
   for each row execute function notify_project_status();
+
+drop trigger if exists store_submissions_notify on store_submissions;
+create trigger store_submissions_notify after insert or update on store_submissions
+  for each row execute function notify_project_status();
