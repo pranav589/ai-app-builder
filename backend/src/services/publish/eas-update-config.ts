@@ -1,4 +1,4 @@
-import { UPDATE_CHANNEL } from "./eas-config"
+import { saveReportJs, UPDATE_CHANNEL } from "./eas-config"
 
 /**
  * The GitHub Actions workflow that publishes an over-the-air update from the creator's repo. It installs the same
@@ -124,7 +124,7 @@ async function main() {
   const body = JSON.stringify(payload)
   console.log("Reporting update result:", body)
   // Saved first: if the post below fails, Tendril reads it from the run's artifact instead.
-  fs.writeFileSync("tendril-report.json", body)
+  ${saveReportJs("body")}
 
   if (!secret) {
     console.error("PUBLISH_WEBHOOK_SECRET is not set")

@@ -257,6 +257,16 @@ if (!projectId) {
 `
 }
 
+/**
+ * Code for the generated report scripts. The saved file is only a fallback for the sweeper, so a failed save is
+ * logged and never stops the webhook post.
+ */
+export const saveReportJs = (bodyVar: string) => `try {
+    fs.writeFileSync("tendril-report.json", ${bodyVar})
+  } catch (e) {
+    console.error("Could not save tendril-report.json:", e)
+  }`
+
 export function buildReportScript(opts: { webhookUrl: string }): string {
   return `const fs = require("node:fs")
 const crypto = require("node:crypto")
@@ -424,7 +434,7 @@ async function main() {
   }
 
   // Saved first: if the post below fails, Tendril reads it from the run's artifact instead.
-  fs.writeFileSync("tendril-report.json", bodyStr)
+  ${saveReportJs("bodyStr")}
   await post(bodyStr, secret)
 }
 
