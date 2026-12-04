@@ -33,6 +33,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { PullChanges, RemoteChanges } from "./github-sync"
 
 const PUSH_STEPS: { id: PushStep; label: string }[] = [
   { id: "resolving-repo", label: "Resolving repository" },
@@ -64,6 +65,8 @@ type PushResult = {
 type PushError = {
   code: string
   message: string
+  /** For `remote_diverged`: the repo's files that changed since Tendril last pushed. */
+  files?: string[]
 }
 
 export function GithubPushDialog({
@@ -196,7 +199,7 @@ export function GithubPushDialog({
     }
   }, [onOpenChange, projectId, queryClient])
 
-  const handleStartPush = async () => {
+  const handleStartPush = async (overwrite = false) => {
     setPushError(null)
     setPushResult(null)
     setPushing(true)
@@ -235,6 +238,7 @@ export function GithubPushDialog({
       target: targetPayload,
       branch: branchPayload,
       message: commitMessage.trim() || linkQuery.data?.suggestedMessage || "Update project files",
+      ...(overwrite ? { overwrite: true } : {}),
     }
 
     try {
@@ -271,7 +275,7 @@ export function GithubPushDialog({
             const event = JSON.parse(data) as
               | { type: "step"; step: PushStep }
               | ({ type: "done" } & PushResult)
-              | { type: "error"; code: string; message: string }
+              | { type: "error"; code: string; message: string; files?: string[] }
 
             if (event.type === "step") {
               setCurrentStep(event.step)
@@ -285,7 +289,7 @@ export function GithubPushDialog({
               })
               void queryClient.invalidateQueries({ queryKey: ["project-github", projectId] })
             } else if (event.type === "error") {
-              setPushError({ code: event.code, message: event.message })
+              setPushError({ code: event.code, message: event.message, files: event.files })
               if (event.code === "auth_expired") {
                 void queryClient.invalidateQueries({ queryKey: ["github-status"] })
               }
@@ -475,7 +479,10 @@ export function GithubPushDialog({
           </div>
         ) : (
           <div className="space-y-4 py-2">
-            {pushError && (
+            {pushError?.code === "remote_diverged" && (
+              <RemoteChanges projectId={projectId} files={pushError.files ?? []} onOverwrite={() => void handleStartPush(true)} />
+            )}
+            {pushError && pushError.code !== "remote_diverged" && (
               <Alert variant="destructive" className="py-2.5">
                 <AlertCircle className="size-4" />
                 <AlertTitle>Push failed</AlertTitle>
@@ -523,6 +530,8 @@ export function GithubPushDialog({
                     </a>
                   </div>
                 </div>
+
+                <PullChanges projectId={projectId} />
 
                 <div className="space-y-2">
                   <Label className="text-xs">Branch</Label>
@@ -657,7 +666,7 @@ export function GithubPushDialog({
               </Button>
               <Button
                 size="sm"
-                onClick={handleStartPush}
+                onClick={() => void handleStartPush()}
                 disabled={
                   Boolean(
                     pushing ||

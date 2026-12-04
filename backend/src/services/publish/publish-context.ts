@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm"
 import { db, projectGithubLinks, projects } from "@/db"
 import { GithubApiError } from "../github/api"
+import { RemoteDivergedError } from "../github/push"
 import { getAccess as getGithubAccess, markRevoked as markGithubRevoked } from "../github/connect"
 import { getAccess as getExpoAccess } from "./expo-connect"
 import { assertProjectBuilt } from "../app-project/zip-export"
@@ -31,6 +32,10 @@ export async function runPublishAndMapErrors(userId: string, run: () => Promise<
   try {
     await run()
   } catch (err) {
+    // The repo has edits a publish would overwrite: the creator decides in the GitHub dialog, so say so.
+    if (err instanceof RemoteDivergedError) {
+      throw Object.assign(new Error(`${err.message} Open Push to GitHub to pull them in or overwrite them, then publish again.`), { status: 409, code: err.code })
+    }
     if (err instanceof GithubApiError) {
       if (err.status === 401 || err.code === "auth_expired") {
         await markGithubRevoked(userId)

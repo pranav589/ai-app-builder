@@ -323,3 +323,10 @@ export interface SubmitBuildRequest {
   /** iOS only; required the first time, then remembered in the store settings. */
   ascAppId?: string
 }
+
+/** POST /api/projects/:id/github/pull. */
+export type GithubPullResult =
+  | { status: "up_to_date" }
+  /** The repo moved on, but only files Tendril doesn't pull (config, docs, CI) changed. */
+  | { status: "no_app_changes"; skipped: string[] }
+  | { status: "pulled"; version: number; changed: string[]; skipped: string[] }

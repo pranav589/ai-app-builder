@@ -28,7 +28,7 @@ describe("/api/projects/:id/device-build", () => {
     m.limit.mockResolvedValueOnce([project]).mockResolvedValueOnce([project]).mockResolvedValueOnce([{ status: "building", platform: "android", error: null, builtVersion: null }])
     const res = await request(app).post("/api/projects/p1/device-build").set(auth).send()
     expect(res.status).toBe(200)
-    expect(res.body).toMatchObject({ status: "building", stale: false, manifestUrl: null })
+    expect(res.body).toMatchObject({ status: "building", stale: false, live: expect.any(Boolean), manifestUrl: null })
     expect(m.startDeviceBuild).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", userId: "u1", currentVersion: 3 }))
   })
 

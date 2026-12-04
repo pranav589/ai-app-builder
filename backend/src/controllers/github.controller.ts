@@ -8,6 +8,7 @@ import {
   listReposForUser,
   streamPushProject,
 } from "../services/github/github.service"
+import { pullFromGithub } from "../services/github/pull"
 import { FRONTEND_URL } from "../services/frontend-url"
 
 
@@ -129,6 +130,14 @@ export async function getLink(req: Request, res: Response, next: NextFunction) {
       return
     }
     res.json(result)
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function pull(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await pullFromGithub(req.user!.id, String(req.params.projectId || "")))
   } catch (err) {
     next(err)
   }

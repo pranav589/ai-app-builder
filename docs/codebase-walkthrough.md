@@ -627,7 +627,8 @@ sequenceDiagram
     API->>UI: step: "reading-branch"
     API->>GH: GET ref for target/base branch (detects empty repo if 404)
     API->>UI: step: "building-tree"
-    API->>GH: POST /git/trees with all files (no base_tree, full overwrite)
+    API->>GH: GET the branch's tree; refuse if the repo's app files changed since the last push (unless overwrite)
+    API->>GH: POST /git/trees with the app's files on base_tree, plus deletions of stale app files
     API->>UI: step: "committing"
     API->>GH: POST /git/commits (points to new tree, sets parent sha)
     API->>UI: step: "updating-branch"
@@ -644,11 +645,14 @@ sequenceDiagram
 | `lib/github/config.ts` | GitHub OAuth client configuration & environment validation |
 | `lib/github/connect.ts` | OAuth authorization URL, state cookies, token exchange, and encrypted persistence |
 | `lib/github/api.ts` | GitHub Git Database API client (`listRepos`, `createRepo`, `createTree`, `createCommit`, `updateRef`, etc.) |
-| `lib/github/push.ts` | `pushProject` orchestration, full-tree-overwrite algorithm, and commit message formatting |
+| `lib/github/push.ts` | `pushProject` orchestration (builds on the branch's tree, deletes only stale app files, refuses on conflicting repo edits with `RemoteDivergedError`), and commit message formatting |
+| `lib/github/sync-rules.ts` | Pure rules for a linked repo: `diffTrees`, `conflictingChanges` (what a push would clobber), `staleOwnedPaths` (what a push deletes), `isPullable`, `isMachineManaged` (package.json, lockfile, `.github/`) |
+| `lib/github/pull.ts` | `pullFromGithub`: the repo's changes to app source since the last push, checked by `verifyChange` and committed as a new version |
 | `lib/http/sse.ts` | Generic Server-Sent Events headers and event encoder |
 | `backend/src/routes/github.routes.ts`, `controllers/github.controller.ts` | `GET /api/github/connect` (starts the OAuth redirect, skipped when already connected with the needed scopes), `/callback` (completes it and stores the encrypted token), `/status` (configured / connected / login) and `/repos` (the repository picker) |
 | `backend/src/routes/projects.routes.ts`, `controllers/github.controller.ts`, `lib/github/github.service.ts` | `GET /api/projects/:id/github` (the project's repo link and a suggested commit message) and `POST /api/projects/:id/github/push` (runs the push and streams SSE progress) |
 | `components/workspace/github-push-dialog.tsx` | Push dialog with connection states, repository/branch controls, and live step progress |
+| `components/workspace/github-sync.tsx`, `hooks/use-github-pull.ts` | **Pull changes** in the push dialog of a linked project, and the "repository has changes" prompt (pull, or overwrite) shown when a push is refused |
 | `db/schema.ts` | `github_connections` and `project_github_links` tables |
 
 ---

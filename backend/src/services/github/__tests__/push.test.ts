@@ -18,6 +18,8 @@ vi.mock("../api", () => ({
   createBlob: vi.fn(),
   createRepo: vi.fn(),
   getRef: vi.fn(),
+  getCommit: vi.fn(),
+  getTreeRecursive: vi.fn(),
   createTree: vi.fn(),
   createCommit: vi.fn(),
   createRef: vi.fn(),
@@ -70,7 +72,10 @@ describe("pushProject orchestration", () => {
   }
 
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
+    // A repo with an existing branch: its head commit, and a tree of files.
+    vi.mocked(api.getCommit).mockResolvedValue({ sha: "c", tree: { sha: "head_tree" } })
+    vi.mocked(api.getTreeRecursive).mockResolvedValue([])
   })
 
   it("uploads binary files as blobs and puts them in the tree by sha", async () => {
@@ -138,11 +143,7 @@ describe("pushProject orchestration", () => {
     expect(api.createTree).toHaveBeenCalledWith(token, "testuser", "new-repo", [
       { path: "app/index.tsx", mode: "100644", type: "blob", content: files["app/index.tsx"] },
       { path: "README.md", mode: "100644", type: "blob", content: files["README.md"] },
-    ])
-    // Verify base_tree was NEVER passed
-    const createTreeCalls = vi.mocked(api.createTree).mock.calls
-    expect(createTreeCalls[0].length).toBe(4) // token, owner, repo, tree (no 5th base_tree argument)
-    expect((createTreeCalls[0][3] as unknown as { base_tree?: string }).base_tree).toBeUndefined()
+    ], undefined) // an empty repo has no tree to build on
 
     expect(api.createCommit).toHaveBeenCalledWith(token, "testuser", "new-repo", {
       message: "Export new-repo: 2 files",
@@ -335,5 +336,92 @@ describe("pushProject orchestration", () => {
       false
     )
     expect(result.commitSha).toBe("commit_sha_4")
+  })
+})
+
+describe("pushProject on a repo with files", () => {
+  const token = "gh_secret_token"
+  const app = { "app/index.tsx": "export default function App() {}", "README.md": "# Generated", "package.json": "{}" }
+  const node = (path: string, sha: string) => ({ path, type: "blob" as const, sha })
+  const target = { kind: "existing" as const, owner: "o", name: "r" }
+  const linked = { repoOwner: "o", repoName: "r", lastBranch: "main", lastCommitSha: "last" }
+
+  /** The repo's head is "head" (tree "head_tree"); Tendril's last push was "last" (tree "last_tree"). */
+  function repo(headFiles: ReturnType<typeof node>[], lastFiles: ReturnType<typeof node>[]) {
+    vi.mocked(api.getRef).mockResolvedValue({ ref: "refs/heads/main", object: { sha: "head", type: "commit" } })
+    vi.mocked(api.getCommit).mockImplementation(async (_t, _o, _r, sha) => ({ sha, tree: { sha: `${sha}_tree` } }))
+    vi.mocked(api.getTreeRecursive).mockImplementation(async (_t, _o, _r, tree) => (tree === "head_tree" ? headFiles : lastFiles))
+    vi.mocked(api.createTree).mockResolvedValue({ sha: "new_tree" })
+    vi.mocked(api.createCommit).mockResolvedValue({ sha: "new_commit", html_url: "", tree: { sha: "new_tree" } })
+    vi.mocked(api.updateRef).mockResolvedValue({ ref: "refs/heads/main", object: { sha: "new_commit", type: "commit" } })
+  }
+
+  const push = (extra: Partial<Parameters<typeof pushProject>[1]> = {}) =>
+    pushProject(token, { target, branch: { mode: "existing" }, message: "m", files: app, linked, ...extra })
+
+  beforeEach(() => vi.resetAllMocks())
+
+  it("builds on the branch's current files and leaves the ones it doesn't own alone", async () => {
+    repo([node("app/index.tsx", "a"), node("README.md", "mine"), node(".github/workflows/ci.yml", "ci"), node("docs/notes.md", "n")], [node("app/index.tsx", "a")])
+    await push()
+    const [, , , entries, baseTree] = vi.mocked(api.createTree).mock.calls[0]
+    expect(baseTree).toBe("head_tree")
+    expect(entries.map((e) => e.path)).toEqual(["app/index.tsx", "package.json"])
+  })
+
+  it("deletes app source the app no longer has, and nothing else", async () => {
+    repo(
+      [node("app/index.tsx", "a"), node("app/old-screen.tsx", "o"), node("components/Gone.tsx", "g"), node("docs/notes.md", "n"), node("kit/Button.tsx", "k")],
+      [node("app/index.tsx", "a"), node("app/old-screen.tsx", "o"), node("components/Gone.tsx", "g")]
+    )
+    await push()
+    const entries = vi.mocked(api.createTree).mock.calls[0][3]
+    expect(entries.filter((e) => "sha" in e && e.sha === null).map((e) => e.path)).toEqual(["app/old-screen.tsx", "components/Gone.tsx"])
+  })
+
+  it("keeps a README that is already on the repo, and writes one on the first push", async () => {
+    repo([node("README.md", "mine")], [node("README.md", "mine")])
+    await push()
+    expect(vi.mocked(api.createTree).mock.calls[0][3].map((e) => e.path)).not.toContain("README.md")
+
+    repo([node("app/index.tsx", "a")], [node("app/index.tsx", "a")])
+    await push()
+    expect(vi.mocked(api.createTree).mock.calls[1][3].map((e) => e.path)).toContain("README.md")
+  })
+
+  it("refuses when the repo's app files changed since Tendril last pushed, naming them", async () => {
+    repo([node("app/index.tsx", "edited"), node("app/extra.tsx", "added")], [node("app/index.tsx", "a")])
+    await expect(push()).rejects.toMatchObject({ code: "remote_diverged", status: 409, files: ["app/index.tsx", "app/extra.tsx"] })
+    expect(api.createTree).not.toHaveBeenCalled()
+    expect(api.updateRef).not.toHaveBeenCalled()
+  })
+
+  it("pushes anyway when told to overwrite", async () => {
+    repo([node("app/index.tsx", "edited")], [node("app/index.tsx", "a")])
+    await expect(push({ overwrite: true })).resolves.toMatchObject({ commitSha: "new_commit" })
+  })
+
+  it("isn't stopped by the build workflow's own commits or the creator's other files", async () => {
+    repo(
+      [node("app/index.tsx", "a"), node("package.json", "bumped"), node("package-lock.json", "lock"), node(".github/workflows/ci.yml", "ci"), node("docs/notes.md", "n")],
+      [node("app/index.tsx", "a"), node("package.json", "orig")]
+    )
+    await expect(push()).resolves.toMatchObject({ commitSha: "new_commit" })
+  })
+
+  it("refuses when Tendril's last commit is gone, since what changed can't be told", async () => {
+    repo([node("app/index.tsx", "a")], [])
+    vi.mocked(api.getCommit).mockImplementation(async (_t, _o, _r, sha) => {
+      if (sha === "last") throw new api.GithubApiError("Not Found", 404)
+      return { sha, tree: { sha: `${sha}_tree` } }
+    })
+    await expect(push()).rejects.toMatchObject({ code: "remote_diverged", files: [] })
+  })
+
+  it("doesn't check for edits when pushing to a new branch", async () => {
+    repo([node("app/index.tsx", "edited")], [node("app/index.tsx", "a")])
+    vi.mocked(api.getRef).mockResolvedValueOnce(null).mockResolvedValueOnce({ ref: "refs/heads/main", object: { sha: "head", type: "commit" } })
+    vi.mocked(api.createRef).mockResolvedValue({ ref: "refs/heads/feature", object: { sha: "new_commit", type: "commit" } })
+    await expect(push({ branch: { mode: "new", name: "feature" } })).resolves.toMatchObject({ branch: "feature" })
   })
 })
