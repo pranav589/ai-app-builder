@@ -33,7 +33,8 @@ const { app } = await import("../../index")
 
 const URL = "/api/projects/p1/publish/web"
 const auth = { Authorization: "Bearer token" }
-const project = { name: "Test App", previewScreens: {} }
+// A built app: the publish routes refuse a project with no files.
+const project = { name: "Test App", previewScreens: { v: 2, screens: [], files: { "app.json": "{}" } } }
 const linked = { repoOwner: "o", repoName: "r" }
 
 // The service reads the project first, then its GitHub link.
@@ -66,6 +67,14 @@ describe("GET /api/projects/:id/publish/web", () => {
 })
 
 describe("POST /api/projects/:id/publish/web", () => {
+  it("409s with a readable message for a project that was never built, before anything else", async () => {
+    m.limit.mockResolvedValueOnce([{ name: "Test App", previewScreens: null }])
+    const res = await post()
+    expect(res.status).toBe(409)
+    expect(res.body.error).toMatch(/Build the app/)
+    expect(m.claimWebDeployment).not.toHaveBeenCalled()
+  })
+
   it("409s when the project is not linked to GitHub", async () => {
     withDb([])
     const res = await post()
@@ -121,7 +130,7 @@ describe("POST /api/projects/:id/publish/web", () => {
       runId: "run-1",
       userId: "u1",
       projectName: "Test App",
-      previewScreens: {},
+      previewScreens: project.previewScreens,
       expoToken: "expo_tok",
       githubToken: "gh_tok",
       repoOwner: "o",

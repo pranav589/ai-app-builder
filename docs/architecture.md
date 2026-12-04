@@ -746,6 +746,7 @@ The workspace allows creators to export the complete generated Expo project outs
 1. **Download as ZIP** (`lib/app-project/zip-export.ts`, `/api/projects/[projectId]/export/zip`):
    - Merges workspace files (`workspaceFromDoc`), generic scaffold files (`scaffoldFiles(null)`: `babel.config.js`, generic `metro.config.js`, `.gitignore`), and a generated `README.md` (`readmeFile(projectName)`).
    - If the project's backend is connected, `lib/backend` is the remote variant (above), and the export also gets the provider's self-host files: `server/`, `server/.env.example`, `.env.example` and a README section with step-by-step instructions (keep using the hosted backend, or run your own server and deploy it). GitHub push exports the same file set.
+   - **Store settings** (`services/store/`): `buildExportFileMap` returns `{ files, binaries }`. When the creator has saved store settings (`project_store_settings`: home-screen name, icon and splash in S3 under `store/<projectId>/`, splash colour, permission texts, privacy/support URLs), `storeExportFiles` adds the images as binaries at `assets/store/icon.png` / `splash.png` and `applyStoreSettings` points `app.json` at them, sets the name, configures `expo-splash-screen`, and puts each permission text on the config plugin the app already uses (a text for an unused permission never adds a plugin). An image storage can't return is left out rather than breaking the export. ZIP, GitHub push and publish all go through this, so they ship the same app.
    - Bundles files into an in-memory ZIP buffer with JSZip (DEFLATE compression) and streams with `content-disposition: attachment; filename="<slug>.zip"`.
    - Client triggers download via Axios blob mutation and hidden anchor tag.
 
@@ -759,7 +760,7 @@ The workspace allows creators to export the complete generated Expo project outs
    - **Full-Tree-Overwrite Push Algorithm** (`lib/github/push.ts`):
      - Step 1 (`resolving-repo`): creates a new repo or verifies an existing target repo.
      - Step 2 (`reading-branch`): checks ref for target branch or base branch (404 implies empty repo, no parent).
-     - Step 3 (`building-tree`): calls GitHub Git Data API `POST /repos/.../git/trees` with inline blob contents for all files without passing `base_tree`, guaranteeing files deleted by AI are removed from the commit.
+     - Step 3 (`building-tree`): calls GitHub Git Data API `POST /repos/.../git/trees` with inline blob contents for all text files without passing `base_tree`, guaranteeing files deleted by AI are removed from the commit. Binary files (the store icon and splash) are first uploaded with `POST /repos/.../git/blobs` (base64) and enter the tree by sha.
      - Step 4 (`committing`): calls `POST /repos/.../git/commits` referencing the tree and parent commit (if existing).
      - Step 5 (`updating-branch`): updates branch ref with `PATCH /repos/.../git/refs/...` (fast-forward) or creates ref with `POST /repos/.../git/refs` (new branch or first commit).
    - **Real-Time Step Progress**:

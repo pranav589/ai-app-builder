@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest"
+
+import { appJsonPlugins, checkStoreReadiness, permissionsNeeded, readPngInfo, validateBundleId } from "../store-readiness"
+
+/** The first 26 bytes of a PNG: signature, IHDR length and type, width, height, bit depth, colour type. */
+function pngHeader(width: number, height: number, colorType: number) {
+  const b = new Uint8Array(33)
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+  new DataView(b.buffer).setUint32(16, width)
+  new DataView(b.buffer).setUint32(20, height)
+  b[24] = 8
+  b[25] = colorType
+  return b
+}
+
+describe("appJsonPlugins", () => {
+  it("reads plain names and [name, options] entries", () => {
+    const json = JSON.stringify({ expo: { plugins: ["expo-router", ["expo-location", { x: 1 }]] } })
+    expect(appJsonPlugins(json)).toEqual(["expo-router", "expo-location"])
+  })
+
+  it("is empty for broken JSON or no plugins", () => {
+    expect(appJsonPlugins("{")).toEqual([])
+    expect(appJsonPlugins("{}")).toEqual([])
+  })
+})
+
+describe("permissionsNeeded", () => {
+  it("lists photos and camera for the image picker, and nothing for plugins without a text", () => {
+    expect(permissionsNeeded(["expo-image-picker", "expo-notifications"]).map((p) => p.id)).toEqual(["photos", "camera"])
+  })
+})
+
+describe("readPngInfo", () => {
+  it("reads size and alpha from the header", () => {
+    expect(readPngInfo(pngHeader(1024, 1024, 6))).toEqual({ width: 1024, height: 1024, hasAlpha: true })
+    expect(readPngInfo(pngHeader(512, 300, 2))).toEqual({ width: 512, height: 300, hasAlpha: false })
+  })
+
+  it("returns null for anything that isn't a PNG", () => {
+    expect(readPngInfo(new Uint8Array([0xff, 0xd8, 0xff]))).toBeNull()
+    expect(readPngInfo(new TextEncoder().encode("not an image at all, just some text"))).toBeNull()
+  })
+})
+
+describe("validateBundleId", () => {
+  it("accepts reverse-domain IDs", () => {
+    expect(validateBundleId("com.pranav.notes")).toBeUndefined()
+    expect(validateBundleId("io.tendril.App2")).toBeUndefined()
+  })
+
+  it("refuses one part, hyphens, and parts starting with a digit", () => {
+    expect(validateBundleId("notes")).toBeDefined()
+    expect(validateBundleId("com.my-app.notes")).toBeDefined()
+    expect(validateBundleId("com.2fast.app")).toBeDefined()
+  })
+})
+
+describe("checkStoreReadiness", () => {
+  const ready = { hasIcon: true, privacyUrl: "https://x.dev/privacy", bundleId: "com.pranav.notes", plugins: ["expo-router"], permissionText: {} }
+
+  it("has nothing to say about a complete setup", () => {
+    expect(checkStoreReadiness(ready)).toEqual([])
+  })
+
+  it("warns about a missing icon, privacy URL and the placeholder bundle ID", () => {
+    const ids = checkStoreReadiness({ ...ready, hasIcon: false, privacyUrl: null, bundleId: "com.anything.notes" }).map((i) => i.id)
+    expect(ids).toEqual(["icon", "privacy", "bundleId"])
+  })
+
+  it("asks for a text for each permission the app uses that has none", () => {
+    const items = checkStoreReadiness({ ...ready, plugins: ["expo-image-picker"], permissionText: { photos: "Pick a profile photo." } })
+    expect(items.map((i) => i.id)).toEqual(["permission:camera"])
+  })
+})

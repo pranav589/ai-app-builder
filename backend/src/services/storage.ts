@@ -27,6 +27,11 @@ export async function getObjectText(key: string): Promise<string> {
   return res.Body!.transformToString();
 }
 
+export async function getObjectBuffer(key: string): Promise<Buffer> {
+  const res = await s3.send(new GetObjectCommand({ Bucket, Key: key }));
+  return Buffer.from(await res.Body!.transformToByteArray());
+}
+
 /** The object parsed as JSON, or null when it doesn't exist or isn't JSON (e.g. a file older builds never wrote). */
 export async function getObjectJson<T>(key: string): Promise<T | null> {
   try {

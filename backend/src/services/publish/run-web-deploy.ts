@@ -43,9 +43,9 @@ export async function runWebDeploy(opts: RunWebDeployOptions): Promise<void> {
     const { files } = workspaceFromDoc(doc)
     const appJsonText = files["app.json"] || ""
 
-    const identity = await ensureAppIdentity(projectId, appJsonText)
+    const identity = await ensureAppIdentity(projectId, userId, appJsonText)
 
-    const exportFiles = await buildExportFileMap(projectId, projectName, files)
+    const { files: exportFiles, binaries: exportBinaries } = await buildExportFileMap(projectId, projectName, files)
     exportFiles["app.json"] = patchAppJsonForWebDeploy(
       exportFiles["app.json"] || appJsonText,
       identity
@@ -80,6 +80,7 @@ export async function runWebDeploy(opts: RunWebDeployOptions): Promise<void> {
       repoName,
       linked,
       exportFiles,
+      exportBinaries,
       commitMessage: commitMsg,
       workflowFileName: "eas-web-deploy.yml",
       workflowInputs: {

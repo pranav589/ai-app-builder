@@ -55,9 +55,9 @@ export async function publishBuild(opts: PublishBuildOptions): Promise<void> {
     const { files } = workspaceFromDoc(doc)
     const appJsonText = files["app.json"] || ""
 
-    const identity = await ensureAppIdentity(projectId, appJsonText)
+    const identity = await ensureAppIdentity(projectId, userId, appJsonText)
 
-    const exportFiles = await buildExportFileMap(projectId, projectName, files)
+    const { files: exportFiles, binaries: exportBinaries } = await buildExportFileMap(projectId, projectName, files)
     exportFiles["app.json"] = patchAppJsonForPublish(
       exportFiles["app.json"] || appJsonText,
       identity,
@@ -90,6 +90,7 @@ export async function publishBuild(opts: PublishBuildOptions): Promise<void> {
       repoName,
       linked,
       exportFiles,
+      exportBinaries,
       commitMessage: commitMsg,
       workflowFileName: "eas-build.yml",
       workflowInputs: {

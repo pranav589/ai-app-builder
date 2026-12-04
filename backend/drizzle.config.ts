@@ -11,5 +11,5 @@ export default defineConfig({
   // Only limits `drizzle-kit push`, `pull` and `studio`. `db:generate` diffs all of schema.ts against the last
   // snapshot (which holds every table, projects and messages included), and `db:push` here is `drizzle-kit migrate`,
   // which just applies the files in ./drizzle. Hand-written extras (partial indexes, triggers) live in db/sql.
-  tablesFilter: ["users", "user_sessions", "agent_runs", "agent_events", "provider_connections", "app_backends", "builds", "project_app_identities", "expo_connections", "web_deployments", "web_deploy_runs", "device_builds", "credit_ledger"],
+  tablesFilter: ["users", "user_sessions", "agent_runs", "agent_events", "provider_connections", "app_backends", "builds", "project_app_identities", "expo_connections", "web_deployments", "web_deploy_runs", "device_builds", "credit_ledger", "project_store_settings"],
 });

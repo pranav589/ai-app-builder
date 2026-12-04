@@ -386,6 +386,7 @@ export function WorkspaceShell({
         tab={stageTab}
         onTabChange={setStageTab}
         showTabs={isDesktop}
+        built={agent.screens.some((s) => s.state === "ready")}
       />
 
       {isDesktop ? (
