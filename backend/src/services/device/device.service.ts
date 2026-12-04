@@ -102,6 +102,8 @@ export async function getDeviceBuildStatus(userId: string, projectId: string, re
     error: orphaned ? "The build was interrupted because the server restarted. Build again." : build.error,
     // A phone on the live preview gets every edit as it lands, so an older build only matters without one.
     stale: build.status === "ready" && build.builtVersion !== project.currentVersion && !isLive(projectId),
+    // Whether the live preview (Fast Refresh) is running: a phone on it needs no reopening after an edit.
+    live: isLive(projectId),
     manifestUrl: build.status === "ready" ? `exp://${host}/api/device/${projectId}/manifest` : null,
   }
 }

@@ -36,7 +36,7 @@ export function QrPattern({ text, className }: { text: string; className?: strin
 }
 
 type BuildStatus = "none" | "building" | "ready" | "failed"
-type Build = { status: BuildStatus; platform?: BuildPlatform; error?: string | null; stale?: boolean; manifestUrl?: string | null }
+type Build = { status: BuildStatus; platform?: BuildPlatform; error?: string | null; stale?: boolean; live?: boolean; manifestUrl?: string | null }
 
 /**
  * Phase 10b's hosted device preview (app/api/projects/[projectId]/device-build): follows
@@ -128,7 +128,9 @@ export function ExpoQrDialog({
     ? [
         "Install Expo Go from the App Store or Google Play.",
         'Open Expo Go, tap "Enter URL manually", and paste the link below.',
-        "Made changes? The app on your phone tells you when they are ready. Then close it and reopen it from Expo Go.",
+        build.live
+          ? "Made changes? They show up on your phone by themselves."
+          : "Made changes? If your phone doesn't update by itself, it tells you when they are ready. Then close it and reopen it from Expo Go.",
       ]
     : [
         building

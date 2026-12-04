@@ -858,12 +858,13 @@ Current build status for this project (auth required, owner only).
   "platform": "android",
   "error": null,
   "stale": false,
+  "live": true,
   "manifestUrl": "exp://192.168.1.50:3000/api/device/proj-abc123/manifest"
 }
 ```
 `platform` (`"android" | "ios"`) is the one platform this build exported. `status` is `"none" | "building" | "ready" | "failed"`; with `"none"` the body is only `{ "status": "none" }`. `manifestUrl` is `null` unless
 `status` is `"ready"`; its host is the request's `Host` header in production and the machine's LAN IPv4 address (`<lan-ip>:4000`) in development, so a phone on the same network can reach a local backend. `stale` is true once `projects.current_version` has moved past the
-version this build was made from **and** the project has no live preview Metro running (a phone on the live preview already has every edit; a "Rebuild" prompt in the dialog, not an error). Asking for this status also starts the project's live preview Metro and has it build the development bundle in the background, so a scan right after doesn't wait for either. A row stuck at `building` after a server restart is reported as `failed` with `"The build was interrupted because the server restarted. Build again."`.
+version this build was made from **and** the project has no live preview Metro running (a phone on the live preview already has every edit; a "Rebuild" prompt in the dialog, not an error). Asking for this status also starts the project's live preview Metro and has it build the development bundle in the background, so a scan right after doesn't wait for either. `live` is whether the project's live preview Metro is running right now: a phone on it shows edits by itself, otherwise it runs the last production build and must be reopened to pick up a rebuild (the dialog's hint depends on it; it can still read `false` on the first reply, while Metro is starting). A row stuck at `building` after a server restart is reported as `failed` with `"The build was interrupted because the server restarted. Build again."`.
 
 ### `DELETE /api/projects/[projectId]/device-build`
 Stops a device build that is still `building`: kills its `expo export` if it runs in this backend process, and marks the row `failed` with `"Stopped by you."` (a build orphaned by a backend restart is released the same way).
