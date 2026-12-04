@@ -1,4 +1,4 @@
-import { saveReportJs, UPDATE_CHANNEL } from "./eas-config"
+import { postReportJs, saveReportJs, UPDATE_CHANNEL } from "./eas-config"
 
 /**
  * The GitHub Actions workflow that publishes an over-the-air update from the creator's repo. It installs the same
@@ -130,14 +130,7 @@ async function main() {
     console.error("PUBLISH_WEBHOOK_SECRET is not set")
     process.exit(1)
   }
-  const timestamp = Math.floor(Date.now() / 1000)
-  const hmac = crypto.createHmac("sha256", secret).update(timestamp + "." + body).digest("hex")
-  const res = await fetch(WEBHOOK_URL, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-publish-signature": "t=" + timestamp + ",v1=" + hmac },
-    body,
-  })
-  console.log("Webhook response:", res.status, await res.text())
+  ${postReportJs("body")}
 }
 
 main().catch((e) => {

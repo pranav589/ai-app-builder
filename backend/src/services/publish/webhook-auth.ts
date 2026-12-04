@@ -52,3 +52,29 @@ export function verifyPublishWebhookSignature(
     return got.length === expected.length && timingSafeEqual(got, expected)
   })
 }
+
+const invalidSignature = () => Object.assign(new Error("Invalid webhook signature"), { status: 401 })
+
+/**
+ * A workflow report whose signature checks out, with the row it is about. The key is bound to the row's own project,
+ * never to anything the sender says, and an unknown id answers like a bad signature, so ids can't be probed.
+ */
+export async function readSignedReport<T extends { projectId: string }>(
+  rawBody: string,
+  sigHeader: string | null,
+  idField: string,
+  load: (id: string) => Promise<T | null | undefined>
+): Promise<{ row: T; payload: Record<string, unknown> }> {
+  if (!sigHeader) throw invalidSignature() // skip the lookup for unsigned requests
+  let payload: Record<string, unknown>
+  try {
+    payload = JSON.parse(rawBody) as Record<string, unknown>
+  } catch {
+    throw Object.assign(new Error("Invalid JSON body"), { status: 400 })
+  }
+  const id = typeof payload[idField] === "string" ? (payload[idField] as string) : ""
+  if (!id) throw Object.assign(new Error(`Missing ${idField}`), { status: 400 })
+  const row = await load(id)
+  if (!row || !verifyPublishWebhookSignature(rawBody, sigHeader, row.projectId)) throw invalidSignature()
+  return { row, payload }
+}

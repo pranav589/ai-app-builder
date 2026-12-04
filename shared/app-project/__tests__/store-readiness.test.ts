@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest"
 
-import { appJsonPlugins, checkStoreReadiness, permissionsNeeded, readPngInfo, validateBundleId } from "../store-readiness"
+import {
+  appJsonPlugins,
+  checkStoreReadiness,
+  isAscAppId,
+  isPlayTrack,
+  permissionsNeeded,
+  readPngInfo,
+  submitBlockers,
+  validateBundleId,
+} from "../store-readiness"
 
 /** The first 26 bytes of a PNG: signature, IHDR length and type, width, height, bit depth, colour type. */
 function pngHeader(width: number, height: number, colorType: number) {
@@ -71,5 +80,21 @@ describe("checkStoreReadiness", () => {
   it("asks for a text for each permission the app uses that has none", () => {
     const items = checkStoreReadiness({ ...ready, plugins: ["expo-image-picker"], permissionText: { photos: "Pick a profile photo." } })
     expect(items.map((i) => i.id)).toEqual(["permission:camera"])
+  })
+})
+
+describe("store submission", () => {
+  it("blocks on the privacy URL, icon and placeholder bundle ID, not on permission texts", () => {
+    const items = checkStoreReadiness({ hasIcon: false, privacyUrl: null, bundleId: "com.anything.notes", plugins: ["expo-image-picker"], permissionText: {} })
+    expect(items.some((i) => i.id.startsWith("permission:"))).toBe(true)
+    expect(submitBlockers(items).map((i) => i.id).sort()).toEqual(["bundleId", "icon", "privacy"])
+  })
+
+  it("knows the Play tracks and the App Store Connect app ID shape", () => {
+    expect(["internal", "alpha", "beta", "production"].every(isPlayTrack)).toBe(true)
+    expect(isPlayTrack("nightly")).toBe(false)
+    expect(isAscAppId("1234567890")).toBe(true)
+    expect(isAscAppId("12a4")).toBe(false)
+    expect(isAscAppId("")).toBe(false)
   })
 })

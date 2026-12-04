@@ -85,3 +85,23 @@ export function checkStoreReadiness(input: {
   }
   return items
 }
+
+// The privacy policy goes in the store listing, and the icon and bundle ID are fixed into the build already (the fix
+// is a new build), so a submission waits for these. Permission texts stay warnings.
+const SUBMIT_BLOCKERS = new Set(["icon", "privacy", "bundleId"])
+
+export const submitBlockers = (items: ReadinessItem[]) => items.filter((i) => SUBMIT_BLOCKERS.has(i.id))
+
+/** Google Play tracks `eas submit` can upload to (eas.json `track`). */
+export const PLAY_TRACKS = [
+  { id: "internal", label: "Internal testing" },
+  { id: "alpha", label: "Closed testing (alpha)" },
+  { id: "beta", label: "Open testing (beta)" },
+  { id: "production", label: "Production" },
+] as const
+export type PlayTrack = (typeof PLAY_TRACKS)[number]["id"]
+
+export const isPlayTrack = (v: unknown): v is PlayTrack => PLAY_TRACKS.some((t) => t.id === v)
+
+/** The app's Apple ID in App Store Connect (App Information page): digits only. */
+export const isAscAppId = (v: string) => /^\d{1,20}$/.test(v)

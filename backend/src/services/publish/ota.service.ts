@@ -15,7 +15,7 @@ import {
   markUpdateFailed,
   markUpdateReady,
 } from "./ota-updates"
-import { verifyPublishWebhookSignature } from "./webhook-auth"
+import { readSignedReport } from "./webhook-auth"
 
 const MESSAGE_MAX = 200
 const conflict = (message: string, code: string) => Object.assign(new Error(message), { status: 409, code })
@@ -86,24 +86,10 @@ async function linkRow(projectId: string, userId: string) {
   return row
 }
 
-const INVALID_SIGNATURE = () => Object.assign(new Error("Invalid webhook signature"), { status: 401 })
-
 /** POST /api/publish/update-webhook: the update workflow's signed result. */
 export async function handleUpdateWebhookEvent(rawBody: string, sigHeader: string | null) {
-  if (!sigHeader) throw INVALID_SIGNATURE()
-  let payload: Record<string, unknown>
-  try {
-    payload = JSON.parse(rawBody) as Record<string, unknown>
-  } catch {
-    throw Object.assign(new Error("Invalid JSON body"), { status: 400 })
-  }
-  const updateId = typeof payload.updateId === "string" ? payload.updateId : ""
-  if (!updateId) throw Object.assign(new Error("Missing updateId"), { status: 400 })
-
-  // Keyed by the update's own project, never by anything the sender says; an unknown id answers like a bad signature.
-  const update = await getUpdate(updateId)
-  if (!update || !verifyPublishWebhookSignature(rawBody, sigHeader, update.projectId)) throw INVALID_SIGNATURE()
-  return applyUpdateReport(update, payload)
+  const { row, payload } = await readSignedReport(rawBody, sigHeader, "updateId", getUpdate)
+  return applyUpdateReport(row, payload)
 }
 
 /** Records an update's result; shared by the webhook and the report sweeper. A finished update is never reopened. */

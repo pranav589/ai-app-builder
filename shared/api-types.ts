@@ -238,6 +238,8 @@ export interface StoreSettingsView {
   appName: string
   privacyUrl: string | null
   supportUrl: string | null
+  /** The app's Apple ID in App Store Connect, saved from the last iOS submission. */
+  ascAppId: string | null
   splashBackground: string | null
   permissionText: Record<string, string>
   /** Short-lived signed URLs for showing the uploaded images; null when none is uploaded. */
@@ -279,4 +281,45 @@ export interface OtaUpdateRow {
 export interface OtaUpdatesView {
   updates: OtaUpdateRow[]
   build: { id: string; platform: BuildPlatform; version: string; finishedAt: string | null } | null
+}
+
+export type StoreCredentialKind = "apple_asc_key" | "google_play_sa"
+
+/** A saved store key, without its secret. */
+export interface StoreCredentialView {
+  id: string
+  kind: StoreCredentialKind
+  label: string
+  /** The App Store Connect key id, or the service account's email. */
+  publicId: string
+  createdAt: string
+  lastValidatedAt: string | null
+}
+
+/** POST /api/store-credentials. */
+export type StoreCredentialInput =
+  | { kind: "apple_asc_key"; label?: string; keyId: string; issuerId: string; p8: string }
+  | { kind: "google_play_sa"; label?: string; json: string }
+
+export type StoreSubmissionStatus = "queued" | "dispatching" | "submitting" | "submitted" | "failed"
+
+export interface StoreSubmissionRow {
+  id: string
+  buildId: string
+  platform: BuildPlatform
+  track: string | null
+  status: StoreSubmissionStatus
+  workflowRunUrl: string | null
+  error: string | null
+  createdAt: string
+  finishedAt: string | null
+}
+
+/** POST /api/projects/:id/builds/:buildId/submit. */
+export interface SubmitBuildRequest {
+  credentialId: string
+  /** Google Play only; defaults to internal. */
+  track?: string
+  /** iOS only; required the first time, then remembered in the store settings. */
+  ascAppId?: string
 }

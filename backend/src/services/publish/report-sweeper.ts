@@ -1,12 +1,14 @@
 import JSZip from "jszip"
 import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm"
-import { builds, db, otaUpdates, projectGithubLinks, webDeployRuns } from "@/db"
+import { builds, db, otaUpdates, projectGithubLinks, storeSubmissions, webDeployRuns } from "@/db"
 import { downloadArtifactZip, getWorkflowRun, GithubApiError, listRunArtifacts } from "../github/api"
 import { getAccess as getGithubAccess } from "../github/connect"
 import { markFailed } from "./builds"
 import { markWebFailed } from "./web-deploy"
 import { applyUpdateReport } from "./ota.service"
 import { markUpdateFailed } from "./ota-updates"
+import { applySubmitReport } from "./submit.service"
+import { finishSubmission } from "./store-submissions"
 import { applyBuildReport, applyWebReport, type ReportPayload } from "./reports"
 
 // Every publish workflow posts its result to Tendril, and also keeps it as a `tendril-report` run artifact. When the
@@ -64,7 +66,7 @@ export async function settle(p: Pending): Promise<"waiting" | "applied" | "faile
 }
 
 async function pendingItems(): Promise<Pending[]> {
-  const [buildRows, webRows, updateRows] = await Promise.all([
+  const [buildRows, webRows, updateRows, submitRows] = await Promise.all([
     db
       .select()
       .from(builds)
@@ -78,6 +80,11 @@ async function pendingItems(): Promise<Pending[]> {
       .from(otaUpdates)
       .innerJoin(projectGithubLinks, and(eq(projectGithubLinks.projectId, otaUpdates.projectId), eq(projectGithubLinks.userId, otaUpdates.userId)))
       .where(and(eq(otaUpdates.status, "publishing"), isNotNull(otaUpdates.workflowRunId), lt(otaUpdates.dispatchedAt, MIN_AGE))),
+    db
+      .select({ submission: storeSubmissions, owner: projectGithubLinks.repoOwner, repo: projectGithubLinks.repoName })
+      .from(storeSubmissions)
+      .innerJoin(projectGithubLinks, and(eq(projectGithubLinks.projectId, storeSubmissions.projectId), eq(projectGithubLinks.userId, storeSubmissions.userId)))
+      .where(and(eq(storeSubmissions.status, "submitting"), isNotNull(storeSubmissions.workflowRunId), lt(storeSubmissions.dispatchedAt, MIN_AGE))),
   ])
 
   return [
@@ -100,6 +107,15 @@ async function pendingItems(): Promise<Pending[]> {
       apply: (r) => applyUpdateReport(u, r),
       fail: (error, workflowRunUrl) => markUpdateFailed(u.id, { error, workflowRunUrl }),
     })),
+    ...submitRows.map(({ submission: s, owner, repo }): Pending => ({
+      label: `submission ${s.id}`,
+      userId: s.userId,
+      owner,
+      repo,
+      runId: s.workflowRunId!,
+      apply: (r) => applySubmitReport(s, r),
+      fail: (error, workflowRunUrl) => finishSubmission(s.id, { status: "failed", error, workflowRunUrl }),
+    })),
   ]
 }
 
@@ -118,6 +134,11 @@ async function failLostItems() {
     .from(otaUpdates)
     .where(and(inArray(otaUpdates.status, ["dispatching", "publishing"]), isNull(otaUpdates.workflowRunId), lt(otaUpdates.createdAt, LOST_AFTER)))
   for (const u of lostUpdates) await markUpdateFailed(u.id, { error: LOST })
+  const lostSubmissions = await db
+    .select({ id: storeSubmissions.id })
+    .from(storeSubmissions)
+    .where(and(inArray(storeSubmissions.status, ["dispatching", "submitting"]), isNull(storeSubmissions.workflowRunId), lt(storeSubmissions.createdAt, LOST_AFTER)))
+  for (const s of lostSubmissions) await finishSubmission(s.id, { status: "failed", error: LOST })
 }
 
 let sweeping = false

@@ -1277,6 +1277,7 @@ Applied to every export (ZIP, GitHub push, native and web publish). Owner only (
   "appName": "Pocket Notes",
   "privacyUrl": null,
   "supportUrl": null,
+  "ascAppId": null,
   "splashBackground": "#1A1A2E",
   "permissionText": { "photos": "Pick a cover photo for a note." },
   "iconUrl": "https://<signed S3 URL, 10 minutes>",
@@ -1290,7 +1291,7 @@ Applied to every export (ZIP, GitHub push, native and web publish). Owner only (
   ]
 }
 ```
-`permissions` lists only what the app's config plugins ask for. `readiness` items are warnings for now.
+`permissions` lists only what the app's config plugins ask for. `readiness` items are warnings for a build; a store submission is refused while the `privacy`, `icon` or `bundleId` item is present (`submitBlockers` in `shared/app-project/store-readiness.ts`). `ascAppId` is saved by the first iOS submission.
 
 ### `PUT /api/projects/[projectId]/store-settings`
 **Auth**: required. Origin + JSON guard. Omitted fields stay as they are; an empty string clears a text field.
@@ -1603,6 +1604,70 @@ Called by `.github/scripts/report-update.js` when the update workflow ends. Same
 { "updateId": "uuid", "status": "ready", "groupId": "eas-group-uuid", "error": null, "workflowRunUrl": "https://github.com/alice/notes/actions/runs/1" }
 ```
 `status` is the publish step's outcome (`ready` or `failed`); `groupId` is read from `eas update --json` when present and may be `null`. **Errors**: `400` (bad JSON or missing `updateId`), `401`.
+
+---
+
+## Store keys and store submission
+
+### `GET /api/store-credentials`
+**Auth**: required. The signed-in user's saved store keys, newest first, never their secrets.
+
+**Response 200**
+```json
+{ "credentials": [{ "id": "uuid", "kind": "google_play_sa", "label": "Google Play service account", "publicId": "uploader@my-app.iam.gserviceaccount.com", "createdAt": "2026-12-04T10:00:00.000Z", "lastValidatedAt": "2026-12-04T10:00:00.000Z" }] }
+```
+`kind` is `apple_asc_key` (`publicId` = the key ID) or `google_play_sa` (`publicId` = the service account's email).
+
+### `POST /api/store-credentials`
+**Auth**: required. Origin + JSON guard. Checks the key with Apple or Google, then stores it encrypted (AES-256-GCM, `SECRETS_ENCRYPTION_KEY`). Nothing is saved when the check fails.
+
+**Sample requests**
+```json
+{ "kind": "apple_asc_key", "label": "My team key", "keyId": "ABC123DEFG", "issuerId": "69a6de7e-0000-47e3-e053-5b8c7c11a4d1", "p8": "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----" }
+```
+```json
+{ "kind": "google_play_sa", "json": "{ \"type\": \"service_account\", \"client_email\": \"...\", \"private_key\": \"...\" }" }
+```
+**Response 201**: the saved key, shaped like one `credentials` entry above.
+
+The Apple check signs an ES256 App Store Connect token (team key: `iss` = issuer ID, 15-minute expiry) and calls `GET https://api.appstoreconnect.apple.com/v1/apps?limit=1`. The Google check exchanges an RS256 assertion (scope `androidpublisher`) at `https://oauth2.googleapis.com/token`; it proves the key works but not that it was invited to Play Console.
+
+**Errors** (`{ "error": "<message>" }`): `400` for a malformed key ID, issuer ID, `.p8` or JSON file, an unknown `kind`, or a key Apple (`401`/`403` from Apple) or Google refused; `502` when Apple or Google couldn't be reached or answered unexpectedly.
+
+### `DELETE /api/store-credentials/[credentialId]`
+**Auth**: required. Origin guard. **Response 200** `{ "ok": true }`. **Errors**: `404 { "error": "Key not found." }`.
+
+### `GET /api/projects/[projectId]/submissions`
+**Auth**: required, owner only. **Response 200**
+```json
+{ "submissions": [{ "id": "uuid", "buildId": "uuid", "platform": "android", "track": "internal", "status": "submitted", "workflowRunUrl": "https://github.com/alice/notes/actions/runs/2", "error": null, "createdAt": "2026-12-04T10:00:00.000Z", "finishedAt": "2026-12-04T10:06:00.000Z" }] }
+```
+At most 30, newest first. `status` is `queued | dispatching | submitting | submitted | failed`; `track` is `null` for iOS. Kept live by the status stream (`store_submissions` events).
+
+### `POST /api/projects/[projectId]/builds/[buildId]/submit`
+**Auth**: required, owner only. Origin + JSON guard. Sends a `ready` AAB or IPA build to Google Play or App Store Connect (TestFlight) by dispatching `eas-submit.yml` in the linked repo. The store key is written to a repo secret (`GOOGLE_PLAY_SERVICE_ACCOUNT` or `ASC_API_KEY`) just before dispatch.
+
+**Sample requests**
+```json
+{ "credentialId": "uuid", "track": "internal" }
+```
+```json
+{ "credentialId": "uuid", "ascAppId": "1234567890" }
+```
+`track` (Android) is `internal` (default), `alpha`, `beta` or `production`. `ascAppId` (iOS) is the app's Apple ID in App Store Connect; it can be left out once a submission has saved it to the store settings.
+
+**Response 200** `{ "ok": true, "submissionId": "uuid" }`
+
+**Errors** (`{ "error": "<code>", "message": "..." }`): `404 build_not_found`; `409 build_not_ready` (not `ready`, or no EAS build id); `409 apk_not_submittable`; `400 credential_required`; `404` (key not found); `400 wrong_credential` (an Apple key for an Android build or the reverse); `409 not_ready` (the store settings are missing a privacy URL, an icon, or have a placeholder bundle ID); `400 invalid_track`; `400 asc_app_id_required`; the same `409`s as `POST .../publish` (`not_linked`, `github_not_connected`, `github_workflow_scope_missing`, `expo_not_connected`); `409 submission_in_progress` (this build is already being submitted); GitHub failures mapped as for builds.
+
+### `POST /api/publish/submit-webhook`
+Called by `.github/scripts/report-submit.js` when the submit workflow ends. Same signature scheme and per-project key as `POST /api/publish/webhook`; an unknown `submissionId` answers like a bad signature (`401`). Idempotent: a report for a submission already `submitted` or `failed` returns `200 { "ok": true, "alreadyFinished": true }`.
+
+**Sample request**
+```json
+{ "submissionId": "uuid", "status": "failed", "error": "<last lines of the eas submit log>", "workflowRunUrl": "https://github.com/alice/notes/actions/runs/2" }
+```
+`status` is the submit step's outcome (`submitted` or `failed`); `eas submit` has no JSON output, so a failure carries the end of its log. **Errors**: `400` (bad JSON or missing `submissionId`), `401`.
 
 ---
 

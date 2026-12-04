@@ -11,7 +11,6 @@ const m = vi.hoisted(() => ({
   markUpdateReady: vi.fn(),
   nativeExportFiles: vi.fn(),
   dispatchProjectWorkflow: vi.fn(),
-  verify: vi.fn(),
 }))
 
 vi.mock("@/db", async (orig) => {
@@ -36,9 +35,9 @@ vi.mock("../ota-updates", () => ({
 }))
 vi.mock("../native-export", () => ({ nativeExportFiles: m.nativeExportFiles }))
 vi.mock("../dispatch", () => ({ dispatchProjectWorkflow: m.dispatchProjectWorkflow }))
-vi.mock("../webhook-auth", () => ({ verifyPublishWebhookSignature: m.verify }))
 
 const { handleUpdateWebhookEvent, publishUpdate } = await import("../ota.service")
+const { createPublishWebhookSignature, projectWebhookSecret } = await import("../webhook-auth")
 
 const build = { id: "b1", platform: "android", version: "1.2.0", nativeHash: "hash-A", finishedAt: new Date() }
 
@@ -98,35 +97,37 @@ describe("publishUpdate", () => {
 
 describe("handleUpdateWebhookEvent", () => {
   const body = (p: Record<string, unknown>) => JSON.stringify({ updateId: "up1", ...p })
+  const signed = (raw: string, projectId = "p1") => createPublishWebhookSignature(raw, projectWebhookSecret(projectId)!)
+  process.env.PUBLISH_WEBHOOK_SECRET = "master-secret"
 
   it("treats an unknown update like a bad signature", async () => {
     m.getUpdate.mockResolvedValueOnce(null)
-    await expect(handleUpdateWebhookEvent(body({}), "t=1,v1=x")).rejects.toMatchObject({ status: 401 })
+    await expect(handleUpdateWebhookEvent(body({}), signed(body({})))).rejects.toMatchObject({ status: 401 })
   })
 
   it("rejects a bad signature, checked against the update's own project", async () => {
     m.getUpdate.mockResolvedValueOnce({ id: "up1", projectId: "p1", status: "publishing" })
-    m.verify.mockReturnValueOnce(false)
-    await expect(handleUpdateWebhookEvent(body({ status: "ready" }), "t=1,v1=x")).rejects.toMatchObject({ status: 401 })
-    expect(m.verify).toHaveBeenCalledWith(expect.any(String), "t=1,v1=x", "p1")
+    // Signed with another project's key.
+    const raw = body({ status: "ready" })
+    await expect(handleUpdateWebhookEvent(raw, signed(raw, "p2"))).rejects.toMatchObject({ status: 401 })
     expect(m.markUpdateReady).not.toHaveBeenCalled()
   })
 
   it("records a published update with its group id", async () => {
     m.getUpdate.mockResolvedValueOnce({ id: "up1", projectId: "p1", status: "publishing" })
-    m.verify.mockReturnValueOnce(true)
-    await handleUpdateWebhookEvent(body({ status: "ready", groupId: "g-1", workflowRunUrl: "https://gh/run" }), "sig")
+    const raw = body({ status: "ready", groupId: "g-1", workflowRunUrl: "https://gh/run" })
+    await handleUpdateWebhookEvent(raw, signed(raw))
     expect(m.markUpdateReady).toHaveBeenCalledWith("up1", { groupId: "g-1", workflowRunUrl: "https://gh/run" })
   })
 
   it("records a failure, and ignores reports for a finished update", async () => {
     m.getUpdate.mockResolvedValueOnce({ id: "up1", projectId: "p1", status: "publishing" })
-    m.verify.mockReturnValueOnce(true)
-    await handleUpdateWebhookEvent(body({ status: "failed", error: "eas update failed" }), "sig")
+    const failed = body({ status: "failed", error: "eas update failed" })
+    await handleUpdateWebhookEvent(failed, signed(failed))
     expect(m.markUpdateFailed).toHaveBeenCalledWith("up1", { error: "eas update failed", workflowRunUrl: null })
 
     m.getUpdate.mockResolvedValueOnce({ id: "up1", projectId: "p1", status: "ready" })
-    m.verify.mockReturnValueOnce(true)
-    expect(await handleUpdateWebhookEvent(body({ status: "failed" }), "sig")).toEqual({ ok: true, alreadyFinished: true })
+    const late = body({ status: "failed" })
+    expect(await handleUpdateWebhookEvent(late, signed(late))).toEqual({ ok: true, alreadyFinished: true })
   })
 })

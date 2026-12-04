@@ -267,6 +267,19 @@ export const saveReportJs = (bodyVar: string) => `try {
     console.error("Could not save tendril-report.json:", e)
   }`
 
+/**
+ * Code for the generated report scripts: signs `bodyVar` with the repo's PUBLISH_WEBHOOK_SECRET (the per-project
+ * HMAC services/publish/webhook-auth.ts checks) and posts it to WEBHOOK_URL. Needs `crypto` and `secret` in scope.
+ */
+export const postReportJs = (bodyVar: string) => `const timestamp = Math.floor(Date.now() / 1000)
+  const hmac = crypto.createHmac("sha256", secret).update(timestamp + "." + ${bodyVar}).digest("hex")
+  const res = await fetch(WEBHOOK_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-publish-signature": "t=" + timestamp + ",v1=" + hmac },
+    body: ${bodyVar},
+  })
+  console.log("Webhook response:", res.status, await res.text())`
+
 export function buildReportScript(opts: { webhookUrl: string }): string {
   return `const fs = require("node:fs")
 const crypto = require("node:crypto")

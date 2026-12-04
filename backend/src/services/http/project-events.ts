@@ -3,7 +3,7 @@ import postgres from "postgres"
 // Fans Postgres NOTIFY messages (db/sql/status-notify.sql) out to in-process subscribers,
 // keyed by project, so one LISTEN connection serves every open SSE stream.
 
-export type ProjectStatusTable = "device_builds" | "builds" | "web_deployments" | "web_deploy_runs" | "ota_updates"
+export type ProjectStatusTable = "device_builds" | "builds" | "web_deployments" | "web_deploy_runs" | "ota_updates" | "store_submissions"
 /** `resync` means the listener reconnected and may have missed events: refetch everything. */
 export type ProjectStatusEvent = { table: ProjectStatusTable } | { resync: true }
 

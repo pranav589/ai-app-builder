@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
   createPublishWebhookSignature,
   projectWebhookSecret,
+  readSignedReport,
   verifyPublishWebhookSignature,
 } from "../webhook-auth"
 
@@ -68,5 +69,29 @@ describe("webhook-auth", () => {
     expect(verifyPublishWebhookSignature(body, null, "p1")).toBe(false)
     expect(verifyPublishWebhookSignature(body, "", "p1")).toBe(false)
     expect(verifyPublishWebhookSignature(body, "malformed", "p1")).toBe(false)
+  })
+})
+
+describe("readSignedReport", () => {
+  process.env.PUBLISH_WEBHOOK_SECRET = "test_publish_secret_1234567890abcdef"
+  const row = { id: "s1", projectId: "p1" }
+  const load = async (id: string) => (id === "s1" ? row : null)
+  const raw = JSON.stringify({ submissionId: "s1", status: "submitted" })
+  const sign = (body: string, projectId = "p1") => createPublishWebhookSignature(body, projectWebhookSecret(projectId)!)
+
+  it("returns the row and payload for a report signed with the row's project key", async () => {
+    await expect(readSignedReport(raw, sign(raw), "submissionId", load)).resolves.toEqual({ row, payload: { submissionId: "s1", status: "submitted" } })
+  })
+
+  it("answers an unknown id, another project's key, or no signature as a bad signature", async () => {
+    const unknown = JSON.stringify({ submissionId: "nope" })
+    await expect(readSignedReport(unknown, sign(unknown), "submissionId", load)).rejects.toMatchObject({ status: 401 })
+    await expect(readSignedReport(raw, sign(raw, "p2"), "submissionId", load)).rejects.toMatchObject({ status: 401 })
+    await expect(readSignedReport(raw, null, "submissionId", load)).rejects.toMatchObject({ status: 401 })
+  })
+
+  it("rejects bad JSON and a missing id as bad requests", async () => {
+    await expect(readSignedReport("{", "t=1,v1=x", "submissionId", load)).rejects.toMatchObject({ status: 400 })
+    await expect(readSignedReport("{}", "t=1,v1=x", "submissionId", load)).rejects.toMatchObject({ status: 400, message: "Missing submissionId" })
   })
 })

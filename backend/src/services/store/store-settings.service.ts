@@ -68,6 +68,7 @@ export async function getStoreSettings(projectId: string, userId: string): Promi
     appName: appNameOf(appJson),
     privacyUrl: row?.privacyUrl ?? null,
     supportUrl: row?.supportUrl ?? null,
+    ascAppId: row?.ascAppId ?? null,
     splashBackground: row?.splashBackground ?? null,
     permissionText,
     iconUrl: row?.iconKey ? await signedDownloadUrl(row.iconKey, 600) : null,
@@ -124,6 +125,11 @@ export async function updateStoreSettings(projectId: string, userId: string, inp
   const defined = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined))
   if (Object.keys(defined).length) await upsert(projectId, defined)
   return getStoreSettings(projectId, userId)
+}
+
+/** Remembers the App Store Connect app ID a submission used, so the next one doesn't ask again. */
+export async function saveAscAppId(projectId: string, ascAppId: string): Promise<void> {
+  await upsert(projectId, { ascAppId })
 }
 
 /** Stores an uploaded icon or splash. Returns a warning worth showing, if any. */

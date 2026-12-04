@@ -18,6 +18,7 @@ import { attachLiveSockets } from "./services/device/live-socket"
 import { imagekitRouter } from "./routes/imagekit.routes"
 import { publicRouter } from "./routes/public.routes"
 import { creditsRouter } from "./routes/credits.routes"
+import { storeCredentialsRouter } from "./routes/store-credentials.routes"
 import { warmPool } from "@/db"
 import { startReportSweeper } from "./services/publish/report-sweeper"
 import { warmRenderGate } from "./services/verify/gates/render"
@@ -81,6 +82,7 @@ app.use(packagerStatusRouter)
 app.use("/api/imagekit", imagekitRouter)
 app.use("/api/public", publicRouter)
 app.use("/api/credits", creditsRouter)
+app.use("/api/store-credentials", storeCredentialsRouter)
 
 // Error handling
 app.use(errorHandler)

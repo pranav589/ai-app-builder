@@ -14,6 +14,7 @@ import * as exportController from "../controllers/export.controller"
 import * as projectEventsController from "../controllers/project-events.controller"
 import * as storeController from "../controllers/store.controller"
 import * as otaController from "../controllers/ota.controller"
+import * as submitController from "../controllers/submit.controller"
 import { MAX_ASSET_BYTES, MAX_ASSETS } from "@app/shared/project-rules"
 
 // Memory storage buffers every part before the controller runs, so these limits are what bound a request's memory:
@@ -73,6 +74,8 @@ projectsRouter.post("/:projectId/publish", requireUser, requireTrustedOriginJson
 projectsRouter.get("/:projectId/builds", requireUser, requireProjectOwner, publishController.listProjectBuilds)
 projectsRouter.get("/:projectId/updates", requireUser, requireProjectOwner, otaController.listProjectUpdates)
 projectsRouter.post("/:projectId/updates", requireUser, requireTrustedOriginJson, requireProjectOwner, otaController.publishProjectUpdate)
+projectsRouter.get("/:projectId/submissions", requireUser, requireProjectOwner, submitController.listProjectSubmissions)
+projectsRouter.post("/:projectId/builds/:buildId/submit", requireUser, requireTrustedOriginJson, requireProjectOwner, submitController.submitProjectBuild)
 projectsRouter.get("/:projectId/store-settings", requireUser, requireProjectOwner, storeController.getSettings)
 projectsRouter.put("/:projectId/store-settings", requireUser, requireTrustedOriginJson, requireProjectOwner, storeController.putSettings)
 projectsRouter.post("/:projectId/store-settings/icon", requireUser, requireTrustedOrigin, requireProjectOwner, storeImage, storeController.uploadImage("icon"))
