@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm"
 import { db, projectGithubLinks, projects } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { buildExportFileMap } from "../app-project/zip-export"
-import { defaultCommitMessage, pushProject, type PushBranch, type PushTarget } from "./push"
+import { defaultCommitMessage, pushProject, RemoteDivergedError, type PushBranch, type PushTarget } from "./push"
 import { getAccess, getConnection, markRevoked } from "./connect"
 import { GithubApiError, listRepos } from "./api"
 import { isConnectConfigured } from "./config"
@@ -131,6 +131,7 @@ export async function streamPushProject(
           files: exported.files,
           binaries: exported.binaries,
           linked,
+          overwrite: body?.overwrite === true,
           onProgress: (step) => {
             controller.enqueue(sseEvent({ type: "step", step }))
           },
@@ -170,7 +171,9 @@ export async function streamPushProject(
           })
         )
       } catch (err) {
-        if (err instanceof GithubApiError) {
+        if (err instanceof RemoteDivergedError) {
+          controller.enqueue(sseEvent({ type: "error", code: err.code, message: err.message, files: err.files }))
+        } else if (err instanceof GithubApiError) {
           let code = err.code || "push_failed"
           if (err.status === 401 || err.code === "auth_expired") {
             code = "auth_expired"

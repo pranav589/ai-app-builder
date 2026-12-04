@@ -1040,7 +1040,9 @@ Push full project to GitHub, streaming real-time SSE progress events.
 
 - **Auth**: required (401 if signed out, 404 if project not found, 409 `{ "error": "not_connected", "message": "GitHub account not connected." }` if GitHub not connected, 400 for an invalid `target`: unknown `kind`, or a missing `name` / `owner`)
 - **Headers**: `Content-Type: application/json`
-- **Defaults**: `branch` defaults to `{ "mode": "existing" }` (the repo's default or last-used branch); `message` defaults to `"Update from Tendril"`. The pushed files are the same set as the ZIP export (`selfHost: true`), and the repo link (`project_github_links`) is saved after a successful push.
+- **Defaults**: `branch` defaults to `{ "mode": "existing" }` (the repo's default or last-used branch); `message` defaults to `"Update from Tendril"`; `overwrite` defaults to `false`. The pushed files are the same set as the ZIP export (`selfHost: true`), and the repo link (`project_github_links`) is saved after a successful push.
+- **What a push touches**: it builds on the branch's current files, so anything Tendril doesn't own (the creator's workflows, docs, other files) survives. It writes the app's files, deletes app source (`app/`, `components/`, `hooks/`, `lib/`, `stores/`) the app no longer has, and leaves a README that already exists on the repo alone (only the first push writes one).
+- **Conflicts**: pushing to the linked branch is refused when files the push would overwrite or delete (the app's source and the config it writes) changed on the repo since Tendril's last push (`lastCommitSha`). Changes to `package.json`, `package-lock.json` and `.github/` never count: the build workflow commits those itself. Send `"overwrite": true` to push anyway, or `POST .../github/pull` to take the changes first. Pushing to a new branch isn't checked. Publishing a build, web deploy or update pushes the same way and is refused with `409 remote_diverged` (see `POST .../publish`).
 - **Request (Create New Repo)**
 ```json
 {
@@ -1075,6 +1077,22 @@ Push full project to GitHub, streaming real-time SSE progress events.
     ```json
     data: { "type": "error", "code": "name_conflict", "message": "Repository name already exists" }
     ```
+  - Conflict: nothing is pushed, and `files` lists the repo's changed files (empty when Tendril's last commit no longer exists, so what changed can't be told):
+    ```json
+    data: { "type": "error", "code": "remote_diverged", "message": "The repository has changes that aren't in Tendril yet: app/home.tsx. Pull them in, or overwrite them.", "files": ["app/home.tsx"] }
+    ```
+
+### `POST /api/projects/[projectId]/github/pull`
+Brings edits made on the linked repo back into the project as a new version.
+
+- **Auth**: required, owner only. Origin guard.
+- **What comes across**: changes to the app's source files since Tendril's last push or pull (screens, components, hooks, lib, stores; not the compiler-owned `app/index.tsx` and layouts, kit, theme, config or `package.json`). Changes to other files are reported as `skipped`. The changes are applied as an AI edit would be and go through the same checks (parse, policy, type-check, render); if any check fails, nothing is pulled and the diagnostics are returned.
+- **Response 200** (`GithubPullResult`)
+```json
+{ "status": "pulled", "version": 12, "changed": ["app/home.tsx", "components/Card.tsx"], "skipped": ["docs/notes.md"] }
+```
+`status` is `up_to_date` (the repo is where Tendril left it), `no_app_changes` (the repo moved, but only files Tendril doesn't pull changed; `{ "status": "no_app_changes", "skipped": [...] }`, and the baseline moves forward) or `pulled`. A pull is recorded as a version labelled "Pulled from GitHub @ <sha>", and the push baseline (`lastCommitSha`) moves to the repo's head.
+- **Errors** (`{ "error": "<code>", "message": "..." }`): `409 not_connected`, `409 not_linked`, `409 no_baseline` (push first), `409 run_active` (the agent is working), `409 branch_missing`, `409 history_changed` (Tendril's last push is no longer in the repo), `401 auth_expired`, `413 too_many_changes` (over 50 app files), `422 pull_rejected` (a binary or over 200 KB file, or the checks failed; the message carries the diagnostics).
 
 ---
 
@@ -1343,6 +1361,7 @@ Initiates a new native build (`.aab` / `.apk` / `.ipa`) for an Expo project. Pus
 - `400 {"error": "invalid_platform" | "invalid_format" | "invalid_version"}`
 - `404 {"error": "Project not found."}` (an error with a status but no code is just `{ "error": "<message>" }`)
 - `409 {"error": "not_linked" | "github_not_connected" | "github_workflow_scope_missing" | "expo_not_connected" | "build_in_progress"}`
+- `409 {"error": "remote_diverged", "message": "..."}`: the repo has edits to the app's files that a publish would overwrite (the build is marked failed with the same message); pull them in or overwrite them from the Push dialog, then publish again. Applies to web deploys and updates too.
 - `401 {"error": "github_auth_expired"}` (GitHub rejected the token; it is marked revoked)
 - `502 {"error": "github_not_found" | "github_error"}` (usually a token missing `workflow` scope), `500 {"error": "publish_failed"}`
 

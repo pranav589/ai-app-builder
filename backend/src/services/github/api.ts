@@ -10,12 +10,18 @@ export class GithubApiError extends Error {
   }
 }
 
-/** A text file inline (`content`), or any file by the sha of a blob made with createBlob. */
+/**
+ * A text file inline (`content`), or any file by the sha of a blob made with createBlob. A null `sha` deletes the
+ * path, which GitHub only honours when the tree is built on a `base_tree`.
+ */
 export type TreeEntry = {
   path: string
   mode: "100644" | "100755" | "040000" | "160000" | "120000"
   type: "blob" | "tree" | "commit"
-} & ({ content: string } | { sha: string })
+} & ({ content: string } | { sha: string | null })
+
+/** One entry of a repository tree listing. */
+export type TreeNode = { path: string; type: "blob" | "tree" | "commit"; sha: string; size?: number }
 
 export type GithubRepo = {
   id: number
@@ -156,12 +162,26 @@ export async function createBlob(token: string, owner: string, repo: string, con
   })
 }
 
-export async function createTree(token: string, owner: string, repo: string, tree: TreeEntry[]): Promise<{ sha: string }> {
+/** `baseTree` keeps every file the entries don't mention, instead of replacing the whole tree. */
+export async function createTree(token: string, owner: string, repo: string, tree: TreeEntry[], baseTree?: string): Promise<{ sha: string }> {
   return githubFetch<{ sha: string }>(token, `/repos/${owner}/${repo}/git/trees`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ tree }),
+    body: JSON.stringify({ tree, ...(baseTree ? { base_tree: baseTree } : {}) }),
   })
+}
+
+/** Every file in a tree. GitHub cuts a listing off at 100,000 entries; a cut-off one can't be trusted, so it throws. */
+export async function getTreeRecursive(token: string, owner: string, repo: string, treeSha: string): Promise<TreeNode[]> {
+  const res = await githubFetch<{ tree: TreeNode[]; truncated: boolean }>(token, `/repos/${owner}/${repo}/git/trees/${treeSha}?recursive=1`)
+  if (res.truncated) throw new GithubApiError("This repository is too large to compare.", 413, "tree_truncated")
+  return res.tree
+}
+
+/** A file's bytes by blob sha. */
+export async function getBlob(token: string, owner: string, repo: string, sha: string): Promise<Buffer> {
+  const res = await githubFetch<{ content: string; encoding: string }>(token, `/repos/${owner}/${repo}/git/blobs/${sha}`)
+  return Buffer.from(res.content, res.encoding === "base64" ? "base64" : "utf8")
 }
 
 export async function createCommit(

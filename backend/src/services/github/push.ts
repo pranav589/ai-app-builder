@@ -6,12 +6,16 @@ import {
   createRef,
   createRepo,
   createTree,
+  getCommit,
   getRef,
+  getTreeRecursive,
   GithubApiError,
   initEmptyRepo,
   updateRef,
   type TreeEntry,
+  type TreeNode,
 } from "./api"
+import { conflictingChanges, diffTrees, staleOwnedPaths } from "./sync-rules"
 
 export type PushStep = "resolving-repo" | "reading-branch" | "building-tree" | "committing" | "updating-branch"
 
@@ -30,7 +34,36 @@ export type PushOptions = {
   files: FileMap
   binaries?: BinaryMap
   linked?: { repoOwner: string; repoName: string; lastBranch: string; lastCommitSha?: string | null } | null
+  /** Push even though the repo has edits to Tendril's files that Tendril hasn't pulled. */
+  overwrite?: boolean
   onProgress?: (step: PushStep) => void
+}
+
+/** The repo has changes to files a push would overwrite or delete; pulling them in (or overwriting) is the creator's call. */
+export class RemoteDivergedError extends Error {
+  readonly status = 409
+  readonly code = "remote_diverged"
+  constructor(readonly files: string[]) {
+    super(
+      files.length
+        ? `The repository has changes that aren't in Tendril yet: ${files.slice(0, 5).join(", ")}${files.length > 5 ? ` and ${files.length - 5} more` : ""}. Pull them in, or overwrite them.`
+        : "The repository's history changed since Tendril last pushed to it. Pull from it, or overwrite it."
+    )
+  }
+}
+
+/** Throws when the repo's files changed since `lastCommitSha` in a way a push would clobber. */
+async function assertNoRemoteEdits(token: string, owner: string, repo: string, lastCommitSha: string, head: TreeNode[], pushed: Set<string>) {
+  let before: TreeNode[]
+  try {
+    before = await getTreeRecursive(token, owner, repo, (await getCommit(token, owner, repo, lastCommitSha)).tree.sha)
+  } catch (err) {
+    // Tendril's last commit is gone (a force-push or rewritten history), so what changed can't be known.
+    if (err instanceof GithubApiError && (err.status === 404 || err.status === 422)) throw new RemoteDivergedError([])
+    throw err
+  }
+  const conflicts = conflictingChanges(diffTrees(before, head), pushed)
+  if (conflicts.length) throw new RemoteDivergedError(conflicts.map((c) => c.path))
 }
 
 export type PushResult = {
@@ -56,7 +89,7 @@ export function defaultCommitMessage(fileCount: number, projectName: string, isF
 }
 
 export async function pushProject(token: string, opts: PushOptions): Promise<PushResult> {
-  const { target, branch, message, files, binaries = {}, linked, onProgress } = opts
+  const { target, branch, message, binaries = {}, linked, onProgress } = opts
 
   // 1. resolving-repo
   onProgress?.("resolving-repo")
@@ -111,13 +144,29 @@ export async function pushProject(token: string, opts: PushOptions): Promise<Pus
     }
   }
 
-  // 3. building-tree (no base_tree: full-tree overwrite)
+  // The branch's current files: the push builds on them, so what Tendril doesn't own (the creator's workflows, docs)
+  // survives, and checks whether the repo changed since Tendril last pushed.
+  let base: { treeSha: string; tree: TreeNode[] } | null = null
+  if (parentCommitSha) {
+    const treeSha = (await getCommit(token, owner, repoName, parentCommitSha)).tree.sha
+    base = { treeSha, tree: await getTreeRecursive(token, owner, repoName, treeSha) }
+  }
+  // A README already on the repo is the creator's (or an earlier edit of it): only the first push writes one.
+  const files = base?.tree.some((n) => n.path === "README.md") ? Object.fromEntries(Object.entries(opts.files).filter(([p]) => p !== "README.md")) : opts.files
+  const pushed = new Set([...Object.keys(files), ...Object.keys(binaries)])
+  if (base && !opts.overwrite && !isNewBranch && linked?.lastCommitSha && linked.lastCommitSha !== parentCommitSha) {
+    await assertNoRemoteEdits(token, owner, repoName, linked.lastCommitSha, base.tree, pushed)
+  }
+
+  // 3. building-tree
   onProgress?.("building-tree")
   const makeTree = async () => {
     const blobs = await Promise.all(
       Object.entries(binaries).map(async ([path, bytes]): Promise<TreeEntry> => ({ path, mode: "100644", type: "blob", sha: (await createBlob(token, owner, repoName, bytes)).sha }))
     )
-    return createTree(token, owner, repoName, [...buildTreeEntries(files), ...blobs])
+    // App source the app no longer has (a deleted screen) goes too, so the repo doesn't keep dead files.
+    const removals = base ? staleOwnedPaths(base.tree, pushed).map((path): TreeEntry => ({ path, mode: "100644", type: "blob", sha: null })) : []
+    return createTree(token, owner, repoName, [...buildTreeEntries(files), ...blobs, ...removals], base?.treeSha)
   }
   let tree: { sha: string }
   try {

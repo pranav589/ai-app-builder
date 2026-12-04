@@ -68,6 +68,7 @@ projectsRouter.get("/:projectId/status-stream", requireUser, requireProjectOwner
 // GitHub
 projectsRouter.get("/:projectId/github", requireUser, githubController.getLink)
 projectsRouter.post("/:projectId/github/push", requireUser, requireTrustedOriginJson, githubController.push)
+projectsRouter.post("/:projectId/github/pull", requireUser, requireTrustedOrigin, requireProjectOwner, githubController.pull)
 
 // Publish
 projectsRouter.post("/:projectId/publish", requireUser, requireTrustedOriginJson, publishController.publishNative)
