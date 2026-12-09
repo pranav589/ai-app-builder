@@ -4,6 +4,9 @@ import type { IdentityUser } from "@/lib/identity";
 
 export const SIGNUP_CREDITS = 30;
 
+/** Thrown instead of creating an account (and granting its free credits) when the caller says no more are allowed. */
+export class SignupLimitError extends Error {}
+
 export type PublicUser = Pick<User, "id" | "name" | "email" | "credits">;
 
 function toPublic(u: User): PublicUser {
@@ -14,13 +17,15 @@ function toPublic(u: User): PublicUser {
  * Returns the app user for an identity-provider account, creating it on first sight.
  * The signup credits are only ever written by the INSERT of a brand-new row;
  * an existing row is never updated here, so signing in again cannot grant them twice.
+ * `mayCreate` is asked only when a row would be created, so a returning user is never refused.
  */
-export async function ensureUser(auth: IdentityUser): Promise<PublicUser> {
+export async function ensureUser(auth: IdentityUser, mayCreate?: () => boolean): Promise<PublicUser> {
   const email = auth.email.trim().toLowerCase();
 
   // The common case is a returning user: one read, no write.
   const [existing] = await db.select().from(users).where(eq(users.id, auth.id)).limit(1);
   if (existing) return toPublic(existing);
+  if (mayCreate && !mayCreate()) throw new SignupLimitError();
 
   const created = await db
     .insert(users)

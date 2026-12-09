@@ -3,16 +3,18 @@ import type { Request, Response, NextFunction } from "express"
 import { identity, IdentityError } from "../services/identity"
 import { extractToken } from "../middleware/requireUser"
 import { SESSION_COOKIE, SESSION_COOKIE_CLEAR_OPTIONS, SESSION_COOKIE_OPTIONS } from "../services/session"
-import { ensureUser } from "../services/users"
+import { ensureUser, SignupLimitError } from "../services/users"
 import { forgetSession } from "../services/current-user"
 import { validateCredentials, validateEmail, validatePassword } from "@app/shared/auth-validation"
 import { overLimit } from "../services/app-backend/rate-limit"
 import { FRONTEND_URL } from "../services/frontend-url"
 import type { IdentitySession, OAuthProvider } from "../services/identity/types"
 
-// Each sign-up can mean a fresh set of free credits, so one network gets only a few an hour. Counted in this
+// Each new account gets free credits, so one network gets only a few an hour. Counted in this
 // process's memory (fine for a first brake; a second server instance would count on its own).
 const SIGNUPS_PER_IP_PER_HOUR = 5
+const SIGNUP_WINDOW_MS = 60 * 60 * 1000
+const SIGNUP_LIMIT_MESSAGE = "Too many accounts created from your network. Try again in an hour."
 
 /** 4xx from the provider is the person's to fix; anything else upstream is our 502 (503 stays "try again"). */
 function sendIdentityError(res: Response, err: IdentityError) {
@@ -41,14 +43,18 @@ export async function getSession(req: Request, res: Response, next: NextFunction
   }
 }
 
-/** The shared end of every way in: make sure the user row exists (first sign-in grants the free credits), set our cookie. */
-async function finishSignIn(res: Response, { token, user: authUser }: IdentitySession) {
-  const user = await ensureUser(authUser)
+/** The shared end of every way in: make sure the user row exists (first sign-in grants the free credits, within the per-network limit on new accounts), set our cookie. */
+async function finishSignIn(req: Request, res: Response, { token, user: authUser }: IdentitySession) {
+  const user = await ensureUser(authUser, () => !overLimit(`new-account:${req.ip}`, SIGNUPS_PER_IP_PER_HOUR, SIGNUP_WINDOW_MS))
   res.cookie(SESSION_COOKIE, token, SESSION_COOKIE_OPTIONS)
   res.json({ user })
 }
 
 function failSignIn(res: Response, err: unknown, what: string) {
+  if (err instanceof SignupLimitError) {
+    res.status(429).json({ error: SIGNUP_LIMIT_MESSAGE })
+    return
+  }
   if (err instanceof IdentityError) return sendIdentityError(res, err)
   console.error(`${what} failed`, err)
   res.status(500).json({ error: "Something went wrong. Try again." })
@@ -90,7 +96,7 @@ export async function oauthSignIn(req: Request, res: Response) {
     return
   }
   try {
-    await finishSignIn(res, await identity.signInWithCode(code, verifier))
+    await finishSignIn(req, res, await identity.signInWithCode(code, verifier))
   } catch (err) {
     failSignIn(res, err, "oauth sign-in")
   }
@@ -109,7 +115,7 @@ export async function signIn(req: Request, res: Response, next: NextFunction) {
   }
 
   try {
-    await finishSignIn(res, await identity.signIn(input))
+    await finishSignIn(req, res, await identity.signIn(input))
   } catch (err) {
     failSignIn(res, err, "sign-in")
   }
@@ -128,8 +134,8 @@ export async function signUp(req: Request, res: Response, next: NextFunction) {
     return
   }
 
-  if (overLimit(`signup:${req.ip}`, SIGNUPS_PER_IP_PER_HOUR, 60 * 60 * 1000)) {
-    res.status(429).json({ error: "Too many accounts created from your network. Try again in an hour." })
+  if (overLimit(`signup:${req.ip}`, SIGNUPS_PER_IP_PER_HOUR, SIGNUP_WINDOW_MS)) {
+    res.status(429).json({ error: SIGNUP_LIMIT_MESSAGE })
     return
   }
 
@@ -213,7 +219,7 @@ export async function resetPassword(req: Request, res: Response) {
     return
   }
   try {
-    await finishSignIn(res, await identity.resetPassword(code, verifier, password))
+    await finishSignIn(req, res, await identity.resetPassword(code, verifier, password))
   } catch (err) {
     failSignIn(res, err, "password reset")
   }

@@ -21,7 +21,7 @@ export function useRemixProject() {
 
   const remix = (slug: string) => {
     if (user) mutation.mutate(slug)
-    else openAuthDialog({ mode: "sign-up", onSuccess: () => mutation.mutate(slug) })
+    else openAuthDialog()
   }
 
   return {

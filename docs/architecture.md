@@ -681,7 +681,7 @@ Notes on each:
   instead of a remote call. "Confirm email" can be on or off in Supabase Auth: with it on, sign-up
   gets no session back, makes no one signed in and answers `202 { confirmationSent: true }` (the browser
   says "check your email"); the credits are only granted at the first confirmed sign-in (`ensureUser`).
-  Sign-up is also limited to 5 per IP per hour, and a short list of disposable-email domains is refused
+  Creating a new account (any sign-in method, including Google and GitHub) is limited to 5 per IP per hour (`ensureUser`'s `mayCreate` gate; returning users are never counted), and email sign-up also refuses a short list of disposable-email domains is refused
   (`shared/auth-validation.ts`). **Google sign-in** goes through Supabase's
   OAuth: `GET /api/auth/google` redirects to Supabase, which sends the browser to Google and back to the
   frontend's `/auth/callback` page with a one-time code in the query. It uses PKCE: `GET /api/auth/google` makes a

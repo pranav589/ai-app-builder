@@ -46,21 +46,12 @@ export function SiteHeader() {
           ) : user ? (
             <AccountMenu />
           ) : (
-            <div className="hidden items-center gap-2 sm:flex">
-              <Button
-                variant="ghost"
-                className="h-11 rounded-(--r-sm) px-6 text-base"
-                onClick={() => openAuthDialog({ mode: "sign-in" })}
-              >
-                Sign in
-              </Button>
-              <Button
-                className="h-11 rounded-(--r-sm) px-6 text-base"
-                onClick={() => openAuthDialog({ mode: "sign-up" })}
-              >
-                Get started
-              </Button>
-            </div>
+            <Button
+              className="hidden h-11 rounded-(--r-sm) px-6 text-base sm:inline-flex"
+              onClick={() => openAuthDialog()}
+            >
+              Get started
+            </Button>
           )}
 
           <Sheet>
@@ -85,15 +76,8 @@ export function SiteHeader() {
                 {!user && (
                   <div className="mt-4 flex flex-col gap-2 px-3">
                     <Button
-                      variant="outline"
                       className="h-11 rounded-(--r-sm) text-base"
-                      onClick={() => openAuthDialog({ mode: "sign-in" })}
-                    >
-                      Sign in
-                    </Button>
-                    <Button
-                      className="h-11 rounded-(--r-sm) text-base"
-                      onClick={() => openAuthDialog({ mode: "sign-up" })}
+                      onClick={() => openAuthDialog()}
                     >
                       Get started
                     </Button>
