@@ -27,8 +27,8 @@ describe("policyGate", () => {
   const files = { "app/home.tsx": "" }
 
   it("passes a clean file", () => {
-    const code = `import { View } from "react-native"\nexport default function Home() {\n  return <View />\n}\n`
-    const r = policyGate(ws({ ...files, "app/home.tsx": code }))
+    const code = `import { Screen } from "@/kit"\nexport default function Home() {\n  return <Screen />\n}\n`
+    const r = policyGate(ws({ ...files, "kit/index.tsx": "export {}", "app/home.tsx": code }))
     expect(r.ok).toBe(true)
   })
 
@@ -172,8 +172,8 @@ describe("policyGate", () => {
 
   it("ignores violations in files this change didn't touch", () => {
     const tooLong = "export default function Old() {\n" + "  const x = 1\n".repeat(300) + "}\n"
-    const edited = `import { View } from "react-native"\nexport default function Home() {\n  return <View />\n}\n`
-    const r = policyGate(ws({ "app/old.tsx": tooLong, "app/home.tsx": edited }), ["app/home.tsx"])
+    const edited = `import { Screen } from "@/kit"\nexport default function Home() {\n  return <Screen />\n}\n`
+    const r = policyGate(ws({ "kit/index.tsx": "export {}", "app/old.tsx": tooLong, "app/home.tsx": edited }), ["app/home.tsx"])
     expect(r.ok).toBe(true)
   })
 

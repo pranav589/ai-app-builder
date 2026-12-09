@@ -41,8 +41,8 @@ describe("KIT_SOURCE", () => {
     const expected = [
       "IconName", "Tone", "Space", "ScreenProps", "StackProps", "RowProps", "TextProps", "CardProps", "ButtonProps", "IconButtonProps",
       "ListItemProps", "StatProps", "ProgressBarProps", "TextFieldProps", "ToggleProps", "EmptyStateProps", "BadgeProps", "IconProps",
-      "SectionProps", "DividerProps",
-      "Screen", "Stack", "Row", "Text", "Card", "Button", "IconButton", "ListItem", "Stat", "ProgressBar", "TextField", "Toggle",
+      "SectionProps", "DividerProps", "ListScreenProps", "SearchFieldProps",
+      "Screen", "ListScreen", "SearchField", "Stack", "Row", "Text", "Card", "Button", "IconButton", "ListItem", "Stat", "ProgressBar", "TextField", "Toggle",
       "EmptyState", "Badge", "Icon", "Section", "Divider",
     ]
     for (const name of expected) expect(KIT_EXPORTS).toContain(name)
@@ -216,6 +216,77 @@ export default function Home() {
     expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
     expect((await renderGate(baseWorkspace(ok.replace(/ fab=\{\{[^}]*\}\}/, "")), ["app/home.tsx"])).ok).toBe(true)
   }, 20000)
+
+  it("type-checks and mounts a Screen with a fixed header and footer", async () => {
+    const code = `import { Screen, SearchField, Text, StickyCTA } from "@/kit"
+
+export default function Home() {
+  return (
+    <Screen header={<Text variant="largeTitle">Home</Text>} footer={<StickyCTA label="Buy" onPress={() => {}} />}>
+      <Text>Hi</Text>
+    </Screen>
+  )
+}
+`
+    const ws = baseWorkspace(code)
+    expect((await typecheckGate(ws, undefined, "kit-test-header-footer")).diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
+  }, 20000)
+
+  it("type-checks and mounts a full-bleed ParallaxScroll body under a footer", async () => {
+    const code = `import { Screen, Text, StickyCTA } from "@/kit"
+import { ParallaxScroll } from "@/motion"
+
+export default function Home() {
+  return (
+    <Screen scroll={false} padded={false} footer={<StickyCTA label="Book" onPress={() => {}} />}>
+      <ParallaxScroll header={<Text>Hero</Text>} title="Detail">
+        <Text>Body</Text>
+      </ParallaxScroll>
+    </Screen>
+  )
+}
+`
+    const ws = baseWorkspace(code)
+    expect((await typecheckGate(ws, undefined, "kit-test-parallax-footer")).diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
+  }, 20000)
+
+  it("type-checks and mounts a ListScreen as a list, a grid, sections, a chat, empty and loading", async () => {
+    const screen = (props: string) => `import * as React from "react"
+import { ListScreen, SearchField, Text, Chip } from "@/kit"
+
+type Row = { id: string; name: string }
+const rows: Row[] = [{ id: "1", name: "One" }, { id: "2", name: "Two" }]
+
+export default function Home() {
+  const [q, setQ] = React.useState("")
+  return (
+    <ListScreen
+      header={<SearchField value={q} onChangeText={setQ} placeholder="Search" />}
+      keyExtractor={(r: Row) => r.id}
+      renderItem={(r: Row) => <Text>{r.name}</Text>}
+      ${props}
+    />
+  )
+}
+`
+    const variants: Record<string, string> = {
+      list: 'data={rows} fab={{ icon: "add", label: "Add", onPress: () => {} }} empty={{ title: "Nothing yet" }}',
+      grid: "data={rows} numColumns={2}",
+      sections: 'sections={[{ title: "Today", data: rows }]}',
+      chat: 'data={rows} inverted footer={<Text>Composer</Text>}',
+      empty: 'data={[]} empty={{ title: "Nothing yet", message: "Add one", icon: "star-outline" }}',
+      loading: "data={rows} loading ListHeaderComponent={<Text>Stats</Text>} onRefresh={() => {}} refreshing={false}",
+    }
+    for (const [name, props] of Object.entries(variants)) {
+      const ws = baseWorkspace(screen(props))
+      expect((await typecheckGate(ws, undefined, `kit-test-list-${name}`)).diagnostics.filter((d) => d.severity === "error")).toEqual([])
+      expect((await renderGate(ws, ["app/home.tsx"])).ok, name).toBe(true)
+    }
+    const bad = screen("data={rows} numColumns={\"two\"}")
+    expect((await typecheckGate(baseWorkspace(bad), undefined, "kit-test-list-bad")).diagnostics.some((d) => d.severity === "error")).toBe(true)
+  }, 60000)
 
   it("type-checks and mounts a Glass surface, and rejects a malformed one", async () => {
     const ok = `import { Glass, Row, Text } from "@/kit"

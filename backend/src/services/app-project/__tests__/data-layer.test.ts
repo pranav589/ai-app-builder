@@ -5,6 +5,7 @@ import type { AppPlan } from "@app/shared/agent/types"
 import type { Workspace } from "@app/shared/verify/types"
 import { apiClientFiles } from "@/lib/app-project/api-client"
 import { dataLayerFiles, describeDataLayer, describeExistingDataLayer, hookPath, missingAuthLayer, missingDataLayer, platformVersions, storePath, swapDataLayer } from "@/lib/app-project/data-layer"
+import { PLATFORM_KIT_FILES } from "@/lib/app-project/platform-kits"
 import { platformFiles } from "@/lib/app-project/templates"
 import { policyGate } from "@/lib/verify/gates/policy"
 import { typecheckGate } from "@/lib/verify/gates/typecheck"
@@ -44,7 +45,8 @@ const data = normalizeDataModel(
 )
 
 // What a screen written against the contract does with it, in both modes.
-const SCREEN = `import { Text, View } from "react-native"
+const SCREEN = `import { Text } from "react-native"
+import { ListScreen, Screen } from "@/kit"
 import { useLikes } from "@/hooks/useLikes"
 import { usePosts, usePost } from "@/hooks/usePosts"
 import { useHabitLogs } from "@/hooks/useHabitLogs"
@@ -59,8 +61,8 @@ export default function Feed() {
   void auth.signIn("a@b.c", "secret-pw").then((u) => u.id)
   void auth.signUp({ name: "A", email: "a@b.c", password: "secret-pw" })
   void auth.signOut()
-  if (error) return <Text>{error.message}</Text>
-  if (isLoading) return <Text>Loading</Text>
+  if (error) return <Screen><Text>{error.message}</Text></Screen>
+  if (isLoading) return <Screen><Text>Loading</Text></Screen>
   create({ author: "p1", text: "new" })
   update("s1", { text: "edited" })
   update("s1", { text: null })
@@ -70,19 +72,21 @@ export default function Feed() {
   if (hasMore) loadMore()
   refresh()
   return (
-    <View>
-      <Text>{postLoading ? "…" : item?.author_?.handle}</Text>
-      {items.map((p) => (
-        <Text key={p.id}>{p.author_?.handle} {p.text} {p.likeCount ?? 0} {p.liked ? "liked" : ""} {p.ownerId === auth.user?.id ? "mine" : ""}</Text>
-      ))}
-    </View>
+    <ListScreen
+      header={<Text>{postLoading ? "…" : item?.author_?.handle}</Text>}
+      data={items}
+      keyExtractor={(p) => p.id}
+      renderItem={(p) => (
+        <Text>{p.author_?.handle} {p.text} {p.likeCount ?? 0} {p.liked ? "liked" : ""} {p.ownerId === auth.user?.id ? "mine" : ""}</Text>
+      )}
+    />
   )
 }
 `
 
 const base = () => platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, data)
 const workspace = (mode: "local" | "connected"): Workspace => ({
-  files: { ...base(), ...(mode === "connected" ? apiClientFiles("p1", "https://x.test/api", "key") : {}), ...dataLayerFiles(data, mode, "p1"), "app/feed.tsx": SCREEN },
+  files: { ...base(), ...PLATFORM_KIT_FILES, ...(mode === "connected" ? apiClientFiles("p1", "https://x.test/api", "key") : {}), ...dataLayerFiles(data, mode, "p1"), "app/feed.tsx": SCREEN },
 })
 
 describe("dataLayerFiles", () => {

@@ -76,7 +76,7 @@ function report(rows: Row[]) {
   console.log(`Screens passing on first attempt ${first}/${planned}`)
   console.log(`Total verified model calls       ${rows.reduce((s, r) => s + r.stats.attempts, 0)}`)
   const sum = (pick: (d: AppScore["design"]) => number) => rows.reduce((s, r) => s + pick(r.score.design), 0)
-  console.log(`Design: built from @/kit ${sum((d) => d.kitScreens)}/${built}, image-led ${sum((d) => d.imageLedScreens)}/${built}, hard-coded colors ${sum((d) => d.hardcodedColors)}, art-directed apps ${rows.filter((r) => r.score.design.artDirected).length}/${rows.length}\n`)
+  console.log(`Design: built from @/kit ${sum((d) => d.kitScreens)}/${built}, image-led ${sum((d) => d.imageLedScreens)}/${built}, hard-coded colors ${sum((d) => d.hardcodedColors)}, art-directed apps ${rows.filter((r) => r.score.design.artDirected).length}/${rows.length}, list screens on ListScreen ${sum((d) => d.listScreens)}, layout violations ${sum((d) => d.layoutViolations.length)}\n`)
   for (const r of rows) {
     const mark = r.score.misses.length ? "✗" : r.score.gatewayLost.length ? "?" : "✓"
     console.log(`${mark} ${r.id.padEnd(18)} ${r.family.padEnd(12)} screens ${r.score.screensReady}/${r.score.screensPlanned} · ${secs(r.stats.ms)}`)

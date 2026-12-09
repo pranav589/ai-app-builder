@@ -362,7 +362,7 @@ async function check(ws: Workspace, changed: string[] | undefined, crashFirstScr
         await new Promise((r) => setTimeout(r, SETTLE_MS))
       }
       const blank = !errors.length && !!body && !body.textContent?.trim() && !body.querySelector("input, textarea, img")
-      for (const l of logged) if (/Maximum update depth|Too many re-renders/.test(l)) errors.push({ message: l.slice(0, 300) })
+      for (const l of logged) if (/Maximum update depth|Too many re-renders|VirtualizedLists should never be nested/.test(l)) errors.push({ message: l.slice(0, 300) })
       return { errors, blank, buttons: pressables.length, pressedLabel }
     } finally {
       console.error = consoleError

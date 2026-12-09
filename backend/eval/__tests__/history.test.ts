@@ -4,7 +4,7 @@ import { formatHistory, summarize, type Row } from "../history"
 
 const row = (id: string, misses: string[], gatewayLost: string[], ready = 4, planned = 4, firstPass = 2): Row => ({
   id,
-  score: { screensPlanned: planned, screensReady: ready, gatewayLost, misses, design: { kitScreens: 0, imageLedScreens: 0, hardcodedColors: 0, artDirected: false } },
+  score: { screensPlanned: planned, screensReady: ready, gatewayLost, misses, design: { kitScreens: 0, imageLedScreens: 0, hardcodedColors: 0, artDirected: false, listScreens: 0, layoutViolations: [] } },
   stats: { ms: 1000, attempts: 5, firstPassScreens: firstPass },
 })
 const meta = { at: "2026-11-30T11:30:00.000Z", commit: "abc1234", dirty: true }

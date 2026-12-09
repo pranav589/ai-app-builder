@@ -38,8 +38,22 @@ describe("scoreApp design", () => {
     d.screens[0].code = `import { Screen, Hero } from "@/kit"\nexport default () => <Screen><Hero title="x" /></Screen>`
     d.screens[1].code = `export default () => <View style={{ a: "#ff0000", b: "#00ff00", c: "#0000ff", d: "#fff" }} />`
     const directed = { screens: plan.screens, design: { signature: "tall cards", fontPairing: "inter" } } as unknown as AppPlan
-    expect(scoreApp(directed, d, { minCollections: 0, minScreens: 0 }).design).toEqual({ kitScreens: 1, imageLedScreens: 1, hardcodedColors: 3, artDirected: true })
-    expect(scoreApp(plan, doc([], 0), { minCollections: 0, minScreens: 0 }).design).toEqual({ kitScreens: 0, imageLedScreens: 0, hardcodedColors: 0, artDirected: false })
+    expect(scoreApp(directed, d, { minCollections: 0, minScreens: 0 }).design).toMatchObject({ kitScreens: 1, imageLedScreens: 1, hardcodedColors: 3, artDirected: true, listScreens: 0 })
+    expect(scoreApp(plan, doc([], 0), { minCollections: 0, minScreens: 0 }).design).toEqual({ kitScreens: 0, imageLedScreens: 0, hardcodedColors: 0, artDirected: false, listScreens: 0, layoutViolations: [] })
+  })
+})
+
+describe("scoreApp layout", () => {
+  it("counts ListScreen screens, and turns a layout violation into a miss", () => {
+    const d = doc([], 2)
+    const [a, b] = d.screens
+    a.code = `import { ListScreen, Text } from "@/kit"
+export default () => <ListScreen data={[]} keyExtractor={(r) => r.id} renderItem={() => <Text>x</Text>} />`
+    b.code = `export default () => <View style={{ flex: 1 }} />`
+    const score = scoreApp(plan, d, { minCollections: 0, minScreens: 0 })
+    expect(score.design.listScreens).toBe(1)
+    expect(score.design.layoutViolations).toEqual([`${b.id}: layout_root`])
+    expect(score.misses).toContain(`layout: ${b.id}: layout_root`)
   })
 })
 

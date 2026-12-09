@@ -38,7 +38,7 @@ function workspace(screenCode?: string): Workspace {
 
 // Every primitive, used the way the coder prompt tells the model to, plus raw Reanimated.
 const EVERY_PRIMITIVE = `import * as React from "react"
-import { FlatList, Text, View } from "react-native"
+import { Text } from "react-native"
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from "react-native-reanimated"
 import { Screen, Button } from "@/kit"
 import { AnimatedNumber, PressableScale, Reveal, SegmentedTabs, Sheet, Skeleton, Stagger, SwipeRow, useMotion } from "@/motion"
@@ -52,7 +52,7 @@ export default function Home() {
   const lift = useSharedValue(0)
   const lifted = useAnimatedStyle(() => ({ transform: [{ translateY: lift.get() }] }), [lift])
   return (
-    <View style={{ flex: 1 }}>
+    <>
       <Screen>
         <SegmentedTabs options={["Day", "Week", "Month"]} value={tab} onChange={setTab} />
         <Stagger gap="sm">
@@ -60,18 +60,13 @@ export default function Home() {
           <AnimatedNumber value={1234.5} decimals={1} prefix="$" />
         </Stagger>
         <Skeleton height={20} />
-        <FlatList
-          data={ROWS}
-          keyExtractor={(r) => r.id}
-          scrollEnabled={false}
-          renderItem={({ item, index }) => (
-            <Reveal index={index}>
-              <SwipeRow actions={[{ icon: "trash", label: "Delete", tone: "danger", onPress: () => setOpen(true) }]}>
-                <Text>{item.name}</Text>
-              </SwipeRow>
-            </Reveal>
-          )}
-        />
+        {ROWS.map((item, index) => (
+          <Reveal key={item.id} index={index}>
+            <SwipeRow actions={[{ icon: "trash", label: "Delete", tone: "danger", onPress: () => setOpen(true) }]}>
+              <Text>{item.name}</Text>
+            </SwipeRow>
+          </Reveal>
+        ))}
         <PressableScale accessibilityLabel="Lift" onPress={() => lift.set(withSpring(lift.get() === 0 ? -8 : 0, m.spring))}>
           <Animated.View style={lifted}><Text>Tile</Text></Animated.View>
         </PressableScale>
@@ -80,7 +75,7 @@ export default function Home() {
       <Sheet visible={open} onClose={() => setOpen(false)} title="Pick one">
         <Text>Inside the sheet</Text>
       </Sheet>
-    </View>
+    </>
   )
 }
 `

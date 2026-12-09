@@ -35,7 +35,7 @@ export type AvatarStackProps = { people: { name: string; uri?: string }[]; size?
 export type RatingProps = { value: number; count?: number }
 /** A bold amount with a muted unit: <PriceTag amount={129} prefix="$" unit="night" />. */
 export type PriceTagProps = { amount: number | string; prefix?: string; unit?: string }
-/** A bottom action bar with one primary button and an optional left block (a PriceTag, a total). It sits in normal flow below the content, so wrap the screen: <View style={{ flex: 1 }}><Screen>...</Screen><StickyCTA .../></View>. */
+/** A bottom action bar with one primary button and an optional left block (a PriceTag, a total). Pass it as the Screen's footer: <Screen footer={<StickyCTA .../>}>. */
 export type StickyCTAProps = { label: string; onPress: () => void; disabled?: boolean; leading?: React.ReactNode }
 /** The headline number of a home screen (a streak, a balance, today's total) as a full-width gradient hero: a small label, the value very large, an optional caption, and an optional row of up to 7 day dots (oldest first, true = done, with a check). Use it instead of building a number card by hand; it never needs a photo. onPress makes it tappable. */
 export type StatHeroProps = { value: string | number; label: string; caption?: string; icon?: IconName; days?: boolean[]; onPress?: () => void }
@@ -222,11 +222,16 @@ export function PriceTag({ amount, prefix = "", unit, ...rest }: PriceTagProps) 
   )
 }
 
+/** True inside a Screen's footer, which already draws the bar (surface, hairline, safe-area padding) around its content. */
+export const FooterContext = React.createContext(false)
+
 export function StickyCTA({ label, onPress, disabled = false, leading, ...rest }: StickyCTAProps) {
   const t = useTheme()
   const insets = useSafeAreaInsets()
+  const inFooter = React.useContext(FooterContext)
+  const bar = inFooter ? {} : { paddingHorizontal: t.spacing.lg, paddingTop: t.spacing.md, paddingBottom: t.spacing.md + insets.bottom, backgroundColor: t.colors.surface, borderTopWidth: 1, borderColor: t.colors.border }
   return (
-    <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.lg, paddingHorizontal: t.spacing.lg, paddingTop: t.spacing.md, paddingBottom: t.spacing.md + insets.bottom, backgroundColor: t.colors.surface, borderTopWidth: 1, borderColor: t.colors.border }}>
+    <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.lg, ...bar }}>
       {leading ? <View style={{ flex: 1 }}>{leading}</View> : null}
       <PressableScale haptic={false} accessibilityLabel={label} disabled={disabled} onPress={onPress} style={{ flex: leading ? 1 : undefined, flexGrow: 1, minHeight: 52, borderRadius: t.radius.lg, backgroundColor: t.colors.primary, opacity: disabled ? 0.5 : 1, alignItems: "center", justifyContent: "center", paddingHorizontal: t.spacing.xl }}>
         <RNText style={[TYPE.body, { color: t.colors.onPrimary, ...weight("body", "600") }]}>{label}</RNText>

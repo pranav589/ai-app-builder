@@ -4,6 +4,7 @@
 import type { AppPlan } from "@app/shared/agent/types"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import { isOpenAccess, resolveAccess } from "@app/shared/app-runtime/access"
+import { layoutViolations } from "@/lib/verify/gates/layout"
 import { literalColors, stripComments } from "@/lib/verify/gates/policy"
 import { isGatewayError } from "@/lib/verify/retry"
 import type { AppExpectations } from "./apps"
@@ -28,6 +29,10 @@ export type DesignScore = {
   hardcodedColors: number
   /** The plan carries a signature motif and a font pairing. */
   artDirected: boolean
+  /** Ready screens whose list of records is a ListScreen (one scrolling body under a fixed header). */
+  listScreens: number
+  /** Layout gate violations across ready screens (nested lists, hand-placed bottom bars, a root that isn't Screen...). Also a miss. */
+  layoutViolations: string[]
 }
 
 const MEDIA_USE = /\b(?:Hero|MediaCard|StickyCTA)\b/
@@ -39,6 +44,8 @@ function scoreDesign(plan: AppPlan | null, doc: AppDoc): DesignScore {
     imageLedScreens: codes.filter((c) => MEDIA_USE.test(c)).length,
     hardcodedColors: codes.reduce((n, c) => n + literalColors(c).length, 0),
     artDirected: Boolean(plan?.design.signature && plan.design.fontPairing),
+    listScreens: codes.filter((c) => /<ListScreen\b/.test(c)).length,
+    layoutViolations: doc.screens.filter((s) => s.state === "ready" && s.code).flatMap((s) => layoutViolations(`app/${s.id}.tsx`, s.code!).map((v) => `${s.id}: ${v.code}`)),
   }
 }
 
@@ -62,5 +69,7 @@ export function scoreApp(plan: AppPlan | null, doc: AppDoc, expects: AppExpectat
     })
     if (!shared) misses.push("no collection shared between users (publicly readable, owner-editable)")
   }
-  return { screensPlanned, screensReady, gatewayLost, misses, design: scoreDesign(plan, doc) }
+  const design = scoreDesign(plan, doc)
+  if (design.layoutViolations.length) misses.push(`layout: ${design.layoutViolations.join(", ")}`)
+  return { screensPlanned, screensReady, gatewayLost, misses, design }
 }
