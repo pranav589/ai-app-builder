@@ -9,7 +9,10 @@ vi.mock("../../services/identity", async (importActual) => ({
   ...(await importActual<typeof import("../../services/identity")>()),
   identity: { sendPasswordReset, resetPassword, signIn: vi.fn(), signUp: vi.fn(), getSessionUser: vi.fn(), signOut: vi.fn() },
 }))
-vi.mock("../../services/users", () => ({ ensureUser }))
+vi.mock("../../services/users", async (importActual) => ({
+  ...(await importActual<typeof import("../../services/users")>()),
+  ensureUser,
+}))
 
 const { app } = await import("../../index")
 const { IdentityError } = await import("../../services/identity")

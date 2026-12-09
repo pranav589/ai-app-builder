@@ -13,18 +13,10 @@ export type AuthUser = {
   credits: number
 }
 
-export type AuthMode = "sign-in" | "sign-up"
-
-type OpenOptions = {
-  mode?: AuthMode
-  /** Runs once, after a successful sign-in or sign-up from this dialog. */
-  onSuccess?: (user: AuthUser) => void
-}
-
 type AuthContextValue = {
   user: AuthUser | null
   isPending: boolean
-  openAuthDialog: (options?: OpenOptions) => void
+  openAuthDialog: () => void
   signOut: () => Promise<void>
   /** Re-reads the signed-in user, so the credit balance in the headers is current after a run. */
   refreshUser: () => Promise<void>
@@ -59,8 +51,7 @@ function initAuth(): Promise<InitResult> {
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient()
-  const [dialog, setDialog] = React.useState<{ open: boolean; mode: AuthMode }>({ open: false, mode: "sign-in" })
-  const onSuccessRef = React.useRef<OpenOptions["onSuccess"]>(undefined)
+  const [dialogOpen, setDialogOpen] = React.useState(false)
 
   const sessionQuery = useQuery({
     queryKey: ["auth-session"],
@@ -71,27 +62,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const user = sessionQuery.data?.user ?? null
   const isPending = sessionQuery.isPending
 
-  const openAuthDialog = React.useCallback((options: OpenOptions = {}) => {
-    onSuccessRef.current = options.onSuccess
-    setDialog({ open: true, mode: options.mode ?? "sign-in" })
-  }, [])
-
-  const closeDialog = React.useCallback(() => {
-    onSuccessRef.current = undefined
-    setDialog((d) => ({ ...d, open: false }))
-  }, [])
-
-  const handleSuccess = React.useCallback(
-    (next: AuthUser) => {
-      const callback = onSuccessRef.current
-      onSuccessRef.current = undefined
-      queryClient.setQueryData<InitResult>(["auth-session"], { user: next })
-      setDialog((d) => ({ ...d, open: false }))
-      // Let the signed-in UI render before resuming whatever the user was doing.
-      if (callback) setTimeout(() => callback(next), 0)
-    },
-    [queryClient]
-  )
+  const openAuthDialog = React.useCallback(() => setDialogOpen(true), [])
+  const closeDialog = React.useCallback(() => setDialogOpen(false), [])
 
   const signOutMutation = useMutation({
     mutationFn: async () => {
@@ -121,13 +93,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   return (
     <AuthContext.Provider value={value}>
       {children}
-      <AuthDialog
-        open={dialog.open}
-        mode={dialog.mode}
-        onModeChange={(mode) => setDialog((d) => ({ ...d, mode }))}
-        onClose={closeDialog}
-        onSuccess={handleSuccess}
-      />
+      <AuthDialog open={dialogOpen} onClose={closeDialog} />
     </AuthContext.Provider>
   )
 }

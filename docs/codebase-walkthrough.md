@@ -799,7 +799,7 @@ shared helper function"]
 
 | File | Role |
 |---|---|
-| `frontend/components/auth/auth-dialog.tsx` | Sign-in/sign-up modal UI |
+| `frontend/components/auth/auth-dialog.tsx` | Sign-in modal UI: only "Continue with Google" and "Continue with GitHub" (the email + password form and the forgot-password and `/auth/reset` screens were removed from the UI on 2026-12-09; the backend routes still exist) |
 | `frontend/components/auth/auth-provider.tsx` | React context exposing the current user |
 | `backend/src/routes/auth.routes.ts`, `controllers/auth.controller.ts` | `/api/auth/{session,sign-in,sign-up,sign-out}` |
 | `backend/src/services/identity/index.ts`, `types.ts` | `identity`: the builder's sign-in provider behind the `IdentityProvider` interface |

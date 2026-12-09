@@ -1154,7 +1154,7 @@ Signed out: `{ "user": null }` (an unknown or expired token also clears the cook
 Same as `GET /api/auth/google`, for GitHub. An account with no verified email address comes back from `POST /api/auth/oauth` as `400` "Your account has no verified email address...".
 
 ### `POST /api/auth/oauth`
-Redeems the code from the Google/GitHub redirect, together with the `oauth_verifier` cookie this browser received from `GET /api/auth/google`, for our own session (the same cookie as a password sign-in). Origin + JSON guard. The verifier cookie is cleared on every attempt, so a code made in another browser (login CSRF) can't be redeemed here.
+Redeems the code from the Google/GitHub redirect, together with the `oauth_verifier` cookie this browser received from `GET /api/auth/google`, for our own session (the same cookie as a password sign-in). Origin + JSON guard. The verifier cookie is cleared on every attempt, so a code made in another browser (login CSRF) can't be redeemed here. **Error 429** `{ "error": "Too many accounts created from your network. Try again in an hour." }` when this would create a new account and the caller's IP already created 5 in the last hour (in-memory, per server process; returning users are never refused).
 
 **Sample request**
 ```json

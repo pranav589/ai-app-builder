@@ -14,10 +14,14 @@ vi.mock("../../services/identity", async (importActual) => ({
     signOut: vi.fn(),
   },
 }))
-vi.mock("../../services/users", () => ({ ensureUser }))
+vi.mock("../../services/users", async (importActual) => ({
+  ...(await importActual<typeof import("../../services/users")>()),
+  ensureUser,
+}))
 
 const { app } = await import("../../index")
 const { IdentityError } = await import("../../services/identity")
+const users = await import("../../services/users")
 
 beforeEach(() => {
   signInWithCode.mockReset()
@@ -66,7 +70,7 @@ describe("Google sign-in", () => {
     expect(res.status).toBe(200)
     expect(res.body.user.credits).toBe(30)
     expect(signInWithCode).toHaveBeenCalledWith("from-browser", verifier)
-    expect(ensureUser).toHaveBeenCalledWith(authUser)
+    expect(ensureUser).toHaveBeenCalledWith(authUser, expect.any(Function))
     expect(String(res.headers["set-cookie"])).toContain("our-token")
   })
 
@@ -94,5 +98,33 @@ describe("Google sign-in", () => {
     expect(String(res.headers["set-cookie"] ?? "")).not.toContain("anything_session")
     expect(String(res.headers["set-cookie"])).toMatch(/oauth_verifier=;/)
     expect(ensureUser).not.toHaveBeenCalled()
+  })
+  describe("limit on new accounts per network", () => {
+    const { SignupLimitError } = users
+    // Like the real ensureUser: asks permission only when it would create the account.
+    const asNewUser = (authUser: object, mayCreate: () => boolean) => {
+      if (!mayCreate()) throw new SignupLimitError()
+      return { ...authUser, credits: 30 }
+    }
+    const signIn = async (ip: string) => {
+      signInWithCode.mockResolvedValueOnce({ token: "t", user: { id: "n", email: "n@b.c", name: null } })
+      const { cookie } = await startFlow()
+      return request(app).post("/api/auth/oauth").set("Cookie", cookie).set("X-Forwarded-For", ip).send({ code: "c" })
+    }
+
+    it("stops a network after five new accounts in an hour, and leaves other networks alone", async () => {
+      ensureUser.mockImplementation(asNewUser)
+      for (let i = 0; i < 5; i++) expect((await signIn("10.1.0.1")).status).toBe(200)
+      const sixth = await signIn("10.1.0.1")
+      expect(sixth.status).toBe(429)
+      expect(sixth.body.error).toMatch(/Too many accounts/)
+      expect(String(sixth.headers["set-cookie"] ?? "")).not.toContain("anything_session")
+      expect((await signIn("10.1.0.2")).status).toBe(200)
+    })
+
+    it("never counts or refuses a returning user", async () => {
+      ensureUser.mockImplementation((authUser: object) => ({ ...authUser, credits: 5 }))
+      for (let i = 0; i < 8; i++) expect((await signIn("10.1.0.3")).status).toBe(200)
+    })
   })
 })

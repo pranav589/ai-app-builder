@@ -199,9 +199,9 @@ export function PromptBox() {
       }
     } catch (err) {
       if (getApiErrorStatus(err) === 401) {
-        // Session expired while the page was open: sign in again, then retry.
+        // Session expired while the page was open: sign in again.
         setPhase("idle")
-        openAuthDialog({ mode: "sign-in", onSuccess: () => createProject(prompt, attached, design) })
+        openAuthDialog()
         return
       }
       fail(getApiErrorMessage(err, "We couldn't create your project. Please try again."))
@@ -216,9 +216,7 @@ export function PromptBox() {
     const design = designFile ?? (preset ? new File([preset.md], `${preset.id}.md`, { type: "text/markdown" }) : null)
 
     if (!user) {
-      // The prompt and files stay in this component's state while the dialog is
-      // open, so nothing is lost; the project is created right after signing in.
-      openAuthDialog({ mode: "sign-up", onSuccess: () => createProject(prompt, files, design) })
+      openAuthDialog()
       return
     }
     createProject(prompt, files, design)
