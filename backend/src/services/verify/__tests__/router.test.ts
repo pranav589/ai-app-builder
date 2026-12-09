@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { parseRouterReply, pendingEditOf, resumedInstruction, routerPrompt } from "@/lib/verify/router"
+import { parseRouterReply, pendingEditOf, resumedInstruction, ROUTER_INSTRUCTIONS, routerPrompt } from "@/lib/verify/router"
 import type { AppManifest } from "@app/shared/manifest/schema"
 
 const manifest: AppManifest = {
@@ -56,6 +56,12 @@ describe("routerPrompt", () => {
   it("says whether a backend is connected, so asking for real accounts isn't routed as an integration", () => {
     expect(routerPrompt(manifest, "x")).toContain("Backend: none connected yet")
     expect(routerPrompt(manifest, "x", null, "connected")).toContain("Backend: connected")
+  })
+})
+
+describe("ROUTER_INSTRUCTIONS", () => {
+  it("maps a user's 'accent color' to primary, since that's the button color they see", () => {
+    expect(ROUTER_INSTRUCTIONS).toMatch(/"accent color".*which is "primary"/s)
   })
 })
 

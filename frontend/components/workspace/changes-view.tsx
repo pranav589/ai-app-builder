@@ -71,7 +71,8 @@ export function useVersionDiff(projectId: string, version: number | null) {
       if (res.data.error) throw new Error(res.data.error)
       return res.data
     },
-    enabled: version !== null,
+    // Versions start at 1; a fresh project reports current = 0.
+    enabled: version !== null && version > 0,
   })
 }
 
