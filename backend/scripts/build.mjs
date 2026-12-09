@@ -9,8 +9,12 @@ import { build } from "esbuild"
 
 await build({
   // The render gate's child process (src/services/verify/gates/render.ts) runs its own bundle, so the screens it
-  // executes live outside the server's process.
-  entryPoints: { index: "src/server.ts", "render-worker": "src/services/verify/gates/render-worker.ts" },
+  // executes live outside the server's process; the typecheck gate's worker thread (typecheck.ts) does too.
+  entryPoints: {
+    index: "src/server.ts",
+    "render-worker": "src/services/verify/gates/render-worker.ts",
+    "typecheck-worker": "src/services/verify/gates/typecheck-worker.ts",
+  },
   outdir: process.env.BUILD_OUTDIR || "dist",
   bundle: true,
   platform: "node",

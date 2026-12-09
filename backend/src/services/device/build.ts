@@ -24,7 +24,9 @@ import { withBackend } from "@/lib/app-project/with-backend"
 import { DEVICE_ROOT, DeviceDepsMissingError, exportExpoProject } from "@/lib/device/export"
 import { notifyPhones } from "./hot"
 import { killTree } from "./kill-tree"
-import { expoChildEnv } from "./child-env"
+import { deprioritize, expoChildEnv, METRO_WORKERS } from "./child-env"
+import { hasHeadroom } from "./memory"
+import { createLimiter } from "./limiter"
 import { getObjectJson, putObject } from "@/lib/storage"
 import { logTiming } from "@/lib/timing"
 import type { BuildPlatform } from "@app/shared/api-types"
@@ -83,6 +85,23 @@ async function mapConcurrent<T>(items: T[], limit: number, fn: (item: T) => Prom
 type Run = { child?: ChildProcess }
 const runs = new Map<string, Run>()
 
+// One `expo export` needs about 0.8 GB while it runs with 2 workers (measured 2026-12-09), so builds for different projects wait
+// their turn instead of all starting at once; the build row stays "building" while it waits.
+const exportSlot = createLimiter(Math.max(1, Number(process.env.DEVICE_EXPORT_CONCURRENCY) || 1))
+
+/** How many exports are running and waiting for their turn (for the memory log). */
+export const exportLoad = () => exportSlot.load()
+
+// With too little free memory an export waits (its row already says "building") rather than swapping the server; past
+// this it runs anyway, so a slow leak elsewhere can't stall builds for good.
+const HEADROOM_WAIT_MS = 2 * 60_000
+const HEADROOM_POLL_MS = 2000
+
+async function waitForHeadroom(isCurrent: () => boolean) {
+  const t0 = Date.now()
+  while (!hasHeadroom() && isCurrent() && Date.now() - t0 < HEADROOM_WAIT_MS) await new Promise((r) => setTimeout(r, HEADROOM_POLL_MS))
+}
+
 function runExportCli(cwd: string, outDir: string, platform: BuildPlatform, run: Run): Promise<void> {
   return new Promise((resolve, reject) => {
     const env = expoChildEnv() // no CI: it would change how Expo builds
@@ -93,19 +112,22 @@ function runExportCli(cwd: string, outDir: string, platform: BuildPlatform, run:
     // default) as an update -- "Expo Go runs plain JavaScript bundles, so it can't load this
     // update," found on a real device. Fine for this use case: this build only has to run in
     // Expo Go, never in a standalone compiled app that would want the faster bytecode.
-    const child = spawn(process.execPath, [expoCli, "export", "--platform", platform, "--no-bytecode", "--output-dir", outDir], {
+    const child = spawn(process.execPath, [expoCli, "export", "--platform", platform, "--no-bytecode", "--output-dir", outDir, "--max-workers", String(METRO_WORKERS)], {
       cwd,
       env,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     })
     run.child = child
+    deprioritize(child)
     let log = ""
     child.stdout?.on("data", (d) => (log += d))
     child.stderr?.on("data", (d) => (log += d))
     child.on("error", reject)
-    child.on("exit", (code) => {
+    child.on("exit", (code, signal) => {
       if (code === 0) resolve()
+      // Killed from outside (Stop kills it too, but a stopped run's outcome is ignored): most likely the server ran out of memory.
+      else if (signal) reject(new Error("The server was busy. Try the build again."))
       else reject(new Error(log.trim().split(/\r?\n/).slice(-20).join("\n") || `expo export exited with code ${code}`))
     })
   })
@@ -173,7 +195,13 @@ async function runBuild(projectId: string, files: FileMap, currentVersion: numbe
 
     // Read alongside the export rather than after it.
     const prevP = previousUploads(projectId)
-    await runExportCli(projectDir, outDir, platform, run)
+    await exportSlot(async () => {
+      // Stopped while it waited for its turn: there is no process to kill, so just don't start one.
+      if (runs.get(projectId) !== run) throw new Error("Stopped by you.")
+      await waitForHeadroom(() => runs.get(projectId) === run)
+      if (runs.get(projectId) !== run) throw new Error("Stopped by you.")
+      await runExportCli(projectDir, outDir, platform, run)
+    })
     const tExported = Date.now()
     const prev = await prevP
 

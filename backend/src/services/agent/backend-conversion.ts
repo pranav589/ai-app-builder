@@ -95,7 +95,7 @@ export async function convertBackend(run: LiveRun | null, projectId: string, dir
     const platform = platformVersions(targets, data, direction === "connect" ? "connected" : "local", projectId)
     const prompt = conversionPrompt(direction, targetFiles, data, Object.entries(platform).map(([path, code]) => ({ path, code })))
 
-    const result = await runChange(ws, prompt, conversionCoderAdapter, { extraGates: [uiFreezeGate], projectKey: `${projectId}:conversion` })
+    const result = await runChange(ws, prompt, conversionCoderAdapter, { extraGates: [uiFreezeGate], projectKey: projectId })
     if (result.state === "needs_user") {
       console.warn(`[backend-conversion] ${projectId} (${direction}) didn't verify: ${result.message}`)
       message = `Some screens couldn't be converted automatically (${result.message}). You can ask to fix them from the chat.`

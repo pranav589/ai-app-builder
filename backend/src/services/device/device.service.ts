@@ -5,7 +5,7 @@ import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { DEVICE_ROOT, DeviceDepsMissingError, syncExpoProject } from "./export"
 import { deviceLaneStatus, MetroPortBusyError, startDeviceLane, stopDeviceLane } from "./lane"
 import { cancelDeviceBuild, isDeviceBuildRunning, startDeviceBuild } from "./build"
-import { ensureMetro, isLive, notifyPhones } from "./hot"
+import { ensureMetro, isLive, LivePreviewBusyError, notifyPhones } from "./hot"
 import { lanIPv4 } from "./lan"
 import { buildDeviceManifest, buildDevDeviceManifest, devBundleUrl, usesReactCompiler, type DeviceManifestPlatform } from "./manifest"
 import type { BuildPlatform } from "@app/shared/api-types"
@@ -93,7 +93,12 @@ export async function getDeviceBuildStatus(userId: string, projectId: string, re
 
   const host = publicDeviceHost(reqHost, backendPort)
   // The dialog showing this is open, so a scan is likely next.
-  if (!isLive(projectId)) warmLivePreview(projectId, reqHost, build.platform).catch((e) => console.error("live device preview failed to start", projectId, e))
+  if (!isLive(projectId)) {
+    warmLivePreview(projectId, reqHost, build.platform).catch((e) => {
+      // Busy is expected under load (the phone gets the last build), and this runs on every status poll.
+      if (!(e instanceof LivePreviewBusyError)) console.error("live device preview failed to start", projectId, e)
+    })
+  }
   // A row left "building" by a server restart has no process to finish it.
   const orphaned = build.status === "building" && !isDeviceBuildRunning(projectId)
   return {
@@ -294,7 +299,8 @@ export async function getPublicDeviceManifest(projectId: string, platform: Devic
     const manifest = buildDevDeviceManifest({ projectDir: dir, platform, projectId, projectName: project.name, host: publicDeviceHost(reqHost), metroBase: metroBase(origin, projectId), liveUrl })
     return { ...manifest, live: true }
   } catch (e) {
-    console.error("live device preview unavailable, serving the last build", projectId, e)
+    if (e instanceof LivePreviewBusyError) logTiming(projectId, "device-live busy", 0, "serving the last build")
+    else console.error("live device preview unavailable, serving the last build", projectId, e)
   }
 
   const [build] = await db.select().from(deviceBuilds).where(eq(deviceBuilds.projectId, projectId)).limit(1)

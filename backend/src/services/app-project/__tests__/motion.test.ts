@@ -112,14 +112,14 @@ describe("MOTION_SOURCE", () => {
     expect(MOTION_PROPS_REFERENCE).not.toContain("export function")
   })
 
-  it("type-checks against the real Reanimated and gesture-handler types", () => {
-    const r = typecheckGate(workspace(), undefined, "motion-test-standalone")
+  it("type-checks against the real Reanimated and gesture-handler types", async () => {
+    const r = await typecheckGate(workspace(), undefined, "motion-test-standalone")
     expect(r.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   })
 
-  it("type-checks and passes policy for a screen using every primitive", () => {
+  it("type-checks and passes policy for a screen using every primitive", async () => {
     const ws = workspace(EVERY_PRIMITIVE)
-    expect(typecheckGate(ws, undefined, "motion-test-screen").diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await typecheckGate(ws, undefined, "motion-test-screen")).diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect(policyGate(ws, ["app/home.tsx"]).ok).toBe(true)
   })
 

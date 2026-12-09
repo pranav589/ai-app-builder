@@ -217,6 +217,7 @@ flowchart TD
 | `lib/verify/gates/parse.ts` | Gate 1: is the code syntactically valid / in the expected file shape |
 | `lib/verify/gates/policy.ts` | Gate 2: ownership rules, allowed imports, the 300-line limit, forbidden APIs, hard-coded colors, Reanimated dependency arrays, plus the two data-layer rules in `data-boundary.ts` (`data_layer_boundary`) and `loading-state.ts` (`missing_loading_state`), listed under §8 |
 | `lib/verify/gates/typecheck.ts` | Gate 3: a **real** `tsc` LanguageService check against `vendor/type-bundle` (a pinned, isolated `node_modules`) |
+| `lib/verify/gates/typecheck-core.ts`, `typecheck-worker.ts` | The check itself and the worker thread it runs in, off the API's main thread; `typecheck.ts` only posts jobs to the worker |
 | `lib/verify/gates/render.ts` | Gate 4's entry: starts and reuses the render **worker process** (empty environment; Node permission model in production), sends it each check, and answers a hung or dead worker with a failed check. `render-worker.ts` is that process's entry |
 | `lib/verify/gates/render-core.ts` | Gate 4 itself, running only inside the worker: headless **jsdom mount of the actual preview bundle** — not a mock, the same code that renders in the browser. `handleHttp` runs a connected screen's `@/lib/api` calls (the same `"http"` RPC the real preview host answers) through the real op dispatcher on `app-backend/memory.ts`, over the same in-memory snapshot the legacy `db`/`kv` ops mutate; access rules are dropped there |
 | `lib/app-backend/memory.ts` | An in-memory `AppServices` provider (relations and delete rules, unique sets, derived values, queries with cursors). The render gate's backend, and a reference for what the CloudHike data API must answer; never shipped in an export |
@@ -468,13 +469,15 @@ up on it within about a second, and the app keeps its state:
 | File | Role |
 |---|---|
 | `lib/device/export.ts` | `syncExpoProject` / `exportExpoProject` — writes only the changed files of a project out as a real Expo project under `.device/<id>/`, with the device entry as its `main` and the live preview's asset plugin (`device-assets.js`) beside it |
-| `lib/device/child-env.ts` | `expoChildEnv`: the environment for the Expo/Metro child processes (`build.ts`, `hot.ts`, `lane.ts`). An allowlist (PATH, home/temp dirs, proxy settings, `EXPO_*` except credentials), so the server's database URL, LLM/S3 keys and encryption key are not inherited. `hot.ts` also starts Metro with `--localhost` |
-| `lib/device/hot.ts` | Per-project Metro dev server for the live preview (capped, idle-reaped, restarted if its asset base changes), open Fast Refresh sockets, and the device entries to notify |
+| `lib/device/child-env.ts` | `expoChildEnv`: the environment for the Expo/Metro child processes (`build.ts`, `hot.ts`, `lane.ts`). An allowlist (PATH, home/temp dirs, proxy settings, `EXPO_*` except credentials), so the server's database URL, LLM/S3 keys and encryption key are not inherited. `hot.ts` also starts Metro with `--localhost`. Also `METRO_WORKERS` (`DEVICE_METRO_WORKERS`, default 2), passed as `--max-workers` by `build.ts` and `hot.ts`: Metro's default of one worker per core held about 2 GB per process |
+| `lib/device/hot.ts` | Per-project Metro dev server for the live preview (capped, idle-reaped, restarted if its asset base changes), open Fast Refresh sockets, and the device entries to notify. At the cap, or with too little free memory (`memory.ts`), it stops a Metro **no phone is following and nobody used in the last 2 minutes** (one the QR dialog is warming has no phone on it yet); if every one has a phone on it, it throws `LivePreviewBusyError` and the manifest route serves the project's last build instead |
+| `lib/device/memory.ts` | `hasHeadroom`: at least `DEVICE_MIN_FREE_MB` (default 1024) free per `process.availableMemory()` before a Metro or an export starts |
+| `lib/ops/memory-watch.ts` | Once a minute logs `[mem] api rss=… free=… live-previews=… exports=… running, … waiting` (started from `index.ts`), and reports to Sentry (rate-limited) when under 300 MB is free |
 | `lib/device/metro-proxy.ts` | Forwards the phone's bundle/source-map/asset requests to the project's Metro (streamed, gzipped); everything else Metro serves is refused |
 | `lib/device/hmr-proxy.ts` | Joins the phone's `/hot` socket to its project's Metro, routing by the bundle URL in `register-entrypoints` |
 | `lib/device/live-socket.ts`, `lib/device/live-entry.ts` | The public WebSockets (`/hot`, `/api/device/:id/live`), and the tiny client the phone runs (reloads on config change; "Update ready" on the production fallback); `live-entry.ts` also holds the asset plugin's source |
 | `lib/device/device.service.ts` | `refreshDeviceBuild` (debounced: sync into the live Metro, or a full build), starting/warming the live preview, the manifest serving rules (live first, build as fallback) |
-| `lib/device/build.ts` | Runs `expo export` for the one platform picked in the dialog (iPhone/Android, stored in `device_builds.platform`) and uploads its output to S3 in parallel, gzipping the JS bundle — only files whose hash changed since the previous build (`locations.json` maps the rest to where they already are); logs prepare/export/upload timings and how many files were reused; tracks status in the `device_builds` table. `warmDeviceExport` runs one throwaway export after a project's first build so its first QR code isn't a cold export |
+| `lib/device/build.ts` | Runs `expo export` for the one platform picked in the dialog (iPhone/Android, stored in `device_builds.platform`) and uploads its output to S3 in parallel, gzipping the JS bundle — only files whose hash changed since the previous build (`locations.json` maps the rest to where they already are); logs prepare/export/upload timings and how many files were reused; tracks status in the `device_builds` table. `warmDeviceExport` runs one throwaway export after a project's first build so its first QR code isn't a cold export Only `DEVICE_EXPORT_CONCURRENCY` exports (default 1) run at once across all projects (`limiter.ts`); later builds stay "building" until their turn, and Stop on a waiting build just skips it. With too little free memory an export waits up to 2 minutes (then runs anyway); one killed from outside fails with "The server was busy". Metro and exports run at lower CPU priority and, on Linux, `oom_score_adj` 800 (`deprioritize` in `child-env.ts`), so the kernel kills them before the API. |
 | `lib/device/manifest.ts` | Builds the Expo Updates protocol manifests Expo Go opens: the development one for the live preview, and the production one (presigned S3 URLs) for a ready build |
 | `backend/src/routes/projects.routes.ts`, `controllers/device.controller.ts` | Authenticated `GET` / `POST` / `DELETE /api/projects/:id/device-build` (status, start for `android` or `ios`, stop) |
 | `backend/src/routes/device.routes.ts`, `controllers/device.controller.ts` | **Public, unauthenticated**: `GET /api/device/:id/manifest` (what Expo Go actually fetches) and `GET /api/device/:id/metro/*` (the live preview's bundle and assets). The WebSockets `/hot` and `/api/device/:id/live` are attached to the HTTP server in `lib/device/live-socket.ts` |
@@ -1317,12 +1320,19 @@ A fixed rule list, in order:
    `useAuth` is not a data hook; a hook result kept whole (`tasks.isLoading`) is not judged.
 
 ### Typecheck gate (`lib/verify/gates/typecheck.ts`)
+Runs in a worker thread (`typecheck-worker.ts`, logic in `typecheck-core.ts`), so a
+cold check (over a second) never freezes other users' requests; a worker that dies
+fails its pending checks with `tsc_crash` and is replaced on the next one.
 A genuinely **warm, reused** `ts.LanguageService` (not recreated per call) — up to
-8 are kept in an LRU cache, evicted after 10 minutes idle. Project files are mapped
+8 are kept in an LRU cache (`createServiceCache`), dropped after 3 minutes idle, checked
+every minute so memory comes back when a project goes quiet. One per project: the
+backend conversion uses the project's own key. Project files are mapped
 into a virtual file system with version numbers that only bump when content actually
 changes, so an unchanged file never invalidates the compiler's cached work; the real
-`vendor/type-bundle` package types are read once and cached forever (they never
-change at runtime). Diagnostics are filtered: syntax errors always block; semantic
+`vendor/type-bundle` package types are read and parsed once and shared by every
+project's service through one `DocumentRegistry` (they never change at runtime), while
+each project's own files go to a registry of that service's own, since every project
+uses the same virtual paths. Diagnostics are filtered: syntax errors always block; semantic
 errors only block if they're in a curated list (missing name/export, type
 mismatches, property-doesn't-exist, possibly-null, invalid JSX component) —
 everything else downgrades to a non-blocking warning.

@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from "express"
 import multer from "multer"
 import { ServiceUnavailableError } from "../services/current-user"
 import { AppBackendError } from "../services/app-backend/contract"
+import { reportError } from "../services/ops/monitoring"
 
 export function errorHandler(err: unknown, req: Request, res: Response, next: NextFunction) {
   if (res.headersSent) {
@@ -39,5 +40,6 @@ export function errorHandler(err: unknown, req: Request, res: Response, next: Ne
 
   // Never echo an unexpected failure's message: it can carry database or credential details.
   console.error("Unhandled error:", err)
+  reportError(err)
   res.status(500).json({ error: "Internal Server Error" })
 }

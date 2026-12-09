@@ -1,188 +1,66 @@
-// A real TypeScript check against the real types of React Native, Expo
-// Router and every allowed package (vendor/type-bundle), replacing a plain
-// noResolve name check with real type errors. Ported from
-// poc/verified-code/src/gates/typecheck.ts, with two differences: there is
-// no separate SDK (a platform file like @/theme already lives in the
-// workspace being checked, so it just needs the same @/* alias as everything
-// else -- as do an app's own stores/**), and diagnostics are scoped to the files this change
-// touched (`changed`), same as parse/policy: a project with pre-existing
-// type errors in files an edit didn't touch shouldn't block that edit.
+// The typecheck gate. The check itself (typecheck-core.ts) is synchronous and a project's first one takes over a
+// second, so it runs in a worker thread: on the main thread it froze every user's requests and streams meanwhile
+// (8 s for six projects checked at once, measured 2026-12-09). The worker is started on first use and reused; one
+// that dies fails the checks it had and is replaced on the next one.
 
-import path from "node:path"
-import ts from "typescript"
+import { createRequire } from "node:module"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { Worker } from "node:worker_threads"
 
-import type { Diagnostic, GateName, GateResult, Workspace } from "@app/shared/verify/types"
-import { BACKEND_ROOT } from "./backend-root"
+import type { GateResult, Workspace } from "@app/shared/verify/types"
+import type { TypecheckJob, TypecheckReply } from "./typecheck-worker"
 
-const slash = (p: string) => p.replace(/\\/g, "/")
-/** vendor/type-bundle: every ALLOWED_PACKAGES package at the exact versions the exported app ships (npm run typebundle:install). */
-export const TYPE_BUNDLE_ROOT = slash(path.join(BACKEND_ROOT, "vendor/type-bundle"))
-const VFS = `${TYPE_BUNDLE_ROOT}/.vfs`
+// scripts/build.mjs puts typecheck-worker.js beside the server bundle; from source (dev, tests) the TypeScript file runs through tsx.
+const WORKER_FILE = fileURLToPath(new URL(import.meta.url.endsWith(".js") ? "./typecheck-worker.js" : "./typecheck-worker.ts", import.meta.url))
 
-const OPTIONS: ts.CompilerOptions = {
-  target: ts.ScriptTarget.ES2022,
-  module: ts.ModuleKind.ESNext,
-  moduleResolution: ts.ModuleResolutionKind.Bundler,
-  jsx: ts.JsxEmit.ReactJSX,
-  strict: true,
-  noEmit: true,
-  skipLibCheck: true,
-  esModuleInterop: true,
-  resolveJsonModule: true,
-  isolatedModules: true,
-  lib: ["lib.es2022.d.ts"],
-  types: [],
-  baseUrl: VFS,
-  paths: { "@/*": [`${VFS}/*`] },
-}
+type Pending = (result: GateResult) => void
+
+let worker: { thread: Worker; pending: Map<number, Pending> } | null = null
+let nextId = 0
+
+const failed = (message: string): GateResult => ({ gate: "tsc", ok: false, ms: 0, diagnostics: [{ gate: "tsc", code: "tsc_crash", severity: "error", message }] })
 
 /**
- * Blocking error codes (everything else is a warning, so existing apps
- * aren't suddenly unfixable the day this gate ships). Syntax errors
- * (TS1xxx) block too, handled separately since they're a whole range.
+ * From source the .ts file needs tsx, and `--import tsx` doesn't take effect inside a worker thread, so a tiny
+ * bootstrap registers it there first. tsx's ESM build, by path: its CommonJS register() points its loader at a file
+ * that doesn't exist when run from a worker.
  */
-const BLOCKING_CODES = new Set([
-  2304, 2552, // missing name
-  2305, 2614, 2724, // missing export
-  2307, // missing module
-  2322, 2741, 2769, // props and assignment, including JSX props
-  2345, 2554, 2555, // wrong arguments
-  2339, // property doesn't exist
-  18047, 18048, // possibly null/undefined
-  2786, // not a valid JSX component
-])
-const isBlocking = (code: number) => code < 2000 || BLOCKING_CODES.has(code)
-
-const isScriptPath = (p: string) => /\.(tsx?|jsx?)$/.test(p)
-
-function createService() {
-  const key = (f: string) => slash(f).toLowerCase()
-  const vfs = new Map<string, { name: string; text: string; version: number }>()
-  const diskCache = new Map<string, ts.IScriptSnapshot | undefined>()
-  let scriptNames: string[] = []
-
-  const host: ts.LanguageServiceHost = {
-    getScriptFileNames: () => scriptNames,
-    getScriptVersion: (f) => String(vfs.get(key(f))?.version ?? 0),
-    getScriptSnapshot: (f) => {
-      const v = vfs.get(key(f))
-      if (v) return ts.ScriptSnapshot.fromString(v.text)
-      if (!diskCache.has(f)) {
-        const text = ts.sys.readFile(f)
-        diskCache.set(f, text === undefined ? undefined : ts.ScriptSnapshot.fromString(text))
-      }
-      return diskCache.get(f)
-    },
-    getCurrentDirectory: () => TYPE_BUNDLE_ROOT,
-    getCompilationSettings: () => OPTIONS,
-    getDefaultLibFileName: (o) => ts.getDefaultLibFilePath(o),
-    fileExists: (f) => vfs.has(key(f)) || ts.sys.fileExists(f),
-    readFile: (f) => vfs.get(key(f))?.text ?? ts.sys.readFile(f),
-    readDirectory: ts.sys.readDirectory,
-    directoryExists: (d) => {
-      const k = key(d).replace(/\/$/, "") + "/"
-      for (const name of vfs.keys()) if (name.startsWith(k)) return true
-      return ts.sys.directoryExists(d)
-    },
-    getDirectories: ts.sys.getDirectories,
-    useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
-  }
-  const service = ts.createLanguageService(host, ts.createDocumentRegistry())
-
-  const rel = (f: string) => {
-    const s = slash(f)
-    if (s.startsWith(VFS + "/")) return s.slice(VFS.length + 1)
-    if (s.startsWith(TYPE_BUNDLE_ROOT + "/")) return s.slice(TYPE_BUNDLE_ROOT.length + 1)
-    return s
-  }
-  const lineText = (sf: ts.SourceFile, pos: number) => {
-    const { line } = sf.getLineAndCharacterOfPosition(pos)
-    const start = sf.getLineStarts()[line]
-    const end = sf.getLineStarts()[line + 1] ?? sf.text.length
-    return { line: line + 1, text: sf.text.slice(start, end).trim().slice(0, 240) }
-  }
-
-  function toDiagnostic(d: ts.Diagnostic): Diagnostic {
-    const gate: GateName = "tsc"
-    const out: Diagnostic = {
-      gate,
-      code: `TS${d.code}`,
-      severity: d.category === ts.DiagnosticCategory.Error && isBlocking(d.code) ? "error" : "warning",
-      message: ts.flattenDiagnosticMessageText(d.messageText, "\n"),
-    }
-    if (d.file && d.start !== undefined) {
-      const { line, character } = d.file.getLineAndCharacterOfPosition(d.start)
-      out.file = rel(d.file.fileName)
-      out.line = line + 1
-      out.column = character + 1
-    }
-    const related = (d.relatedInformation ?? [])
-      .filter((r) => r.file && r.start !== undefined)
-      .map((r) => ({ file: rel(r.file!.fileName), ...lineText(r.file!, r.start!) }))
-    if (related.length) out.related = related
-    return out
-  }
-
-  /** Brings the virtual project in line with the workspace and checks the files `changed` touched (everything, if omitted). */
-  function check(ws: Workspace, changed?: string[]): GateResult {
-    const t0 = performance.now()
-    const wanted = new Set<string>()
-    const names: string[] = []
-    for (const [p, text] of Object.entries(ws.files)) {
-      const name = `${VFS}/${p}`
-      const k = key(name)
-      wanted.add(k)
-      const prev = vfs.get(k)
-      if (!prev) vfs.set(k, { name, text, version: 1 })
-      else if (prev.text !== text) vfs.set(k, { name, text, version: prev.version + 1 })
-      if (isScriptPath(p)) names.push(name)
-    }
-    for (const k of [...vfs.keys()]) if (!wanted.has(k)) vfs.delete(k)
-    scriptNames = names
-
-    const scope = changed ? new Set(changed.map((p) => key(`${VFS}/${p}`))) : null
-    const diagnostics: Diagnostic[] = []
-    for (const name of scriptNames) {
-      if (scope && !scope.has(key(name))) continue
-      for (const d of [...service.getSyntacticDiagnostics(name), ...service.getSemanticDiagnostics(name)]) diagnostics.push(toDiagnostic(d))
-    }
-    const blocking = diagnostics.filter((d) => d.severity === "error")
-    return { gate: "tsc", ok: blocking.length === 0, ms: performance.now() - t0, diagnostics }
-  }
-
-  return { check }
+function spawnThread(): Worker {
+  if (!WORKER_FILE.endsWith(".ts")) return new Worker(WORKER_FILE)
+  const tsxApi = pathToFileURL(createRequire(import.meta.url).resolve("tsx/esm/api").replace(/\.cjs$/, ".mjs")).href
+  const boot = `import(${JSON.stringify(tsxApi)}).then((tsx) => { tsx.register(); return import(${JSON.stringify(pathToFileURL(WORKER_FILE).href)}) })`
+  return new Worker(boot, { eval: true })
 }
 
-type Service = ReturnType<typeof createService>
-
-// One warm LanguageService per project, so repeated checks (repair rounds,
-// repeat edits) stay fast; an unrelated project's checks never invalidate it.
-const MAX_SERVICES = 8
-const IDLE_MS = 10 * 60 * 1000
-const services = new Map<string, { service: Service; lastUsed: number }>()
-
-function getService(projectKey: string): Service {
-  const now = Date.now()
-  for (const [k, e] of services) if (now - e.lastUsed > IDLE_MS) services.delete(k)
-
-  const existing = services.get(projectKey)
-  if (existing) {
-    services.delete(projectKey) // re-insert to mark as most-recently-used
-    existing.lastUsed = now
-    services.set(projectKey, existing)
-    return existing.service
+function startWorker() {
+  const w = {
+    thread: spawnThread(),
+    pending: new Map<number, Pending>(),
   }
-  const entry = { service: createService(), lastUsed: now }
-  services.set(projectKey, entry)
-  while (services.size > MAX_SERVICES) {
-    const oldest = services.keys().next().value
-    if (oldest === undefined) break
-    services.delete(oldest)
+  w.thread.on("message", (reply: TypecheckReply) => {
+    w.pending.get(reply.id)?.(reply.result)
+    w.pending.delete(reply.id)
+    if (!w.pending.size) w.thread.unref()
+  })
+  const gone = (e?: unknown) => {
+    if (worker === w) worker = null
+    const message = `The type check stopped unexpectedly${e instanceof Error ? `: ${e.message}` : "."}`
+    for (const settle of w.pending.values()) settle(failed(message))
+    w.pending.clear()
   }
-  return entry.service
+  w.thread.on("error", gone)
+  w.thread.on("exit", () => gone())
+  return w
 }
 
 /** `projectKey` identifies which warm LanguageService to reuse; omit it only for one-off checks (e.g. tests). */
-export function typecheckGate(ws: Workspace, changed?: string[], projectKey = "default"): GateResult {
-  return getService(projectKey).check(ws, changed)
+export function typecheckGate(ws: Workspace, changed?: string[], projectKey = "default"): Promise<GateResult> {
+  const w = (worker ??= startWorker())
+  const id = ++nextId
+  // Held open only while a check is pending: an idle worker alone must not keep the API (or a test run) alive.
+  w.thread.ref()
+  return new Promise((resolve) => {
+    w.pending.set(id, resolve)
+    w.thread.postMessage({ id, ws, changed, projectKey } satisfies TypecheckJob)
+  })
 }
