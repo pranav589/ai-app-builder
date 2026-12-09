@@ -54,14 +54,14 @@ describe("KIT_SOURCE", () => {
     expect(KIT_PROPS_REFERENCE).not.toContain("export function")
   })
 
-  it("type-checks cleanly on its own (no screen referencing it)", () => {
+  it("type-checks cleanly on its own (no screen referencing it)", async () => {
     const files = platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, data)
     const ws: Workspace = { files: { ...files, ...PLATFORM_KIT_FILES } }
-    const r = typecheckGate(ws, undefined, "kit-test-standalone")
+    const r = await typecheckGate(ws, undefined, "kit-test-standalone")
     expect(r.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   })
 
-  it("type-checks a screen that uses every component correctly", () => {
+  it("type-checks a screen that uses every component correctly", async () => {
     const code = `import * as React from "react"
 import { Screen, Stack, Row, Text, Card, Button, IconButton, ListItem, Stat, ProgressBar, TextField, Toggle, EmptyState, Badge, Icon, Section, Divider } from "@/kit"
 
@@ -94,7 +94,7 @@ export default function Home() {
   )
 }
 `
-    const r = typecheckGate(baseWorkspace(code), undefined, "kit-test-screen")
+    const r = await typecheckGate(baseWorkspace(code), undefined, "kit-test-screen")
     expect(r.diagnostics.filter((d) => d.severity === "error")).toEqual([])
   })
 
@@ -153,7 +153,7 @@ export default function Home() {
 }
 `
     const ws = baseWorkspace(code)
-    const r = typecheckGate(ws, undefined, "kit-test-media")
+    const r = await typecheckGate(ws, undefined, "kit-test-media")
     expect(r.diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
   }, 20000)
@@ -173,7 +173,7 @@ export default function Home() {
 `
     const withFonts = baseWorkspace(code)
     withFonts.files["fonts/index.ts"] = fontsSource("editorial")
-    expect(typecheckGate(withFonts, undefined, "kit-test-fonts").diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await typecheckGate(withFonts, undefined, "kit-test-fonts")).diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect((await renderGate(withFonts, ["app/home.tsx"])).ok).toBe(true)
 
     // A stored project built before fonts existed gets the system-font module from the kit resync.
@@ -194,10 +194,10 @@ export default function Home() {
 }
 `
     const ws = baseWorkspace(ok)
-    expect(typecheckGate(ws, undefined, "kit-test-fab").diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await typecheckGate(ws, undefined, "kit-test-fab")).diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
     const bad = ok.replace('icon: "add"', 'icon: "not-an-icon"')
-    expect(typecheckGate(baseWorkspace(bad), undefined, "kit-test-fab-bad").diagnostics.some((d) => d.severity === "error")).toBe(true)
+    expect((await typecheckGate(baseWorkspace(bad), undefined, "kit-test-fab-bad")).diagnostics.some((d) => d.severity === "error")).toBe(true)
   }, 20000)
 
   it("type-checks and mounts a Screen with a docked bar, with or without a floating action", async () => {
@@ -212,7 +212,7 @@ export default function Home() {
 }
 `
     const ws = baseWorkspace(ok)
-    expect(typecheckGate(ws, undefined, "kit-test-dock").diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await typecheckGate(ws, undefined, "kit-test-dock")).diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
     expect((await renderGate(baseWorkspace(ok.replace(/ fab=\{\{[^}]*\}\}/, "")), ["app/home.tsx"])).ok).toBe(true)
   }, 20000)
@@ -229,12 +229,12 @@ export default function Home() {
 }
 `
     const ws = baseWorkspace(ok)
-    expect(typecheckGate(ws, undefined, "kit-test-glass").diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await typecheckGate(ws, undefined, "kit-test-glass")).diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
-    expect(typecheckGate(baseWorkspace(ok.replace('radius="pill"', 'radius="huge"')), undefined, "kit-test-glass-bad").diagnostics.some((d) => d.severity === "error")).toBe(true)
+    expect((await typecheckGate(baseWorkspace(ok.replace('radius="pill"', 'radius="huge"')), undefined, "kit-test-glass-bad")).diagnostics.some((d) => d.severity === "error")).toBe(true)
   }, 20000)
 
-  it("rejects an unknown icon name and a wrong prop", () => {
+  it("rejects an unknown icon name and a wrong prop", async () => {
     const code = `import { Screen, Button, Icon } from "@/kit"
 
 export default function Home() {
@@ -246,7 +246,7 @@ export default function Home() {
   )
 }
 `
-    const r = typecheckGate(baseWorkspace(code), undefined, "kit-test-screen-bad")
+    const r = await typecheckGate(baseWorkspace(code), undefined, "kit-test-screen-bad")
     const errors = r.diagnostics.filter((d) => d.severity === "error")
     expect(errors.length).toBeGreaterThan(0)
   })

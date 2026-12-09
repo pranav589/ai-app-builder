@@ -11,10 +11,16 @@ import net from "node:net"
 import path from "node:path"
 
 import { killTree } from "./kill-tree"
-import { expoChildEnv } from "./child-env"
+import { deprioritize, expoChildEnv, METRO_WORKERS } from "./child-env"
+import { hasHeadroom } from "./memory"
 
-const MAX_BUNDLERS = 3
+// A running Metro holds about 0.3 GB, and about 0.9 GB while it builds its first bundle (2 workers, measured 2026-12-09).
+const MAX_BUNDLERS = Math.max(1, Number(process.env.DEVICE_MAX_BUNDLERS) || 3)
 const IDLE_MS = 10 * 60_000
+// A Metro used this recently is busy even with no phone socket open yet: it may be building the bundle a phone is
+// about to fetch (the QR dialog warms it ahead of the scan), or a phone may be mid-load. Stopping it then killed that
+// build mid-way, and two projects could keep stopping each other's.
+const RECENT_MS = 2 * 60_000
 const METRO_START_TIMEOUT_MS = 90_000
 
 /** `port` resolves once Metro answers; `child` is set as soon as it's spawned. */
@@ -28,6 +34,15 @@ const clients = new Map<string, Set<(message: object) => void>>()
 
 /** Whether this project has a live Metro, i.e. whether an edit should go to it. */
 export const isLive = (projectId: string) => bundlers.has(projectId)
+
+export const liveBundlerCount = () => bundlers.size
+
+/** No room for another live Metro: the phone is served the project's last build instead (device.service.ts). */
+export class LivePreviewBusyError extends Error {
+  constructor() {
+    super("No room for another live preview right now.")
+  }
+}
 
 export function trackPhone(projectId: string): () => void {
   phones.set(projectId, (phones.get(projectId) ?? 0) + 1)
@@ -97,8 +112,9 @@ function startBundler(projectId: string, projectDir: string, assetBase: string):
     // No CI: CI mode turns Metro's file watching off, and file watching is what makes an edit a hot update.
     const env = expoChildEnv(process.env, { EXPO_OFFLINE: "1", DEVICE_ASSET_BASE: assetBase })
     const expoCli = path.join(projectDir, "node_modules", "expo", "bin", "cli")
-    const child = spawn(process.execPath, [expoCli, "start", "--localhost", "--port", String(port)], { cwd: projectDir, env, stdio: "ignore", windowsHide: true })
+    const child = spawn(process.execPath, [expoCli, "start", "--localhost", "--port", String(port), "--max-workers", String(METRO_WORKERS)], { cwd: projectDir, env, stdio: "ignore", windowsHide: true })
     bundler.child = child
+    deprioritize(child)
     child.on("exit", () => {
       if (bundlers.get(projectId) === bundler) bundlers.delete(projectId)
     })
@@ -121,9 +137,12 @@ export function ensureMetro(projectId: string, projectDir: string, assetBase: st
     bundler = undefined
   }
   if (!bundler) {
-    if (bundlers.size >= MAX_BUNDLERS) {
-      const [oldest] = [...bundlers.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)
-      stopBundler(oldest[0])
+    // Never stop a Metro a phone is following or that was just used: that would end someone's live preview mid-session.
+    if (bundlers.size >= MAX_BUNDLERS || !hasHeadroom()) {
+      const now = Date.now()
+      const idle = [...bundlers.entries()].filter(([id, b]) => !phones.has(id) && now - b.lastUsed >= RECENT_MS).sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0]
+      if (!idle) throw new LivePreviewBusyError()
+      stopBundler(idle[0])
     }
     // Registered before its first await, so a second caller meanwhile waits for this one instead of starting another.
     bundler = startBundler(projectId, projectDir, assetBase)

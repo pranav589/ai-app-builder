@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import path from "node:path"
+import { initMonitoring, reportError } from "./services/ops/monitoring"
 
 // This file exists ONLY to load .env before anything else runs. ES module static
 // imports are hoisted: the whole module graph of "./index" (which eagerly builds the
@@ -22,7 +23,14 @@ try {
 // Next.js logged stray rejections and kept serving; Node's default is to exit. Background work
 // (backend setup, agent runs) can reject after its request ended, e.g. when the connection
 // to a provider resets, and that must not take every other request down with it.
-process.on("unhandledRejection", (reason) => console.error("Unhandled rejection:", reason))
-process.on("uncaughtException", (err) => console.error("Uncaught exception:", err))
+initMonitoring()
+process.on("unhandledRejection", (reason) => {
+  console.error("Unhandled rejection:", reason)
+  reportError(reason)
+})
+process.on("uncaughtException", (err) => {
+  console.error("Uncaught exception:", err)
+  reportError(err)
+})
 
 await import("./index")

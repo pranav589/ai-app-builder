@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { typecheckGate } from "@/lib/verify/gates/typecheck"
+import { createServiceCache } from "@/lib/verify/gates/typecheck-core"
 import type { Workspace } from "@app/shared/verify/types"
 import { platformFiles } from "@/lib/app-project/templates"
 import { fallbackThemes } from "@app/shared/app-runtime/theme"
@@ -66,7 +67,7 @@ function workspaceWithStore(screenCode: string): Workspace {
 const PROJECT_KEY = "typecheck-test"
 
 describe("typecheckGate", () => {
-  it("passes a correct screen", () => {
+  it("passes a correct screen", async () => {
     const code = `import { View, Text } from "react-native"
 import { useHabitsStore } from "@/stores/useHabitsStore"
 
@@ -81,44 +82,44 @@ export default function Home() {
   )
 }
 `
-    const r = typecheckGate(workspaceWithStore(code), ["app/home.tsx"], PROJECT_KEY)
+    const r = await typecheckGate(workspaceWithStore(code), ["app/home.tsx"], PROJECT_KEY)
     expect(r.ok).toBe(true)
   })
 
-  it("flags a wrong prop on a React Native component", () => {
+  it("flags a wrong prop on a React Native component", async () => {
     const code = `import { View } from "react-native"
 
 export default function Home() {
   return <View notARealProp="x" />
 }
 `
-    const r = typecheckGate(baseWorkspace(code), ["app/home.tsx"], PROJECT_KEY)
+    const r = await typecheckGate(baseWorkspace(code), ["app/home.tsx"], PROJECT_KEY)
     expect(r.ok).toBe(false)
     expect(r.diagnostics.some((d) => d.severity === "error")).toBe(true)
   })
 
-  it("flags a missing import (a name used but never imported or declared)", () => {
+  it("flags a missing import (a name used but never imported or declared)", async () => {
     const code = `export default function Home() {
   return <View />
 }
 `
-    const r = typecheckGate(baseWorkspace(code), ["app/home.tsx"], PROJECT_KEY)
+    const r = await typecheckGate(baseWorkspace(code), ["app/home.tsx"], PROJECT_KEY)
     expect(r.ok).toBe(false)
     expect(r.diagnostics.some((d) => d.code === "TS2304")).toBe(true)
   })
 
-  it("flags an import from a module that doesn't exist", () => {
+  it("flags an import from a module that doesn't exist", async () => {
     const code = `import { Foo } from "left-pad"
 export default function Home() {
   return null
 }
 `
-    const r = typecheckGate(baseWorkspace(code), ["app/home.tsx"], PROJECT_KEY)
+    const r = await typecheckGate(baseWorkspace(code), ["app/home.tsx"], PROJECT_KEY)
     expect(r.ok).toBe(false)
     expect(r.diagnostics.some((d) => d.code === "TS2307")).toBe(true)
   })
 
-  it("flags an unknown collection field", () => {
+  it("flags an unknown collection field", async () => {
     const code = `import { Text } from "react-native"
 import { useHabitsStore } from "@/stores/useHabitsStore"
 
@@ -127,12 +128,12 @@ export default function Home() {
   return <Text>{habits[0]?.notAField}</Text>
 }
 `
-    const r = typecheckGate(workspaceWithStore(code), ["app/home.tsx"], PROJECT_KEY)
+    const r = await typecheckGate(workspaceWithStore(code), ["app/home.tsx"], PROJECT_KEY)
     expect(r.ok).toBe(false)
     expect(r.diagnostics.some((d) => d.code === "TS2339")).toBe(true)
   })
 
-  it("flags an unchecked lookup-by-id null access", () => {
+  it("flags an unchecked lookup-by-id null access", async () => {
     const code = `import { Text } from "react-native"
 import { useHabit } from "@/stores/useHabitsStore"
 
@@ -141,12 +142,12 @@ export default function Home() {
   return <Text>{habit.title}</Text>
 }
 `
-    const r = typecheckGate(workspaceWithStore(code), ["app/home.tsx"], PROJECT_KEY)
+    const r = await typecheckGate(workspaceWithStore(code), ["app/home.tsx"], PROJECT_KEY)
     expect(r.ok).toBe(false)
     expect(r.diagnostics.some((d) => d.code === "TS18048" || d.code === "TS2339")).toBe(true)
   })
 
-  it("passes when the lookup's undefined case is handled", () => {
+  it("passes when the lookup's undefined case is handled", async () => {
     const code = `import { Text } from "react-native"
 import { useHabit } from "@/stores/useHabitsStore"
 
@@ -156,11 +157,11 @@ export default function Home() {
   return <Text>{habit.title}</Text>
 }
 `
-    const r = typecheckGate(workspaceWithStore(code), ["app/home.tsx"], PROJECT_KEY)
+    const r = await typecheckGate(workspaceWithStore(code), ["app/home.tsx"], PROJECT_KEY)
     expect(r.ok).toBe(true)
   })
 
-  it("flags a wrong router.push argument type", () => {
+  it("flags a wrong router.push argument type", async () => {
     const code = `import { router } from "expo-router"
 import { Text } from "react-native"
 
@@ -169,12 +170,12 @@ export default function Home() {
   return <Text>Home</Text>
 }
 `
-    const r = typecheckGate(baseWorkspace(code), ["app/home.tsx"], PROJECT_KEY)
+    const r = await typecheckGate(baseWorkspace(code), ["app/home.tsx"], PROJECT_KEY)
     expect(r.ok).toBe(false)
     expect(r.diagnostics.some((d) => d.severity === "error")).toBe(true)
   })
 
-  it("ignores a pre-existing error in a file this change didn't touch", () => {
+  it("ignores a pre-existing error in a file this change didn't touch", async () => {
     const files = platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, data)
     const broken: Workspace = {
       files: {
@@ -183,11 +184,11 @@ export default function Home() {
         "app/home.tsx": `import { View } from "react-native"\nexport default function Home() {\n  return <View />\n}\n`,
       },
     }
-    const r = typecheckGate(broken, ["app/home.tsx"], PROJECT_KEY)
+    const r = await typecheckGate(broken, ["app/home.tsx"], PROJECT_KEY)
     expect(r.ok).toBe(true)
   })
 
-  it("re-checks warm in well under the CI bound", () => {
+  it("re-checks warm in well under the CI bound", async () => {
     const code = `import { View, Text } from "react-native"
 export default function Home() {
   return (
@@ -198,10 +199,44 @@ export default function Home() {
 }
 `
     const ws = baseWorkspace(code)
-    typecheckGate(ws, ["app/home.tsx"], PROJECT_KEY) // warm the service
+    await typecheckGate(ws, ["app/home.tsx"], PROJECT_KEY) // warm the service
     const t0 = performance.now()
-    const r = typecheckGate(ws, ["app/home.tsx"], PROJECT_KEY)
+    const r = await typecheckGate(ws, ["app/home.tsx"], PROJECT_KEY)
     expect(performance.now() - t0).toBeLessThan(2000)
     expect(r.ok).toBe(true)
+  })
+
+  it("keeps projects apart: the same file path in two projects is checked against each one's own code", async () => {
+    // Services share the parsed type bundle; each project's own files (all at the same virtual paths) must not leak.
+    const clean = baseWorkspace(`import { View } from "react-native"\nexport default function Home() {\n  return <View />\n}\n`)
+    const broken = baseWorkspace(`import { View } from "react-native"\nexport default function Home() {\n  return <View notARealProp="x" />\n}\n`)
+    for (let round = 0; round < 3; round++) {
+      expect((await typecheckGate(clean, ["app/home.tsx"], "isolation-clean")).ok).toBe(true)
+      expect((await typecheckGate(broken, ["app/home.tsx"], "isolation-broken")).ok).toBe(false)
+    }
+  })
+})
+
+describe("createServiceCache", () => {
+  let created = 0
+  const cache = () => createServiceCache(() => ++created, 2, 1000)
+
+  it("reuses a warm entry and drops the least recently used past the cap", () => {
+    const c = cache()
+    const a = c.get("a", 0)
+    c.get("b", 10)
+    expect(c.get("a", 20)).toBe(a) // a is now the most recently used
+    c.get("c", 30) // evicts b
+    expect(c.get("a", 40)).toBe(a)
+    expect(c.size()).toBe(2)
+    expect(c.get("b", 50)).not.toBe(a) // rebuilt
+  })
+
+  it("drops entries idle too long, without waiting for the next lookup", () => {
+    const c = cache()
+    c.get("a", 0)
+    c.get("b", 900)
+    c.evictIdle(1500)
+    expect(c.size()).toBe(1)
   })
 })

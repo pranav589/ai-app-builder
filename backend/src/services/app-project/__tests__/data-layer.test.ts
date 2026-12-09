@@ -152,16 +152,16 @@ describe("dataLayerFiles", () => {
 
 describe("generated files against the real type checker", () => {
   for (const mode of ["local", "connected"] as const) {
-    it(`${mode}: a screen misusing the contract is rejected, so the check above is not vacuous`, () => {
+    it(`${mode}: a screen misusing the contract is rejected, so the check above is not vacuous`, async () => {
       const ws = workspace(mode)
       ws.files["app/feed.tsx"] = SCREEN.replace('create({ author: "p1", text: "new" })', 'create({ author: 1, text: "new" })').replace("item?.author_?.handle", "item?.author_?.nothing")
-      const tc = typecheckGate(ws, ["app/feed.tsx"])
+      const tc = await typecheckGate(ws, ["app/feed.tsx"])
       expect(tc.diagnostics.filter((d) => d.severity === "error").length).toBeGreaterThanOrEqual(2)
     })
 
-    it(`${mode}: the hooks and a screen using their whole contract type-check and pass the policy gate`, () => {
+    it(`${mode}: the hooks and a screen using their whole contract type-check and pass the policy gate`, async () => {
       const ws = workspace(mode)
-      const tc = typecheckGate(ws, Object.keys(ws.files).filter((p) => p.startsWith("hooks/") || p.startsWith("stores/") || p === "app/feed.tsx"))
+      const tc = await typecheckGate(ws, Object.keys(ws.files).filter((p) => p.startsWith("hooks/") || p.startsWith("stores/") || p === "app/feed.tsx"))
       expect(tc.diagnostics.filter((d) => d.severity === "error").map((d) => `${d.file}: ${d.message}`)).toEqual([])
       expect(policyGate(ws, undefined).diagnostics.filter((d) => d.severity === "error")).toEqual([])
     })
