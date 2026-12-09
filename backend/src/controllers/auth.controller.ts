@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto"
 import type { Request, Response, NextFunction } from "express"
 import { identity, IdentityError } from "../services/identity"
 import { extractToken } from "../middleware/requireUser"
-import { SESSION_COOKIE, SESSION_COOKIE_OPTIONS } from "../services/session"
+import { SESSION_COOKIE, SESSION_COOKIE_CLEAR_OPTIONS, SESSION_COOKIE_OPTIONS } from "../services/session"
 import { ensureUser } from "../services/users"
 import { forgetSession } from "../services/current-user"
 import { validateCredentials, validateEmail, validatePassword } from "@app/shared/auth-validation"
@@ -29,7 +29,7 @@ export async function getSession(req: Request, res: Response, next: NextFunction
   try {
     const authUser = await identity.getSessionUser(token)
     if (!authUser) {
-      res.clearCookie(SESSION_COOKIE, { path: "/" })
+      res.clearCookie(SESSION_COOKIE, SESSION_COOKIE_CLEAR_OPTIONS)
       res.json({ user: null })
       return
     }
@@ -225,6 +225,6 @@ export async function signOut(req: Request, res: Response, next: NextFunction) {
     forgetSession(token)
     await identity.signOut(token).catch(() => undefined)
   }
-  res.clearCookie(SESSION_COOKIE, { path: "/" })
+  res.clearCookie(SESSION_COOKIE, SESSION_COOKIE_CLEAR_OPTIONS)
   res.json({ ok: true })
 }
