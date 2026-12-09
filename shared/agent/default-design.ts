@@ -48,6 +48,6 @@ Feels like a top App Store app in 2026: image-first, calm, and identical in rhyt
 export function designDocBlock(designDoc?: string | null): string {
   const custom = designDoc?.trim()
   return custom
-    ? `# Design system (uploaded by the creator)\nThis document is the only authority on the app's look and feel: palette, typography, spacing, shape, imagery, motion and tone. Follow it exactly. Where it conflicts with any other styling guidance in this prompt, it wins. Technical rules (allowed imports, theme tokens, kit usage, accessibility) still apply.\n\n<design-md>\n${custom}\n</design-md>`
+    ? `# Design system (uploaded by the creator)\nThis document is the only authority on the app's look and feel: palette, typography, spacing, shape, imagery, motion and tone. Follow it exactly. Where it conflicts with any other styling guidance in this prompt, it wins. Technical rules (allowed imports, theme tokens, kit usage, accessibility) still apply. Screen structure is the platform's, not the design system's: the app's tab bar is the platform's native one and the kit's Screen and ListScreen place the header, body, footer and floating button and pad the content for them, so ignore any part of the document that describes a custom or floating bottom navigation, a notched or protruding button on it, or bottom padding reserved to clear it; keep only its colors, shapes, shadows and type.\n\n<design-md>\n${custom}\n</design-md>`
     : `# Design system (default)\n${DEFAULT_DESIGN_MD.trim()}`
 }

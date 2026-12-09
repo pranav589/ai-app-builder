@@ -215,7 +215,7 @@ flowchart TD
 | `shared/verify/ownership.ts` | `isAppOwned` / `isPlatformOwned` — decides which files the AI is even allowed to touch |
 | `lib/verify/pipeline.ts` | `verifyChange` / `verifyWorkspace` — runs the gates below *in order*, cheapest first, serialized by a lock (the render gate needs exclusive use of a shared DOM). Takes an optional `extraGates` list appended after the fixed four; only the backend-conversion run passes one (`uiFreezeGate`) |
 | `lib/verify/gates/parse.ts` | Gate 1: is the code syntactically valid / in the expected file shape |
-| `lib/verify/gates/policy.ts` | Gate 2: ownership rules, allowed imports, the 300-line limit, forbidden APIs, hard-coded colors, Reanimated dependency arrays, plus the two data-layer rules in `data-boundary.ts` (`data_layer_boundary`) and `loading-state.ts` (`missing_loading_state`), listed under §8 |
+| `lib/verify/gates/policy.ts` | Gate 2: ownership rules, allowed imports, the 300-line limit, forbidden APIs, hard-coded colors, Reanimated dependency arrays, plus the two data-layer rules in `data-boundary.ts` (`data_layer_boundary`) and `loading-state.ts` (`missing_loading_state`) and the screen-anatomy rules in `layout.ts` (`layout_*`), listed under §8 |
 | `lib/verify/gates/typecheck.ts` | Gate 3: a **real** `tsc` LanguageService check against `vendor/type-bundle` (a pinned, isolated `node_modules`) |
 | `lib/verify/gates/typecheck-core.ts`, `typecheck-worker.ts` | The check itself and the worker thread it runs in, off the API's main thread; `typecheck.ts` only posts jobs to the worker |
 | `lib/verify/gates/render.ts` | Gate 4's entry: starts and reuses the render **worker process** (empty environment; Node permission model in production), sends it each check, and answers a hung or dead worker with a failed check. `render-worker.ts` is that process's entry |
@@ -274,7 +274,7 @@ flowchart TD
 | `shared/manifest/schema.ts` | Zod schema for `AppManifest` — screens, navigation, collections, with ownership awareness |
 | `shared/manifest/migrate.ts` | `fromLegacy` / `ensureManifest` / `syncManifest` — builds/refreshes a manifest from the older `AppPlan` + `AppDoc` shape |
 | `shared/manifest/compile.ts` | `compileManifest` — deterministically **generates** `app/_layout.tsx`, the tabs layout, `lib/nav.ts`, `data/types.ts` from the manifest. This output is never AI-written. |
-| `lib/app-project/kit.ts` | `@/kit` — the typed component library the AI is steered toward: `Screen`, `Stack`, `Text`, `Button`, `Card`, etc. |
+| `lib/app-project/kit.ts` | `@/kit` — the typed component library the AI is steered toward: `Screen`, `ListScreen`, `SearchField`, `Stack`, `Text`, `Button`, `Card`, etc. |
 | `lib/app-project/motion.ts` | `@/motion` — the motion kit (`Reveal`, `Stagger`, `PressableScale`, `AnimatedNumber`, `Skeleton`, `ParallaxScroll`, `SwipeRow`, `Sheet`, `SegmentedTabs`, `useMotion`) and the per-project `motion/level.ts` file |
 | `lib/app-project/platform-kits.ts` | `PLATFORM_KIT_FILES` (both kits' sources), `platformKitUpdates` (resyncs them into older projects on every edit), and the props references the prompts embed |
 | `lib/app-project/kit-media.ts`, `kit-tokens.ts` | The rest of `@/kit`: the image-led components (`MediaCard`, `Hero`, …) and the design tokens (type scale, shadows, gradients) the kit reads |
@@ -1318,6 +1318,21 @@ A fixed rule list, in order:
    destructures a data hook's `items`/`item` must also read that hook's `isLoading`, so only
    the area the records fill shows a skeleton while a connected app's first call is in flight.
    `useAuth` is not a data hook; a hook result kept whole (`tasks.isLoading`) is not judged.
+9. **Screen layout** (`layout.ts`, `layout_*`) — a TypeScript-AST check that a screen follows the
+   kit's anatomy (fixed `header`, one scrolling body, fixed `footer`, floating `fab`/`dock`),
+   which type checking and the jsdom render gate (no layout) can't see. Rules:
+   `layout_list` (a hand-written vertical FlatList/SectionList: use `ListScreen`),
+   `layout_scroll` (a vertical ScrollView inside a `Screen`/`ListScreen`: nested scrolls),
+   `layout_map` (`items.map(...)` drawing a hook's whole collection as JSX in a screen: use
+   `ListScreen`; a `.slice(...)` preview, an `HScroll` carousel or a non-JSX map is fine),
+   `layout_absolute` (an object with `position: "absolute"` and `bottom` in an `app/` file:
+   use `fab`/`dock`/`footer`), `layout_root` (a screen whose returned root isn't
+   `Screen`/`ListScreen`, or a component imported from `@/components/`),
+   `layout_footer` (a `StickyCTA` that isn't a footer) and `layout_keyboard`
+   (`KeyboardAvoidingView`/`SafeAreaView` in a screen, except inside a `Modal`). Like the
+   other policy rules only an *added* violation blocks a file, and the message names the fix
+   so the repair loop can act on it. `eval/score-app.ts` runs the same check over built
+   screens (a violation is an eval miss) and counts screens on `ListScreen`.
 
 ### Typecheck gate (`lib/verify/gates/typecheck.ts`)
 Runs in a worker thread (`typecheck-worker.ts`, logic in `typecheck-core.ts`), so a
@@ -1582,7 +1597,7 @@ scratch on every single screen.
 (`variant`: elevated/outlined/tinted),
 `Button` (`variant`: primary/secondary/ghost/danger), `IconButton`, `ListItem`,
 `Stat`, `ProgressBar`, `TextField`, `Toggle`, `EmptyState`, `Badge`, `Icon`,
-`Section`, `Divider`. Every one of them reads from `useTheme()` — *none* of them
+`Section`, `Divider`, plus `ListScreen` and `SearchField` (below). Every one of them reads from `useTheme()` — *none* of them
 accepts a raw color prop as their primary styling mechanism. `Button` and a tappable
 `Card` spring on press and `ProgressBar` springs to its value, through the motion kit.
 
@@ -1591,7 +1606,7 @@ into every project by `platform-kits.ts`: `kit.ts` (the primitives above),
 `kit-media.ts` (the image-led pieces that make a screen feel premium: `Hero`,
 `MediaCard`, `Chip`, `HScroll`, `Avatar`, `AvatarStack`, `Rating`, `PriceTag`, `StickyCTA`) and
 `kit-tokens.ts` (`useTokens()`: the type scale, layered `boxShadow` strings and
-gradients derived from the active theme). `Screen` takes a `fab` prop for the one floating action (it pads the content so nothing hides under it); it also takes a `dock` prop for a persistent bar several main screens share (a mini audio player): `Screen` docks it just above the tab bar with the screen margin on both sides and reserves room under the content, so the generic position is owned by the kit and the coder never picks a `bottom` number (CRAFT_RULES says to write such a bar once as a shared component); `Hero` takes `onBack` (a back button on a white circle, visible on any photo); `MediaCard` takes `overlay` (a price chip on the photo) and shows a tinted tile when it has no image. Tokens live in the kit rather than `@/theme`
+gradients derived from the active theme). A screen is four regions, and the kit owns the arithmetic for all of them (safe areas, the tab bar, the keyboard): `Screen` takes a `header` (the fixed top: back button, title, search, chips, which never scrolls), a `footer` (the fixed bottom bar: a `StickyCTA`, a submit `Button`, a composer; it rises with the keyboard), a `fab` for the one floating action (it pads the content so nothing hides under it) and a `dock`. `scroll={false}` with `padded={false}` is a full-bleed body (a `ParallaxScroll`, a map). A list of records is a `ListScreen` instead: the same frame, but the body *is* the FlatList (or SectionList with `sections`), so it is the only thing that scrolls and fills the height under the header; it also owns the empty state (centred), skeleton rows while `loading`, `numColumns` grids, `inverted` chats, pull to refresh and `ListHeaderComponent` for content that should scroll away (a hero). `SearchField` is the shared search box. Both share one frame helper in `kit.ts` (`useFrame`), and a `StickyCTA` inside a `footer` drops its own bar chrome through `FooterContext`. Beyond that, it also takes a `dock` prop for a persistent bar several main screens share (a mini audio player): `Screen` docks it just above the tab bar with the screen margin on both sides and reserves room under the content, so the generic position is owned by the kit and the coder never picks a `bottom` number (CRAFT_RULES says to write such a bar once as a shared component); `Hero` takes `onBack` (a back button on a white circle, visible on any photo); `MediaCard` takes `overlay` (a price chip on the photo) and shows a tinted tile when it has no image. Tokens live in the kit rather than `@/theme`
 so an app built before they existed picks them up with the normal kit resync.
 
 **Fonts.** The planner picks a `design.fontPairing` from the curated set in
@@ -1721,6 +1736,16 @@ archetype (vocabulary in `shared/agent/design.ts`) are the app's art direction. 
 optional, so plans saved before they existed still load. `artDirectionLines()` renders
 them into the foundation, shell and new-screen prompts, so every screen is written
 against the same direction instead of only the theme tokens.
+
+The archetype also fixes the screen's structure: `LAYOUT_RECIPES` (same file, typed so every
+archetype has one) gives the coder the exact skeleton, which container and what goes in the
+fixed top, the scrolling body, the fixed bottom and the floating region, and
+`verifiedNewScreenPrompt` injects it next to the description. There are thirteen archetypes: the
+original eight plus `chat`, `grid`, `sectioned-list`, `search` and `full-bleed`. The planner
+writes each screen's `keyElements` in those terms ("Fixed top: title, search, chips"), and what
+the person says about where something sits or whether it scrolls overrides the default. A
+design document that describes a custom bottom navigation or reserved bottom padding is
+overridden in `designDocBlock`: the tab bar and the content padding belong to the platform.
 
 **design.md.** Look and feel can also come from a document. `shared/agent/default-design.ts`
 holds `DEFAULT_DESIGN_MD` (layout, type, imagery, rhythm, surfaces, color, motion) and

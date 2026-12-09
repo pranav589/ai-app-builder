@@ -17,6 +17,10 @@ describe("designDocBlock", () => {
     expect(block).toContain("only authority")
     expect(block).not.toContain(DEFAULT_DESIGN_MD.trim())
   })
+
+  it("keeps screen structure with the platform, whatever the creator's document says about navigation", () => {
+    expect(designDocBlock("# Brand\nThe bottom nav always floats.")).toContain("Screen structure is the platform's")
+  })
 })
 
 describe("validateDesignDoc", () => {

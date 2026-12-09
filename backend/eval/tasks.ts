@@ -43,6 +43,12 @@ export const TASKS: Task[] = [
   // asked a question instead of building in the first hook-layer generation test (docs/relational-data-design.md §10.7.2).
   { category: "data", text: "Let me pin an item: a stored 'pinned' flag, a pin toggle on each row, and pinned items shown first in the list." },
   { category: "data", text: "Add a favorite toggle (a heart) on each row that is remembered, and a filter on the main screen that shows only the favorites." },
+  // Screen anatomy: what stays put and what scrolls, checked by the layout gate (verify/gates/layout.ts).
+  { category: "layout", text: "On the main screen, keep the title and a search field fixed at the top, so only the list scrolls and it fills the rest of the screen." },
+  { category: "layout", text: "Add a round floating add button at the bottom-right of the main screen that stays put while the list scrolls under it, with the last row still reachable." },
+  { category: "layout", text: "Add a row of filter chips under the main screen's search field that stays fixed while the list scrolls." },
+  { category: "layout", text: "Group the main list under sticky headings by date or category, with a fixed title above it." },
+  { category: "layout", text: "On the detail view, pin the primary action as a bar at the bottom that stays visible while the content scrolls." },
 ]
 
 /** Requests the platform can't fully do yet. Good outcomes: a sensible fallback that passes, or a clear question. */

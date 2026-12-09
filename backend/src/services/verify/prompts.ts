@@ -8,7 +8,7 @@ import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/p
 import { CRAFT_RULES, MOTION_RULES, TECH_RULES } from "@/lib/agent/prompts"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
 import { designDocBlock } from "@app/shared/agent/default-design"
-import { artDirectionLines, LAYOUT_ARCHETYPES, type ArtDirection } from "@app/shared/agent/design"
+import { artDirectionLines, LAYOUT_ARCHETYPES, LAYOUT_RECIPES, type ArtDirection } from "@app/shared/agent/design"
 import type { PlanScreen } from "@app/shared/agent/types"
 import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
 import type { AppManifest } from "@app/shared/manifest/schema"
@@ -42,34 +42,54 @@ ${MOTION_PROPS_REFERENCE}
 - Keep the whole reply short: the AI provider cuts off any reply that takes more than about 30 seconds to write (roughly 5,000 tokens), and a cut-off reply is lost entirely. Across all the files you write in one reply, aim for about 4,000 tokens (roughly 250 lines of code). Splitting into more files does not save time; writing less does. At most 5 items in any list of sample data, one simple version of each section, and a chart is a few Views with proportional widths or heights, not a drawn graphic.
 
 # Consistency across screens
-- Every screen has the same content width. Its root is <Screen> with its default padding, which is the app's one screen margin (spacing.lg). Never add horizontal padding or margin of your own around the screen's content, and never wrap everything in another padded container (no paddingHorizontal or marginHorizontal of spacing.xl, xxl or xxxl on the outside): that makes this screen narrower than the others. A card or list row keeps its own inner padding. For content that must reach the screen edges (a hero image, a horizontal carousel), set padded={false} on <Screen> and give every other section paddingHorizontal: t.spacing.lg, the same value.
-- A floating action (add, compose, sell) is the Screen's fab prop: fab={{ icon: "add", label: "Add listing", text: "Sell", onPress }}. Never position a floating button or any other absolutely placed control over the content yourself; Screen pads the content so nothing hides under it. A primary action that belongs to the whole screen goes in a StickyCTA below the content instead.
+- Every screen has the same content width. Its root is <Screen> or <ListScreen> with its default padding, which is the app's one screen margin (spacing.lg); never a View around it. Never add horizontal padding or margin of your own around the screen's content, and never wrap everything in another padded container (no paddingHorizontal or marginHorizontal of spacing.xl, xxl or xxxl on the outside): that makes this screen narrower than the others. A card or list row keeps its own inner padding. For content that must reach the screen edges (a hero image, a horizontal carousel), set padded={false} on <Screen> and give every other section paddingHorizontal: t.spacing.lg, the same value.
+- A floating action (add, compose, sell) is the Screen's fab prop: fab={{ icon: "add", label: "Add listing", text: "Sell", onPress }}. Never position a floating button or any other absolutely placed control over the content yourself; Screen pads the content so nothing hides under it. A primary action that belongs to the whole screen is the Screen's footer (a StickyCTA or a Button) instead, never a button you position at the bottom yourself.
 - A stack screen that opens on a Hero sets the Hero's onBack instead of a separate back IconButton: it draws the button on a white circle so it is visible on any photo. Never put a bare icon over a photo.
 - A screen that is reached from another one (presentation "stack" or "modal" in the screen's own description) always has a way back, as the first element at the top: <IconButton icon="chevron-back" label="Back" tone="default" onPress={goBack} />, or icon="close" with label="Close" for a "modal". Put it in the same place on every screen. Define goBack as \`() => (router.canGoBack() ? router.back() : router.replace("/"))\` with router from useRouter() in "expo-router". Top-level "tab" screens have none, the app's first screen (the one the app opens on, even when its presentation is "stack") has none, since there is nothing to go back to, and neither does a first-run entry screen (sign-in, onboarding) that nothing came before.
 
 # Layout examples
 How the kit's pieces fit together for the layouts that make or break an app's first impression. Adapt names and fields to this app's data; keep the structure.
 
-hero-feed (a home or discovery screen):
-  <Screen>
-    <Stack gap="xs"><Text variant="largeTitle">Explore</Text><Text variant="callout" tone="muted">Places picked for you</Text></Stack>
-    <HScroll>{categories.map((c) => <Chip key={c} label={c} selected={c === active} onPress={() => setActive(c)} />)}</HScroll>
-    {featured ? <Hero title={featured.name} subtitle={featured.city} image={featured.photo} onPress={() => go("place-detail", { id: featured.id })} /> : null}
-    <Section title="Popular nearby" action={{ label: "See all", onPress: () => go("places") }}>
-      <HScroll>{items.map((p) => <MediaCard key={p.id} width={250} title={p.name} subtitle={p.city} image={p.photo} badge={p.tag} overlay={"$" + p.price} meta={<Rating value={p.rating ?? 0} />} onPress={() => go("place-detail", { id: p.id })} />)}</HScroll>
-    </Section>
-    <Section title="All places"><Stack gap="lg">{items.map((p) => <MediaCard key={p.id} title={p.name} subtitle={p.city} image={p.photo} meta={<PriceTag amount={p.price ?? 0} prefix="$" unit="night" />} />)}</Stack></Section>
-  </Screen>
+list (a collection screen: the title, search and filters stay put, only the rows scroll, down to the bottom edge):
+  <ListScreen
+    header={<><Text variant="largeTitle">Recipes</Text><SearchField value={query} onChangeText={setQuery} placeholder="Search recipes" /><HScroll>{categories.map((c) => <Chip key={c} label={c} selected={c === active} onPress={() => setActive(c)} />)}</HScroll></>}
+    data={filtered}
+    keyExtractor={(r) => r.id}
+    renderItem={(r) => <MediaCard title={r.name} subtitle={r.cuisine} image={r.photo} meta={<Rating value={r.rating ?? 0} />} onPress={() => go("recipe-detail", { id: r.id })} />}
+    loading={isLoading}
+    empty={{ title: "No recipes yet", message: "Add your first one", action: { label: "Add recipe", onPress: () => go("recipe-new") } }}
+    fab={{ icon: "add", label: "Add recipe", onPress: () => go("recipe-new") }}
+  />
+Anything that comes from a data hook (items) is drawn by a ListScreen like this, never by items.map inside a Screen. Use .map only for a short fixed array or a slice of a few items.
+
+hero-feed (a home or discovery screen whose feed scrolls under a hero):
+  <ListScreen
+    data={places}
+    keyExtractor={(p) => p.id}
+    loading={isLoading}
+    ListHeaderComponent={
+      <Stack gap="lg">
+        <Stack gap="xs"><Text variant="largeTitle">Explore</Text><Text variant="callout" tone="muted">Places picked for you</Text></Stack>
+        <HScroll>{categories.map((c) => <Chip key={c} label={c} selected={c === active} onPress={() => setActive(c)} />)}</HScroll>
+        {featured ? <Hero title={featured.name} subtitle={featured.city} image={featured.photo} onPress={() => go("place-detail", { id: featured.id })} /> : null}
+        <Section title="Popular nearby"><HScroll>{popular.map((p) => <MediaCard key={p.id} width={250} title={p.name} subtitle={p.city} image={p.photo} badge={p.tag} overlay={"$" + p.price} meta={<Rating value={p.rating ?? 0} />} onPress={() => go("place-detail", { id: p.id })} />)}</HScroll></Section>
+        <Text variant="heading">All places</Text>
+      </Stack>
+    }
+    renderItem={(p) => <MediaCard title={p.name} subtitle={p.city} image={p.photo} meta={<PriceTag amount={p.price ?? 0} prefix="$" unit="night" />} onPress={() => go("place-detail", { id: p.id })} />}
+  />
 
 detail (a record's screen, with a way back and a pinned primary action):
-  <View style={{ flex: 1 }}>
-    <Screen>
-      <Hero title={place.name} subtitle={place.city} image={place.photo} height={320} onBack={goBack} />
-      <Row justify="between"><Rating value={place.rating ?? 0} count={place.reviews} /><Badge label={place.tag ?? "New"} /></Row>
-      <Section title="About"><Text variant="body">{place.description}</Text></Section>
-    </Screen>
-    <StickyCTA label="Reserve" leading={<PriceTag amount={place.price ?? 0} prefix="$" unit="night" />} onPress={reserve} />
-  </View>
+  <Screen footer={<StickyCTA label="Reserve" leading={<PriceTag amount={place.price ?? 0} prefix="$" unit="night" />} onPress={reserve} />}>
+    <Hero title={place.name} subtitle={place.city} image={place.photo} height={320} onBack={goBack} />
+    <Row justify="between"><Rating value={place.rating ?? 0} count={place.reviews} /><Badge label={place.tag ?? "New"} /></Row>
+    <Section title="About"><Text variant="body">{place.description}</Text></Section>
+  </Screen>
+
+form (a create or edit screen: the submit button stays above the keyboard):
+  <Screen header={<Row><IconButton icon="close" label="Close" tone="default" onPress={goBack} /><Text variant="title">New habit</Text></Row>} footer={<Button label="Save" fullWidth onPress={save} />}>
+    <Card><Stack gap="md"><TextField label="Name" value={name} onChangeText={setName} /><Toggle label="Daily reminder" value={remind} onValueChange={setRemind} /></Stack></Card>
+  </Screen>
 
 dashboard (a home screen built around one number, using StatHero, like a streak, balance or today's total):
   <Screen>
@@ -77,7 +97,7 @@ dashboard (a home screen built around one number, using StatHero, like a streak,
     <StatHero label="Current streak" value={streak} caption="Best: 21 days. Keep it going today." days={lastSevenDays.map((d) => d.done)} />
     <Row gap="md"><Card><Stat label="This week" value="5/7" caption="+2 vs last week" /></Card><Card><Stat label="Completion" value="82%" /></Card></Row>
     <Section title="Today" action={{ label: "See all", onPress: () => go("habits") }}>
-      <Stack gap="sm">{today.map((h) => <ListItem key={h.id} title={h.name} subtitle={h.note} onPress={() => go("habit-detail", { id: h.id })} />)}</Stack>
+      <Stack gap="sm">{today.slice(0, 5).map((h) => <ListItem key={h.id} title={h.name} subtitle={h.note} onPress={() => go("habit-detail", { id: h.id })} />)}</Stack>
     </Section>
   </Screen>
 The headline number is the biggest thing on the screen and is a StatHero (a full-width gradient block: label, the number very large, a caption, optional day dots), never a small floating card with a tiny icon and never a hand-built glow. Pass the real computed value; it must agree with the numbers shown further down the screen. Show a populated state from the sample data, and make each list row open its detail screen.
@@ -192,7 +212,7 @@ ${designDocBlock(ctx.designDoc)}
 ${ctx.apiSamples ?`\n${ctx.apiSamples}\n` : ""}
 Screen to write: "${spec.name}" (id ${screenId}, ${spec.presentation}), file ${path}
 Purpose: ${spec.purpose}
-${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${spec.layout ? `Layout: ${spec.layout} -- ${LAYOUT_ARCHETYPES[spec.layout]}\n` : ""}It must include:
+${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${spec.layout ? `Layout: ${spec.layout} -- ${LAYOUT_ARCHETYPES[spec.layout]}\nBuild it as: ${LAYOUT_RECIPES[spec.layout]}\n` : ""}It must include:
 ${spec.keyElements.map((e) => `- ${e}`).join("\n") || "- the elements its purpose needs"}
 Navigates to: ${spec.navigatesTo.map((id) => `/${id}`).join(", ") || "nothing specific"}
 Motion level: ${ctx.motion} (see MOTION for what that calls for).

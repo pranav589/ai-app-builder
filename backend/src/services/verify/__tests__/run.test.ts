@@ -3,9 +3,9 @@ import { runChange, type ModelAdapter } from "@/lib/verify/run"
 import type { ToolCallLog } from "@/lib/verify/tools"
 import type { Workspace } from "@app/shared/verify/types"
 
-const base: Workspace = { files: { "app/home.tsx": 'import { Text } from "react-native"\nexport default function Home() {\n  return <Text>Hi</Text>\n}\n' } }
+const base: Workspace = { files: { "kit/index.tsx": 'export { View as Screen } from "react-native"', "app/home.tsx": 'import { Screen } from "@/kit"\nimport { Text } from "react-native"\nexport default function Home() {\n  return <Screen><Text>Hi</Text></Screen>\n}\n' } }
 
-const okReply = `<intent>Fix the header</intent>\n<file path="app/home.tsx">\nimport { Text } from "react-native"\nexport default function Home() {\n  return <Text>Hi</Text>\n}\n</file>`
+const okReply = `<intent>Fix the header</intent>\n<file path="app/home.tsx">\nimport { Screen } from "@/kit"\nimport { Text } from "react-native"\nexport default function Home() {\n  return <Screen><Text>Hi</Text></Screen>\n}\n</file>`
 const badReply = `<intent>Fix the header</intent>\n<file path="app/home.tsx">\nimport { pad } from "left-pad"\nexport default function Home() {\n  return null\n}\n</file>`
 
 const adapter = (replies: string[]): ModelAdapter => {
@@ -88,7 +88,7 @@ describe("runChange", () => {
   })
 
   it("applies a repair on top of the previous attempt, so a small edit_file patch can fix a new file", async () => {
-    const draft = 'import { pad } from "left-pad"\nimport { Text } from "react-native"\nexport default function Stats() {\n  return <Text>Stats</Text>\n}\n'
+    const draft = 'import { pad } from "left-pad"\nimport { Screen } from "@/kit"\nimport { Text } from "react-native"\nexport default function Stats() {\n  return <Screen><Text>Stats</Text></Screen>\n}\n'
     const bad: ToolCallLog = [{ name: "write_file", args: { path: "app/stats.tsx", content: draft } }]
     const patch: ToolCallLog = [{ name: "edit_file", args: { path: "app/stats.tsx", hunks: [{ search: 'import { pad } from "left-pad"\n', replace: "" }] } }]
     const result = await runChange(base, "add stats", toolCallAdapter([bad, patch]))

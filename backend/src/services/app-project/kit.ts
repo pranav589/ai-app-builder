@@ -27,14 +27,15 @@ export const KIT_SOURCE = `// Platform module: the screen component kit. Screens
 // from these instead of raw View/Text boilerplate, so spacing, color and
 // type scale stay consistent across the whole app. Import, never rewrite.
 import * as React from "react"
-import { Pressable, ScrollView, Switch, Text as RNText, TextInput, useWindowDimensions, View } from "react-native"
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, SectionList, Switch, Text as RNText, TextInput, useWindowDimensions, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated"
 import { Ionicons } from "@expo/vector-icons"
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect"
 import { useTheme, type Theme } from "@/theme"
-import { PressableScale, useMotion } from "@/motion"
+import { PressableScale, Skeleton, useMotion } from "@/motion"
 import { TYPE, useFontsReady, useTokens, weight } from "./tokens"
+import { FooterContext } from "./media"
 
 export * from "./media"
 export { useTokens, type Tokens } from "./tokens"
@@ -45,8 +46,28 @@ export type IconName = React.ComponentProps<typeof Ionicons>["name"]
 export type Tone = "default" | "muted" | "primary" | "onPrimary" | "success" | "warning" | "danger"
 export type Space = keyof Theme["spacing"]
 
-/** Page container. Put one at the root of every screen. Scrolls by default. fab: the screen's one floating action (add, compose), drawn bottom-right on a primary circle (give text for an extended pill, e.g. "Sell"); the content gets bottom padding so nothing ends up under it, so never position a floating button yourself. dock: a persistent bar shared by the main screens (a mini audio player, a now-playing or cart bar); Screen docks it just above the tab bar with the screen margin on both sides and pads the content so nothing hides under it, so pass the element here and never position it yourself: the element is laid out in normal flow, so it has no position, left, right or bottom of its own (remove them if the component had any). */
-export type ScreenProps = { children?: React.ReactNode; scroll?: boolean; padded?: boolean; fab?: { icon: IconName; label: string; onPress: () => void; text?: string }; dock?: React.ReactNode }
+/** Page container. Put one at the root of every screen that is not a list of records. Scrolls by default. Screen anatomy: header = the fixed top (back button, title, search field, filter chips), it never scrolls; the content below it is the one scrolling body, filling the remaining height; footer = the fixed bottom bar (a StickyCTA, a submit Button, a message composer), it rises with the keyboard and clears the home indicator, so never position it yourself. fab: the screen's one floating action (add, compose), drawn bottom-right on a primary circle (give text for an extended pill, e.g. "Sell"); the content gets bottom padding so nothing ends up under it, so never position a floating button yourself. dock: a persistent bar shared by the main screens (a mini audio player, a now-playing or cart bar); Screen docks it just above the tab bar with the screen margin on both sides and pads the content so nothing hides under it, so pass the element here and never position it yourself: the element is laid out in normal flow, so it has no position, left, right or bottom of its own (remove them if the component had any). scroll={false}: for a body that does not scroll (onboarding pages) or scrolls by itself; with padded={false} too the body is full-bleed, with no padding at all, under the status bar (a ParallaxScroll, a map). Never put a FlatList or SectionList inside a Screen: a list of records is a ListScreen. */
+export type ScreenProps = { children?: React.ReactNode; scroll?: boolean; padded?: boolean; fab?: { icon: IconName; label: string; onPress: () => void; text?: string }; dock?: React.ReactNode; header?: React.ReactNode; footer?: React.ReactNode }
+/** A screen whose body is a list of records (a collection from a data hook, messages, search results, a feed). The list is the only thing that scrolls and fills the height under header, so a title, SearchField and filter chips stay put while rows scroll under the fab, dock and footer (all work as in Screen). Pass data, or sections for rows grouped under sticky headings ({ title, data }); renderItem draws one row; keyExtractor returns the record id. empty: shown centred in the body when there are no rows. loading: skeleton rows in the body instead of rows (pass the data hook's isLoading). numColumns: a grid. inverted: a chat, newest at the bottom (data newest first). ListHeaderComponent: content that should scroll away with the rows (a hero, a stat strip, a profile block). itemGap: space between rows. onRefresh with refreshing: pull to refresh. */
+export type ListScreenProps<T> = {
+  data?: T[]
+  sections?: { title: string; data: T[] }[]
+  renderItem: (item: T, index: number) => React.ReactElement
+  keyExtractor: (item: T, index: number) => string
+  header?: React.ReactNode
+  footer?: React.ReactNode
+  fab?: ScreenProps["fab"]
+  dock?: React.ReactNode
+  padded?: boolean
+  empty?: EmptyStateProps
+  loading?: boolean
+  numColumns?: number
+  inverted?: boolean
+  ListHeaderComponent?: React.ReactElement
+  itemGap?: Space
+  onRefresh?: () => void
+  refreshing?: boolean
+}
 /** Vertical stack. */
 export type StackProps = { children?: React.ReactNode; gap?: Space; align?: "start" | "center" | "end" | "stretch" }
 /** Horizontal row. */
@@ -64,6 +85,8 @@ export type ListItemProps = { title: string; subtitle?: string; leading?: React.
 export type StatProps = { label: string; value: string | number; caption?: string; size?: "sm" | "lg"; tone?: Tone }
 /** value is a fraction from 0 to 1. */
 export type ProgressBarProps = { value: number; tone?: Tone }
+/** A search box: magnifier icon, clear button, search key on the keyboard. The fixed-top search of a list screen: pass it in ListScreen's header. onSubmit runs when the search key is pressed. */
+export type SearchFieldProps = { value: string; onChangeText: (text: string) => void; placeholder?: string; onSubmit?: () => void }
 export type TextFieldProps = { label: string; value: string; onChangeText: (text: string) => void; placeholder?: string; keyboard?: "default" | "number" | "email"; multiline?: boolean }
 export type ToggleProps = { label: string; value: boolean; onValueChange: (value: boolean) => void; description?: string }
 export type EmptyStateProps = { title: string; message?: string; icon?: IconName; action?: { label: string; onPress: () => void } }
@@ -85,52 +108,134 @@ function toneColor(tone: Tone | undefined, c: Theme["colors"]) {
   }
 }
 
-export function Screen({ children, scroll = true, padded = true, fab, dock, ...rest }: ScreenProps) {
+type FrameOptions = Pick<ScreenProps, "fab" | "dock" | "header" | "footer"> & { padded: boolean; fullBleed?: boolean }
+
+// The frame every screen shares: a fixed header and footer around one body, with the floating action and dock laid over it. It hands back the padding the body's content needs so nothing ends up under them.
+function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: FrameOptions) {
   const t = useTheme()
   const k = useTokens()
   const insets = useSafeAreaInsets()
   const [dockHeight, setDockHeight] = React.useState(0)
+  const [footerHeight, setFooterHeight] = React.useState(0)
   // How far the screen's bottom edge sits above the window's: the tab bar when the content stops where it starts, 0 when the content runs under it.
   const rootRef = React.useRef<React.ComponentRef<typeof View>>(null)
   const { height: windowHeight } = useWindowDimensions()
   const [below, setBelow] = React.useState(0)
   const measureBelow = () => rootRef.current?.measureInWindow((_x, y, _w, h) => setBelow(Math.max(0, windowHeight - (y + h))))
-  const fontsReady = useFontsReady()
+  const ready = useFontsReady()
   const base = padded ? t.spacing.lg : 0
   // The dock clears the tab bar by the inset the screen shares with it, wherever the platform puts the bar: some end the content above it (nothing to add), some run the content under it (the whole inset).
-  // minHeight on the dock: a component that still positions itself absolutely has no height in flow, and would sit outside its parent where touches never reach it.
+  const clearance = Math.max(0, insets.bottom - below)
   // Room under the content for the dock and the floating action, so the last row stays reachable.
   const dockSpace = dock ? dockHeight + t.spacing.sm : 0
-  const style = { paddingTop: base + insets.top, paddingBottom: base + insets.bottom + (fab ? 88 : 0) + dockSpace, paddingHorizontal: base, gap: t.spacing.lg }
+  // A full-bleed body (a ParallaxScroll, a map) handles the safe areas itself.
+  const pad = {
+    top: header ? t.spacing.sm : fullBleed ? 0 : base + insets.top,
+    bottom: (fullBleed ? 0 : base + (footer ? 0 : insets.bottom)) + (fab ? 88 : 0) + dockSpace,
+  }
+
+  const wrap = (body: React.ReactNode) => {
+    const frame = (
+      <View ref={rootRef} onLayout={measureBelow} style={{ flex: 1, backgroundColor: t.colors.background }}>
+        {header ? <View style={{ paddingTop: t.spacing.lg + insets.top, paddingHorizontal: t.spacing.lg, paddingBottom: t.spacing.sm, gap: t.spacing.md }}>{header}</View> : null}
+        {body}
+        {footer ? (
+          <FooterContext.Provider value={true}>
+            <View onLayout={(e) => setFooterHeight(e.nativeEvent.layout.height)} style={{ paddingHorizontal: t.spacing.lg, paddingTop: t.spacing.md, paddingBottom: t.spacing.md + clearance, gap: t.spacing.md, backgroundColor: t.colors.surface, borderTopWidth: 1, borderColor: t.colors.border }}>
+              {footer}
+            </View>
+          </FooterContext.Provider>
+        ) : null}
+        {dock ? (
+          // minHeight on the dock: a component that still positions itself absolutely has no height in flow, and would sit outside its parent where touches never reach it.
+          <View onLayout={(e) => setDockHeight(e.nativeEvent.layout.height)} style={{ position: "absolute", left: t.spacing.lg, right: t.spacing.lg, bottom: t.spacing.sm + (footer ? footerHeight : clearance), minHeight: 64 }}>
+            {dock}
+          </View>
+        ) : null}
+        {fab ? (
+          <PressableScale
+            onPress={fab.onPress}
+            accessibilityLabel={fab.label}
+            style={{ position: "absolute", right: t.spacing.lg, bottom: t.spacing.lg + (footer ? footerHeight : insets.bottom) + dockSpace, minWidth: 56, height: 56, paddingHorizontal: fab.text ? t.spacing.xl : 0, borderRadius: t.radius.pill, backgroundColor: t.colors.primary, boxShadow: k.shadow.lg, flexDirection: "row", gap: t.spacing.sm, alignItems: "center", justifyContent: "center" }}
+          >
+            <Ionicons name={fab.icon} size={24} color={t.colors.onPrimary} />
+            {fab.text ? <RNText style={[TYPE.body, { color: t.colors.onPrimary, ...weight("body", "600") }]}>{fab.text}</RNText> : null}
+          </PressableScale>
+        ) : null}
+      </View>
+    )
+    return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>{frame}</KeyboardAvoidingView>
+  }
+  return { ready, base, pad, wrap }
+}
+
+export function Screen({ children, scroll = true, padded = true, fab, dock, header, footer, ...rest }: ScreenProps) {
+  const t = useTheme()
+  const f = useFrame({ padded, fullBleed: !scroll && !padded, fab, dock, header, footer })
   // Hold the content back until the app's fonts are in, so no text flashes in the system font.
-  if (!fontsReady) return <View style={{ flex: 1, backgroundColor: t.colors.background }} />
-  const body = scroll ? (
-    <ScrollView {...rest} style={{ flex: 1, backgroundColor: t.colors.background }} contentContainerStyle={style}>
-      {children}
-    </ScrollView>
-  ) : (
-    <View {...rest} style={[{ flex: 1, backgroundColor: t.colors.background }, style]}>{children}</View>
+  if (!f.ready) return <View style={{ flex: 1, backgroundColor: t.colors.background }} />
+  const content = { paddingTop: f.pad.top, paddingBottom: f.pad.bottom, paddingHorizontal: f.base, gap: t.spacing.lg }
+  return f.wrap(
+    scroll ? (
+      <ScrollView {...rest} style={{ flex: 1 }} contentContainerStyle={content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+        {children}
+      </ScrollView>
+    ) : (
+      <View {...rest} style={[{ flex: 1 }, content]}>{children}</View>
+    ),
   )
-  if (!fab && !dock) return body
-  return (
-    <View ref={rootRef} onLayout={measureBelow} style={{ flex: 1 }}>
-      {body}
-      {dock ? (
-        <View onLayout={(e) => setDockHeight(e.nativeEvent.layout.height)} style={{ position: "absolute", left: t.spacing.lg, right: t.spacing.lg, bottom: t.spacing.sm + Math.max(0, insets.bottom - below), minHeight: 64 }}>
-          {dock}
-        </View>
-      ) : null}
-      {fab ? (
-        <PressableScale
-          onPress={fab.onPress}
-          accessibilityLabel={fab.label}
-          style={{ position: "absolute", right: t.spacing.lg, bottom: t.spacing.lg + insets.bottom + dockSpace, minWidth: 56, height: 56, paddingHorizontal: fab.text ? t.spacing.xl : 0, borderRadius: t.radius.pill, backgroundColor: t.colors.primary, boxShadow: k.shadow.lg, flexDirection: "row", gap: t.spacing.sm, alignItems: "center", justifyContent: "center" }}
-        >
-          <Ionicons name={fab.icon} size={24} color={t.colors.onPrimary} />
-          {fab.text ? <RNText style={[TYPE.body, { color: t.colors.onPrimary, ...weight("body", "600") }]}>{fab.text}</RNText> : null}
-        </PressableScale>
-      ) : null}
+}
+
+export function ListScreen<T>({ data, sections, renderItem, keyExtractor, header, footer, fab, dock, padded = true, empty, loading = false, numColumns = 1, inverted = false, ListHeaderComponent, itemGap = "md", onRefresh, refreshing = false }: ListScreenProps<T>) {
+  const t = useTheme()
+  const f = useFrame({ padded, fab, dock, header, footer })
+  if (!f.ready) return <View style={{ flex: 1, backgroundColor: t.colors.background }} />
+  const gap = t.spacing[itemGap]
+  // An inverted list is drawn upside down, so its top padding is the visual bottom.
+  const content = { flexGrow: 1, paddingHorizontal: f.base, paddingTop: inverted ? f.pad.bottom : f.pad.top, paddingBottom: inverted ? f.pad.top : f.pad.bottom }
+  const placeholder = loading ? (
+    <View style={{ gap }}>
+      {[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} height={72} radius={t.radius.lg} />)}
     </View>
+  ) : empty ? (
+    <View style={{ flex: 1, justifyContent: "center" }}><EmptyState {...empty} /></View>
+  ) : undefined
+  const common = {
+    style: { flex: 1 },
+    contentContainerStyle: content,
+    ListHeaderComponent,
+    ListEmptyComponent: placeholder,
+    ItemSeparatorComponent: () => <View style={{ height: gap }} />,
+    keyboardDismissMode: "on-drag" as const,
+    keyboardShouldPersistTaps: "handled" as const,
+    showsVerticalScrollIndicator: false,
+    inverted,
+    onRefresh,
+    refreshing: onRefresh ? refreshing : undefined,
+  }
+  return f.wrap(
+    sections ? (
+      <SectionList
+        {...common}
+        sections={loading ? [] : sections}
+        keyExtractor={keyExtractor}
+        renderItem={({ item, index }) => renderItem(item, index)}
+        renderSectionHeader={({ section }) => (
+          <View style={{ backgroundColor: t.colors.background, paddingTop: t.spacing.sm, paddingBottom: t.spacing.xs }}>
+            <RNText style={[TYPE.heading, { color: t.colors.text }]}>{section.title}</RNText>
+          </View>
+        )}
+      />
+    ) : (
+      <FlatList
+        {...common}
+        data={loading ? [] : data ?? []}
+        keyExtractor={keyExtractor}
+        numColumns={numColumns}
+        columnWrapperStyle={numColumns > 1 ? { gap } : undefined}
+        renderItem={({ item, index }) => (numColumns > 1 ? <View style={{ flex: 1 }}>{renderItem(item, index)}</View> : renderItem(item, index))}
+      />
+    ),
   )
 }
 
@@ -263,6 +368,32 @@ export function ProgressBar({ value, tone = "primary", ...rest }: ProgressBarPro
   return (
     <View {...rest} accessibilityRole="progressbar" onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ height: 8, borderRadius: t.radius.pill, backgroundColor: t.colors.border, overflow: "hidden" }}>
       <Animated.View style={[{ height: 8, borderRadius: t.radius.pill, backgroundColor: toneColor(tone, t.colors), opacity: width ? 1 : 0 }, fill]} />
+    </View>
+  )
+}
+
+export function SearchField({ value, onChangeText, placeholder = "Search", onSubmit, ...rest }: SearchFieldProps) {
+  const t = useTheme()
+  return (
+    <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.sm, minHeight: 48, paddingHorizontal: t.spacing.md, borderRadius: t.radius.pill, backgroundColor: t.colors.surfaceAlt }}>
+      <Ionicons name="search" size={20} color={t.colors.textMuted} />
+      <TextInput
+        accessibilityLabel={placeholder}
+        value={value}
+        onChangeText={onChangeText}
+        onSubmitEditing={onSubmit}
+        placeholder={placeholder}
+        placeholderTextColor={t.colors.textMuted}
+        returnKeyType="search"
+        autoCorrect={false}
+        autoCapitalize="none"
+        style={[TYPE.body, { flex: 1, color: t.colors.text, paddingVertical: t.spacing.sm }]}
+      />
+      {value ? (
+        <Pressable accessibilityLabel="Clear search" hitSlop={8} onPress={() => onChangeText("")}>
+          <Ionicons name="close-circle" size={20} color={t.colors.textMuted} />
+        </Pressable>
+      ) : null}
     </View>
   )
 }

@@ -1,0 +1,117 @@
+import { describe, expect, it } from "vitest"
+import { policyGate } from "@/lib/verify/gates/policy"
+import { layoutViolations } from "@/lib/verify/gates/layout"
+import type { Workspace } from "@app/shared/verify/types"
+
+const codes = (code: string, file = "app/home.tsx") => layoutViolations(file, code).map((v) => v.code)
+
+const screen = (body: string, imports = `import { Screen, ListScreen, Text, StickyCTA, HScroll, Chip } from "@/kit"`) => `import * as React from "react"
+${imports}
+import { useTask } from "@/hooks/useTask"
+export default function Home() {
+  const { items, isLoading } = useTask()
+  const filtered = items.filter((i) => i.name)
+  return (
+    ${body}
+  )
+}
+`
+
+describe("layout gate", () => {
+  it("accepts the kit's own structures", () => {
+    expect(codes(screen(`<ListScreen header={<Text>Title</Text>} data={filtered} keyExtractor={(i) => i.id} renderItem={(i) => <Text>{i.name}</Text>} />`))).toEqual([])
+    expect(codes(screen(`<Screen footer={<StickyCTA label="Buy" onPress={() => {}} />}><Text>Hi</Text></Screen>`))).toEqual([])
+    expect(codes(screen(`<Screen><HScroll>{items.map((i) => <Chip key={i.id} label={i.name} />)}</HScroll>{items.slice(0, 3).map((i) => <Text key={i.id}>{i.name}</Text>)}</Screen>`))).toEqual([])
+  })
+
+  it("rejects a hand-written vertical list, but not a horizontal one", () => {
+    expect(codes(screen(`<Screen><FlatList data={items} renderItem={() => null} /></Screen>`, `import { Screen } from "@/kit"\nimport { FlatList } from "react-native"`))).toContain("layout_list")
+    expect(codes(screen(`<Screen><FlatList horizontal data={items} renderItem={() => null} /></Screen>`, `import { Screen } from "@/kit"\nimport { FlatList } from "react-native"`))).not.toContain("layout_list")
+  })
+
+  it("rejects a vertical ScrollView inside a Screen, but accepts one in scroll={false}", () => {
+    const sv = `import { Screen } from "@/kit"\nimport { ScrollView } from "react-native"`
+    expect(codes(screen(`<Screen><ScrollView><Text>x</Text></ScrollView></Screen>`, sv))).toContain("layout_scroll")
+    expect(codes(screen(`<Screen scroll={false}><ScrollView><Text>x</Text></ScrollView></Screen>`, sv))).not.toContain("layout_scroll")
+  })
+
+  it("rejects mapping a whole collection inside a Screen, directly or after a filter", () => {
+    expect(codes(screen(`<Screen>{items.map((i) => <Text key={i.id}>{i.name}</Text>)}</Screen>`))).toContain("layout_map")
+    expect(codes(screen(`<Screen>{filtered.map((i) => <Text key={i.id}>{i.name}</Text>)}</Screen>`))).toContain("layout_map")
+    expect(codes(screen(`<Screen>{items.filter((i) => i.done).map((i) => <Text key={i.id}>{i.name}</Text>)}</Screen>`))).toContain("layout_map")
+  })
+
+  it("does not flag a map that isn't a list of records", () => {
+    expect(codes(screen(`<Screen>{["a", "b"].map((c) => <Text key={c}>{c}</Text>)}</Screen>`))).toEqual([])
+    expect(codes(screen(`<Screen><Text>{items.map((i) => i.name).join(", ")}</Text></Screen>`))).toEqual([])
+  })
+
+  it("rejects a bottom bar positioned by hand in a screen, but not in a component", () => {
+    const abs = screen(`<Screen><View style={{ position: "absolute", bottom: 0, left: 0, right: 0 }} /></Screen>`, `import { Screen } from "@/kit"\nimport { View } from "react-native"`)
+    expect(codes(abs)).toContain("layout_absolute")
+    expect(codes(abs, "components/Card.tsx")).not.toContain("layout_absolute")
+  })
+
+  it("requires the root to be Screen or ListScreen", () => {
+    const v = `import { Screen } from "@/kit"\nimport { View } from "react-native"`
+    expect(codes(screen(`<View style={{ flex: 1 }}><Screen><Text>x</Text></Screen></View>`, v))).toContain("layout_root")
+    expect(codes(screen(`<><Text>x</Text></>`, v))).toContain("layout_root")
+    expect(codes(screen(`<><Screen><Text>x</Text></Screen></>`, v))).not.toContain("layout_root")
+    expect(codes(screen(`<AppShell><Text>x</Text></AppShell>`, `import { AppShell } from "@/components/AppShell"`))).not.toContain("layout_root")
+  })
+
+  it("checks every early return of the screen, not helper components in the same file", () => {
+    const code = `import { Screen, Text } from "@/kit"
+import { View } from "react-native"
+function Row() { return <View /> }
+export default function Home({ ok }: { ok: boolean }) {
+  if (!ok) return <View />
+  return <Screen><Row /></Screen>
+}
+`
+    expect(codes(code)).toEqual(["layout_root"])
+  })
+
+  it("requires a StickyCTA to be a footer", () => {
+    expect(codes(screen(`<Screen><StickyCTA label="Buy" onPress={() => {}} /></Screen>`))).toContain("layout_footer")
+    expect(codes(screen(`<Screen footer={<StickyCTA label="Buy" onPress={() => {}} />}><Text>x</Text></Screen>`))).not.toContain("layout_footer")
+  })
+
+  it("rejects KeyboardAvoidingView and SafeAreaView in a screen, except inside a Modal", () => {
+    const kav = `import { Screen } from "@/kit"\nimport { KeyboardAvoidingView, Modal, Text } from "react-native"`
+    expect(codes(screen(`<Screen><KeyboardAvoidingView><Text>x</Text></KeyboardAvoidingView></Screen>`, kav))).toContain("layout_keyboard")
+    expect(codes(screen(`<Screen><Modal><KeyboardAvoidingView><Text>x</Text></KeyboardAvoidingView></Modal></Screen>`, kav))).not.toContain("layout_keyboard")
+  })
+})
+
+describe("layout gate in the policy gate", () => {
+  const bad = screen(`<Screen>{items.map((i) => <Text key={i.id}>{i.name}</Text>)}</Screen>`)
+  // Stubs so the imports resolve: this block is about the layout rules, not the import rules.
+  const ws = (code: string): Workspace => ({ files: { "kit/index.tsx": "export {}", "hooks/useTask.ts": "export {}", "app/home.tsx": code } })
+  const found = (w: Workspace, base?: Workspace) => policyGate(w, undefined, undefined, base).diagnostics.filter((d) => d.code.startsWith("layout_"))
+
+  it("blocks a new screen that breaks the anatomy, with a fix the coder can act on", () => {
+    expect(policyGate(ws(bad)).ok).toBe(false)
+    expect(found(ws(bad)).map((d) => d.code)).toEqual(["layout_map"])
+    expect(found(ws(bad))[0].message).toContain("ListScreen")
+  })
+
+  it("lets an app built before the rule keep editing, but blocks a violation an edit adds", () => {
+    expect(policyGate(ws(bad.replace("Home()", "Home2()")), undefined, undefined, ws(bad)).ok).toBe(true)
+    const worse = bad.replace("</Screen>", "{filtered.map((i) => <Text key={i.id}>{i.name}</Text>)}</Screen>")
+    expect(policyGate(ws(worse), undefined, undefined, ws(bad)).ok).toBe(false)
+  })
+
+  it("accepts every layout the coder prompt teaches", async () => {
+    const { VERIFIED_CODER_INSTRUCTIONS } = await import("@/lib/verify/prompts")
+    // The examples are JSX fragments: each is wrapped as the return of a screen and must pass.
+    const section = VERIFIED_CODER_INSTRUCTIONS.split("# Layout examples")[1].split("# When a request is out of scope")[0]
+    const blocks = section.split(/\n(?=[a-z-]+ \()/).slice(1)
+    expect(blocks.length).toBeGreaterThanOrEqual(5)
+    for (const b of blocks) {
+      const jsx = b.split("\n").slice(1).filter((l) => /^ {2}/.test(l)).join("\n")
+      const code = `import { Screen, ListScreen } from "@/kit"\nconst items: { id: string }[] = []\nexport default function Home() {\n  const today = items\n  return (\n${jsx}\n  )\n}\n`
+      expect(codes(code), b.split("\n")[0]).toEqual([])
+    }
+  })
+})
