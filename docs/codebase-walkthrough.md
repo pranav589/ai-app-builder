@@ -974,13 +974,14 @@ flowchart TD
 
 ## 16b. Credits
 
-**What it does**: every new user gets 30 free credits, and building and editing spends them. One credit is about one rupee of what the user pays; top-ups are not built yet.
+**What it does**: every new user gets 30 free credits, and building and editing spends them. One credit is about one rupee of what the user pays, and credits are bought in packs through Razorpay.
 
 **How it works**:
 - **Before a run:** the agent endpoint checks the balance against a minimum for the task (3 for a plan, chat message, edit or backend setup; 15 for a build after approval), plus the minimum of every run already going in the user's other projects. Short of that, it answers `402` and nothing runs.
 - **After a run:** a successful run is charged the summed gateway cost of its non-repair model calls × `CREDIT_MARGIN` (default 4), rounded up. Repair calls, which only fix our own failed drafts, and failed runs are free. The charge happens before the `done` event, and a `credits` event tells the browser what it cost. A run that has started always finishes, so the balance can end slightly below zero.
 - **Ledger:** each change (signup grant, run charge) is a `credit_ledger` row. A partial unique index allows one charge per run, so a run can never bill twice. `users.credits` is the running balance.
 - **In the browser:** the workspace refreshes the signed-in user when a run ends so the header balance is current, shows "Used N credits" under the chat, and shows the `402` message with no Retry button.
+- **Top-ups:** `POST /api/credits/orders` creates a Razorpay order for a pack (`CREDIT_PACKS`, `shared/credits.ts`) and stores it in `payment_orders`; the browser opens Razorpay Checkout and reports the result to `POST /api/credits/confirm` (signature checked), and Razorpay's `payment.captured` webhook (`POST /api/payments/webhook`, HMAC-checked on the raw body) covers a closed tab. Both call `settlePayment`, which adds a `topup` ledger row and the balance in one transaction; the unique `credit_ledger.payment_id` makes a payment credit once. The credits come from our stored order, never from the request. The "Buy credits" button is in the history dialog and under the `402` message in the chat.
 - **History:** the Credits row in the account menu (shared by the home and workspace headers) opens a dialog listing the user's `credit_ledger` rows through `GET /api/credits/ledger`, newest first, with "Show older" paging.
 - **Cost hint:** the plan card shows "Building costs about X–Y credits" next to "Approve & build". It is `estimateBuildCredits(screens)` in `shared/credits.ts`, a fixed per-screen range (3 to 7 credits) taken from a handful of early builds, not a prediction from the user's own history. Recalibrate it once there is more usage data.
 
@@ -990,7 +991,9 @@ flowchart TD
 |---|---|
 | `backend/src/services/credits/credits.service.ts` | `creditShortfall`, `chargeRun`, `creditsForCost` |
 | `backend/src/services/credits/ledger.ts`, `controllers/credits.controller.ts`, `routes/credits.routes.ts` | `listLedger` (keyset-paged history joined to project names) and `GET /api/credits/ledger` |
-| `shared/credits.ts`, `shared/api-types.ts` (`CreditLedgerPage`) | `estimateBuildCredits` and the history types |
+| `backend/src/services/payments/` (`razorpay.ts`, `payments.service.ts`), `controllers/payments.controller.ts`, `routes/payments.routes.ts` | Order creation, signature checks, idempotent crediting, and the webhook route |
+| `frontend/components/credits/buy-credits-dialog.tsx`, `hooks/use-buy-credits.ts` | The pack picker and the Checkout flow (script loaded on demand, then order, pay, confirm) |
+| `shared/credits.ts`, `shared/api-types.ts` (`CreditLedgerPage`) | `estimateBuildCredits`, `CREDIT_PACKS` and the history types |
 | `frontend/components/auth/account-menu.tsx`, `credits/credit-history-dialog.tsx`, `hooks/use-credit-ledger.ts` | The account menu with its Credits row, the history dialog and its paged query |
 | `backend/src/services/agent/agent.service.ts`, `execute.ts` | The check before a run starts, and the charge before `done` |
 | `backend/db/schema.ts`, `backend/drizzle/0011_signup_credits_30.sql` | `credit_ledger` and the 30-credit default |

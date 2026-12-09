@@ -159,10 +159,21 @@ export const creditLedger = pgTable(
     runId: text("run_id"),
     projectId: text("project_id"),
     costInr: doublePrecision("cost_inr"),
+    /** The Razorpay payment a top-up came from; unique (migration 0015), so a payment credits once however often it is reported. */
+    paymentId: text("payment_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [index("credit_ledger_user_created").on(t.userId, t.createdAt)]
+  (t) => [index("credit_ledger_user_created").on(t.userId, t.createdAt), uniqueIndex("credit_ledger_payment").on(t.paymentId)]
 );
+
+// A Razorpay order we created for a credit pack. The credits come from here, never from anything the client or a webhook says.
+export const paymentOrders = pgTable("payment_orders", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  credits: integer("credits").notNull(),
+  amountPaise: integer("amount_paise").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
 
 // ---------------------------------------------------------------- app snapshots
 // Every committed version of a project's app document (lib/app-runtime/app-doc.ts).

@@ -18,6 +18,7 @@ import { attachLiveSockets } from "./services/device/live-socket"
 import { imagekitRouter } from "./routes/imagekit.routes"
 import { publicRouter } from "./routes/public.routes"
 import { creditsRouter } from "./routes/credits.routes"
+import { paymentsWebhookRouter } from "./routes/payments.routes"
 import { storeCredentialsRouter } from "./routes/store-credentials.routes"
 import { warmPool } from "@/db"
 import { startReportSweeper } from "./services/publish/report-sweeper"
@@ -55,6 +56,7 @@ app.use(cookieParser())
 
 // Mount raw-body webhook routes before global json parsers
 app.use("/api/publish", publishRouter)
+app.use("/api/payments", paymentsWebhookRouter)
 
 // Global body parsers
 app.use(

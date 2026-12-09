@@ -1205,7 +1205,26 @@ Sets the new password and signs the person in. Origin + JSON guard. The `reset_v
   "nextCursor": null
 }
 ```
-`kind` is `signup`, `topup` or `usage`; `amount` is signed (negative spends). `projectName` is `null` for entries without a project and for a project that has since been deleted. `nextCursor` is `null` on the last page. **Error 401** when signed out.
+`kind` is `signup`, `topup` (bonus credits are included in the amount) or `usage`; `amount` is signed (negative spends). `projectName` is `null` for entries without a project and for a project that has since been deleted. `nextCursor` is `null` on the last page. **Error 401** when signed out.
+
+### `POST /api/credits/orders`
+**Auth**: required; origin + JSON guard. Creates a Razorpay order for a credit pack (`CREDIT_PACKS` in `shared/credits.ts`: `p50` ₹50 → 50 credits, `p100` ₹100 → 110, `p500` ₹500 → 600) and records it in `payment_orders`. The amount is fixed here, never taken from the browser.
+
+**Request**: `{ "packId": "p100" }`
+
+**Response 200**: `{ "orderId": "order_Abc123", "amountPaise": 10000, "keyId": "rzp_test_..." }`, which is what Razorpay Checkout needs. **Error 400** for an unknown pack, **502** when Razorpay refuses the order, **503** when `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` aren't set.
+
+### `POST /api/credits/confirm`
+**Auth**: required; origin + JSON guard. The browser reports a finished Checkout so credits show up at once.
+
+**Request**: `{ "orderId": "order_Abc123", "paymentId": "pay_Xyz", "signature": "<hex>" }`, the three values Checkout returns. The signature is HMAC-SHA256 of `orderId|paymentId` with the key secret, and the order must belong to the caller.
+
+**Response 200**: `{ "ok": true }`. Calling it again, or the webhook arriving as well, adds nothing: the unique `credit_ledger.payment_id` lets a payment credit once. **Error 400** when the signature or the order doesn't check out.
+
+### `POST /api/payments/webhook`
+**Auth**: none; Razorpay calls it. Mounted with a raw body ahead of the JSON parser, and the `X-Razorpay-Signature` header (HMAC-SHA256 of the raw body keyed with `RAZORPAY_WEBHOOK_SECRET`) is checked. Subscribe the Razorpay webhook to `payment.captured`. It credits a captured payment of one of our orders, so a payment still counts if the browser closed before confirming.
+
+**Response 200**: `{ "ok": true }`, also for other events and for orders we didn't create (nothing is credited, and Razorpay doesn't retry). **Error 401** for a missing or wrong signature.
 
 ---
 
