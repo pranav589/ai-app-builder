@@ -1,11 +1,15 @@
 import { eq } from "drizzle-orm";
 import { creditLedger, db, users, type User } from "@/db";
 import type { IdentityUser } from "@/lib/identity";
+import { isDisposableEmail } from "@app/shared/auth-validation";
 
 export const SIGNUP_CREDITS = 30;
 
 /** Thrown instead of creating an account (and granting its free credits) when the caller says no more are allowed. */
 export class SignupLimitError extends Error {}
+
+/** Thrown instead of creating an account for a throwaway email address. */
+export class DisposableEmailError extends Error {}
 
 export type PublicUser = Pick<User, "id" | "name" | "email" | "credits">;
 
@@ -25,6 +29,7 @@ export async function ensureUser(auth: IdentityUser, mayCreate?: () => boolean):
   // The common case is a returning user: one read, no write.
   const [existing] = await db.select().from(users).where(eq(users.id, auth.id)).limit(1);
   if (existing) return toPublic(existing);
+  if (isDisposableEmail(email)) throw new DisposableEmailError();
   if (mayCreate && !mayCreate()) throw new SignupLimitError();
 
   const created = await db

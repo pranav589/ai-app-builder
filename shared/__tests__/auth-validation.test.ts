@@ -8,9 +8,14 @@ describe("isDisposableEmail", () => {
     expect(isDisposableEmail(" X@Yopmail.COM ")).toBe(true)
   })
 
+  it("spots a subdomain of a throwaway provider", () => {
+    expect(isDisposableEmail("a@x.mailinator.com")).toBe(true)
+  })
+
   it("lets an ordinary address through, including one that merely ends the same way", () => {
     expect(isDisposableEmail("a@gmail.com")).toBe(false)
     expect(isDisposableEmail("a@notmailinator.com")).toBe(false)
+    expect(isDisposableEmail("a@mailinator.com.example.org")).toBe(false)
   })
 })
 

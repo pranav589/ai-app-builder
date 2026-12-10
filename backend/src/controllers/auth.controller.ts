@@ -3,7 +3,7 @@ import type { Request, Response, NextFunction } from "express"
 import { identity, IdentityError } from "../services/identity"
 import { extractToken } from "../middleware/requireUser"
 import { SESSION_COOKIE, SESSION_COOKIE_CLEAR_OPTIONS, SESSION_COOKIE_OPTIONS } from "../services/session"
-import { ensureUser, SignupLimitError } from "../services/users"
+import { DisposableEmailError, ensureUser, SignupLimitError } from "../services/users"
 import { forgetSession } from "../services/current-user"
 import { validateCredentials, validateEmail, validatePassword } from "@app/shared/auth-validation"
 import { overLimit } from "../services/app-backend/rate-limit"
@@ -14,6 +14,7 @@ import type { IdentitySession, OAuthProvider } from "../services/identity/types"
 // process's memory (fine for a first brake; a second server instance would count on its own).
 const SIGNUPS_PER_IP_PER_HOUR = 5
 const SIGNUP_WINDOW_MS = 60 * 60 * 1000
+const DISPOSABLE_EMAIL_MESSAGE = "Temporary email addresses can't be used. Sign in with an account that uses a permanent email."
 const SIGNUP_LIMIT_MESSAGE = "Too many accounts created from your network. Try again in an hour."
 
 /** 4xx from the provider is the person's to fix; anything else upstream is our 502 (503 stays "try again"). */
@@ -38,6 +39,11 @@ export async function getSession(req: Request, res: Response, next: NextFunction
     const user = await ensureUser(authUser)
     res.json({ user })
   } catch (err) {
+    // A throwaway address that never got an account is just not signed in here.
+    if (err instanceof DisposableEmailError) {
+      res.json({ user: null })
+      return
+    }
     console.error("session lookup failed", err)
     res.status(503).json({ user: null })
   }
@@ -53,6 +59,10 @@ async function finishSignIn(req: Request, res: Response, { token, user: authUser
 function failSignIn(res: Response, err: unknown, what: string) {
   if (err instanceof SignupLimitError) {
     res.status(429).json({ error: SIGNUP_LIMIT_MESSAGE })
+    return
+  }
+  if (err instanceof DisposableEmailError) {
+    res.status(403).json({ error: DISPOSABLE_EMAIL_MESSAGE })
     return
   }
   if (err instanceof IdentityError) return sendIdentityError(res, err)
