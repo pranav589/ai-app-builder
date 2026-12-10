@@ -1321,20 +1321,25 @@ A fixed rule list, in order:
    callback reads; the Sucrase-compiled preview can't, so without the array the
    animation freezes after its first frame. Animating layout props (width, height,
    margins…) inside `useAnimatedStyle` is a *warning* (`animated_layout_prop`).
-6. **Hardcoded colors** — more than 2 hex/rgba literals (excluding pure black/white)
+6. **Secrets** (`gates/secrets.ts`, `secret_in_code`, always an error) — live-credential
+   shapes (Stripe secret keys, AWS key IDs, private keys, Anthropic/OpenAI keys, GitHub and
+   Slack tokens, Supabase service-role JWTs) and `process.env` reads of credential-named
+   variables (`SECRET`, `TOKEN`, `API_KEY`…, even `EXPO_PUBLIC_` ones), because app code ships
+   in a public bundle. Scans comments too, and the message never repeats the value.
+7. **Hardcoded colors** — more than 2 hex/rgba literals (excluding pure black/white)
    is an *error* (`literal_color`) when the change adds them, so the app keeps following
    the theme (dark mode, the theme switcher). A file that already had them keeps its
    count: an edit that doesn't add more only gets a warning, so unrelated edits to
    older screens aren't blocked.
-7. **Data-layer boundary** (`data-boundary.ts`, `data_layer_boundary`) — in an app that has
+8. **Data-layer boundary** (`data-boundary.ts`, `data_layer_boundary`) — in an app that has
    a hook layer, files under `app/` and `components/` may not import a store a hook wraps,
    `@/data/seed.json`, `@/lib/api`, `axios` or React Query (the root layout, which mounts the
    `QueryClientProvider`, is exempt). Only an *added* violation blocks a file.
-8. **Loading state** (`loading-state.ts`, `missing_loading_state`) — a screen that
+9. **Loading state** (`loading-state.ts`, `missing_loading_state`) — a screen that
    destructures a data hook's `items`/`item` must also read that hook's `isLoading`, so only
    the area the records fill shows a skeleton while a connected app's first call is in flight.
    `useAuth` is not a data hook; a hook result kept whole (`tasks.isLoading`) is not judged.
-9. **Screen layout** (`layout.ts`, `layout_*`) — a TypeScript-AST check that a screen follows the
+10. **Screen layout** (`layout.ts`, `layout_*`) — a TypeScript-AST check that a screen follows the
    kit's anatomy (fixed `header`, one scrolling body, fixed `footer`, floating `fab`/`dock`),
    which type checking and the jsdom render gate (no layout) can't see. Rules:
    `layout_list` (a hand-written vertical FlatList/SectionList: use `ListScreen`),
