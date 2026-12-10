@@ -1,5 +1,6 @@
 // Shared by the server (agent runs) and the browser (workspace UI).
 
+import type { ChangeSummary } from "@app/shared/agent/change-summary"
 import type { Elevation, LayoutArchetype } from "@app/shared/agent/design"
 import type { FontPairingId } from "@app/shared/app-project/fonts"
 import type { BackendProviderId } from "@app/shared/app-backend/providers"
@@ -86,6 +87,8 @@ export type StoredMessage = {
   version?: number
   /** A canvas element the creator attached to this (user) message. */
   element?: ElementRef
+  /** What an edit changed, for the card under its reply. */
+  change?: ChangeSummary
 }
 
 /** The app's backend as the workspace shows it. Never carries credentials. */

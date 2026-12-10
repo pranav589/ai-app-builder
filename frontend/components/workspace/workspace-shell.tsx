@@ -310,6 +310,8 @@ export function WorkspaceShell({
       attachedElement={attached}
       onClearAttachedElement={deselect}
       inputRef={chatInputRef}
+      onUndo={agent.undoChange}
+      undoing={agent.undoing}
     />
   )
   const canvas = (

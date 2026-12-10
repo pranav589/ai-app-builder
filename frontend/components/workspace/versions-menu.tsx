@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { Clock, History, RotateCcw } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { useRestoreVersion } from "@/hooks/use-restore-version"
 import { apiClient, getApiErrorMessage } from "@/lib/api-client"
 
 type VersionRow = { version: number; intent: string | null; author: string | null; createdAt: string }
@@ -42,20 +43,7 @@ export function VersionsMenu({ projectId, disabled }: { projectId: string; disab
     enabled: false,
   })
 
-  const restoreMutation = useMutation({
-    mutationFn: async (targetVersion: number) => {
-      const res = await apiClient.post<{ error?: string }>(
-        `/api/projects/${projectId}/versions/${targetVersion}/restore`
-      )
-      return res.data
-    },
-    onSuccess: () => {
-      window.location.reload()
-    },
-    onError: (e) => {
-      setRestoreError(getApiErrorMessage(e, "Couldn't restore that version."))
-    },
-  })
+  const restoreMutation = useRestoreVersion(projectId)
 
   const versions = versionsQuery.data?.versions ?? []
   const current = versionsQuery.data?.current ?? null
@@ -70,7 +58,7 @@ export function VersionsMenu({ projectId, disabled }: { projectId: string; disab
 
   const restore = (version: number) => {
     setRestoreError(null)
-    restoreMutation.mutate(version)
+    restoreMutation.mutate(version, { onError: (e) => setRestoreError(getApiErrorMessage(e, "Couldn't restore that version.")) })
   }
 
   return (

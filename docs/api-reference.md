@@ -498,6 +498,11 @@ history rather than rewriting it.
 ```
 **Error 400** (version isn't a positive integer), **404** (unknown project, or `"That version doesn't exist."`). A successful restore also refreshes the phone-preview build.
 
+### `POST /api/projects/[projectId]/messages/[messageId]/undo`
+"Undo this change" on an edit's chat reply (the card from `change` on the message): restores the version before that edit, the same as `.../restore` with that version, and marks the card `undone`. **Auth**: required; owner only; origin guard.
+
+**Response 200** `{ "version": 9 }`. **404** unknown message. **409** with a message when the change has no earlier version, was already undone, is no longer the project's current version (something changed since, so it can't be undone on its own), or the agent is running.
+
 ---
 
 ## Theme

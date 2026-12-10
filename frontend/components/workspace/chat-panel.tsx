@@ -3,6 +3,7 @@
 import * as React from "react"
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowUp,
   Check,
   ChevronDown,
@@ -12,11 +13,13 @@ import {
   Paperclip,
   RotateCw,
   Sparkles,
+  Undo2,
   X,
   MousePointerClick,
 } from "lucide-react"
 import { cn } from "cn"
 
+import type { ChangeSummary } from "@app/shared/agent/change-summary"
 import type { AgentPhase, AppPlan, BuildProgress } from "@app/shared/agent/types"
 import { elementLabel } from "@app/shared/agent/element-context"
 import type { ElementRef } from "@app/shared/preview/protocol"
@@ -337,6 +340,38 @@ function ActivityLine({ text, since }: { text: string; since: number | null }) {
   )
 }
 
+/** What an edit changed, with a warning for other screens it touched and a way to take it back (the latest edit only: restoring an older one would undo the ones after it). */
+function ChangeCard({ change, latest, busy, onUndo }: { change: ChangeSummary; latest: boolean; busy: boolean; onUndo: () => void }) {
+  return (
+    <div className="mt-2 space-y-1 rounded-(--r-md) border border-border bg-muted/40 p-2.5 text-xs">
+      <p>
+        <span className="font-medium">Changed:</span> {change.changed.join(", ") || "nothing"}
+      </p>
+      {change.untouched.length > 0 && (
+        <p className="text-muted-foreground">
+          <span className="font-medium">Not touched:</span> {change.untouched.join(", ")}
+        </p>
+      )}
+      {change.outOfScope.length > 0 && (
+        <p className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
+          <AlertTriangle className="mt-0.5 size-3 shrink-0" />
+          <span>Also changed {change.outOfScope.join(", ")}, which you didn&apos;t ask about. Check it, or undo.</span>
+        </p>
+      )}
+      {change.undone ? (
+        <p className="pt-0.5 text-muted-foreground">This change was undone.</p>
+      ) : (
+        latest &&
+        change.undoTo !== null && (
+          <Button variant="outline" size="sm" className="mt-1" disabled={busy} onClick={onUndo}>
+            <Undo2 /> Undo this change
+          </Button>
+        )
+      )}
+    </div>
+  )
+}
+
 // ---------------------------------------------------------------- panel
 
 export function ChatPanel({
@@ -358,6 +393,8 @@ export function ChatPanel({
   attachedElement,
   onClearAttachedElement,
   inputRef,
+  onUndo,
+  undoing,
 }: {
   messages: ChatMessage[]
   streaming: { id: string; text: string } | null
@@ -378,6 +415,9 @@ export function ChatPanel({
   attachedElement: ElementRef | null
   onClearAttachedElement: () => void
   inputRef: React.RefObject<HTMLTextAreaElement | null>
+  /** Takes the edit in this message back. */
+  onUndo: (messageId: string) => void
+  undoing: boolean
 }) {
   const [value, setValue] = React.useState("")
   const scrollRef = React.useRef<HTMLDivElement>(null)
@@ -412,6 +452,7 @@ export function ChatPanel({
   }
 
   // While prose streams in, the text itself is the progress; otherwise show what the agent is doing.
+  const lastChangeId = messages.findLast((m) => m.change)?.id
   const showActivity = busy && !!status && status !== "Writing"
 
   return (
@@ -445,6 +486,7 @@ export function ChatPanel({
                   />
                 )}
                 {m.kind === "build" && m.build && <BuildCard build={m.build} />}
+                {m.change && <ChangeCard change={m.change} latest={m.id === lastChangeId} busy={busy || undoing} onUndo={() => onUndo(m.id)} />}
                 {m.version !== undefined && (
                   <span className="mt-2 inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
                     Version {m.version}

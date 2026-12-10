@@ -10,8 +10,8 @@ import type { DataModel } from "@app/shared/app-runtime/data-model"
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
 import type { ElementEdit, ElementRef } from "@app/shared/preview/protocol"
 import { useAuth } from "@/components/auth/auth-provider"
-import { apiClient, getApiErrorData, getApiErrorStatus } from "@/lib/api-client"
-import type { ChatMessage } from "./types"
+import { apiClient, getApiErrorData, getApiErrorMessage, getApiErrorStatus } from "@/lib/api-client"
+import type { ChatMessage, WorkspaceProject } from "./types"
 
 type CanvasEditResponse = {
   files?: Record<string, string>
@@ -399,6 +399,23 @@ export function useAgent({
       void queryClient.invalidateQueries({ queryKey: ["device-errors", projectId] })
     },
   })
+  /** Takes back an edit: the server restores the version before it, then the screens and files are read again, with no page reload. */
+  const undoMutation = useMutation({
+    mutationFn: async (messageId: string) => {
+      await apiClient.post(`/api/projects/${projectId}/messages/${messageId}/undo`, {})
+      return (await apiClient.get<{ project: WorkspaceProject }>(`/api/projects/${projectId}/workspace`)).data.project
+    },
+    onSuccess: (project, messageId) => {
+      setScreens(project.screens)
+      setFiles(project.files ?? {})
+      setThemes(project.themes)
+      setDataModel(project.dataModel)
+      setName(project.name)
+      setMessages((prev) => prev.map((m) => (m.id === messageId && m.change ? { ...m, change: { ...m.change, undone: true } } : m)))
+    },
+    onError: (err) => setError({ message: getApiErrorMessage(err, "Couldn't undo that change.") }),
+  })
+
   /** `message` is the error's text, shown at once as the person's request while the agent works. */
   const fixDeviceError = React.useCallback(
     (errorId: number, message: string) => {
@@ -534,6 +551,8 @@ export function useAgent({
     files,
     reportCrash,
     fixDeviceError,
+    undoChange: undoMutation.mutate,
+    undoing: undoMutation.isPending,
     repairing,
     setActiveTheme,
     sendMessage,
