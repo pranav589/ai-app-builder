@@ -1,10 +1,14 @@
-// A rough price for a build before it starts, shown at plan approval. The range comes from a handful of early builds
-// (about 3 to 7 credits per screen), so revisit it once there is more usage data. The real charge is what the run costs.
-const CREDITS_PER_SCREEN = { low: 3, high: 7 }
+// A rough price for a build before it starts, shown at plan approval: a fixed part (the foundation and app shell) plus
+// a per-screen part. Fitted on 26 real builds (credits at CREDIT_MARGIN 4: about 3.6 + 3.3 per screen, p10 to p90 about
+// -4 to +3.5 around that) and a 10-app eval (cheaper: about 2.6 per screen including the fixed part), 2026-12-10.
+// The range covers 25 of the 26 real builds. The real charge is what the run costs, so revisit this if prompts or
+// models change.
+const FIXED = { low: 2, high: 4 }
+const PER_SCREEN = { low: 2, high: 6 }
 
 export function estimateBuildCredits(screens: number): { low: number; high: number } {
   const n = Math.max(1, Math.floor(screens))
-  return { low: n * CREDITS_PER_SCREEN.low, high: n * CREDITS_PER_SCREEN.high }
+  return { low: FIXED.low + n * PER_SCREEN.low, high: FIXED.high + n * PER_SCREEN.high }
 }
 
 /** Top-up packs. One credit is about one rupee; the bigger packs add bonus credits. Prices are in rupees; the server converts to paise. */
