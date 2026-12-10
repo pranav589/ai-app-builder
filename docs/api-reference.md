@@ -1141,6 +1141,7 @@ Signed out: `{ "user": null }` (an unknown or expired token also clears the cook
 **Response 200**: `{ "user": { ... } }`, sets the session cookie.
 **Response 202** `{ "confirmationSent": true }`: the account was created but "Confirm email" is on in Supabase Auth, so no one is signed in until the emailed link is followed. No credits are granted until the first sign-in.
 **Error 429** `{ "error": "Too many accounts created from your network. Try again in an hour." }`: more than 5 sign-ups from one IP in an hour (counted in the server's memory).
+**Error 403** `{ "error": "Temporary email addresses can't be used. ..." }` when the sign-in would create an account for a disposable-email domain (`isDisposableEmail`, `shared/auth-validation.ts`); an existing account is never affected. `GET /api/auth/session` answers `{ "user": null }` for such a token.
 **Error 400** (same `fieldErrors` shape as sign-in, validated by `shared/auth-validation.ts`; also `name`, and an `email` error for a disposable-email domain) and **4xx/5xx from the sign-up service** (same mapping as sign-in; e.g. the email is already registered).
 **Error 500** (partial failure)
 ```json

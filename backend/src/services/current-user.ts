@@ -1,5 +1,5 @@
 import { identity } from "@/lib/identity";
-import { ensureUser, type PublicUser } from "@/lib/users";
+import { DisposableEmailError, ensureUser, type PublicUser } from "@/lib/users";
 
 export class ServiceUnavailableError extends Error {}
 
@@ -29,7 +29,12 @@ async function sessionUser(token: string): Promise<PublicUser | null> {
   sessions.delete(token);
   const authUser = await identity.getSessionUser(token);
   if (!authUser) return null;
-  const user = await ensureUser(authUser);
+  // A throwaway address is refused an account, so a token for one is no session.
+  const user = await ensureUser(authUser).catch((e) => {
+    if (e instanceof DisposableEmailError) return null;
+    throw e;
+  });
+  if (!user) return null;
   if (sessions.size >= MAX_CACHED_SESSIONS) sessions.delete(sessions.keys().next().value!);
   sessions.set(token, { user, expires: Date.now() + SESSION_TTL_MS });
   return user;

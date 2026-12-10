@@ -18,7 +18,8 @@ export function validateEmail(email: string) {
 }
 
 // Throwaway-inbox domains: each would be a fresh set of free credits. A short list of the common ones, not a
-// complete one; the per-IP limit and email confirmation do the rest.
+// complete one: add domains here when abuse shows up. It is checked on the email form and again, for every sign-in
+// method, where an account is created (`ensureUser`).
 const DISPOSABLE_DOMAINS = new Set([
   "mailinator.com", "guerrillamail.com", "guerrillamail.net", "guerrillamail.org", "guerrillamailblock.com", "sharklasers.com", "grr.la",
   "10minutemail.com", "10minutemail.net", "tempmail.com", "temp-mail.org", "temp-mail.io", "tempmail.net", "tempail.com", "tempinbox.com",
@@ -28,7 +29,9 @@ const DISPOSABLE_DOMAINS = new Set([
 ]);
 
 export function isDisposableEmail(email: string) {
-  return DISPOSABLE_DOMAINS.has(email.trim().toLowerCase().split("@").pop() ?? "");
+  const parts = (email.trim().toLowerCase().split("@").pop() ?? "").split(".");
+  // A subdomain of a throwaway provider counts too (x.mailinator.com).
+  return parts.some((_, i) => DISPOSABLE_DOMAINS.has(parts.slice(i).join(".")));
 }
 
 export function validatePassword(password: string, mode: "sign-in" | "sign-up") {
