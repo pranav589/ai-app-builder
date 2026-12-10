@@ -344,6 +344,7 @@ export function WorkspaceShell({
       tab={tab}
       onTabChange={setStageTab}
       showTabs={showTabs}
+      onFixDeviceError={agent.fixDeviceError}
     />
   )
   // The canvas is its own pane on small screens, so the preview never shows it.

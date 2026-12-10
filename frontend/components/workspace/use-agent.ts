@@ -1,10 +1,11 @@
 "use client"
 
 import * as React from "react"
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import type { AgentEvent, AgentPhase, BackendInfo, GeneratedScreen } from "@app/shared/agent/types"
 import { providerInfo, type BackendProviderId, type BackendProviderStatus } from "@app/shared/app-backend/providers"
+import type { FixDeviceErrorResult, RepairedFile } from "@app/shared/api-types"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
 import type { ElementEdit, ElementRef } from "@app/shared/preview/protocol"
@@ -367,13 +368,50 @@ export function useAgent({
 
   const repairMutation = useMutation({
     mutationFn: async ({ path, message }: { path: string; message: string }) => {
-      const res = await apiClient.post<{ fixed: boolean; path?: string; code?: string; screenId?: string }>(
-        `/api/projects/${projectId}/repair`,
-        { path, message }
-      )
+      const res = await apiClient.post<FixDeviceErrorResult>(`/api/projects/${projectId}/repair`, { path, message })
       return res.data
     },
   })
+
+  /** Shows a file the server just rewrote without reloading the project. */
+  const applyRepair = React.useCallback((fix: RepairedFile) => {
+    if (fix.screenId) setScreens((prev) => prev.map((s) => (s.id === fix.screenId ? { ...s, code: fix.code } : s)))
+    else setFiles((prev) => ({ ...prev, [fix.path]: fix.code }))
+  }, [])
+
+  /** "Fix this error" for an error the phone reported: the answer is two chat messages, and the file shows once rewritten. */
+  const queryClient = useQueryClient()
+  const fixMutation = useMutation({
+    mutationFn: async ({ errorId }: { errorId: number; asked: ChatMessage }) =>
+      (await apiClient.post<FixDeviceErrorResult>(`/api/projects/${projectId}/device-errors/${errorId}/fix`, {})).data,
+    onSuccess: (data, { asked }) => {
+      // The saved messages replace the placeholder question, so a reload shows the same chat.
+      setMessages((prev) => [...prev.filter((m) => m.id !== asked.id), ...(data.messages ?? [])])
+      if (data.fixed) applyRepair(data)
+    },
+    onError: (err, { asked }) => {
+      setMessages((prev) => prev.filter((m) => m.id !== asked.id))
+      setError({ message: getApiErrorStatus(err) === 409 ? "The agent is busy with something else. Try again in a moment." : "Couldn't fix that error. Please try again." })
+    },
+    onSettled: () => {
+      setBusy(false)
+      setStatus(null)
+      void queryClient.invalidateQueries({ queryKey: ["device-errors", projectId] })
+    },
+  })
+  /** `message` is the error's text, shown at once as the person's request while the agent works. */
+  const fixDeviceError = React.useCallback(
+    (errorId: number, message: string) => {
+      const asked: ChatMessage = { id: `fix-pending-${errorId}`, sender: "user", kind: "standard", text: `Fix this error from my phone: ${message}`, createdAt: new Date().toISOString() }
+      setMessages((prev) => [...prev, asked])
+      setError(null)
+      setBusy(true)
+      setStatus("Fixing the error from your phone")
+      setStatusSince(Date.now())
+      fixMutation.mutate({ errorId, asked })
+    },
+    [fixMutation]
+  )
 
   const pumpRepairs = React.useCallback(async () => {
     if (repairBusy.current || agentBusyRef.current || retryTimer.current) return
@@ -389,10 +427,7 @@ export function useAgent({
     let retryLater = false
     try {
       const data = await repairMutation.mutateAsync({ path, message })
-      if (data.fixed && data.code) {
-        if (data.screenId) setScreens((prev) => prev.map((s) => (s.id === data.screenId ? { ...s, code: data.code } : s)))
-        else setFiles((prev) => ({ ...prev, [data.path!]: data.code! }))
-      }
+      if (data.fixed) applyRepair(data)
     } catch (err) {
       if (getApiErrorStatus(err) === 409) {
         // The agent is busy with other work: try once more later (this call still counts).
@@ -410,7 +445,7 @@ export function useAgent({
         }, BUSY_RETRY_MS)
       } else void pumpRepairs()
     }
-  }, [repairMutation])
+  }, [repairMutation, applyRepair])
 
   React.useEffect(() => () => {
     if (retryTimer.current) clearTimeout(retryTimer.current)
@@ -498,6 +533,7 @@ export function useAgent({
     dataModel,
     files,
     reportCrash,
+    fixDeviceError,
     repairing,
     setActiveTheme,
     sendMessage,

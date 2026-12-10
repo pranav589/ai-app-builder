@@ -96,10 +96,13 @@ export function ExpoQrDialog({
   open,
   onOpenChange,
   projectId,
+  onFix,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   projectId: string
+  /** Starts "Fix this error" for one reported error; the outcome is posted in the chat. */
+  onFix: (errorId: number, message: string) => void
 }) {
   const { build, loaded, busy, stopping, stop, error, start } = useDeviceBuild(projectId, open)
   const building = build.status === "building"
@@ -221,7 +224,14 @@ export function ExpoQrDialog({
           </Button>
         </div>
 
-        <PhoneErrors projectId={projectId} />
+        <PhoneErrors
+          projectId={projectId}
+          onFix={(error) => {
+            // The agent's answer arrives in the chat, so get the dialog out of the way.
+            onOpenChange(false)
+            onFix(error.id, error.message)
+          }}
+        />
 
         {problem && (
           <pre className="max-h-40 min-w-0 max-w-full overflow-auto whitespace-pre-wrap break-all rounded-(--r-md) border border-destructive/40 bg-destructive/5 p-2 font-mono text-xs text-destructive">

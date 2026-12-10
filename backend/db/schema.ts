@@ -645,6 +645,12 @@ export const deviceErrors = pgTable(
     fatal: boolean("fatal").notNull().default(false),
     platform: text("platform"),
     count: integer("count").notNull().default(1),
+    /** How many times "Fix this error" has run for this error; after 2 it stops calling the model. */
+    fixAttempts: integer("fix_attempts").notNull().default(0),
+    /** What the last attempt did, shown to the person when it gives up. */
+    fixNote: text("fix_note"),
+    /** Set when a fix changed the code; the error leaves the list but the row stays so the attempt count survives if the phone reports it again (which clears this). */
+    fixedAt: timestamp("fixed_at", { withTimezone: true }),
     firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).defaultNow().notNull(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).defaultNow().notNull(),
   },

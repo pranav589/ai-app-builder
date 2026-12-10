@@ -1,14 +1,17 @@
 "use client"
 
 import * as React from "react"
-import { AlertTriangle, X } from "lucide-react"
+import { AlertTriangle, Wrench, X } from "lucide-react"
 
 import type { DeviceErrorEntry } from "@app/shared/api-types"
 import { Button } from "@/components/ui/button"
 import { useDeviceErrors } from "@/hooks/use-device-errors"
 
-function ErrorRow({ error, onDismiss }: { error: DeviceErrorEntry; onDismiss: () => void }) {
+const MAX_FIX_ATTEMPTS = 2
+
+function ErrorRow({ error, onFix, onDismiss }: { error: DeviceErrorEntry; onFix: () => void; onDismiss: () => void }) {
   const [open, setOpen] = React.useState(false)
+  const gaveUp = error.fixAttempts >= MAX_FIX_ATTEMPTS
   return (
     <li className="py-2">
       <div className="flex items-start gap-2">
@@ -24,13 +27,25 @@ function ErrorRow({ error, onDismiss }: { error: DeviceErrorEntry; onDismiss: ()
           <X />
         </Button>
       </div>
+      {gaveUp ? (
+        <p className="mt-1.5 text-xs text-muted-foreground">
+          Tried {error.fixAttempts} times and it still happens. {error.fixNote ?? ""} This one needs a different description from you: tell the agent what should happen instead.
+        </p>
+      ) : (
+        <div className="mt-1.5 flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={onFix}>
+            <Wrench /> {error.fixAttempts ? "Try fixing again" : "Fix this error"}
+          </Button>
+          {error.fixNote && <span className="min-w-0 text-xs text-muted-foreground">{error.fixNote}</span>}
+        </div>
+      )}
       {open && error.stack && <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-(--r-sm) bg-muted/60 p-2 font-mono text-xs text-muted-foreground">{error.stack}</pre>}
     </li>
   )
 }
 
 /** What went wrong on the phone, listed under the QR code. Renders nothing while the phone hasn't reported anything. */
-export function PhoneErrors({ projectId }: { projectId: string }) {
+export function PhoneErrors({ projectId, onFix }: { projectId: string; onFix: (error: DeviceErrorEntry) => void }) {
   const { errors, clear } = useDeviceErrors(projectId)
   if (!errors.length) return null
   return (
@@ -46,7 +61,7 @@ export function PhoneErrors({ projectId }: { projectId: string }) {
       </div>
       <ul className="mt-1 max-h-48 divide-y divide-border overflow-y-auto">
         {errors.map((e) => (
-          <ErrorRow key={e.id} error={e} onDismiss={() => clear.mutate(e.id)} />
+          <ErrorRow key={e.id} error={e} onFix={() => onFix(e)} onDismiss={() => clear.mutate(e.id)} />
         ))}
       </ul>
     </section>

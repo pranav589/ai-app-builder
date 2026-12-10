@@ -161,6 +161,7 @@ export function PreviewPanel({
   tab,
   onTabChange,
   showTabs,
+  onFixDeviceError,
 }: {
   projectId: string
   appName: string
@@ -174,6 +175,8 @@ export function PreviewPanel({
   onTabChange: (tab: PreviewTab) => void
   /** Whether this panel draws its own tab list (small screens); on desktop the header owns the tabs. */
   showTabs: boolean
+  /** "Fix this error" on one of the phone's reported errors. */
+  onFixDeviceError: (errorId: number, message: string) => void
 }) {
   const resetData = useResetAppData()
   const [platform, setPlatform] = React.useState<DevicePlatform>("ios")
@@ -358,7 +361,7 @@ export function PreviewPanel({
         <ChangesView projectId={projectId} />
       </TabsContent>
 
-      <ExpoQrDialog open={qrOpen} onOpenChange={setQrOpen} projectId={projectId} />
+      <ExpoQrDialog open={qrOpen} onOpenChange={setQrOpen} projectId={projectId} onFix={onFixDeviceError} />
     </Tabs>
   )
 }

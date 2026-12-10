@@ -3,6 +3,7 @@ import { Readable } from "node:stream"
 import {
   handleAgentAction,
   handleCanvasEdits,
+  handleFixDeviceError,
   handleRepairFile,
   handleThemeSwitch,
 } from "../services/agent/agent.service"
@@ -128,3 +129,17 @@ export async function repair(req: Request, res: Response, next: NextFunction) {
   }
 }
 
+
+export async function fixDeviceError(req: Request, res: Response, next: NextFunction) {
+  try {
+    const errorId = Number(req.params.errorId)
+    if (!Number.isInteger(errorId) || errorId <= 0) {
+      res.status(400).json({ error: "Bad request" })
+      return
+    }
+    const result = await handleFixDeviceError(req.user!.id, String(req.params.projectId || ""), errorId)
+    res.status(result.status).json(result.body)
+  } catch (err) {
+    next(err)
+  }
+}

@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto"
-import { and, desc, eq, notInArray, sql } from "drizzle-orm"
+import { and, desc, eq, isNull, notInArray, sql } from "drizzle-orm"
 
 import { db, deviceErrors, projects } from "@/db"
 import type { DeviceErrorEntry } from "@app/shared/api-types"
+import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { overLimit } from "../app-backend/rate-limit"
+import { locateErrorFile } from "./locate-error"
 
 /** Distinct errors kept per project; the least recently seen go first. */
 const MAX_ERRORS_PER_PROJECT = 50
@@ -11,6 +13,8 @@ const MESSAGE_MAX = 500
 const STACK_MAX = 4000
 // A phone dedupes and caps what it sends, so this is only a brake on someone calling the route directly.
 const REPORTS_PER_MINUTE = 60
+/** After this many tries at one error the model is not called again; the person is told what was tried. */
+export const MAX_FIX_ATTEMPTS = 2
 
 export type DeviceErrorReport = { message: string; stack: string | null; source: "global" | "react"; fatal: boolean; platform: "ios" | "android" | null }
 
@@ -49,7 +53,7 @@ export async function recordDeviceError(projectId: string, report: DeviceErrorRe
     .values({ projectId, signature: signatureOf(report.message, report.stack), message: report.message, stack: report.stack, source: report.source, fatal: report.fatal, platform: report.platform })
     .onConflictDoUpdate({
       target: [deviceErrors.projectId, deviceErrors.signature],
-      set: { count: sql`${deviceErrors.count} + 1`, lastSeenAt: sql`now()`, fatal: sql`${deviceErrors.fatal} or excluded.fatal`, stack: sql`coalesce(excluded.stack, ${deviceErrors.stack})` },
+      set: { count: sql`${deviceErrors.count} + 1`, lastSeenAt: sql`now()`, fixedAt: null, fatal: sql`${deviceErrors.fatal} or excluded.fatal`, stack: sql`coalesce(excluded.stack, ${deviceErrors.stack})` },
     })
     .returning({ count: deviceErrors.count })
   if (row.count === 1) {
@@ -60,7 +64,7 @@ export async function recordDeviceError(projectId: string, report: DeviceErrorRe
 }
 
 export async function listDeviceErrors(projectId: string): Promise<DeviceErrorEntry[]> {
-  const rows = await db.select().from(deviceErrors).where(eq(deviceErrors.projectId, projectId)).orderBy(desc(deviceErrors.lastSeenAt))
+  const rows = await db.select().from(deviceErrors).where(and(eq(deviceErrors.projectId, projectId), isNull(deviceErrors.fixedAt))).orderBy(desc(deviceErrors.lastSeenAt))
   return rows.map((r) => ({
     id: r.id,
     message: r.message,
@@ -69,6 +73,8 @@ export async function listDeviceErrors(projectId: string): Promise<DeviceErrorEn
     fatal: r.fatal,
     platform: r.platform === "ios" || r.platform === "android" ? r.platform : null,
     count: r.count,
+    fixAttempts: r.fixAttempts,
+    fixNote: r.fixNote,
     firstSeenAt: r.firstSeenAt.toISOString(),
     lastSeenAt: r.lastSeenAt.toISOString(),
   }))
@@ -77,4 +83,37 @@ export async function listDeviceErrors(projectId: string): Promise<DeviceErrorEn
 /** Clears the list, or just one error. */
 export async function clearDeviceErrors(projectId: string, id?: number): Promise<void> {
   await db.delete(deviceErrors).where(and(eq(deviceErrors.projectId, projectId), id ? eq(deviceErrors.id, id) : undefined))
+}
+
+/** What "Fix this error" needs for one of the project's errors: its message, the file it most likely came from, and the tries so far. */
+export async function getDeviceErrorFix(userId: string, projectId: string, id: number) {
+  const [row] = await db
+    .select({ message: deviceErrors.message, stack: deviceErrors.stack, attempts: deviceErrors.fixAttempts, note: deviceErrors.fixNote, previewScreens: projects.previewScreens })
+    .from(deviceErrors)
+    .innerJoin(projects, eq(projects.id, deviceErrors.projectId))
+    .where(and(eq(deviceErrors.id, id), eq(deviceErrors.projectId, projectId), eq(projects.userId, userId)))
+    .limit(1)
+  if (!row) return null
+  const doc = readAppDoc(row.previewScreens)
+  const files: Record<string, string> = { ...doc.files }
+  for (const s of doc.screens) if (s.path && s.code) files[s.path] = s.code
+  return { message: row.message, attempts: row.attempts, note: row.note, path: locateErrorFile(files, row.message, row.stack) }
+}
+
+export async function countFixAttempt(id: number): Promise<void> {
+  await db.update(deviceErrors).set({ fixAttempts: sql`${deviceErrors.fixAttempts} + 1` }).where(eq(deviceErrors.id, id))
+}
+
+/** For a try that never started because the agent was busy. */
+export async function uncountFixAttempt(id: number): Promise<void> {
+  await db.update(deviceErrors).set({ fixAttempts: sql`greatest(${deviceErrors.fixAttempts} - 1, 0)` }).where(eq(deviceErrors.id, id))
+}
+
+export async function noteFix(id: number, note: string): Promise<void> {
+  await db.update(deviceErrors).set({ fixNote: note }).where(eq(deviceErrors.id, id))
+}
+
+/** A fix changed the code: the error leaves the list, and comes back (with its attempts counted) only if the phone reports it again. */
+export async function markFixed(id: number, note: string): Promise<void> {
+  await db.update(deviceErrors).set({ fixNote: note, fixedAt: sql`now()` }).where(eq(deviceErrors.id, id))
 }

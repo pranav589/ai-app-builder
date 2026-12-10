@@ -911,9 +911,14 @@ Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/l
 **Response**: `204` stored. `400` not an error report (no message). `404` unknown project, or more than 60 reports a minute for it (in memory, per server process). Reports of the same error (same message and same function, not the line, so an edit doesn't make a new one) add to one row's `count`; at most 50 distinct errors are kept per project, the least recently seen going first. The phone sends each distinct error once and at most 20 a session.
 
 ### `GET /api/projects/[projectId]/device-errors`
-**Auth**: required; owner only. The project's errors, most recently seen first.
+**Auth**: required; owner only. The project's errors, most recently seen first. An error a fix has changed code for (`fixed_at`) is left out until the phone reports it again, which also keeps its `fixAttempts`.
 
-**Response 200**: `{ "errors": [ { "id": 3, "message": "...", "stack": "..." | null, "source": "global", "fatal": true, "platform": "android", "count": 4, "firstSeenAt": "2026-12-10T08:00:00.000Z", "lastSeenAt": "2026-12-10T08:05:00.000Z" } ] }`
+**Response 200**: `{ "errors": [ { "id": 3, "message": "...", "stack": "..." | null, "source": "global", "fatal": true, "platform": "android", "count": 4, "fixAttempts": 0, "fixNote": null, "firstSeenAt": "2026-12-10T08:00:00.000Z", "lastSeenAt": "2026-12-10T08:05:00.000Z" } ] }`
+
+### `POST /api/projects/[projectId]/device-errors/[errorId]/fix`
+**Auth**: required; owner only; origin guard + JSON. "Fix this error": finds the file the error most likely came from (a phone's stack points into the bundle, so it searches the app's source for what the message and stack name), then runs the same repair as `POST /repair` (free, gated by parse/policy/tsc/render). At most 2 tries per error, counted in `fixAttempts`.
+
+**Response 200**: `{ "fixed": true, "path": "app/error-test.tsx", "code": "...", "screenId"?: "...", "messages": [...] }`, or `{ "fixed": false, "reason": "gave_up" | "not_found" | "stuck" | "no_change", "messages": [...] }`: `gave_up` once 2 tries are used (the model is not called), `not_found` when no file matches (not counted), `stuck` when the agent could not make a change that passes the gates (its explanation is the chat reply), `no_change` when it found nothing to change. `messages` are the two chat messages saved for the outcome (the person's "Fix this error from my phone: …" and the assistant's answer), so they are also there after a reload. `404` unknown error or not the owner's, `409` the agent is busy (not counted), `400` bad id, `500` repair failed.
 
 ### `DELETE /api/projects/[projectId]/device-errors`
 **Auth**: required; owner only; origin guard. Clears every reported error, or one with `?id=3`. **Response 200** `{ "ok": true }`.

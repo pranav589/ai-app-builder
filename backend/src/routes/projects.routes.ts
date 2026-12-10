@@ -42,6 +42,7 @@ projectsRouter.get("/:projectId/export/zip", requireUser, exportController.expor
 projectsRouter.post("/:projectId/agent", requireUser, requireTrustedOriginJson, agentController.postAgent)
 projectsRouter.post("/:projectId/canvas-edit", requireUser, requireTrustedOriginJson, agentController.canvasEdit)
 projectsRouter.patch("/:projectId/theme", requireUser, requireTrustedOriginJson, agentController.theme)
+projectsRouter.post("/:projectId/device-errors/:errorId/fix", requireUser, requireTrustedOriginJson, agentController.fixDeviceError)
 projectsRouter.post("/:projectId/repair", requireUser, requireTrustedOriginJson, agentController.repair)
 
 // Versions
