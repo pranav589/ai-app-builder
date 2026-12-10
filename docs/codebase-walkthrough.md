@@ -996,6 +996,7 @@ flowchart TD
 | `shared/credits.ts`, `shared/api-types.ts` (`CreditLedgerPage`) | `estimateBuildCredits`, `CREDIT_PACKS` and the history types |
 | `frontend/components/auth/account-menu.tsx`, `credits/credit-history-dialog.tsx`, `hooks/use-credit-ledger.ts` | The account menu with its Credits row, the history dialog and its paged query |
 | `backend/src/services/agent/agent.service.ts`, `execute.ts` | The check before a run starts, and the charge before `done` |
+| `frontend/app/terms`, `privacy`, `refund` (`page.tsx`), `components/home/legal-page.tsx`, `site-footer.tsx`, `lib/site.ts` | Terms, Privacy and Refund pages (static, shared frame), the footer that links them and the support address, and the one place that holds the support email, operator name and "last updated" date. The account menu's "Report a problem" is a `mailto:` to the same address |
 | `backend/db/schema.ts`, `backend/drizzle/0011_signup_credits_30.sql` | `credit_ledger` and the 30-credit default |
 | `frontend/components/auth/auth-provider.tsx` (`refreshUser`), `workspace/use-agent.ts`, `workspace/chat-panel.tsx` | The balance refresh, the credits-used line and the `402` handling |
 

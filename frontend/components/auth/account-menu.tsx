@@ -1,13 +1,14 @@
 "use client"
 
 import * as React from "react"
-import { Coins, LogOut, Settings, User } from "lucide-react"
+import { Coins, LifeBuoy, LogOut, Settings, User } from "lucide-react"
 // import { KeyRound } from "lucide-react"
 
 import { useAuth } from "@/components/auth/auth-provider"
 import { CreditHistoryDialog } from "@/components/credits/credit-history-dialog"
 // TEMP: store submission is hidden until it is tested against the real stores.
 // import { StoreCredentialsDialog } from "@/components/store/store-credentials-dialog"
+import { SUPPORT_EMAIL } from "@/lib/site"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
   DropdownMenu,
@@ -53,6 +54,9 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
           </DropdownMenuItem> */}
           <DropdownMenuItem>
             <Settings /> Settings
+          </DropdownMenuItem>
+          <DropdownMenuItem render={<a href={`mailto:${SUPPORT_EMAIL}?subject=Tendril%20problem`} />}>
+            <LifeBuoy /> Report a problem
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={() => signOut()}>
