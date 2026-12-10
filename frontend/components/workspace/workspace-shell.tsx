@@ -376,7 +376,7 @@ export function WorkspaceShell({
         projectId={project.id}
         name={agent.name}
         status={agent.phase}
-        onRename={agent.setName}
+        onRename={agent.rename}
         backend={agent.backend}
         providers={agent.providers}
         agentBusy={agent.busy}

@@ -10,7 +10,7 @@ import type { DataModel } from "@app/shared/app-runtime/data-model"
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
 import type { ElementEdit, ElementRef } from "@app/shared/preview/protocol"
 import { useAuth } from "@/components/auth/auth-provider"
-import { apiClient, getApiErrorData, getApiErrorMessage, getApiErrorStatus } from "@/lib/api-client"
+import { apiClient, getApiErrorData, getApiErrorMessage, getApiErrorStatus, isApiError } from "@/lib/api-client"
 import type { ChatMessage, WorkspaceProject } from "./types"
 
 type CanvasEditResponse = {
@@ -217,15 +217,15 @@ export function useAgent({
 
   const agentMutation = useMutation({
     mutationFn: async (req: Request) => {
-      const res = await apiClient.post<ReadableStream>(
-        `/api/projects/${projectId}/agent`,
-        req,
-        {
-          adapter: "fetch",
-          responseType: "stream",
+      try {
+        return await apiClient.post<ReadableStream>(`/api/projects/${projectId}/agent`, req, { adapter: "fetch", responseType: "stream" })
+      } catch (err) {
+        // With responseType "stream" a refusal (402 out of credits, 409 busy) arrives as an unread body: read it so its message reaches the user.
+        if (isApiError(err) && err.response?.data instanceof ReadableStream) {
+          err.response.data = await new Response(err.response.data).json().catch(() => undefined)
         }
-      )
-      return res
+        throw err
+      }
     },
   })
 
@@ -399,6 +399,19 @@ export function useAgent({
       void queryClient.invalidateQueries({ queryKey: ["device-errors", projectId] })
     },
   })
+  /** Shows the new name at once and puts the old one back if the server refuses it. */
+  const renameMutation = useMutation({
+    mutationFn: (next: string) => apiClient.patch(`/api/projects/${projectId}`, { name: next }),
+    onMutate: (next) => {
+      const previous = name
+      setName(next)
+      return { previous }
+    },
+    onError: (err, _next, ctx) => {
+      if (ctx) setName(ctx.previous)
+      setError({ message: getApiErrorMessage(err, "Couldn't rename the project.") })
+    },
+  })
   /** Takes back an edit: the server restores the version before it, then the screens and files are read again, with no page reload. */
   const undoMutation = useMutation({
     mutationFn: async (messageId: string) => {
@@ -542,7 +555,7 @@ export function useAgent({
     screens,
     activeScreenId,
     name,
-    setName,
+    rename: renameMutation.mutate,
     busy,
     error,
     credits,
