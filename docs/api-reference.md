@@ -1372,7 +1372,7 @@ Applied to every export (ZIP, GitHub push, native and web publish). Owner only (
   ]
 }
 ```
-`permissions` lists only what the app's config plugins ask for. `readiness` items are warnings for a build; a store submission is refused while the `privacy`, `icon` or `bundleId` item is present (`submitBlockers` in `shared/app-project/store-readiness.ts`). `ascAppId` is saved by the first iOS submission.
+`permissions` lists only what the app's config plugins ask for. `readiness` items are warnings for a build; a store submission is refused while the `privacy`, `icon`, `bundleId` or `deleteAccount` item is present (`deleteAccount` is the one `error`-level item: the app has accounts but no screen calls `deleteAccount`, which Apple 5.1.1(v) rejects). Other source-based warnings: `deadButtons`, `ugcModeration`, `unusedPlugin:<package>`, `missingPlugin:<package>` (`submitBlockers` in `shared/app-project/store-readiness.ts`). `ascAppId` is saved by the first iOS submission.
 
 ### `PUT /api/projects/[projectId]/store-settings`
 **Auth**: required. Origin + JSON guard. Omitted fields stay as they are; an empty string clears a text field.

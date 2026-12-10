@@ -66,7 +66,7 @@ describe("validateBundleId", () => {
 })
 
 describe("checkStoreReadiness", () => {
-  const ready = { hasIcon: true, privacyUrl: "https://x.dev/privacy", bundleId: "com.pranav.notes", plugins: ["expo-router"], permissionText: {} }
+  const ready = { hasIcon: true, privacyUrl: "https://x.dev/privacy", bundleId: "com.pranav.notes", plugins: ["expo-router"], permissionText: {}, files: {}, collections: [] }
 
   it("has nothing to say about a complete setup", () => {
     expect(checkStoreReadiness(ready)).toEqual([])
@@ -78,14 +78,51 @@ describe("checkStoreReadiness", () => {
   })
 
   it("asks for a text for each permission the app uses that has none", () => {
-    const items = checkStoreReadiness({ ...ready, plugins: ["expo-image-picker"], permissionText: { photos: "Pick a profile photo." } })
+    const files = { "app/index.tsx": "import * as ImagePicker from 'expo-image-picker'" }
+    const items = checkStoreReadiness({ ...ready, files, plugins: ["expo-image-picker"], permissionText: { photos: "Pick a profile photo." } })
     expect(items.map((i) => i.id)).toEqual(["permission:camera"])
+  })
+})
+
+describe("source checks", () => {
+  const base = { hasIcon: true, privacyUrl: "https://x.dev/privacy", bundleId: "com.pranav.notes", plugins: [] as string[], permissionText: {}, collections: [] }
+  const ids = (files: Record<string, string>, extra: Partial<Parameters<typeof checkStoreReadiness>[0]> = {}) =>
+    checkStoreReadiness({ ...base, files, ...extra }).map((i) => i.id)
+  const account = { "hooks/useAuth.ts": "export function useAuth() { return { deleteAccount() {} } }" }
+
+  it("blocks an app with accounts whose screens never call deleteAccount", () => {
+    const items = checkStoreReadiness({ ...base, files: { ...account, "app/profile.tsx": "<Text>Hi</Text>" } })
+    expect(submitBlockers(items).map((i) => i.id)).toEqual(["deleteAccount"])
+    expect(ids({ ...account, "app/profile.tsx": "const { deleteAccount } = useAuth()" })).toEqual([])
+  })
+
+  it("leaves apps without accounts alone", () => {
+    expect(ids({ "app/index.tsx": "<Text>Hi</Text>" })).toEqual([])
+  })
+
+  it("warns about buttons with empty handlers", () => {
+    expect(ids({ "app/index.tsx": "<Pressable onPress={() => {}} />" })).toEqual(["deadButtons"])
+    expect(ids({ "app/index.tsx": "<Pressable onPress={ async () => undefined } />" })).toEqual(["deadButtons"])
+    expect(ids({ "app/index.tsx": "<Pressable onPress={() => router.back()} />" })).toEqual([])
+  })
+
+  it("asks for report and block where people see each other's content", () => {
+    const shared = [{ name: "posts", label: "Posts", fields: [], seed: [], access: "shared" as const }]
+    const files = { ...account, "app/profile.tsx": "deleteAccount()" }
+    expect(ids(files, { collections: shared })).toEqual(["ugcModeration"])
+    expect(ids({ ...files, "app/feed.tsx": "<Text>Report post</Text>" }, { collections: shared })).toEqual([])
+    expect(ids(files, { collections: [{ ...shared[0], access: "private" as const }] })).toEqual([])
+  })
+
+  it("flags a permission plugin no screen uses, and a used package app.json doesn't declare", () => {
+    expect(ids({ "app/index.tsx": "import * as Location from 'expo-location'" }, { plugins: [] })).toEqual(["missingPlugin:expo-location"])
+    expect(ids({ "app/index.tsx": "<Text />" }, { plugins: ["expo-location"], permissionText: { location: "Find cafés." } })).toEqual(["unusedPlugin:expo-location"])
   })
 })
 
 describe("store submission", () => {
   it("blocks on the privacy URL, icon and placeholder bundle ID, not on permission texts", () => {
-    const items = checkStoreReadiness({ hasIcon: false, privacyUrl: null, bundleId: "com.anything.notes", plugins: ["expo-image-picker"], permissionText: {} })
+    const items = checkStoreReadiness({ hasIcon: false, privacyUrl: null, bundleId: "com.anything.notes", plugins: ["expo-image-picker"], permissionText: {}, files: {}, collections: [] })
     expect(items.some((i) => i.id.startsWith("permission:"))).toBe(true)
     expect(submitBlockers(items).map((i) => i.id).sort()).toEqual(["bundleId", "icon", "privacy"])
   })
