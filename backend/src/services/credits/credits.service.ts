@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm"
+import { and, count, eq, sql } from "drizzle-orm"
 
 import { creditLedger, db, llmUsage, projects, users } from "@/db"
 
@@ -27,6 +27,12 @@ export async function creditShortfall(userId: string, task: keyof typeof MIN_TO_
   const balance = row?.credits ?? 0
   const needed = running.reduce((sum, t) => sum + MIN_TO_START[t], MIN_TO_START[task])
   return balance >= needed ? null : { needed, balance }
+}
+
+/** How many of a run's model calls were repairs of our own failed drafts, which the user is never charged for. */
+export async function freeRepairCount(runId: string): Promise<number> {
+  const [row] = await db.select({ n: count() }).from(llmUsage).where(and(eq(llmUsage.runId, runId), eq(llmUsage.isRepair, true)))
+  return row?.n ?? 0
 }
 
 /**

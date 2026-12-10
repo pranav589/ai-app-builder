@@ -22,7 +22,8 @@ type CanvasEditResponse = {
 type Action = "start" | "resume" | "rejoin" | "message" | "approve" | "backend"
 type Request = { action: Action; text?: string; screenId?: string; element?: ElementRef; provider?: BackendProviderId; services?: string[] }
 
-export type AgentError = { message: string; retry?: Request; outOfCredits?: boolean }
+/** `free`: the run failed, so nothing was charged. */
+export type AgentError = { message: string; retry?: Request; outOfCredits?: boolean; free?: boolean }
 
 // A retry re-attaches or continues; the user's message is already saved. Retrying a rejoin is what starts the work again.
 const retryFor = (req: Request): Request =>
@@ -68,7 +69,7 @@ export function useAgent({
   const [name, setName] = React.useState(initialName)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<AgentError | null>(null)
-  const [creditsUsed, setCreditsUsed] = React.useState<number | null>(null)
+  const [credits, setCredits] = React.useState<{ used: number; freeRepairs: number } | null>(null)
   const [themes, setThemes] = React.useState<ThemePackage | null>(initialThemes)
   const [dataModel, setDataModel] = React.useState<DataModel | null>(initialData)
   const [files, setFiles] = React.useState<Record<string, string>>(initialFiles)
@@ -195,11 +196,11 @@ export function useAgent({
           setBackend(e.backend)
           break
         case "error":
-          setError({ message: e.message })
+          setError({ message: e.message, free: e.free })
           setStreaming(null)
           break
         case "credits":
-          setCreditsUsed(e.used)
+          setCredits({ used: e.used, freeRepairs: e.freeRepairs ?? 0 })
           break
         case "done":
           setStatus(null)
@@ -230,7 +231,7 @@ export function useAgent({
   const send = React.useCallback(
     async (req: Request) => {
       setError(null)
-      setCreditsUsed(null)
+      setCredits(null)
       setBusy(true)
       setStatus(
         req.action === "approve" ? "Starting the build" : req.action === "message" ? "Sending" : req.action === "backend" && req.provider ? `Connecting to ${providerInfo(req.provider).label}` : "Connecting to the agent"
@@ -277,7 +278,7 @@ export function useAgent({
               if (event.type === "done") sawDone = true
               if (event.type === "error") {
                 if (req.action === "backend") void refreshBackend()
-                setError({ message: event.message, retry: event.retryable ? retryFor(req) : undefined })
+                setError({ message: event.message, retry: event.retryable ? retryFor(req) : undefined, free: event.free })
               }
               else handle(event)
             } catch {
@@ -492,7 +493,7 @@ export function useAgent({
     setName,
     busy,
     error,
-    creditsUsed,
+    credits,
     themes,
     dataModel,
     files,
