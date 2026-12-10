@@ -35,9 +35,10 @@ function memoryServices(users: Record<string, { id: string; name: string; email:
     }),
     settings: vi.fn(async () => ({})),
     setSetting: vi.fn(),
+    removeOwnedBy: vi.fn(),
     version: vi.fn(async () => 1),
   }
-  const auth = { current: vi.fn(async (token: string) => users[token] ?? null), signUp: vi.fn(), signIn: vi.fn(), signOut: vi.fn(async () => {}), resetPassword: vi.fn() }
+  const auth = { current: vi.fn(async (token: string) => users[token] ?? null), signUp: vi.fn(), signIn: vi.fn(), signOut: vi.fn(async () => {}), resetPassword: vi.fn(), deleteAccount: vi.fn() }
   return { services: { data, auth, upload: vi.fn() } as unknown as AppServices, data, auth }
 }
 

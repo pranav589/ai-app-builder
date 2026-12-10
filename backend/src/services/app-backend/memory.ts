@@ -177,6 +177,12 @@ export function memoryServices(state: MemoryState, model: DataModel | null | und
         }
         version++
       },
+      async removeOwnedBy(ownerId) {
+        // One record at a time, so the foreign keys' delete rules apply as they do in a real database.
+        for (const name of Object.keys(state.collections)) {
+          for (const row of rowsOf(name).filter((r) => r.ownerId === ownerId)) await this.remove(name, String(row.id))
+        }
+      },
       async settings() {
         return state.settings
       },
@@ -194,6 +200,7 @@ export function memoryServices(state: MemoryState, model: DataModel | null | und
       signIn: session,
       signOut: async () => {},
       resetPassword: async () => {},
+      deleteAccount: async () => {},
     },
     upload: async (dataUrl) => ({ url: dataUrl }),
   }

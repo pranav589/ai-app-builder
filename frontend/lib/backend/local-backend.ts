@@ -209,6 +209,13 @@ export class LocalBackend implements AppBackend {
       this.write()
       this.emit({ type: "auth" })
     },
+    deleteAccount: async () => {
+      const s = this.read()
+      s.users = s.users.filter((u) => u.id !== s.sessionUserId)
+      s.sessionUserId = null
+      this.write()
+      this.emit({ type: "auth" })
+    },
     resetPassword: async ({ email }: { email: string }) => {
       if (!/^\S+@\S+\.\S+$/.test(String(email ?? ""))) throw new BackendError("Enter a valid email address.")
     },

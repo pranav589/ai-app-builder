@@ -518,7 +518,7 @@ sends `undefined` as `null`, since JSON would drop it. Seed records get a `creat
 `useAuth()` -> `{ user, isLoading, error, signIn, signUp, signOut }` (`app-project/auth-layer.ts`). Locally signing in
 makes the app's one local user (`id: "local-user"`, the owner the local stores stamp on what it creates, so
 `record.ownerId === user?.id` means "mine" in both modes, and a local "liked"/`toggle` only counts that user's rows);
-connected, it calls `/auth/me`, `/auth/sign-in`, `/auth/sign-up` and `/auth/sign-out` and refetches every other query
+connected, it calls `/auth/me` (GET reads the user, DELETE deletes the account and everything it owns), `/auth/sign-in`, `/auth/sign-up` and `/auth/sign-out` and refetches every other query
 when the user changes. It swaps on connect/disconnect like a collection hook. An app built before it existed gets it
 on its next edit (`missingAuthLayer`, from `verified-edit.ts`).
 
@@ -561,7 +561,7 @@ key can only touch collections the data model declares) are the same as the lega
 GET|POST   /collections/:name          list / insert
 GET|PATCH|DELETE /collections/:name/:id  get / update / remove
 GET   /settings            PUT /settings/:key    (body { value })
-POST  /auth/sign-up | sign-in | sign-out | reset-password      GET /auth/me
+POST  /auth/sign-up | sign-in | sign-out | reset-password      GET | DELETE /auth/me
 POST  /uploads              (body { dataUrl } -> { url })
 ```
 

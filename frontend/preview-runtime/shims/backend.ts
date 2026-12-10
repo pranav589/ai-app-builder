@@ -53,6 +53,7 @@ export const auth = {
   signUp: (input: { name?: string; email: string; password: string }) => rpc("auth.signup", input),
   signOut: () => rpc<void>("auth.signOut"),
   resetPassword: (input: { email: string }) => rpc<void>("auth.reset", input),
+  deleteAccount: () => rpc<void>("auth.delete"),
 }
 
 export const storage = {

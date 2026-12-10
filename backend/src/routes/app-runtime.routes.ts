@@ -50,5 +50,6 @@ appRuntimeRouter.post("/:projectId/auth/sign-in", json, appRuntimeController.aut
 appRuntimeRouter.post("/:projectId/auth/sign-out", appRuntimeController.authSignOut)
 appRuntimeRouter.post("/:projectId/auth/reset-password", json, appRuntimeController.authResetPassword)
 appRuntimeRouter.get("/:projectId/auth/me", appRuntimeController.authMe)
+appRuntimeRouter.delete("/:projectId/auth/me", appRuntimeController.authDeleteAccount)
 
 appRuntimeRouter.post("/:projectId/uploads", json, appRuntimeController.upload)

@@ -90,6 +90,16 @@ describe("owners and derived values", () => {
     expect(await services.data.get("posts", p.id)).toBeNull()
   })
 
+  it("removes everything an end user owns for good, and nobody else's", async () => {
+    const { services } = fresh()
+    const mine = (await services.data.insert("posts", { author: "p1", text: "mine" }, "ua")) as { id: string }
+    const theirs = (await services.data.insert("posts", { author: "p1", text: "theirs" }, "ub")) as { id: string }
+    await services.data.removeOwnedBy("ua")
+    expect(await services.data.get("posts", mine.id)).toBeNull()
+    expect(await services.data.get("posts", theirs.id)).not.toBeNull()
+    expect((await services.data.list("posts")).find((p) => p.id === "s1")).toBeTruthy()
+  })
+
   it("counts likes, and says whether the viewer liked, on list, get and query", async () => {
     const { services } = fresh()
     await services.data.insert("likes", { post: "s1" }, "ua")

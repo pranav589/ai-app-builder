@@ -697,7 +697,10 @@ the bare resource, not an `{ "result": ... }` envelope.
 | `POST /api/app-runtime/[projectId]/auth/sign-out` | `auth.signOut` | — | `null` |
 | `POST /api/app-runtime/[projectId]/auth/reset-password` | `auth.resetPassword` | `{ email }` | `null` |
 | `GET /api/app-runtime/[projectId]/auth/me` | `auth.current` | — | `AppUser \| null` |
+| `DELETE /api/app-runtime/[projectId]/auth/me` | `auth.deleteAccount` | — | `null` |
 | `POST /api/app-runtime/[projectId]/uploads` | `upload` | `{ dataUrl, name? }` | `{ url }` |
+
+**Deleting an account** (`DELETE .../auth/me`, op `auth.deleteAccount`): needs the end user's `x-app-session` (`401` "Sign in to delete your account." without one). It deletes every record the user owns in every collection (children first; `409` "Your account can't be deleted yet because other people's items still depend on your data." when a restrict rule blocks it), then removes the sign-in identity: Supabase through its admin API with the project's service-role key (hard delete); CloudHike through its `/delete-user` endpoint, which only works when that workspace's auth server has user deletion enabled (untested). The records go first, so if removing the identity fails the user is still signed in and can try again.
 
 **Queries** (`POST .../collections/:name/query`, or `{ "op": "query", "collection": ..., ... }` on the
 `/data` route). `GET .../collections/:name` stays as it was: every record, newest first, at most

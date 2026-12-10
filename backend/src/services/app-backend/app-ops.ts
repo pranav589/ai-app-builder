@@ -191,6 +191,15 @@ export async function runAppOp(ctx: OpContext, body: Record<string, unknown> | n
       sessions.delete(sessionKey(ctx))
       await auth.signOut(ctx.session)
       return null
+    case "auth.deleteAccount": {
+      const user = await currentUser(ctx)
+      if (!user) throw new AppBackendError("Sign in to delete your account.", 401)
+      // Their records first: if removing the sign-in then fails they are still signed in and can simply try again.
+      await data.removeOwnedBy(user.id)
+      await auth.deleteAccount(ctx.session)
+      sessions.delete(sessionKey(ctx))
+      return null
+    }
     case "auth.resetPassword":
       await auth.resetPassword(str(body?.email).trim().toLowerCase())
       return null

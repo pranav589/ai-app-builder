@@ -470,6 +470,17 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
       if (scope?.ownerId && !rows.length) throw new AppBackendError("That item no longer exists.", 404)
       await bump(sql)
     },
+    async removeOwnedBy(ownerId: string) {
+      // Children before parents, so an owned child never blocks an owned parent's delete.
+      for (const c of [...parentsFirst(model?.collections ?? [])].reverse()) {
+        await guarded(() => withCurrentSchema(c.name, () => run(`delete from ${tableName(c.name)} where owner_id = $1`, [ownerId])), true).catch((e) => {
+          if (missingTable(e)) return
+          if (e instanceof AppBackendError && e.status === 409) throw new AppBackendError("Your account can't be deleted yet because other people's items still depend on your data.", 409)
+          throw e
+        })
+      }
+      await bump(sql)
+    },
     async settings() {
       const rows = await sql<{ key: string; value: unknown }[]>`select key, value from app_settings`.catch((e) =>
         missingTable(e) ? [] : Promise.reject(e)

@@ -1,5 +1,5 @@
 // The data layer's account hook: hooks/useAuth.ts gives screens the signed-in user and sign-in, sign-up and
-// sign-out, the same shape before and after a backend is connected, so the sign-in screens are written once
+// sign-out and delete-account, the same shape before and after a backend is connected, so the sign-in screens are written once
 // and connecting swaps only this file (data-layer.ts swaps it with the collection hooks).
 //
 // Locally there is no server to check a password against, so signing in or up just makes this the app's one
@@ -64,6 +64,8 @@ export function useAuth() {
     signIn: (email: string, _password: string) => sign(localUser(email)),
     signUp: (values: ${SIGN_UP}) => sign(localUser(values.email, values.name)),
     signOut: async () => setUser(null),
+    // Nothing is stored anywhere but this device, so deleting the account is signing out of it.
+    deleteAccount: async () => setUser(null),
   }
 }
 `
@@ -96,16 +98,19 @@ export function useAuth() {
     onSuccess: settle,
   })
   const signOut = useMutation({ mutationFn: () => api.post("/auth/sign-out").then(() => undefined), onSuccess: () => settle(null) })
+  // Removes the account and everything it owns on the server, then signs out here.
+  const deleteAccount = useMutation({ mutationFn: () => api.delete("/auth/me").then(() => undefined), onSuccess: () => settle(null) })
   return {
     user: me.data ?? null,
     isLoading: me.isLoading,
-    error: signIn.error ?? signUp.error ?? null,
+    error: signIn.error ?? signUp.error ?? deleteAccount.error ?? null,
     signIn: (email: string, password: string) => signIn.mutateAsync({ email, password }),
     signUp: (values: ${SIGN_UP}) => signUp.mutateAsync(values),
     signOut: () => signOut.mutateAsync(),
+    deleteAccount: () => deleteAccount.mutateAsync(),
   }
 }
 `
 }
 
-export const AUTH_DESCRIPTION = `- import { useAuth } from "@/hooks/useAuth": useAuth() -> { user: AuthUser | null ({ id, name, email }), isLoading, error, signIn(email, password), signUp({ name?, email, password }), signOut() }. Each action returns a promise that rejects with the reason (a wrong password, an email already in use): await it in a try/catch and show the message. The sign-in and sign-up screens call these, a screen for signed-in people checks user, and a record is the signed-in user's own when record.ownerId === user?.id.`
+export const AUTH_DESCRIPTION = `- import { useAuth } from "@/hooks/useAuth": useAuth() -> { user: AuthUser | null ({ id, name, email }), isLoading, error, signIn(email, password), signUp({ name?, email, password }), signOut(), deleteAccount() }. Each action returns a promise that rejects with the reason (a wrong password, an email already in use): await it in a try/catch and show the message. The sign-in and sign-up screens call these, a screen for signed-in people checks user, and a record is the signed-in user's own when record.ownerId === user?.id. An app with accounts must let people delete theirs (the app stores require it): put a "Delete account" action on the profile or settings screen that asks for confirmation (Alert.alert with a destructive button), then awaits deleteAccount() and returns to the sign-in screen; it also removes everything the account owns.`
