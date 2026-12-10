@@ -205,7 +205,7 @@ function PlanCard({
             Request changes
           </Button>
           <span className="ml-auto text-xs text-muted-foreground">
-            Building costs about {estimate.low}–{estimate.high} credits
+            Building costs about {estimate.low}–{estimate.high} credits. Failed attempts are free.
           </span>
         </div>
       )}
@@ -348,7 +348,7 @@ export function ChatPanel({
   phase,
   busy,
   error,
-  creditsUsed,
+  credits,
   onSend,
   onApprove,
   onRetry,
@@ -367,7 +367,7 @@ export function ChatPanel({
   phase: AgentPhase
   busy: boolean
   error: AgentError | null
-  creditsUsed: number | null
+  credits: { used: number; freeRepairs: number } | null
   onSend: (text: string) => void
   onApprove: () => void
   onRetry: () => void
@@ -473,8 +473,15 @@ export function ChatPanel({
             </AgentBlock>
           )}
 
-          {creditsUsed !== null && !busy && (
-            <p className="text-xs text-muted-foreground">Used {creditsUsed} {creditsUsed === 1 ? "credit" : "credits"}</p>
+          {credits !== null && !busy && (
+            <p className="text-xs text-muted-foreground">
+              {[
+                `Used ${credits.used} ${credits.used === 1 ? "credit" : "credits"}`,
+                credits.freeRepairs > 0 && `${credits.freeRepairs} ${credits.freeRepairs === 1 ? "repair attempt was" : "repair attempts were"} free`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
           )}
 
           {error && (
@@ -482,6 +489,7 @@ export function ChatPanel({
               <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
               <div className="min-w-0 flex-1">
                 <p>{error.message}</p>
+                {error.free && <p className="mt-1 text-xs text-muted-foreground">No credits were used.</p>}
                 {error.outOfCredits && (
                   <div className="mt-2">
                     <BuyCreditsButton />

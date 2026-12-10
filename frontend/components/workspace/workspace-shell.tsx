@@ -300,7 +300,7 @@ export function WorkspaceShell({
       phase={agent.phase}
       busy={agent.busy}
       error={agent.error}
-      creditsUsed={agent.creditsUsed}
+      credits={agent.credits}
       onSend={(text) => void send(text)}
       onApprove={agent.approve}
       onRetry={agent.retry}

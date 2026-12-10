@@ -126,8 +126,12 @@ export type AgentEvent =
   | { type: "run_state"; state: RunState; round?: number }
   /** One verified model call + gate run, logged for inspection and evaluation (Phase 3). */
   | { type: "attempt"; n: number; modelMs: number; gatesMs: number; ok: boolean; failedAt?: GateName; diagnostics?: string; tokens?: { prompt?: number; completion?: number } }
-  | { type: "error"; message: string; retryable: boolean }
+  /** `free`: the run failed, and a failed run is never charged. Absent when the run may still be going. */
+  | { type: "error"; message: string; retryable: boolean; free?: boolean }
   | { type: "busy" }
-  /** What this run cost the user, sent just before `done` (not sent for a free run). */
-  | { type: "credits"; used: number }
+  /**
+   * What this run cost the user, sent just before `done` (not sent for a free run). `freeRepairs` counts the model
+   * calls that fixed our own failed drafts and were not charged; absent on events stored before it existed.
+   */
+  | { type: "credits"; used: number; freeRepairs?: number }
   | { type: "done" }

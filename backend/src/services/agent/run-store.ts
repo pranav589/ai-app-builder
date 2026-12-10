@@ -203,7 +203,7 @@ async function failRun(runId: string, reason: string, message: string, only: "st
   if (!row) return false
   const seq = await lastSeq(runId)
   await db.insert(agentEvents).values([
-    { runId, seq: seq + 1, event: { type: "error", message, retryable: true } satisfies AgentEvent },
+    { runId, seq: seq + 1, event: { type: "error", message, retryable: true, free: true } satisfies AgentEvent },
     { runId, seq: seq + 2, event: { type: "done" } satisfies AgentEvent },
   ])
   return true

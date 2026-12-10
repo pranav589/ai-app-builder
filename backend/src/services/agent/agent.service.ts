@@ -89,7 +89,7 @@ export async function handleAgentAction(
   // which does start the work, for this project only.
   if (action === "rejoin") {
     const cutOff = status === "planning" || status === "generating"
-    const events: AgentEvent[] = cutOff ? [{ type: "error", message: DEAD_MESSAGE, retryable: true }, { type: "done" }] : [{ type: "phase", phase: status }, { type: "done" }]
+    const events: AgentEvent[] = cutOff ? [{ type: "error", message: DEAD_MESSAGE, retryable: true, free: true }, { type: "done" }] : [{ type: "phase", phase: status }, { type: "done" }]
     return { type: "stream", response: eventStreamResponse(events) }
   }
 
