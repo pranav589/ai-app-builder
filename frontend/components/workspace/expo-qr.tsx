@@ -6,6 +6,7 @@ import qrcode from "qrcode-generator"
 import { Check, Copy, Loader2, Play, QrCode, RotateCw, Smartphone, Square } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { PhoneErrors } from "./phone-errors"
 import { apiClient, getApiErrorMessage } from "@/lib/api-client"
 import type { BuildPlatform } from "@app/shared/api-types"
 import {
@@ -145,12 +146,13 @@ export function ExpoQrDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-5 p-5 sm:max-w-lg min-w-0 overflow-hidden">
+      <DialogContent className="flex max-h-[80vh] min-w-0 flex-col gap-5 overflow-hidden p-5 sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Test on your phone</DialogTitle>
           <DialogDescription>Build this app and open it in Expo Go on a real device.</DialogDescription>
         </DialogHeader>
 
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto">
         <div className="flex gap-1 self-start rounded-(--r-md) border border-border p-0.5" role="group" aria-label="Phone type">
           {(["android", "ios"] as const).map((p) => (
             <Button
@@ -219,13 +221,16 @@ export function ExpoQrDialog({
           </Button>
         </div>
 
+        <PhoneErrors projectId={projectId} />
+
         {problem && (
           <pre className="max-h-40 min-w-0 max-w-full overflow-auto whitespace-pre-wrap break-all rounded-(--r-md) border border-destructive/40 bg-destructive/5 p-2 font-mono text-xs text-destructive">
             {problem}
           </pre>
         )}
+        </div>
 
-        <div className="flex min-w-0 w-full items-center justify-end gap-2">
+        <div className="flex min-w-0 w-full shrink-0 items-center justify-end gap-2">
           {build.stale && !building && url && (
             <span className="min-w-0 flex-1 text-xs text-muted-foreground">Rebuild to include your latest changes.</span>
           )}

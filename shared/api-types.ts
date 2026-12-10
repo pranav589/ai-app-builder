@@ -214,6 +214,20 @@ export interface WorkspaceResponse {
 }
 
 
+/** One distinct error the phone preview reported for a project, counted (`count`) instead of repeated. */
+export interface DeviceErrorEntry {
+  id: number
+  message: string
+  stack: string | null
+  /** "global": nothing caught it; "react": a React error boundary did. */
+  source: "global" | "react"
+  fatal: boolean
+  platform: "ios" | "android" | null
+  count: number
+  firstSeenAt: string
+  lastSeenAt: string
+}
+
 /** One change to a user's credit balance (signup grant, top-up, or the charge for a run). `amount` is signed. */
 export interface CreditLedgerEntry {
   id: number

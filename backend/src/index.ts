@@ -13,7 +13,7 @@ import { expoRouter } from "./routes/expo.routes"
 import { publishRouter } from "./routes/publish.routes"
 import { appRuntimeRouter } from "./routes/app-runtime.routes"
 import { appFilesRouter } from "./routes/app-files.routes"
-import { deviceRouter, packagerStatusRouter } from "./routes/device.routes"
+import { deviceReportRouter, deviceRouter, packagerStatusRouter } from "./routes/device.routes"
 import { attachLiveSockets } from "./services/device/live-socket"
 import { imagekitRouter } from "./routes/imagekit.routes"
 import { publicRouter } from "./routes/public.routes"
@@ -57,6 +57,7 @@ app.use(cookieParser())
 // Mount raw-body webhook routes before global json parsers
 app.use("/api/publish", publishRouter)
 app.use("/api/payments", paymentsWebhookRouter)
+app.use("/api/device", deviceReportRouter)
 
 // Global body parsers
 app.use(

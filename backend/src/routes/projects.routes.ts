@@ -59,6 +59,8 @@ projectsRouter.get("/:projectId/device", requireUser, deviceController.getMetroL
 projectsRouter.post("/:projectId/device", requireUser, requireTrustedOrigin, deviceController.postMetroLane)
 projectsRouter.delete("/:projectId/device", requireUser, requireTrustedOrigin, deviceController.deleteMetroLane)
 projectsRouter.get("/:projectId/device-build", requireUser, deviceController.getDeviceBuild)
+projectsRouter.get("/:projectId/device-errors", requireUser, requireProjectOwner, deviceController.getDeviceErrors)
+projectsRouter.delete("/:projectId/device-errors", requireUser, requireTrustedOrigin, requireProjectOwner, deviceController.deleteDeviceErrors)
 projectsRouter.post("/:projectId/device-build", requireUser, requireTrustedOrigin, deviceController.postDeviceBuild)
 projectsRouter.delete("/:projectId/device-build", requireUser, requireTrustedOrigin, deviceController.deleteDeviceBuild)
 

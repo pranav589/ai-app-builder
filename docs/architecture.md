@@ -249,6 +249,10 @@ Key properties of this flow:
   (measured ~0.25 s from write to update on the socket), with the app's state kept. App config (`app.json`,
   `package.json`) is only read at load, so a change there sends `{type:"reload"}` over the device entry's own
   socket (`WS /api/device/:id/live`, `live-entry.ts`) and the app calls `DevSettings.reload()`.
+  - The phone also reports its own errors: the device export (and only it) adds `device-errors.js`, which posts
+    uncaught and boundary-caught errors to `POST /api/device/:id/errors` (public like the manifest, own 16 KB body
+    limit, 60 reports a minute per project). They are stored deduped in `device_errors` and shown in the phone
+    dialog; this is the data the planned "Fix this error" button (L2.2) will send to the repair path.
   - Opening the QR dialog (`GET /api/projects/:id/device-build`) starts the project's Metro and has it build
     the bundle, so the scan waits for neither (cold Metro start ~5 s, first dev bundle ~13 s).
   - **Fallback: the production build.** The `expo export` → S3 build still runs (first QR, and 20 s after

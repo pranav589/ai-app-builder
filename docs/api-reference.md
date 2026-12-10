@@ -900,8 +900,23 @@ for that platform's bundle and assets. A rebuild in progress keeps serving the p
 that case it 404s (plain text, not a manifest) when the project has no build yet, or the build was
 made for the other platform.
 
-Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/live` URL below.
+Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/live` URL below, and `extra.deviceErrors.url` is the `POST /api/device/[projectId]/errors` URL.
 404 when the project doesn't exist.
+
+### `POST /api/device/[projectId]/errors`
+**Auth**: none (Expo Go can't send a login; the project id is the address, like the manifest). Where the phone preview reports an uncaught error. Mounted ahead of the global JSON parser with its own 16 KB limit (`413` above it).
+
+**Request**: `{ "message": "x is not a function", "stack"?: string, "source"?: "global" | "react", "fatal"?: boolean, "platform"?: "ios" | "android" }`. The message is cut to 500 characters and the stack to 4000. Anything else is replaced by a safe default.
+
+**Response**: `204` stored. `400` not an error report (no message). `404` unknown project, or more than 60 reports a minute for it (in memory, per server process). Reports of the same error (same message and same function, not the line, so an edit doesn't make a new one) add to one row's `count`; at most 50 distinct errors are kept per project, the least recently seen going first. The phone sends each distinct error once and at most 20 a session.
+
+### `GET /api/projects/[projectId]/device-errors`
+**Auth**: required; owner only. The project's errors, most recently seen first.
+
+**Response 200**: `{ "errors": [ { "id": 3, "message": "...", "stack": "..." | null, "source": "global", "fatal": true, "platform": "android", "count": 4, "firstSeenAt": "2026-12-10T08:00:00.000Z", "lastSeenAt": "2026-12-10T08:05:00.000Z" } ] }`
+
+### `DELETE /api/projects/[projectId]/device-errors`
+**Auth**: required; owner only; origin guard. Clears every reported error, or one with `?id=3`. **Response 200** `{ "ok": true }`.
 
 ### `GET /api/device/[projectId]/metro/*`
 **Public, unauthenticated.** The live preview's files, forwarded to the project's Metro dev server

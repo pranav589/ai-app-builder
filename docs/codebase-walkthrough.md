@@ -460,6 +460,12 @@ up on it within about a second, and the app keeps its state:
    them and pushes the update over `/hot`; nothing else is needed.
 4. A change to `app.json` or `package.json` (read only at load) makes the device entry (`device-entry.js`,
    added only to the exported project, listening on `/api/device/<id>/live`) reload the app.
+   The same export also gets `device-errors.js`, imported before the app's own entry: it reports uncaught errors
+   (React Native's global handler) and errors a React boundary caught (via `console.error`) to
+   `POST /api/device/<id>/errors`, once per distinct error, at most 20 a session, and the red screen still shows.
+   Store builds, ZIP and GitHub exports never contain it. They are stored in `device_errors` (`services/device/errors.ts`,
+   deduped by message + function) and listed under the QR code in the phone dialog (`phone-errors.tsx`), with a count
+   on the "Open on your phone" button. Not captured: promise rejections nobody handled.
 5. Shortly after edits stop, a normal full build still runs so S3 and `built_version` catch up. That build
    is the fallback the manifest serves if the live preview can't start; a phone running it gets an
    "Update ready" alert when a newer one lands and must reopen the project (see `docs/architecture.md`).
@@ -475,6 +481,7 @@ up on it within about a second, and the app keeps its state:
 | `lib/ops/memory-watch.ts` | Once a minute logs `[mem] api rss=… free=… live-previews=… exports=… running, … waiting` (started from `index.ts`), and reports to Sentry (rate-limited) when under 300 MB is free |
 | `lib/device/metro-proxy.ts` | Forwards the phone's bundle/source-map/asset requests to the project's Metro (streamed, gzipped); everything else Metro serves is refused |
 | `lib/device/hmr-proxy.ts` | Joins the phone's `/hot` socket to its project's Metro, routing by the bundle URL in `register-entrypoints` |
+| `lib/device/errors.ts`, `lib/device/live-entry.ts` (`errorReporterSource`), `frontend/components/workspace/phone-errors.tsx`, `hooks/use-device-errors.ts` | Storing and listing the phone's reported errors (parse, signature, upsert with a count, cap of 50), the reporter file the phone runs, and the list in the phone dialog |
 | `lib/device/live-socket.ts`, `lib/device/live-entry.ts` | The public WebSockets (`/hot`, `/api/device/:id/live`), and the tiny client the phone runs (reloads on config change; "Update ready" on the production fallback); `live-entry.ts` also holds the asset plugin's source |
 | `lib/device/device.service.ts` | `refreshDeviceBuild` (debounced: sync into the live Metro, or a full build), starting/warming the live preview, the manifest serving rules (live first, build as fallback) |
 | `lib/device/build.ts` | Runs `expo export` for the one platform picked in the dialog (iPhone/Android, stored in `device_builds.platform`) and uploads its output to S3 in parallel, gzipping the JS bundle — only files whose hash changed since the previous build (`locations.json` maps the rest to where they already are); logs prepare/export/upload timings and how many files were reused; tracks status in the `device_builds` table. `warmDeviceExport` runs one throwaway export after a project's first build so its first QR code isn't a cold export Only `DEVICE_EXPORT_CONCURRENCY` exports (default 1) run at once across all projects (`limiter.ts`); later builds stay "building" until their turn, and Stop on a waiting build just skips it. With too little free memory an export waits up to 2 minutes (then runs anyway); one killed from outside fails with "The server was busy". Metro and exports run at lower CPU priority and, on Linux, `oom_score_adj` 800 (`deprioritize` in `child-env.ts`), so the kernel kills them before the API. |

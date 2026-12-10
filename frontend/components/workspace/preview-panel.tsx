@@ -35,6 +35,7 @@ import {
 import { ChangesView } from "./changes-view"
 import { CodeView } from "./code-view"
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./dummy-data"
+import { useDeviceErrors } from "@/hooks/use-device-errors"
 import { ExpoQrDialog } from "./expo-qr"
 import { AppPreview, useResetAppData } from "./app-preview"
 import { PhoneFrame, type DevicePlatform } from "./screen-mock"
@@ -128,7 +129,7 @@ function DevicePreview({
   )
 }
 
-function RunOnDeviceButton({ onOpen }: { onOpen: () => void }) {
+function RunOnDeviceButton({ onOpen, errorCount }: { onOpen: () => void; errorCount: number }) {
   return (
     <button
       type="button"
@@ -140,7 +141,7 @@ function RunOnDeviceButton({ onOpen }: { onOpen: () => void }) {
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-semibold">Open on your phone</span>
-        <span className="block truncate text-xs text-[#2f2e2c]">Scan with Expo Go</span>
+        <span className="block truncate text-xs text-[#2f2e2c]">{errorCount ? `${errorCount} ${errorCount === 1 ? "error" : "errors"} on your phone` : "Scan with Expo Go"}</span>
       </span>
       <ArrowRight className="size-4 shrink-0 text-[#2f2e2c] transition-transform duration-200 group-hover:translate-x-0.5" />
     </button>
@@ -178,6 +179,7 @@ export function PreviewPanel({
   const [platform, setPlatform] = React.useState<DevicePlatform>("ios")
   const [reloadKey, setReloadKey] = React.useState(0)
   const [qrOpen, setQrOpen] = React.useState(false)
+  const { errors: phoneErrors } = useDeviceErrors(projectId)
   const [copiedUrl, setCopiedUrl] = React.useState(false)
 
   const webDeployQuery = useQuery({
@@ -345,7 +347,7 @@ export function PreviewPanel({
               </DropdownMenu>
             </div>
         </div>
-        <RunOnDeviceButton onOpen={() => setQrOpen(true)} />
+        <RunOnDeviceButton onOpen={() => setQrOpen(true)} errorCount={phoneErrors.length} />
       </TabsContent>
 
       <TabsContent value="code" className="min-h-0">
