@@ -1,4 +1,5 @@
 import { SiteHeader } from "@/components/home/site-header"
+import { SiteFooter } from "@/components/home/site-footer"
 import { PromptBox } from "@/components/home/prompt-box"
 import { AppGallery } from "@/components/home/app-gallery"
 import { AppFramePreview } from "@/components/home/app-frame-preview"
@@ -46,15 +47,7 @@ export default function Home() {
         <CloseSection />
       </main>
 
-      <footer className="border-t border-border">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-6 py-8 sm:flex-row lg:px-10">
-          <p className="font-mono text-xs text-muted-foreground">© {new Date().getFullYear()} Tendril</p>
-          <div className="flex gap-6 text-sm text-muted-foreground">
-            <a href="#" className="ulink hover:text-foreground">Privacy</a>
-            <a href="#" className="ulink hover:text-foreground">Terms</a>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter />
     </div>
   )
 }

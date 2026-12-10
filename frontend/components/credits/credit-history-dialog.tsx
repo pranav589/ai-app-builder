@@ -3,6 +3,7 @@
 import { Gift, Hammer, Plus } from "lucide-react"
 
 import type { CreditLedgerEntry } from "@app/shared/api-types"
+import { BuyCreditsButton } from "@/components/credits/buy-credits-dialog"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
@@ -28,6 +29,7 @@ export function CreditHistoryDialog({ open, onOpenChange, balance }: { open: boo
             You have <strong className="font-medium text-foreground">{balance}</strong> {balance === 1 ? "credit" : "credits"}. Planning chats and builds use them; repair attempts and failed runs are free.
           </DialogDescription>
         </DialogHeader>
+        <BuyCreditsButton />
 
         {ledger.isPending ? (
           <p className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">

@@ -22,6 +22,7 @@ import { elementLabel } from "@app/shared/agent/element-context"
 import type { ElementRef } from "@app/shared/preview/protocol"
 import { estimateBuildCredits } from "@app/shared/credits"
 import { MAX_PROMPT_LENGTH } from "@app/shared/project-rules"
+import { BuyCreditsButton } from "@/components/credits/buy-credits-dialog"
 import { Button } from "@/components/ui/button"
 import type { AgentError } from "./use-agent"
 import type { ChatMessage, ScreenNode } from "./types"
@@ -481,6 +482,11 @@ export function ChatPanel({
               <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
               <div className="min-w-0 flex-1">
                 <p>{error.message}</p>
+                {error.outOfCredits && (
+                  <div className="mt-2">
+                    <BuyCreditsButton />
+                  </div>
+                )}
                 {error.retry && (
                   <Button size="sm" variant="outline" className="mt-2 h-7" onClick={onRetry}>
                     <RotateCw /> Try again

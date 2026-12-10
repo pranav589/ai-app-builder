@@ -22,7 +22,7 @@ type CanvasEditResponse = {
 type Action = "start" | "resume" | "rejoin" | "message" | "approve" | "backend"
 type Request = { action: Action; text?: string; screenId?: string; element?: ElementRef; provider?: BackendProviderId; services?: string[] }
 
-export type AgentError = { message: string; retry?: Request }
+export type AgentError = { message: string; retry?: Request; outOfCredits?: boolean }
 
 // A retry re-attaches or continues; the user's message is already saved. Retrying a rejoin is what starts the work again.
 const retryFor = (req: Request): Request =>
@@ -246,13 +246,13 @@ export function useAgent({
           }
         } catch (err) {
           const status = getApiErrorStatus(err)
-          const data = getApiErrorData<{ error?: string }>(err)
+          const data = getApiErrorData<{ error?: string; outOfCredits?: boolean }>(err)
           // The account/backend state this request relied on may be stale (disconnected
           // elsewhere, revoked on the provider's side): resync it so the header and the
           // Connect dialog show what's actually true, instead of repeating the same failure.
           if (req.action === "backend") void refreshBackend()
           // 409 (busy) and 402 (out of credits) won't succeed on a plain retry.
-          setError({ message: data?.error ?? "The agent couldn't start. Please try again.", retry: status === 409 || status === 402 ? undefined : req })
+          setError({ message: data?.error ?? "The agent couldn't start. Please try again.", retry: status === 409 || status === 402 ? undefined : req, outOfCredits: data?.outOfCredits })
           return
         }
         const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
