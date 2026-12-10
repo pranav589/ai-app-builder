@@ -77,6 +77,7 @@ projectsRouter.post("/:projectId/github/pull", requireUser, requireTrustedOrigin
 
 // Publish
 projectsRouter.post("/:projectId/publish", requireUser, requireTrustedOriginJson, publishController.publishNative)
+projectsRouter.get("/:projectId/security-report", requireUser, requireProjectOwner, publishController.securityReport)
 projectsRouter.get("/:projectId/builds", requireUser, requireProjectOwner, publishController.listProjectBuilds)
 projectsRouter.get("/:projectId/updates", requireUser, requireProjectOwner, otaController.listProjectUpdates)
 projectsRouter.post("/:projectId/updates", requireUser, requireTrustedOriginJson, requireProjectOwner, otaController.publishProjectUpdate)

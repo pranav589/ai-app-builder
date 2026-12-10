@@ -1392,6 +1392,19 @@ Applied to every export (ZIP, GitHub push, native and web publish). Owner only (
 
 ## Publish / EAS Builds
 
+### `GET /api/projects/[projectId]/security-report`
+**Auth**: required, owner only. What a connected app's access rules expose (L3.2). For an app that is not connected to a backend: `{ "connected": false, "collections": [], "issues": [] }`.
+```json
+{
+  "connected": true,
+  "collections": [{ "name": "tags", "read": "public", "create": "public", "update": "public", "delete": "public" }],
+  "issues": [
+    { "id": "publicWrite:tags", "collection": "tags", "message": "Anyone, even signed out, can edit records in \"Tags\". Set update and delete to the owner." }
+  ]
+}
+```
+Advice only; it never blocks a publish. Issue ids: `publicWrite:<collection>` (public edit/delete in an app with accounts), `publicPersonal:<collection>` (a publicly readable collection with an email/phone/address/password/token-like field), `publicCreate:<collection>` (public create in an app with accounts), `noAccounts` (no sign-in, everyone shares one data set).
+
 ### `POST /api/projects/[projectId]/publish`
 Initiates a new native build (`.aab` / `.apk` / `.ipa`) for an Expo project. Pushes the project files and build configurations (`eas.json`, `.github/workflows/eas-build.yml`, `.github/scripts/report-build.js`) to the user's connected GitHub repository, registers secrets (`EXPO_TOKEN`, and `PUBLISH_WEBHOOK_SECRET` set to the project's derived webhook key, never the server's secret) via sealed box encryption, and triggers `workflow_dispatch`.
 

@@ -43,6 +43,7 @@ import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { SecurityReportNote } from "./security-report-note"
 import { StoreReadinessNote, StoreSettingsPanel } from "./store-settings-panel"
 // TEMP: store submission is hidden until it is tested against the real stores.
 // import { StoreSubmitDialog } from "./store-submit-dialog"
@@ -315,6 +316,8 @@ export function PublishDialog({
             Publish and export <span className="font-medium text-foreground">{projectName}</span> as a web application or native Android/iOS package.
           </DialogDescription>
         </DialogHeader>
+
+        <SecurityReportNote projectId={projectId} />
 
         <Tabs
           value={activeTab}
