@@ -253,8 +253,9 @@ export function useAgent({
           // elsewhere, revoked on the provider's side): resync it so the header and the
           // Connect dialog show what's actually true, instead of repeating the same failure.
           if (req.action === "backend") void refreshBackend()
-          // 409 (busy) and 402 (out of credits) won't succeed on a plain retry.
-          setError({ message: data?.error ?? "The agent couldn't start. Please try again.", retry: status === 409 || status === 402 ? undefined : req, outOfCredits: data?.outOfCredits })
+          // A busy project (409) won't succeed on a plain retry. An out-of-credits refusal (402) is retried by the
+          // purchase itself, as the request as sent: the refusal comes before the message is saved.
+          setError({ message: data?.error ?? "The agent couldn't start. Please try again.", retry: status === 409 ? undefined : req, outOfCredits: data?.outOfCredits })
           return
         }
         const reader = stream.pipeThrough(new TextDecoderStream()).getReader()

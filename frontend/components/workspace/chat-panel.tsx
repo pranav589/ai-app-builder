@@ -534,10 +534,10 @@ export function ChatPanel({
                 {error.free && <p className="mt-1 text-xs text-muted-foreground">No credits were used.</p>}
                 {error.outOfCredits && (
                   <div className="mt-2">
-                    <BuyCreditsButton />
+                    <BuyCreditsButton onPurchased={onRetry} />
                   </div>
                 )}
-                {error.retry && (
+                {error.retry && !error.outOfCredits && (
                   <Button size="sm" variant="outline" className="mt-2 h-7" onClick={onRetry}>
                     <RotateCw /> Try again
                   </Button>
