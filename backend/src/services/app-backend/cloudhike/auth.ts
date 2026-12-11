@@ -61,6 +61,10 @@ export function authApi(env: AppEnv, resetRedirect: string): AppAuthApi {
     async signOut(token: string) {
       if (token) await authCall(env, "/sign-out", { method: "POST", body: {}, token }).catch(() => {})
     },
+    async deleteAccount(token: string) {
+      // better-auth's own endpoint; it only exists when the workspace's auth server has user deletion enabled.
+      await authCall(env, "/delete-user", { method: "POST", body: {}, token })
+    },
     async resetPassword(email: string) {
       await authCall(env, "/request-password-reset", { method: "POST", body: { email, redirectTo: resetRedirect } })
     },

@@ -24,6 +24,7 @@ const REST_ROUTES = `  GET    /collections/:name       -> the collection's recor
   POST   /auth/sign-out           -> no body
   POST   /auth/reset-password     -> body { email }
   GET    /auth/me                 -> the signed-in user, or null
+  DELETE /auth/me                 -> deletes the signed-in user's account and everything they own
   POST   /uploads                 -> body { dataUrl } -> { url }`
 
 /** Appended when the files to convert include the app's data hooks (hooks/use<Name>.ts): only they change, screens stay as they are. */

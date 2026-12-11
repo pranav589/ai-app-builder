@@ -28,6 +28,7 @@ describe("restToOp", () => {
     ["POST", "/auth/sign-out", undefined, { op: "auth.signOut" }],
     ["POST", "/auth/reset-password", { email: "a@b.c" }, { op: "auth.resetPassword", email: "a@b.c" }],
     ["GET", "/auth/me", undefined, { op: "auth.current" }],
+    ["DELETE", "/auth/me", undefined, { op: "auth.deleteAccount" }],
     ["POST", "/uploads", { dataUrl: "data:x" }, { op: "upload", dataUrl: "data:x" }],
   ])("%s %s", (method, url, data, op) => {
     expect(restToOp(method, url, data)).toEqual(op)

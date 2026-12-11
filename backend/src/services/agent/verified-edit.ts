@@ -1,4 +1,5 @@
 
+import { summarizeChange } from "@app/shared/agent/change-summary"
 import { emptyDataModel } from "@app/shared/app-runtime/data-model"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { projectExports } from "@app/shared/app-project/project"
@@ -123,7 +124,9 @@ export async function runVerifiedEdit(
   // telling the user (e.g. it built the closest version of an unsupported
   // request and said what's missing); a generic "Updated X." would bury that
   // in the Versions panel instead of surfacing it where the user is looking.
-  const [msg] = await Promise.all([saveMessage(projectId, { sender: "assistant", kind: "standard", text: result.intent || `Updated ${label}.`, version }), setPhase(projectId, "ready")])
+  // No target named means the router couldn't tell which screen it meant, so there is nothing to compare against.
+  const change = summarizeChange({ changed: result.changed, screens: ready.map((s) => ({ name: s.name, path: s.path })), targeted: edit.targets.length ? [...targetPaths] : [], version })
+  const [msg] = await Promise.all([saveMessage(projectId, { sender: "assistant", kind: "standard", text: result.intent || `Updated ${label}.`, version, meta: { change } }), setPhase(projectId, "ready")])
   run.emit({ type: "message_done", message: msg })
   run.emit({ type: "phase", phase: "ready" })
   return { needsPlan: false }

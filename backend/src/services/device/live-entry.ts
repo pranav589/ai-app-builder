@@ -13,11 +13,14 @@
 
 export const DEVICE_ENTRY = "device-entry.js"
 export const DEVICE_ASSET_PLUGIN = "device-assets.js"
+export const DEVICE_ERRORS = "device-errors.js"
 
 // `extra.deviceLive` ({url}) comes from the manifest (manifest.ts). Without it (a Metro lane,
 // or a manifest from before this existed) the entry is just the app's normal entry.
 export const liveEntrySource = `import Constants from "expo-constants"
 import { Alert, DevSettings } from "react-native"
+// First, so the handlers are in place before the app's own code runs.
+import "./${DEVICE_ERRORS}"
 import "expo-router/entry"
 
 const live = Constants.expoConfig?.extra?.deviceLive
@@ -44,6 +47,47 @@ function connect(attempt) {
 }
 
 if (live) connect(0)
+`
+
+// Reports the app's uncaught errors to the platform (POST /api/device/:projectId/errors, `extra.deviceErrors` from the
+// manifest) so the workspace can list them. Only the phone preview has this file: store builds, ZIP and GitHub exports
+// and the files the AI sees never do. It must never make things worse, so everything is guarded, each distinct error
+// is sent once, at most 20 a session, and the previous handlers still run (the red screen still shows).
+// Not captured: promise rejections nobody handled (turning on Hermes' tracker would replace React Native's own).
+export const errorReporterSource = `import Constants from "expo-constants"
+import { Platform } from "react-native"
+
+const url = Constants.expoConfig?.extra?.deviceErrors?.url
+const seen = new Set()
+let sent = 0
+
+function report(error, fatal, source) {
+  try {
+    if (!url || sent >= 20) return
+    const message = String(error?.message ?? error ?? "").slice(0, 500)
+    if (!message) return
+    const stack = typeof error?.stack === "string" ? error.stack.slice(0, 4000) : undefined
+    const key = message + "|" + (stack ? stack.split("\\n")[1] ?? "" : "")
+    if (seen.has(key)) return
+    seen.add(key)
+    sent++
+    fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, stack, fatal, source, platform: Platform.OS }) }).catch(() => {})
+  } catch {}
+}
+
+const previous = globalThis.ErrorUtils?.getGlobalHandler?.()
+globalThis.ErrorUtils?.setGlobalHandler?.((error, isFatal) => {
+  report(error, !!isFatal, "global")
+  previous?.(error, isFatal)
+})
+
+// React hands an error that a boundary caught (a screen that threw while rendering) to console.error.
+const logError = console.error
+console.error = (...args) => {
+  const error = args.find((a) => a instanceof Error)
+  if (error) report(error, false, "react")
+  logError.apply(console, args)
+}
 `
 
 // A Metro asset-data plugin (metroConfigForDevice in shared/app-project/scaffold.ts loads it). In

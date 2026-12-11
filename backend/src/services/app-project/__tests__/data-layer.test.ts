@@ -187,6 +187,11 @@ describe("the account hook", () => {
     expect(dataLayerFiles(data, "local", "p1")["hooks/useAuth.ts"]).toContain('id: "local-user"')
     const connected = dataLayerFiles(data, "connected", "p1")["hooks/useAuth.ts"]
     for (const route of ['"/auth/me"', '"/auth/sign-in"', '"/auth/sign-up"', '"/auth/sign-out"']) expect(connected).toContain(route)
+    expect(connected).toContain('api.delete("/auth/me")')
+  })
+
+  it("gives both account hooks the same deleteAccount, so screens are written once", () => {
+    for (const mode of ["local", "connected"] as const) expect(dataLayerFiles(data, mode, "p1")["hooks/useAuth.ts"]).toContain("deleteAccount")
   })
 
   it("swaps on connect like any untouched hook, drops its store, and swaps back exactly", () => {

@@ -3,6 +3,7 @@ import {
   diffProjectVersion,
   listProjectVersions,
   restoreProjectVersion,
+  undoChange,
 } from "../services/versions/versions.service"
 
 export async function list(req: Request, res: Response, next: NextFunction) {
@@ -59,3 +60,15 @@ export async function restore(req: Request, res: Response, next: NextFunction) {
   }
 }
 
+export async function undo(req: Request, res: Response, next: NextFunction) {
+  try {
+    const result = await undoChange(req.user!.id, String(req.params.projectId || ""), String(req.params.messageId || ""))
+    if (!result) {
+      res.status(404).json({ error: "Message not found." })
+      return
+    }
+    res.json(result)
+  } catch (err) {
+    next(err)
+  }
+}

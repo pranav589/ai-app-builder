@@ -281,6 +281,8 @@ export function AppRuntimeProvider({
           return backend.auth.resetPassword({ email: str(args.email) })
         case "auth.signOut":
           return backend.auth.signOut()
+        case "auth.delete":
+          return backend.auth.deleteAccount()
         case "theme.set":
           onThemeChangeRef.current?.(str(args.id))
           return null
@@ -334,6 +336,10 @@ export function AppRuntimeProvider({
           }
           if (httpMethod === "POST" && url === "/auth/reset-password") {
             await backend.auth.resetPassword({ email: str(obj(data).email) })
+            return null
+          }
+          if (httpMethod === "DELETE" && url === "/auth/me") {
+            await backend.auth.deleteAccount()
             return null
           }
           if (httpMethod === "GET" && url === "/auth/me") {

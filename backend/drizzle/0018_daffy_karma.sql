@@ -1,0 +1,1 @@
+ALTER TABLE "device_errors" ADD COLUMN "fixed_at" timestamp with time zone;

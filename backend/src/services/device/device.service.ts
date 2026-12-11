@@ -294,9 +294,10 @@ export async function getPublicDeviceManifest(projectId: string, platform: Devic
 
   const origin = publicDeviceOrigin(reqHost)
   const liveUrl = `${origin.ws}/api/device/${projectId}/live`
+  const errorsUrl = `${origin.http}/api/device/${projectId}/errors`
   try {
     const { dir } = await startLivePreview(projectId, origin)
-    const manifest = buildDevDeviceManifest({ projectDir: dir, platform, projectId, projectName: project.name, host: publicDeviceHost(reqHost), metroBase: metroBase(origin, projectId), liveUrl })
+    const manifest = buildDevDeviceManifest({ projectDir: dir, platform, projectId, projectName: project.name, host: publicDeviceHost(reqHost), metroBase: metroBase(origin, projectId), liveUrl, errorsUrl })
     return { ...manifest, live: true }
   } catch (e) {
     if (e instanceof LivePreviewBusyError) logTiming(projectId, "device-live busy", 0, "serving the last build")
@@ -309,7 +310,7 @@ export async function getPublicDeviceManifest(projectId: string, platform: Devic
   // so a phone opening mid-build gets the last good app instead of "not found".
   const servable = build?.status === "ready" || build?.status === "building"
   if (!build || !servable || !build.s3Prefix || build.platform !== platform) return null
-  const manifest = await buildDeviceManifest({ s3Prefix: build.s3Prefix, platform, projectId: project.id, projectName: project.name, liveUrl })
+  const manifest = await buildDeviceManifest({ s3Prefix: build.s3Prefix, platform, projectId: project.id, projectName: project.name, liveUrl, errorsUrl })
   return manifest && { ...manifest, live: false }
 }
 

@@ -630,6 +630,33 @@ export const deviceBuilds = pgTable("device_builds", {
   finishedAt: timestamp("finished_at", { withTimezone: true }),
 });
 
+// Errors the phone preview (Expo Go) reported for a project. One row per distinct error (its signature), counted,
+// so a render loop is one row with a big count rather than thousands (services/device/errors.ts).
+export const deviceErrors = pgTable(
+  "device_errors",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    projectId: text("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+    signature: text("signature").notNull(),
+    message: text("message").notNull(),
+    stack: text("stack"),
+    /** "global" for an uncaught error, "react" for one a React error boundary caught. */
+    source: text("source").notNull(),
+    fatal: boolean("fatal").notNull().default(false),
+    platform: text("platform"),
+    count: integer("count").notNull().default(1),
+    /** How many times "Fix this error" has run for this error; after 2 it stops calling the model. */
+    fixAttempts: integer("fix_attempts").notNull().default(0),
+    /** What the last attempt did, shown to the person when it gives up. */
+    fixNote: text("fix_note"),
+    /** Set when a fix changed the code; the error leaves the list but the row stays so the attempt count survives if the phone reports it again (which clears this). */
+    fixedAt: timestamp("fixed_at", { withTimezone: true }),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).defaultNow().notNull(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("device_errors_project_signature").on(t.projectId, t.signature)]
+);
+
 export type DeviceBuildRow = typeof deviceBuilds.$inferSelect;
 export type NewDeviceBuildRow = typeof deviceBuilds.$inferInsert;
 

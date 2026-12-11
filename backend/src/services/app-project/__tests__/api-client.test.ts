@@ -99,4 +99,12 @@ describe("the generated api client", () => {
     await api.get("/collections/tasks")
     expect(calls[2].headers["x-app-session"]).toBe("")
   })
+
+  it("clears the stored session after the account is deleted", async () => {
+    const { api, calls } = loadApiModule()
+    await api.post("/auth/sign-in", {})
+    await api.delete("/auth/me")
+    await api.get("/collections/tasks")
+    expect(calls[2].headers["x-app-session"]).toBe("")
+  })
 })

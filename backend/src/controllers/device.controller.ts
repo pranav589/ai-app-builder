@@ -9,6 +9,7 @@ import {
   stopMetroLane,
   triggerDeviceBuild,
 } from "../services/device/device.service"
+import { clearDeviceErrors, listDeviceErrors, parseReport, recordDeviceError } from "../services/device/errors"
 import { logTiming } from "@/lib/timing"
 import { isPhoneMetroPath, proxyToMetro } from "../services/device/metro-proxy"
 import type { DeviceManifestPlatform } from "../services/device/manifest"
@@ -106,6 +107,39 @@ export async function getManifest(req: Request, res: Response, next: NextFunctio
     res.setHeader("cache-control", "private, max-age=0")
     res.setHeader("content-type", manifest.contentType)
     res.send(Buffer.from(manifest.body))
+  } catch (err) {
+    next(err)
+  }
+}
+
+/** An error from the phone preview. Public like the manifest (Expo Go can't send a login); the project id is the address. */
+export async function postDeviceError(req: Request, res: Response, next: NextFunction) {
+  try {
+    const report = parseReport(req.body)
+    if (!report) {
+      res.status(400).json({ error: "Not an error report." })
+      return
+    }
+    res.status((await recordDeviceError(String(req.params.projectId || ""), report)) ? 204 : 404).end()
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function getDeviceErrors(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json({ errors: await listDeviceErrors(req.project!.id) })
+  } catch (err) {
+    next(err)
+  }
+}
+
+/** Clears every reported error, or just `?id=`. */
+export async function deleteDeviceErrors(req: Request, res: Response, next: NextFunction) {
+  try {
+    const id = Number(req.query.id)
+    await clearDeviceErrors(req.project!.id, Number.isInteger(id) && id > 0 ? id : undefined)
+    res.json({ ok: true })
   } catch (err) {
     next(err)
   }

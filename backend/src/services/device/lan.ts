@@ -1,11 +1,18 @@
 import os from "node:os"
 
+// Adapters a phone on the same Wi-Fi can never reach (WSL and Hyper-V switches, Docker, VMs, VPN tunnels). On Windows
+// the WSL one is often listed before the real adapter, and a manifest pointing at it fails on the phone with
+// "Failed to download remote update".
+const VIRTUAL_ADAPTER = /vEthernet|WSL|Hyper-V|Docker|VirtualBox|VMware|vboxnet|veth|br-|virbr|Tailscale|ZeroTier|VPN|TAP|TUN|utun/i
+
 /** The machine's own LAN address, not Metro's idea of one: a phone on the same Wi-Fi reaches the computer at this address, whatever host Metro thinks it's bound to. */
 export function lanIPv4(): string | null {
-  for (const ifaces of Object.values(os.networkInterfaces())) {
-    for (const i of ifaces ?? []) if (i.family === "IPv4" && !i.internal) return i.address
+  const found: { name: string; address: string }[] = []
+  for (const [name, ifaces] of Object.entries(os.networkInterfaces())) {
+    for (const i of ifaces ?? []) if (i.family === "IPv4" && !i.internal) found.push({ name, address: i.address })
   }
-  return null
+  // A machine with only virtual adapters still gets one back, rather than "localhost".
+  return (found.find((f) => !VIRTUAL_ADAPTER.test(f.name)) ?? found[0])?.address ?? null
 }
 
 /**

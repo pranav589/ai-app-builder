@@ -58,17 +58,18 @@ function expoClientOf(appJsonText: string): ExpoClient {
 
 /**
  * The fields both manifests share. Expo Go hands expoClient to the running app as
- * Constants.expoConfig, so `deviceLive` tells the device entry (live-entry.ts) where to listen.
+ * Constants.expoConfig, so `deviceLive` tells the device entry (live-entry.ts) where to listen and `deviceErrors`
+ * where to report uncaught errors.
  * The scope key is stable across rebuilds, so Expo Go's "recently opened" list treats repeat
  * builds as the same app rather than creating a new entry each time.
  */
-function manifestBase(expoClient: ExpoClient, opts: { projectId: string; projectName: string; liveUrl: string }) {
+function manifestBase(expoClient: ExpoClient, opts: { projectId: string; projectName: string; liveUrl: string; errorsUrl: string }) {
   return {
     id: randomUUID(),
     createdAt: new Date().toISOString(),
     runtimeVersion: SDK_RUNTIME_VERSION,
     metadata: {},
-    expoClient: { ...expoClient, extra: { ...expoClient.extra, deviceLive: { url: opts.liveUrl } } },
+    expoClient: { ...expoClient, extra: { ...expoClient.extra, deviceLive: { url: opts.liveUrl }, deviceErrors: { url: opts.errorsUrl } } },
     scopeKey: `@anonymous/${expoClient.slug ?? slugify(opts.projectName)}-${opts.projectId}`,
   }
 }
@@ -81,6 +82,8 @@ export async function buildDeviceManifest(opts: {
   projectName: string
   /** Where the phone's live-update client (live-entry.ts) connects. */
   liveUrl: string
+  /** Where the phone reports uncaught errors (POST /api/device/:projectId/errors). */
+  errorsUrl: string
 }): Promise<{ contentType: string; body: Buffer; launchHash: string } | null> {
   const { s3Prefix, platform } = opts
 
@@ -173,6 +176,7 @@ export function buildDevDeviceManifest(opts: {
   host: string
   metroBase: string
   liveUrl: string
+  errorsUrl: string
 }): { contentType: string; body: Buffer } {
   const { projectDir, platform, projectId, host, metroBase } = opts
   const client = expoClientOf(fs.readFileSync(path.join(projectDir, "app.json"), "utf8"))

@@ -58,5 +58,6 @@ export const authSignIn = handle((req) => ({ op: "auth.signIn", ...req.body }))
 export const authSignOut = handle(() => ({ op: "auth.signOut" }))
 export const authResetPassword = handle((req) => ({ op: "auth.resetPassword", ...req.body }))
 export const authMe = handle(() => ({ op: "auth.current" }))
+export const authDeleteAccount = handle(() => ({ op: "auth.deleteAccount" }))
 
 export const upload = handle((req) => ({ op: "upload", dataUrl: req.body?.dataUrl }))

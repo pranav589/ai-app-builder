@@ -44,11 +44,14 @@ async function upsert(projectId: string, patch: Partial<Omit<ProjectStoreSetting
   await db.insert(projectStoreSettings).values({ projectId, ...values }).onConflictDoUpdate({ target: projectStoreSettings.projectId, set: values })
 }
 
-async function projectAppJson(projectId: string): Promise<string> {
+async function projectSource(projectId: string) {
   const [project] = await db.select({ previewScreens: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1)
   if (!project) throw new StoreSettingsError("Project not found.", 404)
-  return workspaceFromDoc(readAppDoc(project.previewScreens)).files["app.json"] ?? ""
+  const doc = readAppDoc(project.previewScreens)
+  return { files: workspaceFromDoc(doc).files, collections: doc.data?.collections ?? [] }
 }
+
+const projectAppJson = async (projectId: string) => (await projectSource(projectId)).files["app.json"] ?? ""
 
 const appNameOf = (appJson: string) => {
   try {
@@ -59,7 +62,8 @@ const appNameOf = (appJson: string) => {
 }
 
 export async function getStoreSettings(projectId: string, userId: string): Promise<StoreSettingsView> {
-  const appJson = await projectAppJson(projectId)
+  const { files, collections } = await projectSource(projectId)
+  const appJson = files["app.json"] ?? ""
   const [row, identity, locked] = await Promise.all([getRow(projectId), ensureAppIdentity(projectId, userId, appJson), isIdentityLocked(projectId)])
   const plugins = appJsonPlugins(appJson)
   const permissionText = row?.permissionText ?? {}
@@ -76,7 +80,7 @@ export async function getStoreSettings(projectId: string, userId: string): Promi
     bundleId: identity.iosBundleId,
     bundleIdLocked: locked,
     permissions: permissionsNeeded(plugins).map(({ id, label, hint }) => ({ id, label, hint })),
-    readiness: checkStoreReadiness({ hasIcon: Boolean(row?.iconKey), privacyUrl: row?.privacyUrl ?? null, bundleId: identity.iosBundleId, plugins, permissionText }),
+    readiness: checkStoreReadiness({ hasIcon: Boolean(row?.iconKey), privacyUrl: row?.privacyUrl ?? null, bundleId: identity.iosBundleId, plugins, permissionText, files, collections }),
   }
 }
 

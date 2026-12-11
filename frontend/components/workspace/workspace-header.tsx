@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import {
   AlertCircle,
@@ -62,11 +63,15 @@ function ProjectTitle({
   name,
   status,
   onRename,
+  onDuplicate,
+  duplicating,
   onOpenSettings,
 }: {
   name: string
   status: string | null
   onRename: (name: string) => void
+  onDuplicate: () => void
+  duplicating: boolean
   onOpenSettings: () => void
 }) {
   const [editing, setEditing] = React.useState(false)
@@ -121,7 +126,7 @@ function ProjectTitle({
         <DropdownMenuItem onClick={() => setEditing(true)}>
           <Pencil /> Rename
         </DropdownMenuItem>
-        <DropdownMenuItem disabled>
+        <DropdownMenuItem disabled={duplicating} onClick={onDuplicate}>
           <Copy /> Duplicate project
         </DropdownMenuItem>
         <DropdownMenuItem onClick={onOpenSettings}>
@@ -339,7 +344,14 @@ export function WorkspaceHeader({
   const [githubOpen, setGithubOpen] = React.useState(false)
   const [expoOpen, setExpoOpen] = React.useState(false)
   const [publishOpen, setPublishOpen] = React.useState(false)
+  const router = useRouter()
   const [zipError, setZipError] = React.useState<string | null>(null)
+
+  const duplicateMutation = useMutation({
+    mutationFn: async () => (await apiClient.post<{ project: { id: string } }>(`/api/projects/${encodeURIComponent(projectId)}/duplicate`)).data.project.id,
+    onSuccess: (id) => router.push(`/workspace/${id}`),
+    onError: (err) => setZipError(getApiErrorMessage(err, "Couldn't duplicate the project.")),
+  })
 
   const zipMutation = useMutation({
     mutationFn: async () => {
@@ -407,7 +419,7 @@ export function WorkspaceHeader({
         </Link>
         <span aria-hidden className="text-muted-foreground/60">/</span>
         <div className="flex min-w-0 max-w-[40vw] sm:max-w-xs">
-          <ProjectTitle name={name} status={status} onRename={onRename} onOpenSettings={() => setDesignOpen(true)} />
+          <ProjectTitle name={name} status={status} onRename={onRename} onDuplicate={duplicateMutation.mutate} duplicating={duplicateMutation.isPending} onOpenSettings={() => setDesignOpen(true)} />
         </div>
       </div>
 

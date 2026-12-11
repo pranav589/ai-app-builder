@@ -47,6 +47,8 @@ export interface AppDataApi {
   update(collection: string, id: string, patch: AppRecord, scope?: Scope): Promise<AppRecord>
   /** With `scope.ownerId`, throws a 404 AppBackendError when no record of that user's matches; without it, removing a missing record is not an error. */
   remove(collection: string, id: string, scope?: Scope): Promise<void>
+  /** Deletes every record an end user owns, across all collections: part of deleting their account. */
+  removeOwnedBy(ownerId: string): Promise<void>
   settings(): Promise<Record<string, unknown>>
   setSetting(key: string, value: unknown): Promise<void>
   /** Bumped on every write; apps poll it to sync live. */
@@ -60,6 +62,8 @@ export interface AppAuthApi {
   current(token: string): Promise<AppUser | null>
   signOut(token: string): Promise<void>
   resetPassword(email: string): Promise<void>
+  /** Removes the signed-in end user's sign-in identity for good (their records go first: AppDataApi.removeOwnedBy). */
+  deleteAccount(token: string): Promise<void>
 }
 
 export interface AppServices {

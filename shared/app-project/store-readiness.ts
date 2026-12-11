@@ -1,6 +1,9 @@
 // What a store build needs from the creator, and the checks shown before building. Pure: shared by the backend
 // (validation, applying settings to app.json) and the publish dialog (the checklist).
 
+import { resolveAccess } from "../app-runtime/access"
+import type { DataCollection } from "../app-runtime/data-model-types"
+
 /**
  * iOS shows these texts when the app asks for a permission; without one, the plugin's generic default ships, and
  * Apple tends to reject vague purpose strings. Each maps to the config-plugin option that sets it (Expo docs:
@@ -67,12 +70,60 @@ export const isPlaceholderBundleId = (id: string) => id.startsWith("com.anything
 
 export type ReadinessItem = { id: string; level: "error" | "warn"; message: string }
 
+const AUTH_HOOK_PATH = "hooks/useAuth.ts"
+const isScreenCode = (path: string) => /\.tsx?$/.test(path) && path !== AUTH_HOOK_PATH && !path.startsWith("stores/")
+
+// Handlers that do nothing: `() => {}` and `() => undefined`, the stubs a model leaves behind for "later".
+const DEAD_HANDLER_RE = /\bonPress=\{\s*(?:async\s*)?\(\s*\)\s*=>\s*(?:\{\s*\}|undefined)\s*\}/
+const DELETE_ACCOUNT_CALL_RE = /\bdeleteAccount\b/
+const REPORT_OR_BLOCK_RE = /\b(?:report|block)\b/i
+
+const importsPackage = (source: string, pkg: string) => source.includes(`"${pkg}"`) || source.includes(`'${pkg}'`)
+
+/** Collections other people's content shows up in: everyone can read it and people can add to it. */
+const isUserGenerated = (c: DataCollection) => {
+  const access = resolveAccess(c.access)
+  return access.read === "public" && access.create !== "none"
+}
+
+/** Rules from real rejection causes that need the app's source; `files` are the project files by path. */
+function checkSource(files: Record<string, string>, collections: DataCollection[], plugins: string[]): ReadinessItem[] {
+  const items: ReadinessItem[] = []
+  const code = Object.entries(files).filter(([path]) => isScreenCode(path))
+  const hasAccounts = AUTH_HOOK_PATH in files
+
+  // Apple 5.1.1(v): an app that lets people create an account must let them delete it inside the app.
+  if (hasAccounts && !code.some(([, source]) => DELETE_ACCOUNT_CALL_RE.test(source))) {
+    items.push({ id: "deleteAccount", level: "error", message: "The app has accounts but no way to delete one. Apple rejects that: ask the AI to add a Delete account button to the profile or settings screen." })
+  }
+
+  const dead = code.filter(([, source]) => DEAD_HANDLER_RE.test(source))
+  if (dead.length) {
+    items.push({ id: "deadButtons", level: "warn", message: `Buttons that do nothing when tapped (in ${dead.map(([p]) => p).join(", ")}): reviewers tap everything, and Apple rejects unfinished features.` })
+  }
+
+  // Apple 1.2: an app where people see each other's content needs a way to report it and to block people.
+  if (hasAccounts && collections.some(isUserGenerated) && !code.some(([, source]) => REPORT_OR_BLOCK_RE.test(source))) {
+    items.push({ id: "ugcModeration", level: "warn", message: "People see each other's posts, but nothing in the app lets them report content or block someone, which Apple requires for user-generated content." })
+  }
+
+  for (const p of STORE_PERMISSIONS) {
+    const used = code.some(([, source]) => importsPackage(source, p.plugin))
+    const declared = plugins.includes(p.plugin)
+    if (declared && !used) items.push({ id: `unusedPlugin:${p.plugin}`, level: "warn", message: `${p.plugin} asks for the ${p.label.toLowerCase()} permission but no screen uses it: remove it, or Apple asks why.` })
+    if (used && !declared) items.push({ id: `missingPlugin:${p.plugin}`, level: "warn", message: `A screen uses ${p.plugin} but app.json doesn't declare it, so the ${p.label.toLowerCase()} permission text won't ship.` })
+  }
+  return items.filter((item, i) => items.findIndex((o) => o.id === item.id) === i)
+}
+
 export function checkStoreReadiness(input: {
   hasIcon: boolean
   privacyUrl: string | null
   bundleId: string
   plugins: string[]
   permissionText: Record<string, string>
+  files: Record<string, string>
+  collections: DataCollection[]
 }): ReadinessItem[] {
   const items: ReadinessItem[] = []
   if (!input.hasIcon) items.push({ id: "icon", level: "warn", message: "No app icon yet: the build will use Expo's default icon." })
@@ -83,12 +134,13 @@ export function checkStoreReadiness(input: {
       items.push({ id: `permission:${p.id}`, level: "warn", message: `${p.label}: explain why the app needs it, or iOS shows a generic message Apple may reject.` })
     }
   }
-  return items
+  return [...items, ...checkSource(input.files, input.collections, input.plugins)]
 }
 
 // The privacy policy goes in the store listing, and the icon and bundle ID are fixed into the build already (the fix
-// is a new build), so a submission waits for these. Permission texts stay warnings.
-const SUBMIT_BLOCKERS = new Set(["icon", "privacy", "bundleId"])
+// is a new build), so a submission waits for these, and for an app with accounts but no delete-account action,
+// which Apple always rejects. Permission texts and the source heuristics stay warnings: they can be wrong.
+const SUBMIT_BLOCKERS = new Set(["icon", "privacy", "bundleId", "deleteAccount"])
 
 export const submitBlockers = (items: ReadinessItem[]) => items.filter((i) => SUBMIT_BLOCKERS.has(i.id))
 

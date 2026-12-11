@@ -249,6 +249,10 @@ Key properties of this flow:
   (measured ~0.25 s from write to update on the socket), with the app's state kept. App config (`app.json`,
   `package.json`) is only read at load, so a change there sends `{type:"reload"}` over the device entry's own
   socket (`WS /api/device/:id/live`, `live-entry.ts`) and the app calls `DevSettings.reload()`.
+  - The phone also reports its own errors: the device export (and only it) adds `device-errors.js`, which posts
+    uncaught and boundary-caught errors to `POST /api/device/:id/errors` (public like the manifest, own 16 KB body
+    limit, 60 reports a minute per project). They are stored deduped in `device_errors` and shown in the phone
+    dialog; "Fix this error" sends one to the same repair path as a preview crash (free, gated), at most twice per error.
   - Opening the QR dialog (`GET /api/projects/:id/device-build`) starts the project's Metro and has it build
     the bundle, so the scan waits for neither (cold Metro start ~5 s, first dev bundle ~13 s).
   - **Fallback: the production build.** The `expo export` → S3 build still runs (first QR, and 20 s after
@@ -518,7 +522,7 @@ sends `undefined` as `null`, since JSON would drop it. Seed records get a `creat
 `useAuth()` -> `{ user, isLoading, error, signIn, signUp, signOut }` (`app-project/auth-layer.ts`). Locally signing in
 makes the app's one local user (`id: "local-user"`, the owner the local stores stamp on what it creates, so
 `record.ownerId === user?.id` means "mine" in both modes, and a local "liked"/`toggle` only counts that user's rows);
-connected, it calls `/auth/me`, `/auth/sign-in`, `/auth/sign-up` and `/auth/sign-out` and refetches every other query
+connected, it calls `/auth/me` (GET reads the user, DELETE deletes the account and everything it owns), `/auth/sign-in`, `/auth/sign-up` and `/auth/sign-out` and refetches every other query
 when the user changes. It swaps on connect/disconnect like a collection hook. An app built before it existed gets it
 on its next edit (`missingAuthLayer`, from `verified-edit.ts`).
 
@@ -561,7 +565,7 @@ key can only touch collections the data model declares) are the same as the lega
 GET|POST   /collections/:name          list / insert
 GET|PATCH|DELETE /collections/:name/:id  get / update / remove
 GET   /settings            PUT /settings/:key    (body { value })
-POST  /auth/sign-up | sign-in | sign-out | reset-password      GET /auth/me
+POST  /auth/sign-up | sign-in | sign-out | reset-password      GET | DELETE /auth/me
 POST  /uploads              (body { dataUrl } -> { url })
 ```
 

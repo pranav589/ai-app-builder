@@ -14,7 +14,9 @@ import { latestPlan, loadProject } from "./history"
 import type { LiveRun } from "./registry"
 import { emitAttempts, verifyDebugFail, withCurrentPlatform } from "./verify-glue"
 
-export type RepairResult = { path: string; code: string; screenId?: string } | null
+export type RepairedFile = { path: string; code: string; screenId?: string }
+/** `stuck` is the agent's own explanation when it couldn't make a fix that passes the checks. */
+export type RepairResult = RepairedFile | { stuck: string } | null
 
 /**
  * Fixes a file that crashed in the preview, through the same change gateway
@@ -47,7 +49,7 @@ export async function repairFile(run: LiveRun, projectId: string, path: string, 
     onState: (state) => run.emit({ type: "run_state", state }),
   })
   emitAttempts(run, result.attempts)
-  if (result.state === "needs_user") return null
+  if (result.state === "needs_user") return { stuck: result.message }
 
   const updatedDoc = docFromWorkspace(doc, result.ws)
   await commitSnapshot(projectId, updatedDoc, { author: project.userId, intent: `Repaired ${label}`, runId: run.runId })

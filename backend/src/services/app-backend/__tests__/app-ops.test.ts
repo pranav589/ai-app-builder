@@ -11,9 +11,10 @@ const data = {
   remove: vi.fn(),
   settings: vi.fn(async () => ({})),
   setSetting: vi.fn(),
+  removeOwnedBy: vi.fn(async () => {}),
   version: vi.fn(async () => 7),
 }
-const auth = { current: vi.fn(async () => null), signUp: vi.fn(), signIn: vi.fn(), signOut: vi.fn(), resetPassword: vi.fn() }
+const auth = { current: vi.fn(async () => null), signUp: vi.fn(), signIn: vi.fn(), signOut: vi.fn(), resetPassword: vi.fn(), deleteAccount: vi.fn(async () => {}) }
 const upload = vi.fn(async () => ({ url: "https://x/uploads/a.png" }))
 
 // An in-memory provider: the dispatcher only ever sees AppServices, so any
@@ -52,6 +53,38 @@ describe("runAppOp with declaredOnly", () => {
   it("passes the end user's session to auth", async () => {
     await runAppOp(ctx(), { op: "auth.current" })
     expect(auth.current).toHaveBeenCalledWith("tok")
+  })
+
+  describe("auth.deleteAccount", () => {
+    const user = { id: "u1", name: "A", email: "a@b.c" }
+
+    it("deletes what the user owns, then their sign-in, and forgets the session", async () => {
+      auth.current.mockResolvedValueOnce(user as never)
+      const order: string[] = []
+      data.removeOwnedBy.mockImplementationOnce(async () => void order.push("data"))
+      auth.deleteAccount.mockImplementationOnce(async () => void order.push("auth"))
+      await runAppOp(ctx({ appId: "app-del" }), { op: "auth.deleteAccount" })
+      expect(data.removeOwnedBy).toHaveBeenCalledWith("u1")
+      expect(auth.deleteAccount).toHaveBeenCalledWith("tok")
+      expect(order).toEqual(["data", "auth"])
+    })
+
+    it("asks a signed-out caller to sign in, and deletes nothing", async () => {
+      data.removeOwnedBy.mockClear()
+      auth.deleteAccount.mockClear()
+      auth.current.mockResolvedValueOnce(null as never)
+      await expect(runAppOp(ctx({ appId: "app-out" }), { op: "auth.deleteAccount" })).rejects.toMatchObject({ status: 401 })
+      expect(data.removeOwnedBy).not.toHaveBeenCalled()
+      expect(auth.deleteAccount).not.toHaveBeenCalled()
+    })
+
+    it("keeps the sign-in when removing their data fails, so they can try again", async () => {
+      auth.deleteAccount.mockClear()
+      auth.current.mockResolvedValueOnce(user as never)
+      data.removeOwnedBy.mockRejectedValueOnce(new AppBackendError("busy", 409))
+      await expect(runAppOp(ctx({ appId: "app-fail" }), { op: "auth.deleteAccount" })).rejects.toMatchObject({ status: 409 })
+      expect(auth.deleteAccount).not.toHaveBeenCalled()
+    })
   })
 
   it("hands uploads to the provider's storage", async () => {

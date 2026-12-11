@@ -1,5 +1,6 @@
 // Shared API contracts and entity types for the web frontend, mobile client, and backend service.
 
+import type { StoredMessage } from "@app/shared/agent/types"
 import type { BackendProviderStatus } from "@app/shared/app-backend/providers"
 
 export interface User {
@@ -213,6 +214,35 @@ export interface WorkspaceResponse {
   messages: unknown[]
 }
 
+
+/** The file a repair rewrote; a screen's code is kept by its id, any other file by its path. */
+export interface RepairedFile {
+  path: string
+  code: string
+  screenId?: string
+}
+
+/** What "Fix this error" answers: the rewritten file or why nothing was changed, plus the chat messages that say so. */
+export type FixDeviceErrorResult =
+  | ({ fixed: true } & RepairedFile & { messages?: StoredMessage[] })
+  | { fixed: false; reason?: string; messages?: StoredMessage[] }
+
+/** One distinct error the phone preview reported for a project, counted (`count`) instead of repeated. */
+export interface DeviceErrorEntry {
+  id: number
+  message: string
+  stack: string | null
+  /** "global": nothing caught it; "react": a React error boundary did. */
+  source: "global" | "react"
+  fatal: boolean
+  platform: "ios" | "android" | null
+  count: number
+  /** Tries of "Fix this error" so far (it stops at 2) and what the last one did. */
+  fixAttempts: number
+  fixNote: string | null
+  firstSeenAt: string
+  lastSeenAt: string
+}
 
 /** One change to a user's credit balance (signup grant, top-up, or the charge for a run). `amount` is signed. */
 export interface CreditLedgerEntry {

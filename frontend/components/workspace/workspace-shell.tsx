@@ -310,6 +310,8 @@ export function WorkspaceShell({
       attachedElement={attached}
       onClearAttachedElement={deselect}
       inputRef={chatInputRef}
+      onUndo={agent.undoChange}
+      undoing={agent.undoing}
     />
   )
   const canvas = (
@@ -344,6 +346,7 @@ export function WorkspaceShell({
       tab={tab}
       onTabChange={setStageTab}
       showTabs={showTabs}
+      onFixDeviceError={agent.fixDeviceError}
     />
   )
   // The canvas is its own pane on small screens, so the preview never shows it.
@@ -373,7 +376,7 @@ export function WorkspaceShell({
         projectId={project.id}
         name={agent.name}
         status={agent.phase}
-        onRename={agent.setName}
+        onRename={agent.rename}
         backend={agent.backend}
         providers={agent.providers}
         agentBusy={agent.busy}

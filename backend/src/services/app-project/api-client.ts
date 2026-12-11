@@ -69,7 +69,8 @@ api.interceptors.response.use(async (res) => {
   if ((res.config.url === "/auth/sign-in" || res.config.url === "/auth/sign-up") && (res.data as { token?: string } | undefined)?.token) {
     await setSession((res.data as { token: string }).token)
   }
-  if (res.config.url === "/auth/sign-out") await setSession("")
+  // Deleting the account ends the session the same way signing out does.
+  if (res.config.url === "/auth/sign-out" || (res.config.url === "/auth/me" && res.config.method === "delete")) await setSession("")
   return res
 })
 

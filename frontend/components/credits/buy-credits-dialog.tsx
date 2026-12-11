@@ -9,8 +9,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { useBuyCredits } from "@/hooks/use-buy-credits"
 import { getApiErrorMessage } from "@/lib/api-client"
 
-/** A button that opens the credit packs. */
-export function BuyCreditsButton({ size = "sm", variant = "default" }: { size?: "sm" | "default"; variant?: "default" | "outline" }) {
+/** A button that opens the credit packs. `onPurchased` runs once the credits are on the account. */
+export function BuyCreditsButton({ size = "sm", variant = "default", onPurchased }: { size?: "sm" | "default"; variant?: "default" | "outline"; onPurchased?: () => void }) {
   const [open, setOpen] = React.useState(false)
   const buy = useBuyCredits()
 
@@ -35,7 +35,12 @@ export function BuyCreditsButton({ size = "sm", variant = "default" }: { size?: 
                   onClick={() => {
                     // Closed first: this dialog's focus trap would otherwise block Razorpay's window, which opens outside it.
                     setOpen(false)
-                    buy.mutate(pack, { onError: () => setOpen(true) })
+                    buy.mutate(pack, {
+                      onError: () => setOpen(true),
+                      onSuccess: (paid) => {
+                        if (paid) onPurchased?.()
+                      },
+                    })
                   }}
                 >
                   <span className="text-left">

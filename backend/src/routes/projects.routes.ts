@@ -42,12 +42,14 @@ projectsRouter.get("/:projectId/export/zip", requireUser, exportController.expor
 projectsRouter.post("/:projectId/agent", requireUser, requireTrustedOriginJson, agentController.postAgent)
 projectsRouter.post("/:projectId/canvas-edit", requireUser, requireTrustedOriginJson, agentController.canvasEdit)
 projectsRouter.patch("/:projectId/theme", requireUser, requireTrustedOriginJson, agentController.theme)
+projectsRouter.post("/:projectId/device-errors/:errorId/fix", requireUser, requireTrustedOriginJson, agentController.fixDeviceError)
 projectsRouter.post("/:projectId/repair", requireUser, requireTrustedOriginJson, agentController.repair)
 
 // Versions
 projectsRouter.get("/:projectId/versions", requireUser, versionsController.list)
 projectsRouter.get("/:projectId/versions/:version/diff", requireUser, versionsController.diff)
 projectsRouter.post("/:projectId/versions/:version/restore", requireUser, requireTrustedOrigin, versionsController.restore)
+projectsRouter.post("/:projectId/messages/:messageId/undo", requireUser, requireTrustedOrigin, versionsController.undo)
 
 // App backend (whichever provider it is on)
 projectsRouter.get("/:projectId/backend", requireUser, requireProjectOwner, backendController.getBackend)
@@ -59,6 +61,8 @@ projectsRouter.get("/:projectId/device", requireUser, deviceController.getMetroL
 projectsRouter.post("/:projectId/device", requireUser, requireTrustedOrigin, deviceController.postMetroLane)
 projectsRouter.delete("/:projectId/device", requireUser, requireTrustedOrigin, deviceController.deleteMetroLane)
 projectsRouter.get("/:projectId/device-build", requireUser, deviceController.getDeviceBuild)
+projectsRouter.get("/:projectId/device-errors", requireUser, requireProjectOwner, deviceController.getDeviceErrors)
+projectsRouter.delete("/:projectId/device-errors", requireUser, requireTrustedOrigin, requireProjectOwner, deviceController.deleteDeviceErrors)
 projectsRouter.post("/:projectId/device-build", requireUser, requireTrustedOrigin, deviceController.postDeviceBuild)
 projectsRouter.delete("/:projectId/device-build", requireUser, requireTrustedOrigin, deviceController.deleteDeviceBuild)
 
@@ -73,6 +77,7 @@ projectsRouter.post("/:projectId/github/pull", requireUser, requireTrustedOrigin
 
 // Publish
 projectsRouter.post("/:projectId/publish", requireUser, requireTrustedOriginJson, publishController.publishNative)
+projectsRouter.get("/:projectId/security-report", requireUser, requireProjectOwner, publishController.securityReport)
 projectsRouter.get("/:projectId/builds", requireUser, requireProjectOwner, publishController.listProjectBuilds)
 projectsRouter.get("/:projectId/updates", requireUser, requireProjectOwner, otaController.listProjectUpdates)
 projectsRouter.post("/:projectId/updates", requireUser, requireTrustedOriginJson, requireProjectOwner, otaController.publishProjectUpdate)

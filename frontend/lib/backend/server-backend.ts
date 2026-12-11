@@ -170,6 +170,11 @@ export class ServerBackend implements AppBackend {
       this.session = ""
       this.emit({ type: "auth" })
     },
+    deleteAccount: async () => {
+      await this.call("auth.deleteAccount")
+      this.session = ""
+      this.emit({ type: "auth" })
+    },
     resetPassword: async ({ email }: { email: string }) => {
       await this.call("auth.resetPassword", { email })
     },

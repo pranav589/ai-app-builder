@@ -25,8 +25,12 @@ export async function createRazorpayOrder(amountPaise: number, receipt: string):
     body: JSON.stringify({ amount: amountPaise, currency: "INR", receipt }),
     signal: AbortSignal.timeout(15_000),
   })
-  const body = (await res.json().catch(() => null)) as { id?: string } | null
-  if (!res.ok || !body?.id) throw Object.assign(new Error("Razorpay wouldn't create the order. Try again in a moment."), { status: 502 })
+  const body = (await res.json().catch(() => null)) as { id?: string; error?: { description?: string } } | null
+  if (!res.ok || !body?.id) {
+    // The browser only gets a generic message; the real reason (e.g. rejected keys) belongs in the server log.
+    console.error("Razorpay order failed", res.status, body?.error?.description)
+    throw Object.assign(new Error("Razorpay wouldn't create the order. Try again in a moment."), { status: 502 })
+  }
   return body.id
 }
 

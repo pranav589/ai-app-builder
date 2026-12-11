@@ -37,6 +37,7 @@ export function restToOp(method: string, url: string, data?: unknown): Record<st
   if (m === "POST" && matchPath("/auth/sign-out", url)) return { op: "auth.signOut" }
   if (m === "POST" && matchPath("/auth/reset-password", url)) return { ...obj(data), op: "auth.resetPassword" }
   if (m === "GET" && matchPath("/auth/me", url)) return { op: "auth.current" }
+  if (m === "DELETE" && matchPath("/auth/me", url)) return { op: "auth.deleteAccount" }
   if (m === "POST" && matchPath("/uploads", url)) return { op: "upload", dataUrl: obj(data).dataUrl }
   return null
 }

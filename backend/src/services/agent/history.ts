@@ -4,6 +4,7 @@ import { and, asc, desc, eq, sql } from "drizzle-orm"
 import { db, messages, projects, type Project } from "@/db"
 import { type AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { ElementRef } from "@app/shared/preview/protocol"
+import { parseChangeSummary } from "@app/shared/agent/change-summary"
 import { parseElementRef } from "@app/shared/agent/element-context"
 import { normalizePlan } from "./protocol"
 import type {
@@ -31,6 +32,7 @@ export function toStoredMessage(m: DbMessage): StoredMessage {
     build: kind === "build" ? ((m.pipelineData as BuildProgress | null) ?? undefined) : undefined,
     version: (m.pipelineData as { version?: number } | null)?.version,
     element: m.sender === "user" ? parseElementRef((m.pipelineData as { element?: unknown } | null)?.element) : undefined,
+    change: m.sender === "assistant" ? parseChangeSummary((m.pipelineData as { change?: unknown } | null)?.change) : undefined,
   }
 }
 

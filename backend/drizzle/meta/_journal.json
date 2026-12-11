@@ -113,6 +113,27 @@
       "when": 1796830996927,
       "tag": "0015_classy_boom_boom",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796898226425,
+      "tag": "0016_wakeful_pixie",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796904191565,
+      "tag": "0017_vengeful_tigra",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796906822203,
+      "tag": "0018_daffy_karma",
+      "breakpoints": true
     }
   ]
 }

@@ -214,6 +214,7 @@ const server = createServer(async (req, res) => {
   else if (method === "POST" && url.pathname === "/auth/sign-out") opBody = { op: "auth.signOut" }
   else if (method === "POST" && url.pathname === "/auth/reset-password") opBody = { op: "auth.resetPassword", ...body }
   else if (method === "GET" && url.pathname === "/auth/me") opBody = { op: "auth.current" }
+  else if (method === "DELETE" && url.pathname === "/auth/me") opBody = { op: "auth.deleteAccount" }
   else if (method === "POST" && url.pathname === "/uploads") opBody = { op: "upload", dataUrl: (body as { dataUrl?: unknown } | null)?.dataUrl }
 
   if (!opBody) return send(res, 404, { error: "Not found." })

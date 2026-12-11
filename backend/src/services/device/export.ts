@@ -18,7 +18,7 @@ import { withApiClientDeps } from "@/lib/app-project/api-client"
 import { packageJson } from "@/lib/app-project/templates"
 import { scaffoldFiles } from "@app/shared/app-project/scaffold"
 import type { FileMap } from "@app/shared/verify/types"
-import { assetPluginSource, DEVICE_ASSET_PLUGIN, DEVICE_ENTRY, liveEntrySource } from "./live-entry"
+import { assetPluginSource, DEVICE_ASSET_PLUGIN, DEVICE_ENTRY, DEVICE_ERRORS, errorReporterSource, liveEntrySource } from "./live-entry"
 
 // The backend runs from backend/, but the exports and the shared Expo install live at the repo root (gitignored there).
 export const DEVICE_ROOT = path.resolve(process.cwd(), "..", ".device")
@@ -86,6 +86,7 @@ function withDeviceEntry(files: FileMap): FileMap {
     ...files,
     "package.json": JSON.stringify({ ...JSON.parse(pkg), main: DEVICE_ENTRY }, null, 2) + "\n",
     [DEVICE_ENTRY]: liveEntrySource,
+    [DEVICE_ERRORS]: errorReporterSource,
     [DEVICE_ASSET_PLUGIN]: assetPluginSource,
   }
 }

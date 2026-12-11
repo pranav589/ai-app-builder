@@ -49,6 +49,8 @@ export interface AppAuth {
   signUp(input: { name?: string; email: string; password: string }): Promise<AppUser>
   signOut(): Promise<void>
   resetPassword(input: { email: string }): Promise<void>
+  /** Deletes the signed-in user's account and signs them out. */
+  deleteAccount(): Promise<void>
 }
 
 export interface AppBackend {

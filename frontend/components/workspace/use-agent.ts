@@ -1,16 +1,17 @@
 "use client"
 
 import * as React from "react"
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import type { AgentEvent, AgentPhase, BackendInfo, GeneratedScreen } from "@app/shared/agent/types"
 import { providerInfo, type BackendProviderId, type BackendProviderStatus } from "@app/shared/app-backend/providers"
+import type { FixDeviceErrorResult, RepairedFile } from "@app/shared/api-types"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
 import type { ElementEdit, ElementRef } from "@app/shared/preview/protocol"
 import { useAuth } from "@/components/auth/auth-provider"
-import { apiClient, getApiErrorData, getApiErrorStatus } from "@/lib/api-client"
-import type { ChatMessage } from "./types"
+import { apiClient, getApiErrorData, getApiErrorMessage, getApiErrorStatus, isApiError } from "@/lib/api-client"
+import type { ChatMessage, WorkspaceProject } from "./types"
 
 type CanvasEditResponse = {
   files?: Record<string, string>
@@ -216,15 +217,15 @@ export function useAgent({
 
   const agentMutation = useMutation({
     mutationFn: async (req: Request) => {
-      const res = await apiClient.post<ReadableStream>(
-        `/api/projects/${projectId}/agent`,
-        req,
-        {
-          adapter: "fetch",
-          responseType: "stream",
+      try {
+        return await apiClient.post<ReadableStream>(`/api/projects/${projectId}/agent`, req, { adapter: "fetch", responseType: "stream" })
+      } catch (err) {
+        // With responseType "stream" a refusal (402 out of credits, 409 busy) arrives as an unread body: read it so its message reaches the user.
+        if (isApiError(err) && err.response?.data instanceof ReadableStream) {
+          err.response.data = await new Response(err.response.data).json().catch(() => undefined)
         }
-      )
-      return res
+        throw err
+      }
     },
   })
 
@@ -252,8 +253,9 @@ export function useAgent({
           // elsewhere, revoked on the provider's side): resync it so the header and the
           // Connect dialog show what's actually true, instead of repeating the same failure.
           if (req.action === "backend") void refreshBackend()
-          // 409 (busy) and 402 (out of credits) won't succeed on a plain retry.
-          setError({ message: data?.error ?? "The agent couldn't start. Please try again.", retry: status === 409 || status === 402 ? undefined : req, outOfCredits: data?.outOfCredits })
+          // A busy project (409) won't succeed on a plain retry. An out-of-credits refusal (402) is retried by the
+          // purchase itself, as the request as sent: the refusal comes before the message is saved.
+          setError({ message: data?.error ?? "The agent couldn't start. Please try again.", retry: status === 409 ? undefined : req, outOfCredits: data?.outOfCredits })
           return
         }
         const reader = stream.pipeThrough(new TextDecoderStream()).getReader()
@@ -367,13 +369,80 @@ export function useAgent({
 
   const repairMutation = useMutation({
     mutationFn: async ({ path, message }: { path: string; message: string }) => {
-      const res = await apiClient.post<{ fixed: boolean; path?: string; code?: string; screenId?: string }>(
-        `/api/projects/${projectId}/repair`,
-        { path, message }
-      )
+      const res = await apiClient.post<FixDeviceErrorResult>(`/api/projects/${projectId}/repair`, { path, message })
       return res.data
     },
   })
+
+  /** Shows a file the server just rewrote without reloading the project. */
+  const applyRepair = React.useCallback((fix: RepairedFile) => {
+    if (fix.screenId) setScreens((prev) => prev.map((s) => (s.id === fix.screenId ? { ...s, code: fix.code } : s)))
+    else setFiles((prev) => ({ ...prev, [fix.path]: fix.code }))
+  }, [])
+
+  /** "Fix this error" for an error the phone reported: the answer is two chat messages, and the file shows once rewritten. */
+  const queryClient = useQueryClient()
+  const fixMutation = useMutation({
+    mutationFn: async ({ errorId }: { errorId: number; asked: ChatMessage }) =>
+      (await apiClient.post<FixDeviceErrorResult>(`/api/projects/${projectId}/device-errors/${errorId}/fix`, {})).data,
+    onSuccess: (data, { asked }) => {
+      // The saved messages replace the placeholder question, so a reload shows the same chat.
+      setMessages((prev) => [...prev.filter((m) => m.id !== asked.id), ...(data.messages ?? [])])
+      if (data.fixed) applyRepair(data)
+    },
+    onError: (err, { asked }) => {
+      setMessages((prev) => prev.filter((m) => m.id !== asked.id))
+      setError({ message: getApiErrorStatus(err) === 409 ? "The agent is busy with something else. Try again in a moment." : "Couldn't fix that error. Please try again." })
+    },
+    onSettled: () => {
+      setBusy(false)
+      setStatus(null)
+      void queryClient.invalidateQueries({ queryKey: ["device-errors", projectId] })
+    },
+  })
+  /** Shows the new name at once and puts the old one back if the server refuses it. */
+  const renameMutation = useMutation({
+    mutationFn: (next: string) => apiClient.patch(`/api/projects/${projectId}`, { name: next }),
+    onMutate: (next) => {
+      const previous = name
+      setName(next)
+      return { previous }
+    },
+    onError: (err, _next, ctx) => {
+      if (ctx) setName(ctx.previous)
+      setError({ message: getApiErrorMessage(err, "Couldn't rename the project.") })
+    },
+  })
+  /** Takes back an edit: the server restores the version before it, then the screens and files are read again, with no page reload. */
+  const undoMutation = useMutation({
+    mutationFn: async (messageId: string) => {
+      await apiClient.post(`/api/projects/${projectId}/messages/${messageId}/undo`, {})
+      return (await apiClient.get<{ project: WorkspaceProject }>(`/api/projects/${projectId}/workspace`)).data.project
+    },
+    onSuccess: (project, messageId) => {
+      setScreens(project.screens)
+      setFiles(project.files ?? {})
+      setThemes(project.themes)
+      setDataModel(project.dataModel)
+      setName(project.name)
+      setMessages((prev) => prev.map((m) => (m.id === messageId && m.change ? { ...m, change: { ...m.change, undone: true } } : m)))
+    },
+    onError: (err) => setError({ message: getApiErrorMessage(err, "Couldn't undo that change.") }),
+  })
+
+  /** `message` is the error's text, shown at once as the person's request while the agent works. */
+  const fixDeviceError = React.useCallback(
+    (errorId: number, message: string) => {
+      const asked: ChatMessage = { id: `fix-pending-${errorId}`, sender: "user", kind: "standard", text: `Fix this error from my phone: ${message}`, createdAt: new Date().toISOString() }
+      setMessages((prev) => [...prev, asked])
+      setError(null)
+      setBusy(true)
+      setStatus("Fixing the error from your phone")
+      setStatusSince(Date.now())
+      fixMutation.mutate({ errorId, asked })
+    },
+    [fixMutation]
+  )
 
   const pumpRepairs = React.useCallback(async () => {
     if (repairBusy.current || agentBusyRef.current || retryTimer.current) return
@@ -389,10 +458,7 @@ export function useAgent({
     let retryLater = false
     try {
       const data = await repairMutation.mutateAsync({ path, message })
-      if (data.fixed && data.code) {
-        if (data.screenId) setScreens((prev) => prev.map((s) => (s.id === data.screenId ? { ...s, code: data.code } : s)))
-        else setFiles((prev) => ({ ...prev, [data.path!]: data.code! }))
-      }
+      if (data.fixed) applyRepair(data)
     } catch (err) {
       if (getApiErrorStatus(err) === 409) {
         // The agent is busy with other work: try once more later (this call still counts).
@@ -410,7 +476,7 @@ export function useAgent({
         }, BUSY_RETRY_MS)
       } else void pumpRepairs()
     }
-  }, [repairMutation])
+  }, [repairMutation, applyRepair])
 
   React.useEffect(() => () => {
     if (retryTimer.current) clearTimeout(retryTimer.current)
@@ -490,7 +556,7 @@ export function useAgent({
     screens,
     activeScreenId,
     name,
-    setName,
+    rename: renameMutation.mutate,
     busy,
     error,
     credits,
@@ -498,6 +564,9 @@ export function useAgent({
     dataModel,
     files,
     reportCrash,
+    fixDeviceError,
+    undoChange: undoMutation.mutate,
+    undoing: undoMutation.isPending,
     repairing,
     setActiveTheme,
     sendMessage,

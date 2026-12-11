@@ -14,6 +14,7 @@ import {
   triggerWebDeployment,
 } from "../services/publish/publish.service"
 import { ExpoConnectError } from "../services/publish/expo-connect"
+import { getSecurityReport } from "../services/publish/security-report"
 
 /** A webhook route's body as the exact text that was signed (the route is mounted with express.raw). */
 export function webhookBody(req: Request): string {
@@ -72,6 +73,14 @@ export async function listProjectBuilds(req: Request, res: Response, next: NextF
     const projectId = String(req.params.projectId || "")
     const result = await listBuilds(projectId)
     res.json(result)
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function securityReport(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await getSecurityReport(String(req.params.projectId)))
   } catch (err) {
     next(err)
   }

@@ -498,6 +498,11 @@ history rather than rewriting it.
 ```
 **Error 400** (version isn't a positive integer), **404** (unknown project, or `"That version doesn't exist."`). A successful restore also refreshes the phone-preview build.
 
+### `POST /api/projects/[projectId]/messages/[messageId]/undo`
+"Undo this change" on an edit's chat reply (the card from `change` on the message): restores the version before that edit, the same as `.../restore` with that version, and marks the card `undone`. **Auth**: required; owner only; origin guard.
+
+**Response 200** `{ "version": 9 }`. **404** unknown message. **409** with a message when the change has no earlier version, was already undone, is no longer the project's current version (something changed since, so it can't be undone on its own), or the agent is running.
+
 ---
 
 ## Theme
@@ -697,7 +702,10 @@ the bare resource, not an `{ "result": ... }` envelope.
 | `POST /api/app-runtime/[projectId]/auth/sign-out` | `auth.signOut` | — | `null` |
 | `POST /api/app-runtime/[projectId]/auth/reset-password` | `auth.resetPassword` | `{ email }` | `null` |
 | `GET /api/app-runtime/[projectId]/auth/me` | `auth.current` | — | `AppUser \| null` |
+| `DELETE /api/app-runtime/[projectId]/auth/me` | `auth.deleteAccount` | — | `null` |
 | `POST /api/app-runtime/[projectId]/uploads` | `upload` | `{ dataUrl, name? }` | `{ url }` |
+
+**Deleting an account** (`DELETE .../auth/me`, op `auth.deleteAccount`): needs the end user's `x-app-session` (`401` "Sign in to delete your account." without one). It deletes every record the user owns in every collection (children first; `409` "Your account can't be deleted yet because other people's items still depend on your data." when a restrict rule blocks it), then removes the sign-in identity: Supabase through its admin API with the project's service-role key (hard delete); CloudHike through its `/delete-user` endpoint, which only works when that workspace's auth server has user deletion enabled (untested). The records go first, so if removing the identity fails the user is still signed in and can try again.
 
 **Queries** (`POST .../collections/:name/query`, or `{ "op": "query", "collection": ..., ... }` on the
 `/data` route). `GET .../collections/:name` stays as it was: every record, newest first, at most
@@ -897,8 +905,28 @@ for that platform's bundle and assets. A rebuild in progress keeps serving the p
 that case it 404s (plain text, not a manifest) when the project has no build yet, or the build was
 made for the other platform.
 
-Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/live` URL below.
+Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/live` URL below, and `extra.deviceErrors.url` is the `POST /api/device/[projectId]/errors` URL.
 404 when the project doesn't exist.
+
+### `POST /api/device/[projectId]/errors`
+**Auth**: none (Expo Go can't send a login; the project id is the address, like the manifest). Where the phone preview reports an uncaught error. Mounted ahead of the global JSON parser with its own 16 KB limit (`413` above it).
+
+**Request**: `{ "message": "x is not a function", "stack"?: string, "source"?: "global" | "react", "fatal"?: boolean, "platform"?: "ios" | "android" }`. The message is cut to 500 characters and the stack to 4000. Anything else is replaced by a safe default.
+
+**Response**: `204` stored. `400` not an error report (no message). `404` unknown project, or more than 60 reports a minute for it (in memory, per server process). Reports of the same error (same message and same function, not the line, so an edit doesn't make a new one) add to one row's `count`; at most 50 distinct errors are kept per project, the least recently seen going first. The phone sends each distinct error once and at most 20 a session.
+
+### `GET /api/projects/[projectId]/device-errors`
+**Auth**: required; owner only. The project's errors, most recently seen first. An error a fix has changed code for (`fixed_at`) is left out until the phone reports it again, which also keeps its `fixAttempts`.
+
+**Response 200**: `{ "errors": [ { "id": 3, "message": "...", "stack": "..." | null, "source": "global", "fatal": true, "platform": "android", "count": 4, "fixAttempts": 0, "fixNote": null, "firstSeenAt": "2026-12-10T08:00:00.000Z", "lastSeenAt": "2026-12-10T08:05:00.000Z" } ] }`
+
+### `POST /api/projects/[projectId]/device-errors/[errorId]/fix`
+**Auth**: required; owner only; origin guard + JSON. "Fix this error": finds the file the error most likely came from (a phone's stack points into the bundle, so it searches the app's source for what the message and stack name), then runs the same repair as `POST /repair` (free, gated by parse/policy/tsc/render). At most 2 tries per error, counted in `fixAttempts`.
+
+**Response 200**: `{ "fixed": true, "path": "app/error-test.tsx", "code": "...", "screenId"?: "...", "messages": [...] }`, or `{ "fixed": false, "reason": "gave_up" | "not_found" | "stuck" | "no_change", "messages": [...] }`: `gave_up` once 2 tries are used (the model is not called), `not_found` when no file matches (not counted), `stuck` when the agent could not make a change that passes the gates (its explanation is the chat reply), `no_change` when it found nothing to change. `messages` are the two chat messages saved for the outcome (the person's "Fix this error from my phone: …" and the assistant's answer), so they are also there after a reload. `404` unknown error or not the owner's, `409` the agent is busy (not counted), `400` bad id, `500` repair failed.
+
+### `DELETE /api/projects/[projectId]/device-errors`
+**Auth**: required; owner only; origin guard. Clears every reported error, or one with `?id=3`. **Response 200** `{ "ok": true }`.
 
 ### `GET /api/device/[projectId]/metro/*`
 **Public, unauthenticated.** The live preview's files, forwarded to the project's Metro dev server
@@ -1344,7 +1372,7 @@ Applied to every export (ZIP, GitHub push, native and web publish). Owner only (
   ]
 }
 ```
-`permissions` lists only what the app's config plugins ask for. `readiness` items are warnings for a build; a store submission is refused while the `privacy`, `icon` or `bundleId` item is present (`submitBlockers` in `shared/app-project/store-readiness.ts`). `ascAppId` is saved by the first iOS submission.
+`permissions` lists only what the app's config plugins ask for. `readiness` items are warnings for a build; a store submission is refused while the `privacy`, `icon`, `bundleId` or `deleteAccount` item is present (`deleteAccount` is the one `error`-level item: the app has accounts but no screen calls `deleteAccount`, which Apple 5.1.1(v) rejects). Other source-based warnings: `deadButtons`, `ugcModeration`, `unusedPlugin:<package>`, `missingPlugin:<package>` (`submitBlockers` in `shared/app-project/store-readiness.ts`). `ascAppId` is saved by the first iOS submission.
 
 ### `PUT /api/projects/[projectId]/store-settings`
 **Auth**: required. Origin + JSON guard. Omitted fields stay as they are; an empty string clears a text field.
@@ -1363,6 +1391,19 @@ Applied to every export (ZIP, GitHub push, native and web publish). Owner only (
 ---
 
 ## Publish / EAS Builds
+
+### `GET /api/projects/[projectId]/security-report`
+**Auth**: required, owner only. What a connected app's access rules expose (L3.2). For an app that is not connected to a backend: `{ "connected": false, "collections": [], "issues": [] }`.
+```json
+{
+  "connected": true,
+  "collections": [{ "name": "tags", "read": "public", "create": "public", "update": "public", "delete": "public" }],
+  "issues": [
+    { "id": "publicWrite:tags", "collection": "tags", "message": "Anyone, even signed out, can edit records in \"Tags\". Set update and delete to the owner." }
+  ]
+}
+```
+Advice only; it never blocks a publish. Issue ids: `publicWrite:<collection>` (public edit/delete in an app with accounts), `publicPersonal:<collection>` (a publicly readable collection with an email/phone/address/password/token-like field), `publicCreate:<collection>` (public create in an app with accounts), `noAccounts` (no sign-in, everyone shares one data set).
 
 ### `POST /api/projects/[projectId]/publish`
 Initiates a new native build (`.aab` / `.apk` / `.ipa`) for an Expo project. Pushes the project files and build configurations (`eas.json`, `.github/workflows/eas-build.yml`, `.github/scripts/report-build.js`) to the user's connected GitHub repository, registers secrets (`EXPO_TOKEN`, and `PUBLISH_WEBHOOK_SECRET` set to the project's derived webhook key, never the server's secret) via sealed box encryption, and triggers `workflow_dispatch`.

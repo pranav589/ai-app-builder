@@ -67,6 +67,7 @@ describe.each([
       [`url.pathname === "/auth/sign-in") opBody = { op: "auth.signIn"`, "POST /auth/sign-in -> auth.signIn"],
       [`url.pathname === "/auth/sign-out") opBody = { op: "auth.signOut"`, "POST /auth/sign-out -> auth.signOut"],
       [`url.pathname === "/auth/me") opBody = { op: "auth.current"`, "GET /auth/me -> auth.current"],
+      [`url.pathname === "/auth/me") opBody = { op: "auth.deleteAccount"`, "DELETE /auth/me -> auth.deleteAccount"],
       [`url.pathname === "/uploads") opBody = { op: "upload"`, "POST /uploads -> upload"],
     ]
     for (const [needle, label] of mappings) expect(code, label).toContain(needle)

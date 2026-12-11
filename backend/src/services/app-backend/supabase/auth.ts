@@ -10,9 +10,12 @@ function config(env: AppEnv) {
   return { url: env.SUPABASE_URL.replace(/\/+$/, ""), key: env.SUPABASE_ANON_KEY }
 }
 
-async function authCall<T>(env: AppEnv, path: string, init: { method?: string; body?: unknown; token?: string } = {}): Promise<T> {
+async function authCall<T>(env: AppEnv, path: string, init: { method?: string; body?: unknown; token?: string; admin?: boolean } = {}): Promise<T> {
   const { url, key } = config(env)
-  const headers: Record<string, string> = { apikey: key, authorization: `Bearer ${init.token ?? key}` }
+  // The admin API (deleting a user) takes the project's service-role key, which only this server holds.
+  const secret = init.admin ? env.SUPABASE_SERVICE_ROLE_KEY : undefined
+  if (init.admin && !secret) throw new AppBackendError("The app's Supabase Auth isn't ready.", 409)
+  const headers: Record<string, string> = { apikey: secret ?? key, authorization: `Bearer ${secret ?? init.token ?? key}` }
   if (init.body !== undefined) headers["content-type"] = "application/json"
   let res: Response
   try {
@@ -69,6 +72,11 @@ export function authApi(env: AppEnv, resetRedirect: string): AppAuthApi {
     },
     async signOut(token) {
       if (token) await authCall(env, "/logout", { method: "POST", body: {}, token }).catch(() => {})
+    },
+    async deleteAccount(token) {
+      const user = await authCall<GoTrueUser>(env, "/user", { token })
+      if (!user?.id) throw new AppBackendError("Sign in to delete your account.", 401)
+      await authCall(env, `/admin/users/${encodeURIComponent(user.id)}`, { method: "DELETE", body: { should_soft_delete: false }, admin: true })
     },
     async resetPassword(email) {
       await authCall(env, `/recover?redirect_to=${encodeURIComponent(resetRedirect)}`, { method: "POST", body: { email } })

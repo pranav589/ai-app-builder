@@ -3,6 +3,7 @@ import { db, projects } from "@/db"
 import { getLastMessageSender, getProjectForUser, getProjectStatusForUser, updateProjectTheme as dbUpdateTheme } from "../projects/projects.service"
 import { executeRun } from "./execute"
 import { parseElementRef } from "@app/shared/agent/element-context"
+import { saveMessage } from "./history"
 import { latestPlan, saveUserMessage, applyCanvasEdits as orchestratorCanvasEdits, repairFile } from "./orchestrator"
 import {
   activeRun,
@@ -30,6 +31,7 @@ import { withUsageContext } from "../usage/context"
 import { refreshDeviceBuild } from "../device/device.service"
 import { creditShortfall } from "../credits/credits.service"
 import { withUserLock } from "./user-lock"
+import { countFixAttempt, getDeviceErrorFix, markFixed, MAX_FIX_ATTEMPTS, noteFix, uncountFixAttempt } from "../device/errors"
 
 /** `rejoin` is what a page that just opened sends: it joins a run that is going, or reports one that was cut off, but never starts work. */
 export type AgentActionInput = {
@@ -230,6 +232,34 @@ export async function handleThemeSwitch(userId: string, projectId: string, theme
   return { status: 200, body: { ok: true, themeId } }
 }
 
+/** Runs one repair under the project's run lock; null when the agent is busy with something else. */
+async function withRepairLock<T>(projectId: string, work: (runId: string) => Promise<T>): Promise<{ value: T } | null> {
+  const lock = await openRun(projectId, "repair")
+  if (!lock) return null
+  const release = holdRun(lock.id)
+  let ok = false
+  try {
+    const result = await work(lock.id)
+    ok = true
+    return { value: result }
+  } finally {
+    release()
+    await finishRun(lock.id, ok ? "succeeded" : "failed").catch((e) => console.error("releasing repair lock failed", e))
+    if (ok) refreshDeviceBuild(projectId)
+  }
+}
+
+const repairFailure = (e: unknown) => ({
+  status: 500,
+  body: { error: e instanceof AgentConfigError ? "The AI agent isn't configured on the server yet." : "Couldn't repair that file." },
+})
+
+async function repairUnderLock(projectId: string, path: string, message: string) {
+  return withRepairLock(projectId, (runId) =>
+    withUsageContext({ runId, projectId, step: "repair" }, () => repairFile(silentRun(projectId, runId), projectId, path, message))
+  )
+}
+
 export async function handleRepairFile(userId: string, projectId: string, path: string, message: string) {
   const [project] = await db
     .select({ id: projects.id, currentVersion: projects.currentVersion })
@@ -242,32 +272,57 @@ export async function handleRepairFile(userId: string, projectId: string, path: 
     return { status: 200, body: { fixed: false, reason: "already_tried" } }
   }
 
-  const lock = await openRun(projectId, "repair")
-  if (!lock) return { status: 409, body: { error: "The agent is busy." } }
-  const release = holdRun(lock.id)
-  let ok = false
   try {
-    const result = await withUsageContext({ runId: lock.id, projectId, step: "repair" }, () => repairFile(silentRun(projectId, lock.id), projectId, path, message))
-    ok = true
-    if (!result) return { status: 200, body: { fixed: false } }
-    return { status: 200, body: { fixed: true, ...result } }
+    const run = await repairUnderLock(projectId, path, message)
+    if (!run) return { status: 409, body: { error: "The agent is busy." } }
+    return { status: 200, body: run.value && !("stuck" in run.value) ? { fixed: true, ...run.value } : { fixed: false } }
   } catch (e) {
     console.error("repair failed", projectId, path, e)
-    return {
-      status: 500,
-      body: {
-        error:
-          e instanceof AgentConfigError
-            ? "The AI agent isn't configured on the server yet."
-            : "Couldn't repair that file.",
-      },
-    }
-  } finally {
-    release()
-    await finishRun(lock.id, ok ? "succeeded" : "failed").catch((e) =>
-      console.error("releasing repair lock failed", e)
-    )
-    if (ok) refreshDeviceBuild(projectId)
+    return repairFailure(e)
   }
 }
 
+/** The two chat messages that tell the person what "Fix this error" did, saved so they are still there after a reload. */
+async function fixChatMessages(projectId: string, errorMessage: string, reply: string) {
+  const asked = await saveUserMessage(projectId, `Fix this error from my phone: ${errorMessage}`)
+  const answered = await saveMessage(projectId, { sender: "assistant", kind: "standard", text: reply })
+  return [asked, answered]
+}
+
+/** "Fix this error" for one error the phone reported: the same repair as a crash in the preview, at most twice per error. The outcome is posted in the chat. */
+export async function handleFixDeviceError(userId: string, projectId: string, errorId: number) {
+  const target = await getDeviceErrorFix(userId, projectId, errorId)
+  if (!target) return { status: 404, body: { error: "Error not found." } }
+  const done = async (body: Record<string, unknown>, reply: string) => ({ status: 200, body: { ...body, messages: await fixChatMessages(projectId, target.message, reply) } })
+
+  if (target.attempts >= MAX_FIX_ATTEMPTS) {
+    return done({ fixed: false, reason: "gave_up" }, `I've already tried to fix this twice. ${target.note ?? ""} Tell me what should happen instead and I'll take another look.`.replace("  ", " "))
+  }
+  if (!target.path) {
+    return done({ fixed: false, reason: "not_found" }, "I couldn't tell which file this error comes from. Tell me which screen it happens on and what you were doing, and I'll look again.")
+  }
+
+  try {
+    await countFixAttempt(errorId)
+    const run = await repairUnderLock(projectId, target.path, target.message)
+    if (!run) {
+      await uncountFixAttempt(errorId)
+      return { status: 409, body: { error: "The agent is busy." } }
+    }
+    const result = run.value
+    if (result && "stuck" in result) {
+      const note = result.stuck.slice(0, 400)
+      await noteFix(errorId, note)
+      return done({ fixed: false, reason: "stuck" }, note)
+    }
+    if (!result) {
+      await noteFix(errorId, "The agent found nothing to change.")
+      return done({ fixed: false, reason: "no_change" }, "I looked at the code but found nothing to change for this error.")
+    }
+    await markFixed(errorId, `Changed ${result.path}.`)
+    return done({ fixed: true, ...result }, `I changed ${result.path} to stop this error. Rebuild and reopen the app on your phone to check it.`)
+  } catch (e) {
+    console.error("device error fix failed", projectId, errorId, e)
+    return repairFailure(e)
+  }
+}
