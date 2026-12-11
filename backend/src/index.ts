@@ -24,6 +24,7 @@ import { warmPool } from "@/db"
 import { startReportSweeper } from "./services/publish/report-sweeper"
 import { startSpendAlert } from "./services/ops/spend-alert"
 import { startMemoryWatch } from "./services/ops/memory-watch"
+import { startImageWorker } from "./services/image-jobs"
 import { warmRenderGate } from "./services/verify/gates/render"
 import { failHeldRuns, failOrphanedQueuedRuns } from "@/lib/agent/run-store"
 import { errorHandler } from "./middleware/errorHandler"
@@ -103,6 +104,8 @@ if (process.env.NODE_ENV !== "test") {
     startReportSweeper()
     startSpendAlert()
     startMemoryWatch()
+    // Generates the seed photos builds queued (services/image-jobs); resumes whatever a restart interrupted.
+    startImageWorker()
     failOrphanedQueuedRuns()
       .then((n) => n && console.warn(`failed ${n} agent run(s) left queued by a previous server`))
       .catch((e) => console.error("clearing orphaned agent runs failed", e))

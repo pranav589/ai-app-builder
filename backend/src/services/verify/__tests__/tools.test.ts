@@ -6,6 +6,7 @@ import {
   describeToolCalls,
   editFileParams,
   patchManifestParams,
+  reportChangeParams,
   toolCallsToChangeSet,
   toolCallsToFileMap,
   toolCallsToRouterReply,
@@ -37,6 +38,12 @@ describe("tool parameter schemas", () => {
     expect(patchManifestParams.parse({ ops: [{ op: "remove", path: "/screens/x" }] })).toEqual({ ops: [{ op: "remove", path: "/screens/x" }] })
   })
 
+  it("report_change needs a non-empty summary", () => {
+    expect(() => reportChangeParams.parse({ summary: "", outcome: "done" })).toThrow()
+    expect(() => reportChangeParams.parse({ summary: "Moved it." })).toThrow()
+    expect(reportChangeParams.parse({ summary: "Moved the headings in line.", outcome: "done" }).outcome).toBe("done")
+  })
+
   it("ask_question requires a question string", () => {
     expect(() => askQuestionParams.parse({})).toThrow()
     expect(askQuestionParams.parse({ question: "Which screen?" })).toEqual({ question: "Which screen?" })
@@ -49,6 +56,26 @@ describe("tool parameter schemas", () => {
 })
 
 describe("toolCallsToChangeSet", () => {
+  it("takes the intent from report_change, the last one winning, and never lists it as a file change", () => {
+    const log: ToolCallLog = [
+      { name: "edit_file", args: { path: "app/home.tsx", hunks: [{ search: "a", replace: "b" }] } },
+      { name: "report_change", args: { summary: "First try." } },
+      { name: "report_change", args: { summary: "  Moved the headings in line.  " } },
+    ]
+    const { changeSet } = toolCallsToChangeSet(log)
+    expect(changeSet.intent).toBe("Moved the headings in line.")
+    expect(changeSet.files).toHaveLength(1)
+  })
+
+  it("marks the change declined only when the model says it cannot be done", () => {
+    expect(toolCallsToChangeSet([{ name: "report_change", args: { summary: "Can't do that.", outcome: "cannot" } }]).changeSet.declined).toBe(true)
+    expect(toolCallsToChangeSet([{ name: "report_change", args: { summary: "Done.", outcome: "done" } }]).changeSet.declined).toBeUndefined()
+  })
+
+  it("keeps an intent passed in when the model reported nothing", () => {
+    expect(toolCallsToChangeSet([{ name: "delete_file", args: { path: "a.tsx" } }], "Fallback.").changeSet.intent).toBe("Fallback.")
+  })
+
   it("maps write+edit+delete+patch_manifest calls to the same ChangeSet shape parseReply produces", () => {
     const log: ToolCallLog = [
       { name: "write_file", args: { path: "components/Card.tsx", content: "export const Card = () => null\n" } },

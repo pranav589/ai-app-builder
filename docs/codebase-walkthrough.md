@@ -215,6 +215,7 @@ flowchart TD
 | `lib/verify/workspace.ts` | `applyChangeSet` — actually applies a `ChangeSet` to an in-memory `Workspace`; converts to/from the DB's `AppDoc` shape |
 | `shared/verify/ownership.ts` | `isAppOwned` / `isPlatformOwned` — decides which files the AI is even allowed to touch |
 | `lib/verify/pipeline.ts` | `verifyChange` / `verifyWorkspace` — runs the gates below *in order*, cheapest first, serialized by a lock (the render gate needs exclusive use of a shared DOM). Takes an optional `extraGates` list appended after the fixed four; only the backend-conversion run passes one (`uiFreezeGate`) |
+| `lib/verify/gates/render-core.ts` (`outlineInWindow`), `render.ts` (`describeScreenLayout`), `lib/verify/context.ts` (`kitPartsBehind`) | The editor's eyes: a text outline of what a screen shows (spacing, size, owning file:line) and the kit component source behind it, put in the edit prompt; `agent/verified-edit.ts` re-checks it after the change and retries once if nothing visible changed |
 | `lib/verify/gates/parse.ts` | Gate 1: is the code syntactically valid / in the expected file shape |
 | `lib/verify/gates/policy.ts` | Gate 2: ownership rules, allowed imports, the 300-line limit, forbidden APIs, hard-coded colors, Reanimated dependency arrays, plus the two data-layer rules in `data-boundary.ts` (`data_layer_boundary`) and `loading-state.ts` (`missing_loading_state`) and the screen-anatomy rules in `layout.ts` (`layout_*`), listed under §8 |
 | `lib/verify/gates/typecheck.ts` | Gate 3: a **real** `tsc` LanguageService check against `vendor/type-bundle` (a pinned, isolated `node_modules`) |
@@ -956,13 +957,17 @@ flowchart TD
 
 | File | Role |
 |---|---|
-| `lib/agent/seed-images.ts` | `fillSeedImages`: finds blank `image` fields in the seed records and fills them from the library, four at a time, emitting "Finding product photos (n/total)" |
-| `lib/image-library/match.ts` | `findLibraryImage` (tokenise, drop stopwords, `websearch_to_tsquery`, rank, category filter, `MIN_RANK_THRESHOLD` 0.05) and `tokenizeQuery` |
+| `lib/agent/seed-images.ts` | `fillSeedImages`: for each `image` field in the seed records, a description (`"<subject>, <setting>"`, written by the foundation agent) is looked up in the library; a miss gets the final URL of a photo queued for generation, and a blank field uses the older title lookup. Four at a time, emitting "Finding product photos (n/total)". No description is ever left in the result (`shared/app-runtime/image-fields.ts`) |
+| `lib/image-library/match.ts` | `findLibraryImage` (tokenise, drop stopwords, `websearch_to_tsquery`, rank, category filter, `MIN_RANK_THRESHOLD` 0.05) for blank fields, `findLibraryImageByDescription` (every subject word must match, the setting only ranks; portraits search `avatars` and need the gender word) and `tokenizeQuery` |
+| `lib/image-library/save.ts` | `saveGeneratedImage`: adds a finished generated photo to `image_library` so the next app can match it |
+| `lib/image-jobs/queue.ts`, `worker.ts` | The `image_jobs` queue: `enqueueImageJobs`, the claim query (`for update skip locked`, 3-minute lease), and a poll loop (every 5 s, 3 jobs at once, started in `index.ts`) that generates with Cloudflare, uploads to the pre-assigned path, saves to the library and marks the job done. 3 attempts, then `failed`; a daily-limit error holds jobs until 00:01 UTC without using an attempt |
 | `lib/image-library/misses.ts` | `recordMiss`: upserts the unmatched query and bumps its hit count; never throws |
 | `shared/image-library/categories.ts` | The twelve categories, shared by the data model and the matcher |
-| `db/sql/image-library.sql`, `db/schema.ts` | `image_library` (with a generated weighted `tsvector` and a GIN index) and `image_library_misses` |
+| `db/sql/image-library.sql`, `db/schema.ts` | `image_library` (with a generated weighted `tsvector` and a GIN index), `image_library_misses`, and (schema.ts, a normal migration) `image_jobs` |
 | `backend/scripts/seed-image-library.ts` | Offline bulk import of photos into ImageKit and `image_library` |
-| `lib/imagekit/index.ts` | ImageKit client: credentials from env, prompt-to-transformation parsing (`parsePromptToTransformations`), URL building, uploads (a simulated URL when no private key is set), AI image generation via pollinations.ai |
+| `lib/imagekit/index.ts` | ImageKit client: credentials from env, prompt-to-transformation parsing (`parsePromptToTransformations`), URL building, uploads (a simulated URL when no private key is set; `uniqueFileName: false` keeps the exact file name) |
+| `lib/imagekit/generate.ts` | `generateWithCloudflare` (FLUX.1 schnell; `ImageQuotaError` when the daily free allowance is used up) and `generateAiImage` for the canvas editor (Cloudflare when configured, else pollinations.ai) |
+| `lib/app-project/kit-media.ts` | The kit's `Photo`, plus `MediaCard` and `Hero`, draw the theme gradient under every photo and retry a still-being-generated one (new `?r=N` each time, because the CDN caches a 404 for about half a minute) |
 | `backend/src/routes/imagekit.routes.ts`, `controllers/imagekit.controller.ts` | `POST /api/imagekit/generate`, `/transform`, `/upload` |
 | `components/workspace/element-editor/image-section.tsx` | The editor UI that calls those three routes and saves the result as an `imageSrc` edit |
 
@@ -1207,7 +1212,10 @@ flowchart TD
   the query in `image_library_misses` (`lib/image-library/misses.ts`, upserting and
   bumping `hit_count`) and leaves the field blank: the kit's `MediaCard` and `Hero` fall back
   to a themed gradient tile, which looks better than a random unrelated photo (there is
-  deliberately no stock-photo fallback). It only
+  deliberately no stock-photo fallback). The seeds call now writes a description in each image field
+  (`"flat white, ceramic cup on a wooden table"`) instead of `""`; a described field that misses the library is
+  not left blank but queued: it gets its final ImageKit URL at once and a job in `image_jobs` generates the photo
+  in the background (portraits are never generated). It only
   ever fills blanks, so a photo an earlier build or a manual edit already set survives
   later rebuilds (the data model is cache-keyed by hash, same as everything else in
   this step). Screens bind `<Image>` straight to that field (`lib/agent/prompts.ts`'s

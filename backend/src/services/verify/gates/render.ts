@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url"
 
 import type { GateResult, Workspace } from "@app/shared/verify/types"
 import { BACKEND_ROOT } from "./backend-root"
-import type { RenderJob, RenderReply } from "./render-worker"
+import type { OutlineReply, RenderJob, RenderReply } from "./render-worker"
 
 // A check mounts every screen several times; this only has to catch a screen stuck in a loop.
 const CHECK_TIMEOUT_MS = 90_000
@@ -65,7 +65,7 @@ export function spawnRenderWorker(file: string): ChildProcess {
   return child
 }
 
-type Worker = { child: ChildProcess; settle: ((reply: RenderReply | null) => void) | null }
+type Worker = { child: ChildProcess; settle: ((reply: RenderReply | OutlineReply | null) => void) | null }
 
 let worker: Worker | null = null
 let nextId = 0
@@ -73,7 +73,7 @@ let lock: Promise<unknown> = Promise.resolve()
 
 function startWorker(): Worker {
   const w: Worker = { child: spawnRenderWorker(WORKER_FILE), settle: null }
-  w.child.on("message", (reply: RenderReply) => w.settle?.(reply))
+  w.child.on("message", (reply: RenderReply | OutlineReply) => w.settle?.(reply))
   const gone = () => {
     if (worker === w) worker = null
     w.settle?.(null)
@@ -83,21 +83,14 @@ function startWorker(): Worker {
   return w
 }
 
-const failed = (message: string, t0: number): GateResult => ({
-  gate: "render",
-  ok: false,
-  ms: performance.now() - t0,
-  diagnostics: [{ gate: "render", code: "render_error", severity: "error", message }],
-})
+type Job = { ws: Workspace; changed?: string[] } | { warm: true } | { outline: { ws: Workspace; screenPath: string } }
 
-type Job = { ws: Workspace; changed?: string[] } | { warm: true }
-
-async function run(job: Job): Promise<GateResult> {
-  const t0 = performance.now()
+/** The worker's reply, or why there is none (a timeout or a crash, after which the worker is replaced). */
+async function run(job: Job): Promise<RenderReply | OutlineReply | string> {
   const w = (worker ??= startWorker())
   const id = ++nextId
 
-  const outcome = await new Promise<RenderReply | "gone" | "timeout">((resolve) => {
+  const outcome = await new Promise<RenderReply | OutlineReply | "gone" | "timeout">((resolve) => {
     const timer = setTimeout(() => resolve("timeout"), CHECK_TIMEOUT_MS)
     w.settle = (reply) => {
       clearTimeout(timer)
@@ -111,26 +104,39 @@ async function run(job: Job): Promise<GateResult> {
   })
   w.settle = null
 
-  if (typeof outcome === "object" && outcome.id === id) return outcome.result
+  if (typeof outcome === "object" && outcome.id === id) return outcome
 
   // Stuck mid-mount, or gone: its state is unknown, so the next check gets a fresh one.
   w.child.kill("SIGKILL")
   if (worker === w) worker = null
-  return failed(
-    outcome === "timeout"
-      ? `The render check didn't finish within ${CHECK_TIMEOUT_MS / 1000} seconds. A screen is probably stuck in a loop or rendering forever.`
-      : "The render check stopped unexpectedly while mounting the screens. A screen may be exhausting memory or crashing the renderer.",
-    t0
-  )
+  return outcome === "timeout"
+    ? `The render check didn't finish within ${CHECK_TIMEOUT_MS / 1000} seconds. A screen is probably stuck in a loop or rendering forever.`
+    : "The render check stopped unexpectedly while mounting the screens. A screen may be exhausting memory or crashing the renderer."
 }
 
-const queued = (job: Parameters<typeof run>[0]) => {
+const queued = (job: Job) => {
   const next = lock.then(() => run(job))
   lock = next.catch(() => {})
   return next
 }
 
-export const renderGate = (ws: Workspace, changed?: string[]): Promise<GateResult> => queued({ ws, changed })
+export async function renderGate(ws: Workspace, changed?: string[]): Promise<GateResult> {
+  const t0 = performance.now()
+  const reply = await queued({ ws, changed })
+  if (typeof reply === "object" && "result" in reply) return reply.result
+  return {
+    gate: "render",
+    ok: false,
+    ms: performance.now() - t0,
+    diagnostics: [{ gate: "render", code: "render_error", severity: "error", message: typeof reply === "string" ? reply : "The render check gave no result." }],
+  }
+}
+
+/** The text, spacing and source line of what a screen shows (see outlineInWindow). Empty when it can't be read: the editor works without it. */
+export async function describeScreenLayout(ws: Workspace, screenPath: string): Promise<string> {
+  const reply = await queued({ outline: { ws, screenPath } })
+  return typeof reply === "object" && "outline" in reply ? reply.outline : ""
+}
 
 /** Starts the worker and loads its window ahead of the first build. Never throws: a failure just means the first check is slow. */
 export const warmRenderGate = (): Promise<void> => queued({ warm: true }).then(() => {}, () => {})

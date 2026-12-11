@@ -1,11 +1,11 @@
 import type { Request, Response, NextFunction } from "express"
 import {
   buildTransformedUrl,
-  generateAiImage,
   parsePromptToTransformations,
   uploadToImageKit,
   type ImageKitTransformOptions,
 } from "../services/imagekit"
+import { generateAiImage } from "../services/imagekit/generate"
 
 export async function generate(req: Request, res: Response, next: NextFunction) {
   try {

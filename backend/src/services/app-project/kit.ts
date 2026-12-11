@@ -221,7 +221,8 @@ export function ListScreen<T>({ data, sections, renderItem, keyExtractor, header
         keyExtractor={keyExtractor}
         renderItem={({ item, index }) => renderItem(item, index)}
         renderSectionHeader={({ section }) => (
-          <View style={{ backgroundColor: t.colors.background, paddingTop: t.spacing.sm, paddingBottom: t.spacing.xs }}>
+          // With padded={false} the rows are full-bleed and the screen pads its own; the heading is the kit's, so it keeps the screen margin itself.
+          <View style={{ backgroundColor: t.colors.background, paddingTop: t.spacing.sm, paddingBottom: t.spacing.xs, paddingHorizontal: padded ? 0 : t.spacing.lg }}>
             <RNText style={[TYPE.heading, { color: t.colors.text }]}>{section.title}</RNText>
           </View>
         )}

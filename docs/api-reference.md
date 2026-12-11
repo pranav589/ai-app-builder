@@ -1274,7 +1274,7 @@ Generates an AI image from a text prompt and hosts it on ImageKit.
 
 **Error 400** `{ "error": "Prompt is required" }` · **Error 500** `{ "error": "Failed to generate AI image" }`
 
-**Notes**: the image itself comes from pollinations.ai (free, no key; 1024×1024), not from the project's AI gateway, which only serves chat completions. The backend downloads it (60 s timeout, since generation is synchronous and slow) and uploads the bytes to `/appforge/ai-generated`, because asking ImageKit to fetch the URL itself times out. With no ImageKit credentials the pollinations URL is returned as-is.
+**Notes**: the image itself comes from Cloudflare Workers AI (FLUX.1 schnell, 1024×1024) when `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_WORKERS_AI_TOKEN` are set, otherwise from pollinations.ai (free, no key); neither is the project's AI gateway, which only serves chat completions. The backend downloads the bytes (60 s timeout; pollinations generates synchronously and slowly) and uploads them to `/appforge/ai-generated`, because asking ImageKit to fetch the URL itself times out. With no ImageKit credentials the pollinations URL is returned as-is.
 
 ---
 

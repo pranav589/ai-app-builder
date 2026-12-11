@@ -229,6 +229,20 @@ function activeTheme(ws: Workspace): AppTheme {
   }
 }
 
+function compileWorkspace(ws: Workspace): Record<string, string> {
+  const exports = projectExports(ws.files)
+  const compiled: Record<string, string> = {}
+  for (const [p, code] of Object.entries(ws.files)) {
+    if (!isCodeFile(p) && !p.endsWith(".json")) continue
+    try {
+      compiled[p] = compileForPreview(p, code, exports)
+    } catch {
+      // A file that doesn't compile is caught by the parse gate already; skip it here.
+    }
+  }
+  return compiled
+}
+
 // ---------------------------------------------------------------- routes to check
 
 const SCREEN_PATH = /^app\/.+\.(tsx|ts|jsx|js)$/
@@ -289,16 +303,7 @@ async function check(ws: Workspace, changed: string[] | undefined, crashFirstScr
     return { gate: "render", ok: false, ms: performance.now() - t0, diagnostics: [{ gate: "render", code: "bundle_load", severity: "error", message: `The preview bundle failed to load: ${e instanceof Error ? e.message : String(e)}` }] }
   }
 
-  const exports = projectExports(ws.files)
-  const compiled: Record<string, string> = {}
-  for (const [p, code] of Object.entries(ws.files)) {
-    if (!isCodeFile(p) && !p.endsWith(".json")) continue
-    try {
-      compiled[p] = compileForPreview(p, code, exports)
-    } catch {
-      // A file that doesn't compile is caught by the parse gate already; skip it here.
-    }
-  }
+  const compiled = compileWorkspace(ws)
   let injected = false
   for (const s of screens) {
     if (compiled[s] === undefined) continue
@@ -408,4 +413,75 @@ async function check(ws: Workspace, changed: string[] | undefined, crashFirstScr
   }
   const blocking = diagnostics.filter((d) => d.severity === "error")
   return { gate: "render", ok: blocking.length === 0, ms: performance.now() - t0, diagnostics }
+}
+
+// ---------------------------------------------------------------- layout outline
+
+const MAX_OUTLINE_LINES = 80
+
+/**
+ * What a screen shows, as text the editing model can read: each visible piece of text with the space to its left and
+ * right (jsdom has no layout, so this adds up the margins and padding of the element and everything around it), its
+ * font size, and the file:line that wrote it. A kit/ file there means the text is drawn inside a kit component, so the
+ * screen's own styles can't reach it. Not a screenshot: it can't show overlap, wrapping or animation.
+ */
+export async function outlineInWindow(ws: Workspace, screenPath: string): Promise<string> {
+  const next = lock.then(() => outline(ws, screenPath))
+  lock = next.catch(() => {})
+  return next
+}
+
+async function outline(ws: Workspace, screenPath: string): Promise<string> {
+  const env = await getEnv()
+  const theme = activeTheme(ws)
+  const snap = makeSnapshot(ws)
+  env.post({ kind: "modules", modules: compileWorkspace(ws), planned: [] })
+  env.post({ kind: "theme", theme, themes: [theme] })
+  env.post({ kind: "data", data: { collections: snap.collections, settings: snap.settings, user: snap.user, signedIn: !!snap.user } })
+  env.current = { onFrameMessage: () => {} }
+  try {
+    // A screen that reads an id (a detail screen) is shown with the first sample record, as the render check does.
+    const sampleId = Object.values(snap.collections).find((rows) => rows[0])?.[0]?.id
+    env.post({ kind: "reset", route: pathnameOf(screenPath) + (sampleId ? `?id=${encodeURIComponent(sampleId)}` : "") })
+    await new Promise((r) => setTimeout(r, SETTLE_MS * 4))
+  } finally {
+    env.current = null
+  }
+  const body = env.win.document.querySelector('[data-testid="pv-screen-body"]')
+  if (!body) return ""
+  const px = (v: string) => parseFloat(v) || 0
+  const lines: string[] = []
+  // Running totals down the tree: space left/right/above/below (margins and padding), the nearest gap between a
+  // container's children and aspect ratio, and whether something up the tree centres its content sideways. jsdom has no layout, so these are as close to "where it sits" as it gets.
+  type Acc = { l: number; r: number; t: number; b: number; gap: number; ratio: string; centered: boolean }
+  const walk = (el: Element, acc: Acc, owner: string) => {
+    const cs = env.win.getComputedStyle(el)
+    const eid = el.getAttribute("data-eid")
+    const here = eid ?? owner
+    const next: Acc = {
+      l: acc.l + px(cs.marginLeft) + px(cs.paddingLeft),
+      r: acc.r + px(cs.marginRight) + px(cs.paddingRight),
+      t: acc.t + px(cs.marginTop) + px(cs.paddingTop),
+      b: acc.b + px(cs.marginBottom) + px(cs.paddingBottom),
+      // jsdom keeps the gap shorthand as written and leaves row-gap at "normal", so both are read.
+      gap: px(cs.rowGap) || px(cs.gap) || acc.gap,
+      ratio: cs.aspectRatio && cs.aspectRatio !== "auto" ? cs.aspectRatio.replace(/\s/g, "") : acc.ratio,
+      // A column centres sideways with alignItems, a row with justifyContent (react-native-web's default direction is column).
+      centered: acc.centered || (cs.flexDirection === "row" ? cs.justifyContent === "center" : cs.alignItems === "center"),
+    }
+    const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim()
+    const [file, line] = here.split(":")
+    // Icon glyphs and the tab bar (no owning file) say nothing the person would point at.
+    if (here !== "?:0" && lines.length < MAX_OUTLINE_LINES) {
+      if (/[\p{L}\p{N}]/u.test(text)) {
+        const centered = next.centered || cs.textAlign === "center"
+        lines.push(`"${text.slice(0, 40)}" left ${next.l} right ${next.r} size ${px(cs.fontSize) || "?"} above ${next.t} below ${next.b}${next.gap ? ` gap ${next.gap}` : ""}${centered ? " centered" : ""} (${file}:${line})`)
+      } else if (el.tagName === "IMG" || cs.backgroundImage !== "" && cs.backgroundImage !== "none") {
+        lines.push(`[image] ${px(cs.width) || "?"}x${px(cs.height) || "?"} left ${next.l} right ${next.r} above ${next.t} below ${next.b}${next.ratio ? ` ratio ${next.ratio}` : ""} (${file}:${line})`)
+      }
+    }
+    for (const c of el.children) walk(c, next, here)
+  }
+  walk(body, { l: 0, r: 0, t: 0, b: 0, gap: 0, ratio: "", centered: false }, "?:0")
+  return lines.join("\n")
 }

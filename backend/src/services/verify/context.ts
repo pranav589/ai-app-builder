@@ -61,3 +61,52 @@ export function describeStores(files: Record<string, string>): string {
     })
     .join("\n")
 }
+
+// One part keeps the prompt small; the first kit line in the layout is the one nearest the top of the screen.
+const MAX_KIT_PARTS = 1
+const MAX_KIT_PART_LINES = 70
+
+/**
+ * The source of the kit components that drew text in a screen's layout outline (the lines that name a kit/ file), so
+ * the coder can see why something sits where it does and, if props can't change it, build its own version.
+ */
+export function kitPartsBehind(layout: string, ws: Workspace): string {
+  const lines = (ws.files["kit/index.tsx"] ?? "").split("\n")
+  const parts = new Map<string, string>()
+  for (const m of layout.matchAll(/\(kit\/index\.tsx:(\d+)\)/g)) {
+    let start = Number(m[1]) - 1
+    while (start >= 0 && !/^(export )?function \w+/.test(lines[start] ?? "")) start--
+    if (start < 0) continue
+    const name = /function (\w+)/.exec(lines[start])![1]
+    if (parts.has(name)) continue
+    let end = start + 1
+    while (end < lines.length && lines[end] !== "}") end++
+    parts.set(name, lines.slice(start, Math.min(end + 1, start + MAX_KIT_PART_LINES)).join("\n"))
+    if (parts.size === MAX_KIT_PARTS) break
+  }
+  return [...parts.values()].join("\n\n")
+}
+
+/** Line numbers move when anything above them is edited (even a comment), so they are not part of what the person sees. */
+const withoutLineNumbers = (layout: string) => layout.replace(/:\d+\)/g, ")")
+
+export const sameLayout = (a: string, b: string) => withoutLineNumbers(a) === withoutLineNumbers(b)
+
+const MAX_EVIDENCE_LINES = 40
+
+/** What a change did, in lines a model can compare with a claim: the layout lines that are new or different, and the lines each changed file gained. */
+export function changeEvidence(before: Workspace, after: Workspace, changed: string[], layoutBefore: string, layoutAfter: string): string {
+  const old = new Set(withoutLineNumbers(layoutBefore).split("\n"))
+  const layout = layoutAfter.split("\n").filter((l) => !old.has(withoutLineNumbers(l)))
+  const files = changed.map((path) => {
+    const was = new Set((before.files[path] ?? "").split("\n").map((l) => l.trim()))
+    const added = (after.files[path] ?? "").split("\n").filter((l) => l.trim() && !was.has(l.trim()))
+    return `${path}${after.files[path] === undefined ? " (deleted)" : ""}:\n${added.slice(0, MAX_EVIDENCE_LINES).map((l) => `+ ${l.trim()}`).join("\n")}`
+  })
+  return `Layout lines that are new or different:\n${layout.slice(0, MAX_EVIDENCE_LINES).join("\n") || "(none)"}\n\nLines added to files:\n${files.join("\n\n")}`
+}
+
+const LOOK_WORDS = /\b(bigger|larger|smaller|size|font|bold|thin|text|title|heading|label|color|colour|dark|light|bright|margin|padding|spacing|space|gap|align\w*|center\w*|middle|left|right|edge|wide|narrow|tall|short|height|width|image|picture|photo|icon|button|look\w*|cramped|crowded|squished|close|far|stand out|prominent|visible|overlap\w*|cut off|hidden)\b/i
+
+/** Whether a request is about how something looks, so a change that leaves the layout identical is a likely miss rather than a legitimate non-visual edit. */
+export const asksAboutLook = (request: string) => LOOK_WORDS.test(request)

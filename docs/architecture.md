@@ -54,7 +54,7 @@ flowchart LR
         AIModel["AI model\n(OpenAI-compatible gateway)"]
         CloudHike["CloudHike\n(creators' app backends)"]
         SupaAuth["Supabase Auth\n(password check)"]
-        ImageKit["ImageKit + pollinations.ai\n(image library, AI images,\ntransforms, uploads)"]
+        ImageKit["ImageKit + Cloudflare Workers AI\n(image library, AI images,\ntransforms, uploads)"]
     end
 
     DB[("Platform Postgres (Supabase)\nbackend/db/schema.ts")]
@@ -301,6 +301,7 @@ How the gates actually run (`verify/pipeline.ts`, `verify/run.ts`):
 - **Typecheck** uses a warm TypeScript `LanguageService` per project key against `backend/vendor/type-bundle` (the exact package versions an export ships). It runs in a `worker_threads` worker (`typecheck-worker.ts`, logic in `typecheck-core.ts`; `scripts/build.mjs` emits `dist/typecheck-worker.js`, deploy it beside `dist/index.js`), because a check is synchronous and a project's first one takes over a second: on the API's main thread it froze every user's requests and streams meanwhile. **Render** mounts the real preview bundle in a shared headless jsdom window, in a separate worker process (below); a run that made server calls drops the window afterwards so React Query's cache can't leak between apps. Besides crashes (`render_error`, and `press_error` when a simulated tap throws) it reports `blank_screen` (a screen that rendered nothing visible) and `bundle_load` (the preview bundle itself failed to load).
 - **One verify at a time, process-wide.** `verifyChange` chains every check on a single promise (`verify-lock-wait` in the timing log): screens are *written* by the model concurrently (default 3), but the tsc service and the jsdom window are shared, so they are *verified* one by one.
 - **The render gate runs in its own child process, because a jsdom window is not a security boundary.** The screens it mounts are AI-written code, and anything jsdom hands the page leads back to the host's `Function` constructor, and from there to `process.env` and the disk. So `gates/render.ts` (the `renderGate` the pipeline calls) only manages a worker: `render-worker.ts` is its entry and `render-core.ts` holds the window, the in-memory backend and the mount loop. The worker is started and its window loaded when the server begins listening (`warmRenderGate`, so the first build does not pay the ~2.4 s startup), is reused, and is replaced after a check that hangs (90 s) or kills it; that check fails with a `render_error`, and the next gets a fresh worker. Checks still run one at a time. It is started with only `PREVIEW_RUNTIME_JS_PATH` in its environment (none of the API's keys or URLs). In production, where `scripts/build.mjs` emits `dist/render-worker.js` beside `dist/index.js` (deploy both), it also runs under Node's permission model (`--permission`, or `--experimental-permission` on older Node 20/22): it may read only its own file, `backend/package.json`, `node_modules` and the preview bundle, and may not start processes. A Node without a permission model logs a warning and runs with the empty environment only; dev and tests run the TypeScript source through tsx and so skip the file restrictions. **The permission model has no network switch**, so the worker can still make outbound requests; run it where egress is restricted if that matters. Two inner layers remain as defence in depth: the gate builds everything the page can reach inside the window's own realm, and the policy gate rejects `.constructor` chains and `__proto__`.
+- **The editor can see what a screen shows, and checks its own work.** Before an edit, `verified-edit.ts` asks the render worker for a layout outline of the target screen (`describeScreenLayout` -> `outlineInWindow` in `render-core.ts`): each piece of visible text or image with the space left, right, above and below it summed from the margins and padding around it, its font size, whether it is centered sideways, an image's size and the `file:line` that wrote it (flex `gap` is not visible in jsdom) (a `kit/` file means a kit component drew it). jsdom has no layout, so this is not a screenshot: it cannot show overlap, wrapping or animation. The outline goes into the edit prompt with the source of the kit components named in it (`kitPartsBehind`), and the coder is told to write its own version in `components/` when a kit part's props cannot do what was asked. After the change the outline is taken again (line numbers ignored); a change that changes no file, or leaves the layout identical when the request is about how something looks (`asksAboutLook`), gets one retry, unbilled, with that fact added to the prompt. Only one kit component's source is included, and the reply check (`reply-check.ts`, unbilled, fast model) runs only when the layout can't confirm the change. The coder's `report_change` also carries an `outcome` (`done`, `partly`, `cannot`); `cannot` with no file changes is quoted as the reply, while a no-op that claims success is not believed. A still-identical screen is reported as such in the reply, and a change with no file changes is not committed, so the person is never told a no-op was done. The coder's `report_change` sentence is the reply text.
 
 Supporting pieces:
 
@@ -949,25 +950,43 @@ mechanisms create tables, split by `drizzle.config.ts` `tablesFilter`:
 
 Three separate image paths, easy to confuse:
 
-1. **Seed photos for a new app (build time, no user action).** After the foundation agent writes the data
-   model, `fillSeedImages` (`agent/seed-images.ts`) fills every blank `image` field of every seed record. For
-   each one it searches the **curated image library** (`services/image-library/match.ts`): the record's
-   distinguishing text plus its collection label are tokenised (stopwords removed) and run through Postgres
-   full-text search (`websearch_to_tsquery` over `image_library.search`, tags and category weighted above
-   description). The collection's `category` (the foundation agent's guess from `IMAGE_LIBRARY_CATEGORIES`:
-   avatars, beauty, books, clothing, coffee, electronics, fitness, food, home, jewelry, movies, shoes, vehicles) is a
-   hard filter when it is one of those, because otherwise a shared material or color word ("leather") can
-   outrank the right subject; with no category at least two query tokens must appear in the candidate. A hit
-   must also rank above `MIN_RANK_THRESHOLD` (0.05) and no image is reused within one build. A **miss stays
-   blank on purpose** (screens show a themed gradient tile, which beats an unrelated photo) and is recorded in
-   `image_library_misses` (`misses.ts`, upsert with a hit counter) so the library's gaps are visible. Four
-   lookups run at a time, and the chat shows "Finding product photos (n/total)". The library itself is
-   populated offline by `backend/scripts/seed-image-library.ts`, run from `backend/` with
+1. **Seed photos for a new app (build time, no user action).** The foundation agent's seeds call writes a
+   description in each `image` field instead of a URL, as `"<subject>, <setting>"` ("flat white, ceramic cup on a
+   wooden table"; a person is always `"portrait headshot, female|male"`). After it lands, `fillSeedImages`
+   (`agent/seed-images.ts`) resolves every described field, four at a time (the chat shows "Finding product photos
+   (n/total)"), and never leaves a description in the result (`shared/app-runtime/image-fields.ts` blanks any left over):
+   - **Library first** (`services/image-library/match.ts`, `findLibraryImageByDescription`): Postgres full-text search
+     in which **every subject word must match** (the `websearch_to_tsquery` ANDs and stems them) and the setting words
+     only rank the matches. A single shared word is not enough, because it put a table lamp on "marble side table".
+     The collection's `category` (the foundation agent's guess from `IMAGE_LIBRARY_CATEGORIES`: avatars, beauty, books,
+     clothing, coffee, electronics, fitness, food, home, jewelry, movies, shoes, vehicles) is a hard filter when it is
+     one of those. A portrait searches `avatars` only and also needs its gender word. No image is reused within one build.
+   - **A miss is queued, not awaited.** It is recorded in `image_library_misses` and the field gets the photo's
+     **final ImageKit URL immediately** (`/appforge/generated/<job id>.jpg?tr=w-800,q-80`), though no file exists there
+     yet, and a row goes into `image_jobs` (at most 40 per build). The build carries on. A worker started from
+     `index.ts` (`services/image-jobs/worker.ts`: polls every 5 s, 3 jobs at once, `for update skip locked` claims with a
+     3-minute lease, so a restart resumes) generates the image with Cloudflare Workers AI (`imagekit/generate.ts`,
+     FLUX.1 schnell), uploads it to exactly that path (`uniqueFileName: false`), adds it to `image_library`
+     (`image-library/save.ts`) so the next app matches it for free, and marks the job done. A failure is retried twice
+     (30 s, 2 min) and then marked `failed`; the daily free allowance running out holds the jobs until 00:01 UTC
+     without using an attempt. Portraits are never generated (a miss shows initials), and without Cloudflare and ImageKit
+     credentials nothing is queued, so a miss stays blank as before.
+   - **The app copes with the file not existing yet.** The URL is baked into the app's data (local stores and
+     backends copy it), so it never changes; instead the kit's `Photo`, `MediaCard` and `Hero` (`app-project/kit-media.ts`)
+     draw the themed gradient under every photo and, for a `/appforge/generated/` URL that fails to load, retry after
+     5, 10, 20, 40 and 60 s, then every minute. Each retry appends `?r=N`: ImageKit's CDN keeps a 404 it already
+     served for about half a minute, but a URL it has never seen works the moment the file is uploaded. A job that
+     never succeeds just leaves the placeholder.
+   - **A field that is blank** (a project built before descriptions, or a seeds call that failed) still gets the older
+     lookup by the record's title or name (`findLibraryImage`: category filter, or two overlapping tokens without one,
+     `MIN_RANK_THRESHOLD` 0.05), and a miss stays blank.
+
+   The curated library itself is populated offline by `backend/scripts/seed-image-library.ts`, run from `backend/` with
    `node --env-file=.env --import tsx scripts/seed-image-library.ts <manifest.json> [--images-dir <dir>]` (the manifest is a JSON
    array of `{ file, category, description?, tags? }`; there is no npm script for it, despite the usage line in its header). It
    uploads each photo to ImageKit under `/appforge/library/<category>` and inserts the rows.
 2. **Canvas image editor (user action).** The element editor's image section calls `/api/imagekit/generate`
-   (an AI image from a prompt and optional style preset, rendered by pollinations.ai and re-hosted on ImageKit),
+   (an AI image from a prompt and optional style preset, rendered by Cloudflare Workers AI, or pollinations.ai without it, and re-hosted on ImageKit),
    `/api/imagekit/transform` (computes an ImageKit URL for "remove background", "upscale", "blur" and the like, from
    plain language or structured options, with no upload) and `/api/imagekit/upload` (the user's own file). The chosen URL
    is saved as an `imageSrc` canvas edit, i.e. a codemod on the element with no model call, then verified and
@@ -975,8 +994,9 @@ Three separate image paths, easy to confuse:
 3. **Assets the creator attaches to the first prompt** are not images for the app's UI by default: they go to
    object storage (`projects.assets`), are signed for the chat, and are served by `/api/app-files/:projectId/*`.
 
-ImageKit credentials are `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT`. Without a private key,
-uploads return a simulated URL and generation returns the pollinations URL directly, so a fresh checkout still works.
+ImageKit credentials are `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT`; Cloudflare Workers AI needs
+`CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_WORKERS_AI_TOKEN` (10,000 free neurons a day, about 170 images). Without a private
+key, uploads return a simulated URL and generation returns the pollinations URL directly, so a fresh checkout still works.
 
 ---
 

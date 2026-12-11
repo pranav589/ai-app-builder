@@ -39,7 +39,7 @@ export type Attempt = {
 }
 
 export type RunResult =
-  | { state: "committed"; ws: Workspace; changed: string[]; intent: string; attempts: Attempt[] }
+  | { state: "committed"; ws: Workspace; changed: string[]; intent: string; declined: boolean; attempts: Attempt[] }
   | { state: "needs_user"; reason: "question" | "exhausted"; message: string; attempts: Attempt[] }
 
 export type RunOpts = {
@@ -70,6 +70,7 @@ export function onDraft(draft: { cs: ChangeSet; ws: Workspace }, next: ChangeSet
   })
   return {
     intent: next.intent || draft.cs.intent,
+    declined: next.declined,
     manifestPatch: next.manifestPatch.length ? next.manifestPatch : draft.cs.manifestPatch,
     files: [...carried, ...next.files],
   }
@@ -147,7 +148,7 @@ export async function runChange(base: Workspace, userPrompt: string, model: Mode
 
     if (verdict.ok) {
       emit("committed")
-      return { state: "committed", ws: verdict.ws!, changed: verdict.changed, intent: draft?.cs.intent || parsed.changeSet.intent, attempts }
+      return { state: "committed", ws: verdict.ws!, changed: verdict.changed, intent: draft?.cs.intent || parsed.changeSet.intent, declined: !!(draft?.cs.declined ?? parsed.changeSet.declined), attempts }
     }
     emit("verifying", `failed at ${verdict.failedAt}: ${diagnostics}`)
     if (n <= maxRepairs) turns.push({ role: "user", content: repairPrompt(diagnostics!, n, maxRepairs + 1) })

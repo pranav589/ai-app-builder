@@ -327,6 +327,30 @@ export const imageLibraryMisses = pgTable(
 export type ImageLibraryMissRow = typeof imageLibraryMisses.$inferSelect;
 export type NewImageLibraryMissRow = typeof imageLibraryMisses.$inferInsert;
 
+// Background queue of AI-generated seed photos. A build hands the app each photo's final ImageKit URL up
+// front; the worker (services/image-jobs) generates the image and uploads it to exactly that path.
+export const imageJobs = pgTable(
+  "image_jobs",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    description: text("description").notNull(),
+    category: text("category"),
+    // pending | done | failed
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).defaultNow().notNull(),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("image_jobs_due_idx").on(t.status, t.nextAttemptAt)]
+);
+
+export type ImageJobRow = typeof imageJobs.$inferSelect;
+export type NewImageJobRow = typeof imageJobs.$inferInsert;
+
 // ---------------------------------------------------------------- GitHub export
 export const githubConnections = pgTable("github_connections", {
   userId: text("user_id")

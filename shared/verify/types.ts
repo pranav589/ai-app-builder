@@ -21,6 +21,8 @@ export type FileChange =
 /** The only thing a model produces. Nothing else writes to a project. */
 export interface ChangeSet {
   intent: string
+  /** The model says the request can't be done at all (changing no files is then the answer, and `intent` says why). */
+  declined?: boolean
   /** RFC 6902 subset; empty until Phase 6 (no manifest to patch yet). */
   manifestPatch: JsonPatchOp[]
   files: FileChange[]
