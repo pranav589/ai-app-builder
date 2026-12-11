@@ -44,6 +44,9 @@ export function packageJson(name: string) {
       "react-native-reanimated": "4.7.1",
       "react-native-worklets": "0.13.0",
       "@expo/vector-icons": "^15.0.2",
+      // The animation module (@/animation); pruned when no screen imports it.
+      "lottie-react-native": "~7.5.0",
+      "@lottiefiles/dotlottie-react": "^0.13.5",
       "@react-native-async-storage/async-storage": "2.2.0",
       zustand: "^5.1.0",
       "expo-status-bar": "~58.0.5",

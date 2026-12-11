@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { describeStores, selectFiles } from "@/lib/verify/context"
+import { asksAboutLook, describeStores, changeEvidence, kitPartsBehind, sameLayout, selectFiles } from "@/lib/verify/context"
 import { dataLayerFiles } from "@/lib/app-project/data-layer"
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import type { Workspace } from "@app/shared/verify/types"
@@ -65,5 +65,44 @@ describe("describeStores", () => {
   it("still names a store it can't read the state of, and is empty with no stores", () => {
     expect(describeStores({ "stores/useCart.ts": "export const useCart = create(() => ({}))" })).toBe('- stores/useCart.ts: useCart (import { useCart } from "@/stores/useCart")')
     expect(describeStores({ "app/feed.tsx": "x" })).toBe("")
+  })
+})
+
+describe("kitPartsBehind", () => {
+  const kit = ["import x from 'y'", "", "export function Alpha() {", "  return 1", "}", "", "export function Beta() {", "  const a = 2", "  return a", "}"].join("\n")
+  const ws = { files: { "kit/index.tsx": kit } }
+
+  it("returns only the first kit component that drew a line, and ignores app files", () => {
+    const layout = ['"A" left 0 right 0 size 14 (kit/index.tsx:4)', '"B" left 0 right 0 size 14 (kit/index.tsx:8)', '"C" left 0 right 0 size 14 (kit/index.tsx:9)', '"D" left 0 right 0 size 14 (app/home.tsx:3)'].join("\n")
+    const out = kitPartsBehind(layout, ws)
+    expect(out).toBe("export function Alpha() {\n  return 1\n}")
+  })
+
+  it("is empty when no line came from the kit", () => {
+    expect(kitPartsBehind('"D" left 0 right 0 size 14 (app/home.tsx:3)', ws)).toBe("")
+  })
+})
+
+describe("sameLayout and changeEvidence", () => {
+  it("ignores line numbers, so a comment above does not look like a visible change", () => {
+    expect(sameLayout('"A" left 16 (app/home.tsx:4)', '"A" left 16 (app/home.tsx:5)')).toBe(true)
+    expect(sameLayout('"A" left 16 (app/home.tsx:4)', '"A" left 24 (app/home.tsx:4)')).toBe(false)
+  })
+
+  it("lists the layout lines that differ and the lines each file gained", () => {
+    const before = { files: { "app/home.tsx": "a\nb" } }
+    const after = { files: { "app/home.tsx": "a\n// note\nb\ngap: 12" } }
+    const out = changeEvidence(before, after, ["app/home.tsx"], '"A" left 16 (app/home.tsx:4)\n"B" left 16 (app/home.tsx:6)', '"A" left 16 (app/home.tsx:5)\n"B" left 24 (app/home.tsx:7)')
+    expect(out).toContain('"B" left 24')
+    expect(out).not.toContain('"A" left 16')
+    expect(out).toContain("+ gap: 12")
+  })
+})
+
+describe("asksAboutLook", () => {
+  it("recognises requests about appearance and not behaviour", () => {
+    expect(asksAboutLook("make the Cookbook title bigger")).toBe(true)
+    expect(asksAboutLook("the chips are too close to the heading")).toBe(true)
+    expect(asksAboutLook("save the recipe when I tap the bookmark")).toBe(false)
   })
 })

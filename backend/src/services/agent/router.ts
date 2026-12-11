@@ -113,7 +113,7 @@ export async function routeMessage(run: LiveRun, projectId: string): Promise<{ h
     const { needsPlan } = await runVerifiedEdit(
       run,
       projectId,
-      { targets: element ? [...new Set([elementFile(element), ...reply.targets])] : reply.targets, instruction: message },
+      { targets: element ? [...new Set([elementFile(element), ...reply.targets])] : reply.targets.length ? reply.targets : chat.lastEditTargets, instruction: message },
       { loaded: { project, plan }, chat }
     )
     return { handled: !needsPlan }

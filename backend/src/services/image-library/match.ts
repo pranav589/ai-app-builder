@@ -93,3 +93,53 @@ export async function findLibraryImage(
 
   return null
 }
+
+/** "flat white, ceramic cup on a wooden table" -> subject "flat white", setting "ceramic cup on a wooden table". */
+export function splitDescription(description: string): { subject: string; setting: string } {
+  const i = description.indexOf(",")
+  return i < 0 ? { subject: description.trim(), setting: "" } : { subject: description.slice(0, i).trim(), setting: description.slice(i + 1).trim() }
+}
+
+/** A photo of a person is always written "portrait headshot, female|male" (the avatar library's own tags). */
+export const isPortrait = (description: string) => /^portrait headshot\b/i.test(description.trim())
+
+/**
+ * Finds a library image for a model-written description. Every word of the subject must match (Postgres ANDs
+ * and stems them, so "shoes" finds "shoe"); the setting words only decide which match ranks first. A match on
+ * just one shared word puts a table lamp on "marble side table", so a miss is preferred: a miss gets a
+ * generated photo instead. A portrait needs its gender word too and searches `avatars` only.
+ */
+export async function findLibraryImageByDescription(
+  description: string,
+  usedIds?: Set<string>,
+  category?: string
+): Promise<MatchedImage | null> {
+  const portrait = isPortrait(description)
+  const { subject } = splitDescription(description)
+  const required = tokenizeQuery(portrait ? description : subject, "")
+  if (!required.length) return null
+
+  const all = tokenizeQuery(description, "")
+  const hardCategory = portrait ? "avatars" : isImageLibraryCategory(category) ? category : undefined
+  const must = sql`websearch_to_tsquery('english', ${required.join(" ")})`
+  const rank = sql`ts_rank(${imageLibrary.search}, websearch_to_tsquery('english', ${all.join(" OR ")}))`
+
+  try {
+    const conditions = [sql`${imageLibrary.search} @@ ${must}`]
+    if (hardCategory) conditions.push(sql`${imageLibrary.category} = ${hardCategory}`)
+    const candidates = await db
+      .select({ id: imageLibrary.id, url: imageLibrary.url })
+      .from(imageLibrary)
+      .where(and(...conditions))
+      .orderBy(sql`${rank} desc`)
+      .limit(20)
+    for (const c of candidates) {
+      if (usedIds?.has(c.id)) continue
+      usedIds?.add(c.id)
+      return { id: c.id, url: c.url }
+    }
+  } catch (e) {
+    console.warn("Image library lookup failed:", e instanceof Error ? e.message : e)
+  }
+  return null
+}

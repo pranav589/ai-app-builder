@@ -23,7 +23,8 @@ vi.mock("@/db", () => ({
   },
 }))
 
-const { findLibraryImage, tokenizeQuery, MIN_RANK_THRESHOLD } = await import("@/lib/image-library/match")
+const matchModule = await import("@/lib/image-library/match")
+const { findLibraryImage, tokenizeQuery, MIN_RANK_THRESHOLD } = matchModule
 
 beforeEach(() => {
   mockSelect.mockClear()
@@ -133,5 +134,40 @@ describe("findLibraryImage", () => {
 
     const match = await findLibraryImage("Running Shoes", "Products")
     expect(match).toBeNull()
+  })
+})
+
+describe("findLibraryImageByDescription", () => {
+  const { findLibraryImageByDescription, splitDescription, isPortrait } = matchModule
+
+  it("splits a description into subject and setting", () => {
+    expect(splitDescription("flat white, ceramic cup on a wooden table")).toEqual({ subject: "flat white", setting: "ceramic cup on a wooden table" })
+    expect(splitDescription("kettlebell")).toEqual({ subject: "kettlebell", setting: "" })
+  })
+
+  it("knows a portrait request", () => {
+    expect(isPortrait("portrait headshot, female")).toBe(true)
+    expect(isPortrait("flat white, ceramic cup")).toBe(false)
+  })
+
+  it("returns the best unused match and remembers it", async () => {
+    mockLimit.mockResolvedValue([
+      { id: "a", url: "https://ik.imagekit.io/lib/a.jpg" },
+      { id: "b", url: "https://ik.imagekit.io/lib/b.jpg" },
+    ])
+    const used = new Set<string>(["a"])
+    expect(await findLibraryImageByDescription("flat white, ceramic cup", used, "coffee")).toEqual({ id: "b", url: "https://ik.imagekit.io/lib/b.jpg" })
+    expect(used.has("b")).toBe(true)
+    expect(await findLibraryImageByDescription("flat white, ceramic cup", used, "coffee")).toBeNull()
+  })
+
+  it("is a miss when the query has no usable words, without touching the database", async () => {
+    expect(await findLibraryImageByDescription("the and, in on", undefined)).toBeNull()
+    expect(mockSelect).not.toHaveBeenCalled()
+  })
+
+  it("treats a database error as a miss", async () => {
+    mockLimit.mockRejectedValue(new Error("down"))
+    expect(await findLibraryImageByDescription("flat white, cup", undefined)).toBeNull()
   })
 })

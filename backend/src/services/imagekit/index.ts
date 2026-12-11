@@ -286,11 +286,14 @@ export async function uploadToImageKit({
   fileName,
   folder = "/appforge",
   tags = ["appforge", "ai-generated"],
+  uniqueFileName = true,
 }: {
   file: string | Buffer
   fileName?: string
   folder?: string
   tags?: string[]
+  /** false keeps `fileName` exactly (and overwrites a file of that name), so the URL is known before the upload. */
+  uniqueFileName?: boolean
 }): Promise<{ url: string; fileId: string; name: string; thumbnailUrl?: string }> {
   const { privateKey, urlEndpoint } = getImageKitConfig()
 
@@ -322,7 +325,7 @@ export async function uploadToImageKit({
 
   formData.append("fileName", safeFileName)
   formData.append("folder", folder)
-  formData.append("useUniqueFileName", "true")
+  formData.append("useUniqueFileName", String(uniqueFileName))
   if (tags && tags.length) {
     formData.append("tags", tags.join(","))
   }
@@ -355,68 +358,4 @@ export async function uploadToImageKit({
     name: data.name,
     thumbnailUrl: data.thumbnailUrl,
   }
-}
-
-/**
- * Preset styles for AI image generation.
- */
-export const AI_IMAGE_STYLES: Record<string, string> = {
-  photo: "photorealistic, cinematic lighting, ultra-detailed 8k, professional photography",
-  minimal3d: "clean modern 3D render, minimalist pastel colors, smooth claymorphism, soft ambient shadows",
-  illustration: "modern app vector illustration, vibrant, stylish, flat design, clean geometry",
-  isometric: "isometric 3D view, clean studio lighting, detailed miniature aesthetic, modern tech",
-  cyberpunk: "vibrant neon cyberpunk, glowing accents, dark moody background, futuristic aesthetic",
-  watercolor: "soft organic watercolor painting, delicate brushstrokes, artistic, calming palette",
-}
-
-/**
- * Generates an AI image based on user prompt, uploads it to ImageKit, and returns the ImageKit URL.
- *
- * Image generation is delegated to pollinations.ai (free, no API key): the
- * project's own AI_BASE_URL gateway is chat-completions only (lib/agent/config.ts),
- * so an images/generations call there is never actually supported.
- */
-export async function generateAiImage(
-  prompt: string,
-  styleKey?: string
-): Promise<{ url: string; prompt: string }> {
-  const trimmed = prompt.trim()
-  if (!trimmed) throw new Error("Prompt is required for AI image generation.")
-
-  const styleModifier = styleKey && AI_IMAGE_STYLES[styleKey] ? `, ${AI_IMAGE_STYLES[styleKey]}` : ""
-  const fullPrompt = `${trimmed}${styleModifier}`
-
-  const seed = Math.floor(Math.random() * 1000000)
-  const sourceImageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-    fullPrompt
-  )}?width=1024&height=1024&nologo=true&seed=${seed}`
-
-  // Without real credentials, skip the network entirely: uploadToImageKit's
-  // own no-key branch hands the pollinations URL straight back as "url".
-  if (!isImageKitConfigured()) {
-    const uploaded = await uploadToImageKit({
-      file: sourceImageUrl,
-      fileName: `ai_${Date.now()}.jpg`,
-      folder: "/appforge/ai-generated",
-      tags: ["appforge", "ai-generated", styleKey || "general"],
-    })
-    return { url: uploaded.url, prompt: trimmed }
-  }
-
-  // Fetched here rather than handed to ImageKit as a URL to fetch itself:
-  // pollinations.ai generates synchronously (can take 10s+), which ImageKit's
-  // own URL-fetch-on-upload frequently times out on ("not able to download
-  // file from url"), so the upload would intermittently fail for no fault of
-  // the image itself. A generous timeout here covers that generation time.
-  const imgRes = await fetch(sourceImageUrl, { signal: AbortSignal.timeout(60_000) })
-  if (!imgRes.ok) throw new Error(`pollinations.ai image generation failed (${imgRes.status})`)
-  const bytes = Buffer.from(await imgRes.arrayBuffer())
-
-  const uploaded = await uploadToImageKit({
-    file: bytes,
-    fileName: `ai_${Date.now()}.jpg`,
-    folder: "/appforge/ai-generated",
-    tags: ["appforge", "ai-generated", styleKey || "general"],
-  })
-  return { url: uploaded.url, prompt: trimmed }
 }

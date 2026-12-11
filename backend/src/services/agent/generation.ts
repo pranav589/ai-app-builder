@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm"
 import { db, messages } from "@/db"
 import { readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
 import { emptyDataModel, normalizeDataModel, withSeeds, type DataModel } from "@app/shared/app-runtime/data-model"
+import { blankImageDescriptions } from "@app/shared/app-runtime/image-fields"
 import { asMotionLevel, baseThemeFromPlan, fallbackThemes, normalizeThemes, type AppTheme, type MotionLevel, type ThemePackage } from "@app/shared/app-runtime/theme"
 import { autoImport, checkFile, projectExports, screenPath, type ProjectFiles } from "@app/shared/app-project/project"
 import { undefinedNames } from "@/lib/app-project/analyze"
@@ -90,7 +91,8 @@ async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: st
   const thin = data.collections.filter((c) => c.seed.length <= 1)
   const schema = data
   const seeded = thin.length ? foundationCall(run, plan, "seeds", designDoc, { ...schema, collections: thin }).then((r) => withSeeds(schema, r?.data)) : Promise.resolve(schema)
-  return { data, motion, seeded }
+  // Screens start from the schema's example records, where an image description would show as a broken photo.
+  return { data: blankImageDescriptions(data), motion, seeded }
 }
 
 /**

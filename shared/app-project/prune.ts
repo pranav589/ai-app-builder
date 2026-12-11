@@ -6,6 +6,9 @@
 // notifications, etc. Most apps use only a few of these, so left unpruned
 // every export ships permissions and native modules it never calls.
 //
+// The animation module (@/animation) and its Lottie packages are optional the same way, but are
+// decided by an import of the module rather than of the package, since the module itself imports them.
+//
 // Scoped to the packages that are purely opt-in from AI-written screen code.
 // The rest of the template (reanimated, worklets, gesture-handler,
 // vector-icons, safe-area-context, async-storage, zustand) back the platform
@@ -16,6 +19,7 @@
 // based on "is it imported" would never fire for a real app and risks a
 // false negative that breaks the build, so they're left alone.
 
+import { ANIMATION_MODULE, ANIMATION_PACKAGES, ANIMATION_PATH } from "@app/shared/animation/catalog"
 import { importsOf, isCodeFile, type ProjectFiles } from "./project"
 
 /** Packages generated screens opt into individually, each tied to one capability. */
@@ -70,7 +74,14 @@ export function usedPackageRoots(files: ProjectFiles): Set<string> {
 
 type PackageJsonShape = { dependencies?: Record<string, string>; [key: string]: unknown }
 
-function pruneDependencies(source: string, used: Set<string>): string {
+/** True when app code (not the animation module itself) imports "@/animation". */
+function usesAnimation(files: ProjectFiles): boolean {
+  return Object.entries(files).some(
+    ([path, code]) => isCodeFile(path) && !path.startsWith("animation/") && importsOf(code).some((spec) => spec === ANIMATION_MODULE || spec.startsWith(ANIMATION_MODULE + "/"))
+  )
+}
+
+function pruneDependencies(source: string, used: Set<string>, animation: boolean): string {
   let pkg: PackageJsonShape
   try {
     pkg = JSON.parse(source) as PackageJsonShape
@@ -80,6 +91,11 @@ function pruneDependencies(source: string, used: Set<string>): string {
   if (!pkg.dependencies) return source
   const dependencies = { ...pkg.dependencies }
   for (const name of Object.keys(OPTIONAL_PACKAGES)) if (name in dependencies && !used.has(name)) delete dependencies[name]
+  // The animation packages go the other way too: a project built before the module existed has none until a screen first uses it.
+  for (const [name, version] of Object.entries(ANIMATION_PACKAGES)) {
+    if (!animation) delete dependencies[name]
+    else dependencies[name] ??= version
+  }
   return JSON.stringify({ ...pkg, dependencies }, null, 2) + "\n"
 }
 
@@ -112,8 +128,10 @@ function pruneAppJsonPlugins(source: string, used: Set<string>): string {
  */
 export function pruneProject(files: ProjectFiles, usage: ProjectFiles = files): ProjectFiles {
   const used = usedPackageRoots(usage)
+  const animation = usesAnimation(usage)
   const out = { ...files }
-  if (out["package.json"]) out["package.json"] = pruneDependencies(out["package.json"], used)
+  if (!animation) delete out[ANIMATION_PATH]
+  if (out["package.json"]) out["package.json"] = pruneDependencies(out["package.json"], used, animation)
   if (out["app.json"]) out["app.json"] = pruneAppJsonPlugins(out["app.json"], used)
   return out
 }

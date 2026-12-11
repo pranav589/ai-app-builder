@@ -3,12 +3,20 @@
 // the AI-written screens are executed.
 
 import type { GateResult, Workspace } from "@app/shared/verify/types"
-import { renderInWindow, warmWindow } from "./render-core"
+import { outlineInWindow, renderInWindow, warmWindow } from "./render-core"
 
-export type RenderJob = { id: number; ws: Workspace; changed?: string[]; crashFirstScreen: boolean } | { id: number; warm: true }
+export type RenderJob = { id: number; ws: Workspace; changed?: string[]; crashFirstScreen: boolean } | { id: number; warm: true } | { id: number; outline: { ws: Workspace; screenPath: string } }
 export type RenderReply = { id: number; result: GateResult }
+export type OutlineReply = { id: number; outline: string }
 
 process.on("message", (job: RenderJob) => {
+  if ("outline" in job) {
+    outlineInWindow(job.outline.ws, job.outline.screenPath).then(
+      (outline) => process.send?.({ id: job.id, outline } satisfies OutlineReply),
+      () => process.send?.({ id: job.id, outline: "" } satisfies OutlineReply)
+    )
+    return
+  }
   if ("warm" in job) {
     const done = (ok: boolean) => process.send?.({ id: job.id, result: { gate: "render", ok, ms: 0, diagnostics: [] } } satisfies RenderReply)
     warmWindow().then(() => done(true), () => done(false))

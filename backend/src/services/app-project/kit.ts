@@ -89,7 +89,7 @@ export type ProgressBarProps = { value: number; tone?: Tone }
 export type SearchFieldProps = { value: string; onChangeText: (text: string) => void; placeholder?: string; onSubmit?: () => void }
 export type TextFieldProps = { label: string; value: string; onChangeText: (text: string) => void; placeholder?: string; keyboard?: "default" | "number" | "email"; multiline?: boolean }
 export type ToggleProps = { label: string; value: boolean; onValueChange: (value: boolean) => void; description?: string }
-export type EmptyStateProps = { title: string; message?: string; icon?: IconName; action?: { label: string; onPress: () => void } }
+export type EmptyStateProps = { title: string; message?: string; icon?: IconName; art?: React.ReactNode; action?: { label: string; onPress: () => void } }
 export type BadgeProps = { label: string; tone?: Tone }
 export type IconProps = { name: IconName; size?: number; tone?: Tone }
 export type SectionProps = { title: string; children?: React.ReactNode; action?: { label: string; onPress: () => void } }
@@ -221,7 +221,8 @@ export function ListScreen<T>({ data, sections, renderItem, keyExtractor, header
         keyExtractor={keyExtractor}
         renderItem={({ item, index }) => renderItem(item, index)}
         renderSectionHeader={({ section }) => (
-          <View style={{ backgroundColor: t.colors.background, paddingTop: t.spacing.sm, paddingBottom: t.spacing.xs }}>
+          // With padded={false} the rows are full-bleed and the screen pads its own; the heading is the kit's, so it keeps the screen margin itself.
+          <View style={{ backgroundColor: t.colors.background, paddingTop: t.spacing.sm, paddingBottom: t.spacing.xs, paddingHorizontal: padded ? 0 : t.spacing.lg }}>
             <RNText style={[TYPE.heading, { color: t.colors.text }]}>{section.title}</RNText>
           </View>
         )}
@@ -430,13 +431,15 @@ export function Toggle({ label, value, onValueChange, description, ...rest }: To
   )
 }
 
-export function EmptyState({ title, message, icon = "star-outline", action, ...rest }: EmptyStateProps) {
+export function EmptyState({ title, message, icon = "star-outline", art, action, ...rest }: EmptyStateProps) {
   const t = useTheme()
   return (
     <View {...rest} style={{ alignItems: "center", gap: t.spacing.sm, paddingVertical: t.spacing.xxl }}>
-      <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: t.colors.primarySoft, alignItems: "center", justifyContent: "center", marginBottom: t.spacing.sm }}>
-        <Ionicons name={icon} size={32} color={t.colors.primary} />
-      </View>
+      {art ?? (
+        <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: t.colors.primarySoft, alignItems: "center", justifyContent: "center", marginBottom: t.spacing.sm }}>
+          <Ionicons name={icon} size={32} color={t.colors.primary} />
+        </View>
+      )}
       <RNText style={[TYPE.heading, { color: t.colors.text }]}>{title}</RNText>
       {message ? <RNText style={[TYPE.callout, { color: t.colors.textMuted, textAlign: "center" }]}>{message}</RNText> : null}
       {action ? <Button label={action.label} onPress={action.onPress} /> : null}

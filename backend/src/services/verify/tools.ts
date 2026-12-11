@@ -92,8 +92,19 @@ export const askQuestionTool = tool({
   execute: record("ask_question"),
 })
 
+export const reportChangeParams = z.object({
+  summary: z.string().min(1).describe("One plain sentence for the person (not an engineer): what they will now see or be able to do differently. No file names, code or component names."),
+  outcome: z.enum(["done", "partly", "cannot"]).describe("done: everything asked is now in place. partly: some of it could not be done (say what in the summary). cannot: none of it can be done, so no files were changed (say why, and the closest thing you can offer, in the summary)."),
+})
+export const reportChangeTool = tool({
+  name: "report_change",
+  description: "Call once, in the same turn as the file tools, to tell the person what changed in words they'd use. Never call it alone unless outcome is cannot.",
+  parameters: reportChangeParams,
+  execute: record("report_change"),
+})
+
 /** The coder's full tool set. */
-export const CODER_TOOLS = [writeFileTool, editFileTool, deleteFileTool, patchManifestTool, askQuestionTool]
+export const CODER_TOOLS = [writeFileTool, editFileTool, deleteFileTool, patchManifestTool, reportChangeTool, askQuestionTool]
 
 /** The written files from a log's write_file calls, in call order (a later call for the same path wins). Used by the shell, which only ever writes whole files. */
 export function toolCallsToFileMap(log: ToolCallLog): Record<string, string> {
@@ -109,6 +120,14 @@ export function toolCallsToFileMap(log: ToolCallLog): Record<string, string> {
  */
 export function toolCallsToChangeSet(log: ToolCallLog, intent = ""): { changeSet: ChangeSet; question?: string } {
   const files: FileChange[] = []
+  // The model's own sentence for the person; the last one wins, as a repair round may restate it.
+  let declined = false
+  for (const call of log) {
+    if (call.name !== "report_change") continue
+    const args = call.args as { summary: string; outcome?: string }
+    intent = args.summary.trim() || intent
+    declined = args.outcome === "cannot"
+  }
   let manifestPatch: JsonPatchOp[] = []
   let question: string | undefined
 
@@ -142,7 +161,7 @@ export function toolCallsToChangeSet(log: ToolCallLog, intent = ""): { changeSet
     }
   }
 
-  return { changeSet: { intent, manifestPatch, files }, question }
+  return { changeSet: { intent, ...(declined ? { declined } : {}), manifestPatch, files }, question }
 }
 
 /** A readable summary of a tool-call log, for the model's own conversational

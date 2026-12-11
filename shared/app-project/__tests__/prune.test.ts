@@ -124,3 +124,33 @@ describe("pruneProject", () => {
     expect(deps["@tanstack/react-query"]).toBeTruthy()
   })
 })
+
+describe("pruneProject: animation module", () => {
+  const withLottie = JSON.stringify({ name: "a", dependencies: { expo: "~58.0.25", "lottie-react-native": "~7.5.0", "@lottiefiles/dotlottie-react": "^0.13.5" } })
+  const withoutLottie = JSON.stringify({ name: "a", dependencies: { expo: "~58.0.25" } })
+  const module = { "animation/index.tsx": `import LottieView from "lottie-react-native"\n` }
+
+  it("drops the module and both packages when no app file imports it", () => {
+    const pruned = pruneProject({ "package.json": withLottie, ...module, "app/home.tsx": `import { View } from "react-native"\n` })
+    expect(JSON.parse(pruned["package.json"]).dependencies).toEqual({ expo: "~58.0.25" })
+    expect(pruned["animation/index.tsx"]).toBeUndefined()
+  })
+
+  it("keeps them when a screen imports @/animation", () => {
+    const pruned = pruneProject({ "package.json": withLottie, ...module, "app/home.tsx": `import { Animation } from "@/animation"\n` })
+    expect(JSON.parse(pruned["package.json"]).dependencies["lottie-react-native"]).toBe("~7.5.0")
+    expect(pruned["animation/index.tsx"]).toBeDefined()
+  })
+
+  it("adds the packages to a project built before the module existed", () => {
+    const pruned = pruneProject({ "package.json": withoutLottie, ...module, "app/home.tsx": `import { Animation } from "@/animation"\n` })
+    const deps = JSON.parse(pruned["package.json"]).dependencies
+    expect(deps["lottie-react-native"]).toBe("~7.5.0")
+    expect(deps["@lottiefiles/dotlottie-react"]).toBe("^0.13.5")
+  })
+
+  it("does not count the module's own imports as use", () => {
+    const pruned = pruneProject({ "package.json": withLottie, ...module })
+    expect(pruned["animation/index.tsx"]).toBeUndefined()
+  })
+})

@@ -6,7 +6,7 @@ import { KIT_PATH, KIT_SOURCE } from "@/lib/app-project/kit"
 import { KIT_EXPORTS, KIT_PROPS_REFERENCE, PLATFORM_KIT_FILES, platformKitUpdates } from "@/lib/app-project/platform-kits"
 import { fontsSource } from "@app/shared/app-project/fonts"
 import { typecheckGate } from "@/lib/verify/gates/typecheck"
-import { renderGate } from "@/lib/verify/gates/render"
+import { describeScreenLayout, renderGate } from "@/lib/verify/gates/render"
 import type { AppPlan } from "@app/shared/agent/types"
 import type { Workspace } from "@app/shared/verify/types"
 
@@ -127,7 +127,7 @@ export default function Home() {
   it("type-checks and mounts the image-led components and the design tokens", async () => {
     const code = `import * as React from "react"
 import { View } from "react-native"
-import { Screen, Hero, StatHero, MediaCard, Chip, HScroll, Avatar, AvatarStack, Rating, PriceTag, StickyCTA, Text, Card, useTokens } from "@/kit"
+import { Screen, Hero, StatHero, MediaCard, Photo, Chip, HScroll, Avatar, AvatarStack, Rating, PriceTag, StickyCTA, Text, Card, useTokens } from "@/kit"
 
 export default function Home() {
   const k = useTokens()
@@ -145,6 +145,9 @@ export default function Home() {
         <MediaCard title="Loft" subtitle="2 beds" badge="Guest favourite" overlay="$340" favorite={fav} onToggleFavorite={() => setFav(!fav)} meta={<Rating value={4.8} count={120} />} onPress={() => {}} />
         <Card variant="tinted"><Text variant="largeTitle">Hello</Text></Card>
         <Avatar name="Ana Silva" />
+        <Photo uri="https://ik.imagekit.io/x/appforge/generated/gen_1.jpg?tr=w-800,q-80" style={{ width: 80, height: 80, borderRadius: 12 }} />
+        <Photo style={{ width: 80, height: 80 }} icon="restaurant-outline" />
+        <MediaCard title="Pending" image="https://ik.imagekit.io/x/appforge/generated/gen_2.jpg?tr=w-800,q-80" />
         <View style={{ boxShadow: k.shadow.lg }} />
       </Screen>
       <StickyCTA label="Reserve" onPress={() => {}} leading={<PriceTag amount={129} prefix="$" unit="night" />} />
@@ -156,6 +159,62 @@ export default function Home() {
     const r = await typecheckGate(ws, undefined, "kit-test-media")
     expect(r.diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
+  }, 20000)
+
+  it("type-checks and mounts a full-bleed ListScreen with sections", async () => {
+    const code = `import { ListScreen, Text } from "@/kit"
+
+type Row = { id: string; name: string }
+const sections: { title: string; data: Row[] }[] = [
+  { title: "Ingredients", data: [{ id: "a", name: "Flour" }] },
+  { title: "Method", data: [{ id: "b", name: "Mix" }] },
+]
+
+export default function Home() {
+  return <ListScreen padded={false} sections={sections} keyExtractor={(r: Row) => r.id} renderItem={(r: Row) => <Text>{r.name}</Text>} />
+}
+`
+    const ws = baseWorkspace(code)
+    expect((await typecheckGate(ws, undefined, "kit-test-sections")).diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
+  }, 20000)
+
+  it("describes a full-bleed sectioned screen: headings sit at the same left edge as the rows", async () => {
+    const code = `import { ListScreen, Text } from "@/kit"
+
+type Row = { id: string; name: string }
+const sections: { title: string; data: Row[] }[] = [
+  { title: "Ingredients", data: [{ id: "a", name: "Flour" }] },
+]
+
+export default function Home() {
+  return <ListScreen padded={false} sections={sections} keyExtractor={(r: Row) => r.id} renderItem={(r: Row) => <View style={{ paddingHorizontal: 16 }}><Text>{r.name}</Text></View>} />
+}
+`.replace('import { ListScreen, Text }', 'import { View } from "react-native"\nimport { ListScreen, Text }')
+    const outline = await describeScreenLayout(baseWorkspace(code), "app/home.tsx")
+    const leftOf = (text: string) => Number(new RegExp(`"${text}" left (\\d+)`).exec(outline)?.[1])
+    expect(leftOf("Flour")).toBe(16)
+    expect(leftOf("Ingredients")).toBe(16)
+    expect(outline).toMatch(/Ingredients.*kit\/index\.tsx/)
+    expect(outline).toMatch(/Flour.*app\/home\.tsx/)
+  }, 20000)
+
+  it("describes gaps between children and image proportions", async () => {
+    const code = `import { View } from "react-native"
+import { Stack, Text, MediaCard } from "@/kit"
+
+export default function Home() {
+  return (
+    <View style={{ gap: 12 }}>
+      <Text>One</Text>
+      <MediaCard title="Card" aspectRatio={1.5} />
+    </View>
+  )
+}
+`
+    const outline = await describeScreenLayout(baseWorkspace(code), "app/home.tsx")
+    expect(outline).toMatch(/"One".* gap 12/)
+    expect(outline).toMatch(/ratio 1\.5/)
   }, 20000)
 
   it("type-checks and mounts with a custom font pairing, and an older project without a fonts module still works", async () => {

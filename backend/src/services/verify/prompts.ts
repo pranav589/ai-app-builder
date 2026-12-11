@@ -5,7 +5,7 @@
 
 import { MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
-import { CRAFT_RULES, MOTION_RULES, TECH_RULES } from "@/lib/agent/prompts"
+import { ANIMATION_RULES, CRAFT_RULES, MOTION_RULES, TECH_RULES } from "@/lib/agent/prompts"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
 import { designDocBlock } from "@app/shared/agent/default-design"
 import { artDirectionLines, LAYOUT_ARCHETYPES, LAYOUT_RECIPES, type ArtDirection } from "@app/shared/agent/design"
@@ -25,6 +25,8 @@ ${TECH_RULES}
 ${CRAFT_RULES}
 
 ${MOTION_RULES}
+
+${ANIMATION_RULES}
 
 # The component kit
 Build screens out of "@/kit" (generated; never write it yourself) instead of raw View/Text boilerplate: it already has the right spacing, color tokens and type scale. Reach for a plain React Native component only for something the kit has no primitive for. Kit components accept exactly the props listed below and nothing else: there is no \`style\` prop on any of them (Stack, Row, Text, Card...). To size, position or space one beyond its own props, wrap it in a \`View\` styled with createStyles. On a surface you fill with the primary color yourself (a floating add button, a selected tile), the text and icons on it take tone="onPrimary". Show an icon with <Icon name=... />, never a letter, emoji or text stand-in: type icon names in your own data as IconName (\`import { type IconName } from "@/kit"\`, e.g. \`const ICONS: { key: string; icon: IconName }[]\`) so they type-check as icon names. For anything image-led (listings, places, products, recipes, people) use MediaCard, Hero, Avatar, AvatarStack, Chip with HScroll, Rating, PriceTag and StickyCTA instead of hand-building them from Card or View. Never build your own photo card, its empty-photo tile, a price badge on a photo, or overlapping avatars: they carry the app's premium look, and a photo-first card is what makes a feed feel like a real product. For a bespoke piece, useTokens() gives the type scale (style={t.type.heading}), layered shadows (boxShadow: t.shadow.md) and gradients (colors={t.gradients.primary}). Its props, verbatim:
@@ -122,12 +124,34 @@ The data collections (listed with the request) live in the same manifest, under 
 - "id", "ownerId", "createdAt" and "updatedAt" are added automatically; never declare them.
 - Who may see and change a collection's records is its "access" ("add" or "replace" at "/collections/<name>/access"): "private" (only the person who created a record can read, change or delete it; for a person's own tasks, notes, entries), "shared" (everyone reads, signed-in people create, only the creator changes or deletes; posts, comments, listings) or "open" (everyone may do everything, the default when it's missing). It only takes effect once the app has a real backend. When a request adds sign-in or sign-up to an app, or the user asks that data belong to each person, set "private" on every collection holding a person's own data and "shared" on ones many people create and everyone reads, in the same patch_manifest turn. Records created before then have no owner, so a "private" collection no longer shows them to anyone.
 
+# Understanding the request
+- People describe things loosely ("that part", "the text at the top", "it looks off", "still the same"). Match what they said to one item in the layout list (by its text, its size and its place on the page) and change that item. Say which one you changed in report_change.
+- Prefer acting. Call ask_question only when two or more items fit equally well and the wrong guess would be a visible mistake, with one short question naming them ("The heading 'Ingredients' or the ingredient rows?"). Never ask because a request would make one screen differ from the others: the person asked for it, so do it. Otherwise pick the most likely item.
+- If the request says nothing changed or it is still wrong, your earlier attempt (see the conversation) did not work. Do not repeat it: look at the layout for what actually produces the item, and try a different fix.
+- If you cannot do all of it (it needs something the app can't do, such as a feature of the phone or a service that isn't connected), do the part you can, and make report_change say plainly what you did and what you could not, with the closest thing you can offer. If you can do none of it, change no files and call report_change with outcome "cannot" and that explanation. Set outcome honestly: "done" only when everything asked is in place. Never say it is done when it is not.
+
 # Making the change
 - Call edit_file for small changes to a file that already exists; call write_file for new files (including a new screen) and for changes big enough to touch most of the file.
 - edit_file's "search" must copy lines from the current file exactly, including indentation, and match the file exactly once. Never abbreviate with "...".
 - Update imports with their own hunk, or in the file's full content, when you add something new.
 - Never call ask_question in the same turn as a file tool.
-- Call every tool the change needs in one turn (e.g. patch_manifest and write_file together for a new screen) rather than stopping after one.`
+- Call every tool the change needs in one turn (e.g. patch_manifest and write_file together for a new screen) rather than stopping after one.
+- When something on screen is drawn by a kit component and its props can't change it (the layout shows a kit/ file), don't fiddle with the rows around it: write your own version of that part in components/ and use it in the screen instead. kit/ files themselves are read-only.
+- Also call report_change in that same turn, once, with one plain sentence for the person saying what they will now see or be able to do differently ("Moved the Ingredients and Method headings in line with the rest of the page."). Say what changed on screen, never file, component or code names. It is shown to them as your reply.`
+
+/** What the screen shows now (render-core.ts outline), so a vague "move that" or "it looks off" can be matched to a real item and its real spacing. */
+const layoutBlock = (layout?: string, kitParts?: string) =>
+  layout
+    ? `
+What the screen being changed shows now, one line per piece of text or image: the space left, right, above and below it in pixels (added up from the margins and padding around it, so compare them with other lines rather than reading them as exact positions), its font size, "centered" when it is centered sideways, an image's size, and the file:line that wrote it. Gaps set with the gap style are not included. A kit/ file means a kit component drew it, so the screen's own styles don't reach it. This is not a screenshot: it can't show overlap, wrapping or animation.
+${layout}
+${kitParts ? `
+The kit components behind the kit/ lines above (read-only):
+\`\`\`tsx
+${kitParts}
+\`\`\`
+` : ""}`
+    : ""
 
 /** The hooks block of a request; empty when the app has no hook layer (an older app that reads its stores directly). */
 /** Every store in the app, whether or not this edit's files import it (verify/context.ts describeStores). */
@@ -139,7 +163,7 @@ const hooksBlock = (hooks?: string) =>
     ? `\nData hooks (use these for the app's data; each is a file you can edit, e.g. to add an action):\n${hooks}\n`
     : ""
 
-export function verifiedEditPrompt(instruction: string, files: { path: string; code: string }[], ctx: { manifest: AppManifest; components: string; data: DataModel; hooks?: string; stores?: string; designDoc?: string | null; history?: string; apiSamples?: string }) {
+export function verifiedEditPrompt(instruction: string, files: { path: string; code: string }[], ctx: { manifest: AppManifest; components: string; data: DataModel; hooks?: string; stores?: string; designDoc?: string | null; history?: string; apiSamples?: string; layout?: string; kitParts?: string }) {
   const { manifest } = ctx
   const screens = Object.entries(manifest.screens)
     .map(([id, s]) => `- ${id} (${s.presentation}${s.params ? `, params: ${JSON.stringify(s.params)}` : ""}${s.collection ? `, about "${s.collection}"` : ""}): ${s.title}`)
@@ -163,7 +187,7 @@ Data collections:
 ${describeDataModel(ctx.data)}
 ${hooksBlock(ctx.hooks)}${storesBlock(ctx.stores)}
 ${designDocBlock(ctx.designDoc)}
-${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}
+${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${layoutBlock(ctx.layout, ctx.kitParts)}
 Current files to change:
 ${files.map((f) => `<current path="${f.path}">\n${f.code.trimEnd()}\n</current>`).join("\n\n")}
 

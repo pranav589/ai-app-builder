@@ -6,7 +6,9 @@ import { projectExports } from "@app/shared/app-project/project"
 import { ensureManifest } from "@app/shared/manifest/migrate"
 import { describeExistingDataLayer, missingAuthLayer } from "@/lib/app-project/data-layer"
 import { coderAdapter } from "@/lib/verify/coder"
-import { describeStores, selectFiles } from "@/lib/verify/context"
+import { asksAboutLook, changeEvidence, describeStores, kitPartsBehind, sameLayout, selectFiles } from "@/lib/verify/context"
+import { groundReply } from "@/lib/verify/reply-check"
+import { describeScreenLayout } from "@/lib/verify/gates/render"
 import { verifiedEditPrompt } from "@/lib/verify/prompts"
 import type { PendingEdit } from "@/lib/verify/router"
 import { runChange } from "@/lib/verify/run"
@@ -19,6 +21,7 @@ import type { LiveRun } from "./registry"
 import { emitAttempts, verifyDebugFail, withCurrentPlatform } from "./verify-glue"
 import { apiSamplesFor } from "../api-probe/sample"
 import { logTiming } from "../timing"
+import { withUsageContext } from "../usage/context"
 
 /**
  * The edit path: builds a Workspace from the AppDoc, runs the change
@@ -59,15 +62,27 @@ export async function runVerifiedEdit(
     else if (!t.includes("/") || /^app\//.test(t)) unknownScreen = true
   }
   if (opts.escalate && unknownScreen) return { needsPlan: true }
+  if (!targetPaths.size && ready.length > 1) {
+    // Guessing a screen would change the wrong one; a vague request about "the page" gets a question instead.
+    const msg = await saveMessage(projectId, { sender: "assistant", kind: "standard", text: `Which screen do you mean? ${ready.map((s) => s.name).join(", ")}` })
+    run.emit({ type: "message_done", message: msg })
+    await setPhase(projectId, "ready")
+    run.emit({ type: "phase", phase: "ready" })
+    return { needsPlan: false }
+  }
   if (!targetPaths.size && ready[0]) targetPaths.add(ready[0].path!)
   const nameOf = (path: string) => ready.find((s) => s.path === path)?.name ?? path.split("/").pop()!.replace(/\.\w+$/, "")
   const label = [...targetPaths].map(nameOf).join(", ")
 
   run.emit({ type: "status", text: `Editing ${label}`, since: Date.now() })
-  const prompt = verifiedEditPrompt(
-    edit.instruction,
-    selectFiles(ws, [...targetPaths]),
-    {
+  // What the first target screen looks like now; the coder can't see rendering, and a vague request is matched against it.
+  const layoutPath = [...targetPaths].find((p) => p.startsWith("app/"))
+  const tLayout = Date.now()
+  const layout = layoutPath ? await describeScreenLayout(ws, layoutPath) : ""
+  logTiming(projectId, "edit-layout", Date.now() - tLayout, `lines=${layout ? layout.split("\n").length : 0}`)
+  const apiSamples = await apiSamplesFor(edit.instruction)
+  const buildPrompt = (w: typeof ws, screenLayout: string) =>
+    verifiedEditPrompt(edit.instruction, selectFiles(w, [...targetPaths]), {
       manifest,
       components: Object.entries(projectExports(ws.files)).map(([n, e]) => `${n} (${e.module})`).join(", "),
       data: doc.data ?? emptyDataModel(),
@@ -75,27 +90,59 @@ export async function runVerifiedEdit(
       stores: describeStores(ws.files),
       designDoc: project.designDoc,
       history: chat.block,
-      apiSamples: await apiSamplesFor(edit.instruction),
-    }
-  )
+      apiSamples,
+      layout: screenLayout,
+      kitParts: kitPartsBehind(screenLayout, w),
+    })
+  const prompt = buildPrompt(ws, layout)
 
   logTiming(projectId, "edit-context", Date.now() - t0, `targets=${label} prompt_chars=${prompt.length}`)
   const tChange = Date.now()
-  const result = await runChange(ws, prompt, coderAdapter, {
-    debugFail: verifyDebugFail(),
-    projectKey: projectId,
-    onState: (state) => {
-      run.emit({ type: "run_state", state })
-      run.emit({ type: "status", text: state === "repairing" ? `Fixing ${label}` : `Editing ${label}`, since: Date.now() })
-    },
-  })
+  const attempt = (w: typeof ws, p: string) =>
+    runChange(w, p, coderAdapter, {
+      debugFail: verifyDebugFail(),
+      projectKey: projectId,
+      onState: (state) => {
+        run.emit({ type: "run_state", state })
+        run.emit({ type: "status", text: state === "repairing" ? `Fixing ${label}` : `Editing ${label}`, since: Date.now() })
+      },
+    })
+  let result = await attempt(ws, prompt)
   emitAttempts(run, result.attempts)
+
+  // Check: a change that leaves the screen looking exactly as before is usually a miss (the wrong item, or edits that
+  // don't reach what was asked about), so the model sees that and gets one more go. Retries are not billed to the person.
+  let looksSame = false
+  // A change that touched nothing but explained why (the request can't be done) is the answer, not a miss.
+  if (result.state === "committed" && layoutPath && layout && !result.declined) {
+    const sameAsBefore = async (w: typeof ws) => sameLayout(await describeScreenLayout(w, layoutPath), layout)
+    looksSame = await sameAsBefore(result.ws)
+    // An edit that isn't about looks ("save it when I tap") legitimately leaves the layout alone, so only a no-op is retried then.
+    if ((looksSame && asksAboutLook(edit.instruction)) || !result.changed.length) {
+      const note = `\n\nYour previous attempt left the screen looking exactly as before${result.changed.length ? "" : " (it changed nothing)"}. Look at the layout again: find the item the request means, and change what actually produces it. If the request was not about how the screen looks, make the change it does ask for.`
+      const retry = await withUsageContext({ repair: true }, () => attempt(result.state === "committed" ? result.ws : ws, buildPrompt(result.state === "committed" ? result.ws : ws, layout) + note))
+      emitAttempts(run, retry.attempts)
+      if (retry.state === "committed") {
+        result = retry
+        looksSame = await sameAsBefore(result.ws)
+      }
+    }
+  }
   logTiming(projectId, "edit-change", Date.now() - tChange, `attempts=${result.attempts.length} state=${result.state}`)
 
   if (result.state === "needs_user") {
     // The person's reply is an answer to this, not a new request: the router resumes the edit from it.
     const pendingEdit: PendingEdit = { instruction: edit.instruction, targets: [...targetPaths] }
     const msg = await saveMessage(projectId, { sender: "assistant", kind: "standard", text: result.message, meta: { pendingEdit } })
+    run.emit({ type: "message_done", message: msg })
+    await setPhase(projectId, "ready")
+    run.emit({ type: "phase", phase: "ready" })
+    return { needsPlan: false }
+  }
+
+  if (!result.changed.length) {
+    // Never report a no-op as done: nothing was committed. Only a model that said outright it can't do this is quoted; one that claimed success without changing a file is not believed.
+    const msg = await saveMessage(projectId, { sender: "assistant", kind: "standard", text: (result.declined && result.intent) || "I couldn't work out how to make that change, so nothing is different. Could you tell me which part of the screen you mean, or what it should look like?" })
     run.emit({ type: "message_done", message: msg })
     await setPhase(projectId, "ready")
     run.emit({ type: "phase", phase: "ready" })
@@ -126,7 +173,14 @@ export async function runVerifiedEdit(
   // in the Versions panel instead of surfacing it where the user is looking.
   // No target named means the router couldn't tell which screen it meant, so there is nothing to compare against.
   const change = summarizeChange({ changed: result.changed, screens: ready.map((s) => ({ name: s.name, path: s.path })), targeted: edit.targets.length ? [...targetPaths] : [], version })
-  const [msg] = await Promise.all([saveMessage(projectId, { sender: "assistant", kind: "standard", text: result.intent || `Updated ${label}.`, version, meta: { change } }), setPhase(projectId, "ready")])
+  // What the edit was and which files it changed, so a follow-up ("still the same", "more") finds the same place (recent-chat.ts).
+  const meta = { change, edit: { instruction: edit.instruction.slice(0, 600), targets: result.changed } }
+  // The reply is the coder's own account of its change; a second look drops any claim the change doesn't back up.
+  // A visible change is its own evidence; the second look is for replies about changes the layout can't confirm.
+  const unconfirmed = looksSame || !layout
+  const layoutAfter = unconfirmed && layoutPath && result.intent ? await describeScreenLayout(result.ws, layoutPath) : ""
+  const reply = result.intent && unconfirmed ? await withUsageContext({ repair: true }, () => groundReply(edit.instruction, result.intent, changeEvidence(ws, result.ws, result.changed, layout, layoutAfter))) : result.intent
+  const [msg] = await Promise.all([saveMessage(projectId, { sender: "assistant", kind: "standard", text: (reply || `Updated ${label}.`) + (looksSame ? " I can't see any difference on the screen from this, so please check that it looks the way you wanted." : ""), version, meta }), setPhase(projectId, "ready")])
   run.emit({ type: "message_done", message: msg })
   run.emit({ type: "phase", phase: "ready" })
   return { needsPlan: false }

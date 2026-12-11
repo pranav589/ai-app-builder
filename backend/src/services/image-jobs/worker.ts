@@ -1,0 +1,82 @@
+import { uploadToImageKit } from "@/lib/imagekit"
+import { generateWithCloudflare, ImageQuotaError, SEED_PHOTO_STYLE } from "@/lib/imagekit/generate"
+import { saveGeneratedImage } from "@/lib/image-library"
+import { claimDueJobs, generatedFileName, generatedImageUrl, GENERATED_FOLDER, imageQueueEnabled, markDone, markFailed, MAX_ATTEMPTS, retryAt, type ClaimedJob } from "./queue"
+
+const CONCURRENCY = 3
+const POLL_MS = 5_000
+const RETRY_DELAY_S = [30, 120]
+const MINUTE_MS = 60_000
+
+let inflight = 0
+let ticking = false
+let started = false
+/** Cloudflare's free allowance resets at 00:00 UTC: after a daily-limit error nothing is claimed until then. */
+let pausedUntil = 0
+
+/** One minute past the next 00:00 UTC, the moment the daily free allowance is back. */
+export function nextQuotaReset(now: number): Date {
+  const d = new Date(now)
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) + MINUTE_MS)
+}
+
+async function generateAndUpload(job: ClaimedJob): Promise<void> {
+  const bytes = await generateWithCloudflare(`${job.description}, ${SEED_PHOTO_STYLE}`)
+  // uniqueFileName false: the app already holds this exact URL, so the file must land at exactly this path.
+  const uploaded = await uploadToImageKit({ file: bytes, fileName: generatedFileName(job.id), folder: GENERATED_FOLDER, tags: ["appforge", "generated-seed"], uniqueFileName: false })
+  await saveGeneratedImage({ jobId: job.id, imagekitFileId: uploaded.fileId, url: generatedImageUrl(job.id), description: job.description, category: job.category })
+}
+
+async function runJob(job: ClaimedJob): Promise<void> {
+  try {
+    await generateAndUpload(job)
+    await markDone(job.id)
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e)
+    if (e instanceof ImageQuotaError) {
+      pausedUntil = nextQuotaReset(Date.now()).getTime()
+      await retryAt(job.id, new Date(pausedUntil), message, true)
+      console.warn(`image jobs paused until ${new Date(pausedUntil).toISOString()}: ${message}`)
+    } else if (job.attempts >= MAX_ATTEMPTS) {
+      await markFailed(job.id, message)
+      console.warn(`image job ${job.id} failed for good: ${message}`)
+    } else {
+      await retryAt(job.id, new Date(Date.now() + RETRY_DELAY_S[job.attempts - 1] * 1000), message)
+    }
+  }
+}
+
+async function tick(): Promise<void> {
+  if (ticking || Date.now() < pausedUntil) return
+  ticking = true
+  try {
+    const free = CONCURRENCY - inflight
+    if (free <= 0) return
+    for (const job of await claimDueJobs(free)) {
+      inflight++
+      void runJob(job)
+        .catch((e) => console.error("image job bookkeeping failed", job.id, e))
+        .finally(() => {
+          inflight--
+          wakeImageWorker()
+        })
+    }
+  } catch (e) {
+    console.warn("image worker poll failed:", e instanceof Error ? e.message : e)
+  } finally {
+    ticking = false
+  }
+}
+
+/** Looks for due jobs now instead of at the next poll, e.g. right after a build queued some. */
+export function wakeImageWorker(): void {
+  if (started) void tick()
+}
+
+/** Starts the background poll; jobs live in the database, so a restart picks up whatever was left. No-op without Cloudflare and ImageKit. */
+export function startImageWorker(): void {
+  if (started || !imageQueueEnabled()) return
+  started = true
+  setInterval(() => void tick(), POLL_MS).unref()
+  void tick()
+}

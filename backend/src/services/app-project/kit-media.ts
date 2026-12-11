@@ -7,7 +7,7 @@ export const MEDIA_PATH = "kit/media.tsx"
 
 export const MEDIA_SOURCE = `// Platform module: image-led kit components. Import from "@/kit", never rewrite.
 import * as React from "react"
-import { ScrollView, Text as RNText, View } from "react-native"
+import { ScrollView, Text as RNText, View, type StyleProp, type ViewStyle } from "react-native"
 import { Image } from "expo-image"
 import { LinearGradient } from "expo-linear-gradient"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
@@ -23,6 +23,8 @@ type IconName = React.ComponentProps<typeof Ionicons>["name"]
 export type HeroProps = { title: string; subtitle?: string; image?: string; height?: number; rounded?: boolean; onPress?: () => void; onBack?: () => void; children?: React.ReactNode }
 /** Photo-first card for listings, places, products, recipes: image on top (4:3), title, one muted line, optional trailing meta (a Rating or PriceTag). Heart button when onToggleFavorite is set; badge is a small label over the photo's top-left, overlay a bolder one at its bottom-left (the price: overlay="$340"). With no image it shows a tinted tile with the icon, so never hand-build a photo card or its empty state. No border, no box: the photo is the card. */
 export type MediaCardProps = { title: string; subtitle?: string; image?: string; icon?: IconName; badge?: string; overlay?: string; meta?: React.ReactNode; favorite?: boolean; onToggleFavorite?: () => void; onPress?: () => void; width?: number; aspectRatio?: number }
+/** A photo that fills the box its style gives it (a width and height, or flex or aspectRatio, plus a borderRadius). Shows the theme gradient and the icon while uri is empty, still loading or failed, then fades the photo in. A photo the app is still waiting for retries by itself, so it can appear after the screen opens. Use it for any record's photo; never hand-build an Image with your own empty state. */
+export type PhotoProps = { uri?: string; icon?: IconName; style?: StyleProp<ViewStyle> }
 /** A pill for filters and categories. selected fills it with the primary color. */
 export type ChipProps = { label: string; selected?: boolean; icon?: IconName; onPress?: () => void }
 /** A horizontal scroller for ChipRow-style filters or a carousel of MediaCards (give each card a width, e.g. 240). Edge-to-edge needs the Screen padded={false}. */
@@ -44,13 +46,51 @@ export type StatHeroProps = { value: string | number; label: string; caption?: s
 const WHITE = "#fff"
 const GLASS = "rgba(255,255,255,0.92)"
 
+// Photos still being generated live under this path and 404 until their file is uploaded.
+const GENERATED_PHOTO = "/appforge/generated/"
+const RETRY_SECONDS = [5, 10, 20, 40, 60, 60, 60]
+
+/** The uri to show plus an onError that schedules the next try. A retry changes the query string: the CDN keeps a 404 it has already served for about half a minute, but a new URL is fetched fresh. */
+function useRetryingUri(uri?: string) {
+  const [state, setState] = React.useState({ uri, attempt: 0 })
+  const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  React.useEffect(() => () => clearTimeout(timer.current), [])
+  const attempt = state.uri === uri ? state.attempt : 0
+  const shown = uri && attempt > 0 ? uri + (uri.includes("?") ? "&" : "?") + "r=" + attempt : uri
+  const onError = () => {
+    const delay = RETRY_SECONDS[attempt]
+    if (!uri || !uri.includes(GENERATED_PHOTO) || delay === undefined) return
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => setState({ uri, attempt: attempt + 1 }), delay * 1000)
+  }
+  return { shown, onError }
+}
+
+function PhotoLayer({ uri }: { uri: string }) {
+  const { shown, onError } = useRetryingUri(uri)
+  return <Image source={{ uri: shown }} contentFit="cover" transition={200} onError={onError} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
+}
+
+// The gradient is always drawn under the photo: it is what shows while the photo loads, is being made, or fails.
 function Backdrop({ image, icon, gradient }: { image?: string; icon?: IconName; gradient: readonly [string, string] }) {
   const t = useTheme()
-  if (image) return <Image source={{ uri: image }} contentFit="cover" transition={200} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
   return (
-    <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" }}>
-      {icon ? <Ionicons name={icon} size={44} color={t.colors.primary} /> : null}
-    </LinearGradient>
+    <>
+      <LinearGradient colors={gradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" }}>
+        {icon ? <Ionicons name={icon} size={44} color={t.colors.primary} /> : null}
+      </LinearGradient>
+      {image ? <PhotoLayer uri={image} /> : null}
+    </>
+  )
+}
+
+export function Photo({ uri, icon = "image-outline", style, ...rest }: PhotoProps) {
+  const t = useTheme()
+  const k = useTokens()
+  return (
+    <View {...rest} style={[{ overflow: "hidden", backgroundColor: t.colors.surfaceAlt }, style]}>
+      <Backdrop image={uri} icon={icon} gradient={k.gradients.soft} />
+    </View>
   )
 }
 
