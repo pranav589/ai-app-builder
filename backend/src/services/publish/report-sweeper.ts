@@ -10,6 +10,7 @@ import { markUpdateFailed } from "./ota-updates"
 import { applySubmitReport } from "./submit.service"
 import { finishSubmission } from "./store-submissions"
 import { applyBuildReport, applyWebReport, type ReportPayload } from "./reports"
+import { reportError } from "../ops/monitoring"
 
 // Every publish workflow posts its result to Tendril, and also keeps it as a `tendril-report` run artifact. When the
 // post never arrived (an unreachable webhook URL, the backend restarting) this sweep finds the item still in
@@ -154,6 +155,7 @@ export async function sweepReports(): Promise<void> {
         if (outcome === "applied" || outcome === "failed") console.log(`report sweeper: ${item.label} ${outcome}`)
       } catch (e) {
         console.error(`report sweeper: checking ${item.label} failed`, e)
+        reportError(e)
       }
     }
   } finally {
@@ -163,6 +165,6 @@ export async function sweepReports(): Promise<void> {
 
 /** Started once the server listens (not in tests). */
 export function startReportSweeper() {
-  const timer = setInterval(() => void sweepReports().catch((e) => console.error("report sweeper failed", e)), SWEEP_EVERY_MS)
+  const timer = setInterval(() => void sweepReports().catch((e) => (console.error("report sweeper failed", e), reportError(e))), SWEEP_EVERY_MS)
   timer.unref()
 }

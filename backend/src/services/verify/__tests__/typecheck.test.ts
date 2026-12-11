@@ -147,6 +147,22 @@ export default function Home() {
     expect(r.diagnostics.some((d) => d.code === "TS18048" || d.code === "TS2339")).toBe(true)
   })
 
+  it("flags an expanded relation compared to an id, which empties the list", async () => {
+    const code = `import { Text } from "react-native"
+
+type Trip = { id: string; name: string }
+type Entry = { id: string; trip: string; readonly trip_?: Trip | null }
+
+export default function Home({ entries, trip }: { entries: Entry[]; trip: Trip }) {
+  const mine = entries.filter((e) => e.trip_ === trip.id)
+  return <Text>{mine.length}</Text>
+}
+`
+    const r = await typecheckGate(baseWorkspace(code), ["app/home.tsx"], PROJECT_KEY)
+    expect(r.ok).toBe(false)
+    expect(r.diagnostics.some((d) => d.code === "TS2367" && d.severity === "error")).toBe(true)
+  })
+
   it("passes when the lookup's undefined case is handled", async () => {
     const code = `import { Text } from "react-native"
 import { useHabit } from "@/stores/useHabitsStore"

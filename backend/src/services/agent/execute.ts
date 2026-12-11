@@ -14,6 +14,7 @@ import type { EditRequest } from "./protocol"
 import type { LiveRun } from "./registry"
 import { checkRequestedApis } from "./api-gate"
 import { logTiming } from "../timing"
+import { reportError } from "../ops/monitoring"
 import { withUsageContext } from "../usage/context"
 import { refreshDeviceBuild } from "../device/device.service"
 import { chargeRun, freeRepairCount } from "../credits/credits.service"
@@ -107,6 +108,7 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
     ok = false
     failure = e instanceof Error ? e.message : String(e)
     console.error("agent run failed", projectId, runId, e)
+    reportError(e)
     const fallback = await fallbackPhase(projectId, input.task).catch((): AgentPhase => "draft")
     await setPhase(projectId, fallback).catch(() => {})
     run.emit({ type: "phase", phase: fallback })
@@ -116,7 +118,7 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
     // Free the project before "done" reaches the browser, so its next message is accepted.
     await finishRun(runId, ok ? "succeeded" : "failed", failure).catch((e) => console.error("finishing agent run failed", runId, e))
     // Charged before "done" so the browser's balance refresh sees the charge. Only a run that worked is billed.
-    const used = ok ? await chargeRun(runId, projectId).catch((e) => (console.error("charging credits failed", runId, e), 0)) : 0
+    const used = ok ? await chargeRun(runId, projectId).catch((e) => (console.error("charging credits failed", runId, e), reportError(e), 0)) : 0
     // Shown so the user sees what the "repairs are free" promise saved them.
     const freeRepairs = ok ? await freeRepairCount(runId).catch(() => 0) : 0
     if (used || freeRepairs) run.emit({ type: "credits", used, freeRepairs })

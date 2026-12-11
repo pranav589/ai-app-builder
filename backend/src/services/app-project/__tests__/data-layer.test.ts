@@ -151,6 +151,7 @@ describe("dataLayerFiles", () => {
     expect(text).toContain('import { usePosts, usePost } from "@/hooks/usePosts"')
     expect(text).toContain("computed likeCount, liked")
     expect(text).toContain("toggle(id)")
+    expect(text).toContain("compare the id field (e.author === parent.id)")
   })
 })
 
