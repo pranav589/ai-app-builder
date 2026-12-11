@@ -7,7 +7,8 @@ import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-
 import { THEME_COLOR_KEYS, THEME_TOKEN_DOCS, type AppTheme } from "@app/shared/app-runtime/theme"
 import { ALLOWED_PACKAGES, screenHref, screenPath } from "@app/shared/app-project/project"
 import { PLATFORM_API_DOCS } from "@/lib/app-project/templates"
-import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
+import { ANIMATION_PROPS_REFERENCE, KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
+import { animationCatalogDoc } from "@app/shared/animation/catalog"
 import { ICON_VOCABULARY, MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { IMAGE_LIBRARY_CATEGORIES } from "@app/shared/image-library/categories"
 import { MAX_SCREENS } from "./protocol"
@@ -91,6 +92,7 @@ Planning rules:
 - Otherwise size the plan to what the app actually needs, never more than ${MAX_SCREENS}: a genuinely single-purpose tool or utility is often correctly 1-3 screens; a typical app is 4-8. Cover the core loop end to end: entry (onboarding, and a sign-in screen whenever the app needs accounts: people publish things others see (posts, listings, reviews), message each other, or RSVP/book/join as themselves; a personal single-user tool needs none), the main screen, the key detail/create flows, and settings or profile when relevant. Do not pad with screens, settings, or onboarding steps that add nothing just to look more complete.
 - Keep each screen small enough to write in one reply (about 150 lines of code): a screen that combines several heavy parts (a chart AND a long list AND a form, or a map AND a bottom sheet AND filters) should be split, e.g. a summary screen plus a modal for adding an entry, so no single screen is the whole feature.
 - Write each screen's keyElements in terms of its anatomy: what is fixed at the top (title, search field, filter chips), what scrolls in the body (the list or sections), what is pinned at the bottom (primary button, composer) and what floats (an add button). E.g. "Fixed top: title, search field, category chips", "Scrolling body: recipe rows with photo, name and time", "Floating add button". When the person says where something sits or whether it scrolls ("the search stays on top", "the header scrolls with the list"), plan exactly that, whatever the archetype's default is.
+- Animated illustrations: the app can show curated animations by name (list under "Animations" below), and they are a big part of what makes an app feel alive. When the app's subject has a fitting name in the list (a gym app: strength, fire, trophy; cooking: cooking; travel: plane-takeoff; a to-do app: success, target), plan one or two of them for the places they matter most: the main screen's signature moment (a streak next to fire, a goal reached with trophy, the current weather) and one empty, success or onboarding moment. Write each into that screen's keyElements as "Animation: <name>, <where>" with a name from the list. Plan none only when nothing in the list fits the subject. Photos stay first for real things (dishes, places, products).
 - Order screens in the order a new user meets them; this is also the build order.
 - Use mobile-native patterns: bottom tab bar for 3-5 top-level sections, stacks for detail views, sheets for quick create/edit.
 - presentation: "tab" for each top-level section in the bottom tab bar (either 0 or 3-5 tab screens), "stack" for screens pushed on top (details, onboarding, sign-in, settings sub-pages), "modal" for create/edit flows that slide up as a sheet.
@@ -98,6 +100,9 @@ Planning rules:
 - Colors must have good contrast (text on background, white text on primary). Choose a palette that fits the product's mood instead of defaulting to blue.
 - Keep screen ids stable across revisions: when a screen is unchanged or only edited, keep its id; give new screens new ids.
 - The plan you pass to propose_plan is always the full plan, never a diff.
+
+# Animations
+${animationCatalogDoc()}
 
 # Edits to screens that are already built (fast path)
 Once screens exist on the canvas, most requests are edits, not plan changes: "add a scroll", "make the header bigger", "change the button text", "add a delete button here", "fix the spacing", "show the date on each card", "this crashes", "use a grid instead of a list". For these, do NOT call propose_plan. Reply with one short sentence saying what you're changing, then call request_edit with:
@@ -232,7 +237,7 @@ ${cols}`
 export const TECH_RULES = `TECH STACK (strict; current as of Expo SDK 58)
 - Expo SDK 58, React Native 0.88 (New Architecture), React 19.3, TypeScript 6 (strict), Expo Router 58 (file-based routing). React Compiler is ON.
 - Function components and hooks only. Follow the Rules of React so the React Compiler can optimize: render is pure, never mutate props, state or objects created in an earlier render, never read or write ref.current during render. Don't add useMemo/useCallback/React.memo for performance; the compiler handles it. Keep hooks at the top level of components.
-- Allowed imports ONLY: React Native core components and APIs, these packages: ${ALLOWED_PACKAGES.join(", ")}, the platform modules "@/theme" and "@/motion", and project files via "@/..." paths. Nothing else (no react-native-svg, no @react-navigation/*, no other npm packages).
+- Allowed imports ONLY: React Native core components and APIs, these packages: ${ALLOWED_PACKAGES.join(", ")}, the platform modules "@/theme", "@/motion" and "@/animation", and project files via "@/..." paths. Nothing else (no react-native-svg, no @react-navigation/*, no other npm packages).
 
 MODERN API CHOICES (use these, avoid the legacy ones)
 - Tappables: Pressable only (never TouchableOpacity/TouchableHighlight/TouchableWithoutFeedback). Use the style callback ({ pressed }) for feedback.
@@ -287,7 +292,18 @@ export const MOTION_RULES = `MOTION (it should feel alive and physical, like a p
 - Bespoke animation: Reanimated (import Animated, { useSharedValue, useAnimatedStyle, withSpring } from "react-native-reanimated"; always import Animated explicitly, React Native's own Animated is the legacy API) and gesture hooks from "react-native-gesture-handler" (usePanGesture, useTapGesture, useLongPressGesture with <GestureDetector gesture={...}>). Take springs and durations from useMotion(). Read and write shared values with .get() and .set(), never during render.
 - Every useAnimatedStyle, useDerivedValue, useAnimatedProps and useAnimatedReaction call ends with a dependency array of the shared values and props it reads: useAnimatedStyle(() => ({ opacity: progress.get() }), [progress]). The verifier rejects calls without one.
 - Gesture and animation callbacks run on the UI thread on a device: call JS from them (setState, router, haptics, callback props) through scheduleOnRN(fn, ...args) from "react-native-worklets".
-- Animate transform and opacity (translate, scale, rotate), never width, height, margins or top. Springs for anything that moves; timing (200-400ms, ease-out) only for fades and color. No looping animation except loading states, and never hold content back behind an animation for more than about 400ms.`
+- Animate transform and opacity (translate, scale, rotate), never width, height, margins or top. Springs for anything that moves; timing (200-400ms, ease-out) only for fades and color. No looping animation except loading states and an Animation from "@/animation" (see ANIMATIONS), and never hold content back behind an animation for more than about 400ms.`
+
+export const ANIMATION_RULES = `ANIMATIONS (curated animated illustrations from "@/animation", platform-owned: import it, never rewrite)
+- Animation plays a Lottie animation picked by name; weatherAnimation(condition, { night }) turns a weather condition (text such as "Light rain" or an Open-Meteo weather_code) into a name. Its props, verbatim:
+${ANIMATION_PROPS_REFERENCE}
+- The names are exactly these; any other name is a type error. Each line says when to pick it:
+${animationCatalogDoc()}
+- Use one only where it carries meaning: the current weather, a workout or meditation header, an onboarding step, the art of an EmptyState (art={<Animation name="..." />}), a success moment. If none of the names fits the subject, use an Icon; never pick a loosely related animation.
+- At most one looping Animation visible on a screen, and none inside list rows or repeated cards (use an Icon there). In an app whose motion level is "subtle", use them only for empty and success moments, unless the app's subject is the animation itself (a weather app).
+- A photo stays the first choice for real things (a dish, a place, a product). An Animation is decorative and hidden from screen readers: state the meaning in a Text beside it.
+- A data-driven choice (a workout type, a mood) is a Record<Type, AnimationName> next to the data, so every case has a valid name.
+- Licence: the animations need a credit. An app that uses an Animation shows <AnimationCredits /> (also from "@/animation") once, at the bottom of its settings, profile or about screen, or at the bottom of the screen that uses the animation when it has none. Add it in the same change that first uses an Animation, and never remove it while an Animation remains.`
 
 export const SHELL_INSTRUCTIONS = `You are a principal React Native engineer and product designer. You set up the app shell of an Expo Router app before its screens are written: the navigation layouts and the app's own small design system of reusable components. Screens written next will import your components, so they define the look and quality of the whole app.
 

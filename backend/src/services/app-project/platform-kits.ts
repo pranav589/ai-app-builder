@@ -1,9 +1,11 @@
 // The platform's own source modules that generated code imports but never
-// writes: the component kit (@/kit) and the motion kit (@/motion). Builds,
+// writes: the component kit (@/kit), the motion kit (@/motion) and the animation
+// module (@/animation, the one optional of them: prune.ts drops it from a project that doesn't import it). Builds,
 // edits and canvas edits all add them through here, so a fix to either kit
 // reaches every project the same way.
 
 import { FONTS_PATH, fontsSource } from "@app/shared/app-project/fonts"
+import { ANIMATION_PATH, ANIMATION_SOURCE } from "./animation"
 import { KIT_PATH, KIT_SOURCE } from "./kit"
 import { MEDIA_PATH, MEDIA_SOURCE } from "./kit-media"
 import { TOKENS_PATH, TOKENS_SOURCE } from "./kit-tokens"
@@ -15,6 +17,7 @@ export const PLATFORM_KIT_FILES: Record<string, string> = {
   [MEDIA_PATH]: MEDIA_SOURCE,
   [TOKENS_PATH]: TOKENS_SOURCE,
   [MOTION_PATH]: MOTION_SOURCE,
+  [ANIMATION_PATH]: ANIMATION_SOURCE,
 }
 
 /**
@@ -48,3 +51,5 @@ export const KIT_PROPS_REFERENCE = [KIT_SOURCE, MEDIA_SOURCE, TOKENS_SOURCE].map
 export const KIT_EXPORTS = [KIT_SOURCE, MEDIA_SOURCE, TOKENS_SOURCE].flatMap(exportsOf)
 export const MOTION_PROPS_REFERENCE = propsReference(MOTION_SOURCE)
 export const MOTION_EXPORTS = exportsOf(MOTION_SOURCE)
+export const ANIMATION_PROPS_REFERENCE = propsReference(ANIMATION_SOURCE)
+export const ANIMATION_EXPORTS = exportsOf(ANIMATION_SOURCE)

@@ -278,7 +278,11 @@ flowchart TD
 | `shared/manifest/compile.ts` | `compileManifest` — deterministically **generates** `app/_layout.tsx`, the tabs layout, `lib/nav.ts`, `data/types.ts` from the manifest. This output is never AI-written. |
 | `lib/app-project/kit.ts` | `@/kit` — the typed component library the AI is steered toward: `Screen`, `ListScreen`, `SearchField`, `Stack`, `Text`, `Button`, `Card`, etc. |
 | `lib/app-project/motion.ts` | `@/motion` — the motion kit (`Reveal`, `Stagger`, `PressableScale`, `AnimatedNumber`, `Skeleton`, `ParallaxScroll`, `SwipeRow`, `Sheet`, `SegmentedTabs`, `useMotion`) and the per-project `motion/level.ts` file |
-| `lib/app-project/platform-kits.ts` | `PLATFORM_KIT_FILES` (both kits' sources), `platformKitUpdates` (resyncs them into older projects on every edit), and the props references the prompts embed |
+| `lib/app-project/animation.ts` | `@/animation` — `Animation` (a named Lottie illustration with an icon fallback and a still frame for reduce-motion), `weatherAnimation` and `AnimationCredits` (the CC BY 4.0 attribution line); its source is generated from `shared/animation/catalog.ts` |
+| `shared/animation/catalog.ts` | The curated animation list (name, when to pick it, file, fallback icon, loop, source, licence), `AnimationName`, `animationCatalogDoc` for the prompts, and the Lottie package versions `prune.ts` adds |
+| `backend/scripts/upload-animations.ts` | `npm run upload:animations -- <dir>`: validates each catalog file (valid Lottie, no expressions or image assets, under 150 KB) and uploads it to ImageKit |
+| `frontend/preview-runtime/shims/lottie.tsx` | The preview's stand-in for `lottie-react-native` (lottie-web, SVG renderer) |
+| `lib/app-project/platform-kits.ts` | `PLATFORM_KIT_FILES` (the kits' and the animation module's sources), `platformKitUpdates` (resyncs them into older projects on every edit), and the props references the prompts embed |
 | `lib/app-project/kit-media.ts`, `kit-tokens.ts` | The rest of `@/kit`: the image-led components (`MediaCard`, `Hero`, …) and the design tokens (type scale, shadows, gradients) the kit reads |
 | `shared/app-project/fonts.ts` | Curated font pairings (`@expo-google-fonts/*`) the planner picks from; the kit's type scale loads them on device and the preview loads them with `@font-face` |
 | `shared/app-project/icons.ts` | Shared icon vocabulary so the AI picks from a known set instead of guessing icon names |
@@ -1658,6 +1662,8 @@ sheet), `SegmentedTabs` (sliding selection pill) and `useMotion()` for raw Reani
 code. All of them read the app's motion level from `motion/level.ts` (picked by the
 foundation step: `subtle`, `expressive` or `bold`) and respect reduce-motion, so the
 same screen code feels calm in a finance app and playful in a kids' app.
+
+**`@/animation`** (`lib/app-project/animation.ts`) adds curated Lottie illustrations: `<Animation name="rain" />` for a weather app's current conditions, a flame for a streak, a trophy for a goal reached, or `art={<Animation .../>}` on an `EmptyState`. The model picks from a closed list of names (`shared/animation/catalog.ts`): the planner writes `Animation: <name>` into a screen's key elements, the coder is given the same names with a line on when to use each, and an invented name fails the typecheck. It is an optional module: `prune.ts` removes it and its Lottie packages from an app that never imports it, so those apps ship no extra native code, and a project that starts using it gets the packages added on its next save (which is a native change, so a published app needs a new store build, not just an update). Adding an animation means one catalog entry plus `npm run upload:animations`.
 
 **What AI-generated screen code actually looks like**, using only this vocabulary
 (the real "Recipes" list screen for the example app used throughout this doc):

@@ -111,6 +111,7 @@ The architecture is cleanly separated into three npm workspaces:
 | Platform kit | `backend/src/services/app-project/kit.ts`, `kit-media.ts`, `kit-tokens.ts` | Typed component vocabulary (`@/kit`) the AI is restricted to: primitives, image-led components, and design tokens (type scale, shadows, gradients) |
 | Fonts | `shared/app-project/fonts.ts`, generated `fonts/index.ts` | Curated font pairings (`@expo-google-fonts/*`), chosen by the planner, loaded by the kit's type scale on device and via `@font-face` in the preview |
 | Motion kit | `backend/src/services/app-project/motion.ts`, `platform-kits.ts` | Animation primitives (`@/motion`) on Reanimated 4 + gesture-handler 3, scaled to a per-app motion level |
+| Animation module | `shared/animation/catalog.ts`, `backend/src/services/app-project/animation.ts` | Curated Lottie illustrations (`@/animation`), picked by name from a catalog the prompts list and the typechecker enforces |
 | Preview runtime | `frontend/preview-runtime/` + `shared/preview/**` | Sandboxed iframe runtime: file-based router, RN/Expo shims, element inspector |
 | Device preview | `backend/src/services/device/**` | Exports a project as a real Expo project, runs a local Metro lane, QR-to-Expo-Go |
 | Project Export (ZIP & GitHub) | `backend/src/services/github/**`, `backend/src/services/app-project/zip-export.ts` | Exports runnable Expo project as ZIP or pushes directly to GitHub with real-time SSE progress |
@@ -321,6 +322,24 @@ Supporting pieces:
   reduce-motion setting. `@/kit`'s `Button`, `Card` and `ProgressBar` are built on it.
   `lib/app-project/platform-kits.ts` is the one place both kits are added to a build
   and resynced into older projects on every edit (`platformKitUpdates`).
+- **`lib/app-project/animation.ts`** (`@/animation`) — curated animated illustrations (weather,
+  celebration, fitness, ...) as Lottie, for screens that want a rain cloud on a weather app or a
+  flame on a streak. `shared/animation/catalog.ts` is the one list: each entry has a name, a
+  "use" line, a Lottie file under `ANIMATION_BASE_URL` (ImageKit, uploaded by
+  `npm run upload:animations`), a fallback Ionicon, its source and licence. The module source is
+  generated from it, so `AnimationName` is a closed union and the typecheck gate rejects an
+  invented name; the planner and coder prompts list the same names and `use` lines
+  (`animationCatalogDoc`). `weatherAnimation(condition, { night })` maps weather text or a WMO
+  code to a name. The catalog (about 110 files, 12 categories) mixes Meteocons (MIT) weather
+  animations with Google's animated Noto emoji (CC BY 4.0); the latter require attribution, so
+  the module also exports `AnimationCredits` and the prompts require an app that shows an
+  animation to render it once (settings, profile or about). Unlike the other kits it is optional: it lives in `PLATFORM_KIT_FILES` so an
+  import always resolves while the model works, but `prune.ts` drops the module and the
+  `lottie-react-native` / `@lottiefiles/dotlottie-react` packages from any project no app file
+  imports it in, and adds the packages when one first does. The preview has no native Lottie:
+  `frontend/preview-runtime/shims/lottie.tsx` renders the same props with lottie-web's SVG
+  player, loaded only after the file has downloaded (it needs a canvas to initialize, which the
+  headless render gate lacks).
 - **`shared/app-project/prune.ts`** — the generated `package.json`/`app.json` template
   (`lib/app-project/templates.ts`) lists every optional capability an app could need
   (camera roll, location, biometrics, notifications, clipboard, sharing, linking, blur,
@@ -333,6 +352,8 @@ Supporting pieces:
   Reanimated, worklets, gesture-handler, vector-icons and safe-area-context are needed
   by nearly every app) are left alone rather than pruned per-screen-import, since that
   would rarely fire for a real app and risks a false removal that breaks the build.
+  The `@/animation` module and its two Lottie packages are pruned (or added) by whether any
+  app file imports `@/animation`.
 - **Reanimated in the preview** — device builds get the worklets Babel plugin from
   `babel-preset-expo` automatically; the preview compiles with Sucrase instead, where
   Reanimated only subscribes to the shared values listed in a hook's dependency array.

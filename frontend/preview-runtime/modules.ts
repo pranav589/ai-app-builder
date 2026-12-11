@@ -18,6 +18,7 @@ import { isPlatformOwned } from "@app/shared/verify/ownership"
 import { config, dataStore, moduleStore } from "./bridge"
 import * as api from "./shims/api"
 import * as backend from "./shims/backend"
+import { LottieView } from "./shims/lottie"
 import * as native from "./shims/native"
 import * as theme from "./shims/theme"
 import * as ui from "./shims/ui"
@@ -73,6 +74,7 @@ const PACKAGES: Record<string, () => unknown> = {
     const s = native.makeAsyncStorage(() => dataStore.get().settings)
     return withDefault(s, s)
   },
+  "lottie-react-native": () => withDefault({}, LottieView),
   "react-native-gesture-handler": () => withDefault(GestureHandler),
   "react-native-reanimated": () => withDefault(Reanimated, Reanimated.default),
   "react-native-worklets": () => withDefault(Worklets),
