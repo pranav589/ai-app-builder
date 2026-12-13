@@ -2,7 +2,7 @@
 // told to follow. Kept as data so the planner schema, the plan validator and
 // the prompts can't drift apart.
 
-import { FONT_PAIRINGS, type FontPairingId } from "@app/shared/app-project/fonts"
+import { FONT_PAIRINGS, fontPairingName, type FontPairingId } from "@app/shared/app-project/fonts"
 
 export const LAYOUT_ARCHETYPES = {
   "hero-feed": "A large hero or featured card first, then horizontal carousels and image-led cards grouped under section headers (discovery, home, explore).",
@@ -66,7 +66,7 @@ export type ArtDirection = {
 export function artDirectionLines(d: ArtDirection): string {
   return [
     `Visual direction: ${d.style}.`,
-    `Typography: ${d.typography}.${d.fontPairing ? ` The app's font is applied automatically (${FONT_PAIRINGS[d.fontPairing].label}), so lean on weight and size for hierarchy.` : ""}`,
+    `Typography: ${d.typography}.${d.fontPairing ? ` The app's font is applied automatically (${fontPairingName(d.fontPairing)}: ${FONT_PAIRINGS[d.fontPairing].feel}), so lean on weight and size for hierarchy.` : ""}`,
     d.signature ? `Signature motif (use it on every main screen so the app is recognisable): ${d.signature}.` : "",
     d.imagery ? `Imagery style: ${d.imagery}.` : "",
     d.elevation ? `Elevation: ${ELEVATION_HINTS[d.elevation]}.` : "",

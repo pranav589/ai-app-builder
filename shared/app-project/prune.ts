@@ -41,6 +41,10 @@ const OPTIONAL_PACKAGES: Record<string, { plugin?: string }> = {
   "@expo-google-fonts/plus-jakarta-sans": {},
   "@expo-google-fonts/manrope": {},
   "@expo-google-fonts/fraunces": {},
+  "@expo-google-fonts/space-grotesk": {},
+  "@expo-google-fonts/nunito": {},
+  "@expo-google-fonts/playfair-display": {},
+  "@expo-google-fonts/oswald": {},
   // Added to the stored project only once a backend is connected (the
   // backend-conversion step's lib/api.ts, agent/backend-conversion.ts), and
   // not needed again once a disconnect converts every screen back off them.

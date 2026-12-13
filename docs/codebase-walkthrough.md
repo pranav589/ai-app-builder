@@ -1643,9 +1643,16 @@ into every project by `platform-kits.ts`: `kit.ts` (the primitives above),
 gradients derived from the active theme). A screen is four regions, and the kit owns the arithmetic for all of them (safe areas, the tab bar, the keyboard): `Screen` takes a `header` (the fixed top: back button, title, search, chips, which never scrolls), a `footer` (the fixed bottom bar: a `StickyCTA`, a submit `Button`, a composer; it rises with the keyboard), a `fab` for the one floating action (it pads the content so nothing hides under it) and a `dock`. `scroll={false}` with `padded={false}` is a full-bleed body (a `ParallaxScroll`, a map). A list of records is a `ListScreen` instead: the same frame, but the body *is* the FlatList (or SectionList with `sections`), so it is the only thing that scrolls and fills the height under the header; it also owns the empty state (centred), skeleton rows while `loading`, `numColumns` grids, `inverted` chats, pull to refresh and `ListHeaderComponent` for content that should scroll away (a hero). `SearchField` is the shared search box. Both share one frame helper in `kit.ts` (`useFrame`), and a `StickyCTA` inside a `footer` drops its own bar chrome through `FooterContext`. Beyond that, it also takes a `dock` prop for a persistent bar several main screens share (a mini audio player): `Screen` docks it just above the tab bar with the screen margin on both sides and reserves room under the content, so the generic position is owned by the kit and the coder never picks a `bottom` number (CRAFT_RULES says to write such a bar once as a shared component); `Hero` takes `onBack` (a back button on a white circle, visible on any photo); `MediaCard` takes `overlay` (a price chip on the photo) and shows a tinted tile when it has no image. Tokens live in the kit rather than `@/theme`
 so an app built before they existed picks them up with the normal kit resync.
 
-**Fonts.** The planner picks a `design.fontPairing` from the curated set in
-`shared/app-project/fonts.ts` (Inter, Plus Jakarta Sans, Manrope, or Fraunces headings
-with an Inter body). `platformFiles` writes it as the per-project `fonts/index.ts`
+**Fonts.** The planner always picks a `design.fontPairing` from the curated set in
+`shared/app-project/fonts.ts` (`inter`, `jakarta`, `manrope`, `grotesk` = Space Grotesk,
+`rounded` = Nunito, and heading + Inter body pairings `editorial` = Fraunces, `luxe` =
+Playfair Display, `athletic` = Oswald). Each pairing carries a `bestFor` list of app
+categories, and the planner prompt matches the app's category against it (or the fonts a
+design document names, when one of them is installed). The plan card in the chat
+(`PlanFont` in `chat-panel.tsx`) shows the chosen pairing drawn in its own faces, served from
+`/preview/fonts`, and its name comes from `fontPairingName`. The coder is told never to write a
+`fontFamily`, because only the pairing's faces are installed and any other name falls back to the
+system font. `platformFiles` writes it as the per-project `fonts/index.ts`
 (`fontsSource`), which `require`s only the chosen `@expo-google-fonts/*` faces and names
 a family per weight; the kit's type scale reads it, and `Screen` holds its content back
 until `expo-font` has loaded them. `pruneProject` drops the unchosen font packages from

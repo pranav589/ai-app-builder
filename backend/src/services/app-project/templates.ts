@@ -71,6 +71,10 @@ export function packageJson(name: string) {
       "@expo-google-fonts/plus-jakarta-sans": "^0.4.2",
       "@expo-google-fonts/manrope": "^0.4.3",
       "@expo-google-fonts/fraunces": "^0.4.1",
+      "@expo-google-fonts/space-grotesk": "^0.4.1",
+      "@expo-google-fonts/nunito": "^0.4.2",
+      "@expo-google-fonts/playfair-display": "^0.4.2",
+      "@expo-google-fonts/oswald": "^0.4.2",
     },
     devDependencies: { typescript: "~6.0.3", "@types/react": "~19.3.0" },
   })

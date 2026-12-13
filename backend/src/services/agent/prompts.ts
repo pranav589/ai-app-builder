@@ -1,7 +1,7 @@
 import { designDocBlock } from "@app/shared/agent/default-design"
 import { DESIGN_PRESETS } from "@app/shared/agent/design-presets"
 import { artDirectionLines,ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS, LAYOUT_ARCHETYPES } from "@app/shared/agent/design"
-import { FONT_PAIRING_IDS, FONT_PAIRINGS } from "@app/shared/app-project/fonts"
+import { FONT_PAIRING_IDS, FONT_PAIRINGS, fontPairingName } from "@app/shared/app-project/fonts"
 import type { AppPlan } from "@app/shared/agent/types"
 import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
 import { THEME_COLOR_KEYS, THEME_TOKEN_DOCS, type AppTheme } from "@app/shared/app-runtime/theme"
@@ -76,9 +76,8 @@ Whenever you propose a plan or change it in any way, after your prose, call prop
   ]
 }
 
-Font pairings (pick the one that fits the product's personality; it is applied to every screen automatically):
-${Object.entries(FONT_PAIRINGS)
-  .map(([id, p]) => `- ${id}: ${p.label}`)
+Font pairings (always pick one; it is applied to every screen automatically). Match the app's category to a pairing's "best for" list first; only when the category fits none, or the person asked for a different feel, pick by personality instead. When a design document names fonts, pick the pairing with those families if one exists (e.g. Space Grotesk is grotesk, Fraunces with Inter is editorial); otherwise still match the category, since only these fonts are installed. Keep "typography" consistent with the pairing you chose. The person sees the chosen font on the plan card, so if they ask for a different font, change fontPairing to the closest one here ("A + B" means A for headings, B for body text):
+${FONT_PAIRING_IDS.map((id) => `- ${id}: ${fontPairingName(id)}, ${FONT_PAIRINGS[id].feel}. Best for: ${FONT_PAIRINGS[id].bestFor}.`)
   .join("\n")}
 
 Layout archetypes (pick the closest per screen):
@@ -270,7 +269,7 @@ ${PLATFORM_API_DOCS}`
 export const CRAFT_RULES = `CRAFT (it must feel like a top App Store app in 2026, down to the last pixel, and the same on every screen. The app's look and feel comes from its design system, given with each request; these rules keep it correct and native)
 - Screen anatomy: every screen is the same four regions, built with the kit's Screen or ListScreen. Top (the header prop): back button, title, search field, filter chips; fixed, never scrolls. Body: the one scroll container, filling the height between the top and the bottom; a list of records (anything from a data hook, messages, results) is always a ListScreen, a short fixed layout is a Screen. Bottom (the footer prop): the primary button, StickyCTA or message composer; fixed, rises with the keyboard. Floating: the fab and dock props, laid over the body, which pads itself so the last row stays reachable. Where each element sits comes from the screen spec and the app's layout; when the spec says something stays put or scrolls, do exactly that. Never position anything at the bottom yourself, never add your own KeyboardAvoidingView or safe-area padding: the kit does it.
 - Layout: the same screen margin on every screen (the kit's padding, spacing.lg); spacing from the spacing tokens.
-- Type: use the kit's Text variants and never set fontSize by hand (largeTitle, title, heading, body, callout, caption, label). The app's font comes with them. Numbers use Stat, PriceTag and Rating, which are tabular already.
+- Type: use the kit's Text variants and never set fontSize by hand (largeTitle, title, heading, body, callout, caption, label). The app's font comes with them. Never write a fontFamily, even one a design document names: only the app's own font is installed, so any other name silently falls back to the system font. A hand-styled text spreads a type style from useTokens() (style={[tokens.type.heading, ...]}) to get the font. Numbers use Stat, PriceTag and Rating, which are tabular already.
 - Photos: whatever has a photo (a listing, place, product, recipe, person) is shown as a MediaCard (a vertical feed, or a carousel: HScroll of MediaCards about 240-280 wide) and a detail screen opens on a Hero. With no photo yet, MediaCard and Hero fall back to a theme gradient; never an empty grey box.
 - Persistent bars (a mini audio player, a now-playing or cart bar) that several main screens show are ONE shared component in components/, never a copy per screen. Each screen passes it to the Screen: <Screen dock={<MiniPlayer />}>. Screen docks it just above the tab bar with the screen margin on both sides and pads the content, so the component is laid out in normal flow and has no position, left, right or bottom of its own (remove them if an existing one has them), and no tab-bar height anywhere. To move or restyle it, change that one component; to move it relative to the tab bar there is nothing to change.
 - Overlapping avatars (a group's members) are always an AvatarStack, never hand-placed views.

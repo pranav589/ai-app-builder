@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { FONT_PAIRING_IDS, FONT_PAIRINGS, fontsSource, previewFontCss } from "../fonts"
+import { FONT_FAMILIES, FONT_PAIRING_IDS, FONT_PAIRINGS, fontPairingName, fontsSource, previewFontCss } from "../fonts"
 import { pruneProject } from "../prune"
 
 describe("fontsSource", () => {
@@ -27,7 +27,15 @@ describe("previewFontCss", () => {
   it("declares a face for every family and weight, by its registered name", () => {
     const css = previewFontCss("/preview/fonts")
     expect(css).toContain('@font-face{font-family:Inter_600SemiBold;src:url(/preview/fonts/Inter_600SemiBold.ttf)')
-    expect(css.match(/@font-face/g)).toHaveLength(16)
+    expect(css.match(/@font-face/g)).toHaveLength(FONT_FAMILIES.length * 4)
+    expect(css).toContain("font-family:PlayfairDisplay_700Bold")
+  })
+})
+
+describe("fontPairingName", () => {
+  it("names one family once and a split pairing as heading + body, with spaces restored", () => {
+    expect(fontPairingName("jakarta")).toBe("Plus Jakarta Sans")
+    expect(fontPairingName("luxe")).toBe("Playfair Display + Inter")
   })
 })
 

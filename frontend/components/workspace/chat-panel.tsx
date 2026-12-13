@@ -22,6 +22,7 @@ import { cn } from "cn"
 import type { ChangeSummary } from "@app/shared/agent/change-summary"
 import type { AgentPhase, AppPlan, BuildProgress } from "@app/shared/agent/types"
 import { elementLabel } from "@app/shared/agent/element-context"
+import { FONT_PAIRINGS, fontFaceName, fontPairingName, previewFontCss, type FontPairingId } from "@app/shared/app-project/fonts"
 import type { ElementRef } from "@app/shared/preview/protocol"
 import { estimateBuildCredits } from "@app/shared/credits"
 import { MAX_PROMPT_LENGTH } from "@app/shared/project-rules"
@@ -91,6 +92,30 @@ function RichText({ text, caret }: { text: string; caret?: boolean }) {
 const Caret = () => <span aria-hidden className="ml-0.5 inline-block h-[1.05em] w-[2px] translate-y-[2px] animate-pulse bg-primary" />
 
 // ---------------------------------------------------------------- cards
+
+/** The plan's font, drawn in its own faces (the preview's /preview/fonts files) so the creator sees it before building. */
+function PlanFont({ id }: { id: FontPairingId }) {
+  const { heading, body, feel } = FONT_PAIRINGS[id]
+  return (
+    <div className="mt-2.5 flex items-center gap-3 rounded-(--r-sm) bg-muted/50 p-2.5">
+      {/* React hoists and dedupes this by href, so every plan card shares one copy. */}
+      <style href="plan-fonts" precedence="default">
+        {previewFontCss("/preview/fonts")}
+      </style>
+      <span className="shrink-0 text-2xl leading-none" style={{ fontFamily: fontFaceName(heading, "700") }}>
+        Aa
+      </span>
+      <span className="min-w-0">
+        <span className="block text-sm" style={{ fontFamily: fontFaceName(heading, "600") }}>
+          {fontPairingName(id)}
+        </span>
+        <span className="block text-xs text-muted-foreground" style={{ fontFamily: fontFaceName(body, "400") }}>
+          {feel}
+        </span>
+      </span>
+    </div>
+  )
+}
 
 function PlanCard({
   plan,
@@ -188,6 +213,7 @@ function PlanCard({
               ))}
             </div>
             <p className="text-sm text-muted-foreground">{d.style}</p>
+            {d.fontPairing && <PlanFont id={d.fontPairing} />}
           </section>
 
           {plan.navigation && (
