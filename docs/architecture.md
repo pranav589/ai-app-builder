@@ -109,7 +109,7 @@ The architecture is cleanly separated into three npm workspaces:
 | Verified-code gateway | `backend/src/services/verify/**` | `ChangeSet` application, gates, bounded repair, commit |
 | App manifest | `shared/manifest/**` | Zod-validated structural model (screens/nav/collections) compiled deterministically into layout/nav/type files |
 | Platform kit | `backend/src/services/app-project/kit.ts`, `kit-media.ts`, `kit-tokens.ts` | Typed component vocabulary (`@/kit`) the AI is restricted to: primitives, image-led components, and design tokens (type scale, shadows, gradients) |
-| Fonts | `shared/app-project/fonts.ts`, generated `fonts/index.ts` | Curated font pairings (`@expo-google-fonts/*`), chosen by the planner, loaded by the kit's type scale on device and via `@font-face` in the preview |
+| Fonts | `shared/app-project/fonts.ts`, generated `fonts/index.ts` | Eight curated font pairings (`@expo-google-fonts/*`), chosen by the planner by app category and shown on the plan card, loaded by the kit's type scale on device and via `@font-face` in the preview |
 | Motion kit | `backend/src/services/app-project/motion.ts`, `platform-kits.ts` | Animation primitives (`@/motion`) on Reanimated 4 + gesture-handler 3, scaled to a per-app motion level |
 | Animation module | `shared/animation/catalog.ts`, `backend/src/services/app-project/animation.ts` | Curated Lottie illustrations (`@/animation`), picked by name from a catalog the prompts list and the typechecker enforces |
 | Preview runtime | `frontend/preview-runtime/` + `shared/preview/**` | Sandboxed iframe runtime: file-based router, RN/Expo shims, element inspector |
