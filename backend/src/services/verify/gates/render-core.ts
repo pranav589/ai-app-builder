@@ -275,6 +275,21 @@ function screensToCheck(ws: Workspace, changed?: string[]): string[] {
   })
 }
 
+/**
+ * The first seed id of each collection, collections the screen's code names first (`useEntry` names "entries"). A
+ * detail screen opened with another collection's id only shows "not found", so a crash in its found state went unseen.
+ */
+function sampleIds(collections: Record<string, Rec[]>, code: string): string[] {
+  const lower = code.toLowerCase()
+  const named = (name: string) => [name, name.replace(/ies$/, "y").replace(/s$/, "")].some((n) => lower.includes(n.toLowerCase()))
+  return Object.entries(collections)
+    .filter(([, rows]) => rows[0])
+    .sort(([a], [b]) => Number(named(b)) - Number(named(a)))
+    .map(([, rows]) => rows[0].id)
+}
+
+const readsParams = (code: string) => /\buse(Local|Global)?SearchParams\b|\buseParams\b/.test(code)
+
 // ---------------------------------------------------------------- the gate
 
 /** Throws from the first checked screen, to prove this gate blocks it (render.ts decides when: VERIFY_DEBUG_INJECT=crash, never in production). */
@@ -325,11 +340,6 @@ async function check(ws: Workspace, changed: string[] | undefined, crashFirstScr
   let snap: Snapshot = { collections: structuredClone(seedBase.collections), settings: { ...seedBase.settings }, user: seedBase.user }
   const pushData = () => env.post({ kind: "data", data: { collections: snap.collections, settings: snap.settings, user: snap.user, signedIn: !!snap.user } })
   pushData()
-
-  const firstSeedId = (): string | null => {
-    for (const rows of Object.values(seedBase.collections)) if (rows[0]) return rows[0].id
-    return null
-  }
 
   const mount = async (route: string, press?: number) => {
     const errors: { message: string; file?: string }[] = []
@@ -389,11 +399,15 @@ async function check(ws: Workspace, changed: string[] | undefined, crashFirstScr
     const onOpen = await mount(route)
     describe(screen, "on open", onOpen)
 
-    const sampleId = firstSeedId()
-    if (sampleId) {
-      describe(screen, `with params {"id":"${sampleId}"}`, await mount(`${route}?id=${encodeURIComponent(sampleId)}`))
-      describe(screen, `with an id that doesn't exist`, await mount(`${route}?id=missing-00000000`))
+    // A screen that reads its params is opened with a real record of every collection, since any of them may be its own.
+    const code = ws.files[screen] ?? ""
+    const ids = sampleIds(seedBase.collections, code).slice(0, readsParams(code) ? undefined : 1)
+    for (const id of ids) {
+      const found = diagnostics.length
+      describe(screen, `with params {"id":"${id}"}`, await mount(`${route}?id=${encodeURIComponent(id)}`))
+      if (diagnostics.length > found) break
     }
+    if (ids.length) describe(screen, `with an id that doesn't exist`, await mount(`${route}?id=missing-00000000`))
 
     if (diagnostics.length === before) {
       for (let i = 0; i < Math.min(onOpen.buttons, MAX_PRESSES_PER_SCREEN); i++) {
@@ -440,8 +454,8 @@ async function outline(ws: Workspace, screenPath: string): Promise<string> {
   env.post({ kind: "data", data: { collections: snap.collections, settings: snap.settings, user: snap.user, signedIn: !!snap.user } })
   env.current = { onFrameMessage: () => {} }
   try {
-    // A screen that reads an id (a detail screen) is shown with the first sample record, as the render check does.
-    const sampleId = Object.values(snap.collections).find((rows) => rows[0])?.[0]?.id
+    // A screen that reads an id (a detail screen) is shown with a sample record of the collection it most likely shows.
+    const sampleId = sampleIds(snap.collections, ws.files[screenPath] ?? "")[0]
     env.post({ kind: "reset", route: pathnameOf(screenPath) + (sampleId ? `?id=${encodeURIComponent(sampleId)}` : "") })
     await new Promise((r) => setTimeout(r, SETTLE_MS * 4))
   } finally {

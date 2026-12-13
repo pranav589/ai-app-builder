@@ -18,6 +18,7 @@ import { syncManifest } from "@app/shared/manifest/migrate"
 import { coderAdapter } from "@/lib/verify/coder"
 import { MAX_REPAIRS, runChange, type ModelAdapter } from "@/lib/verify/run"
 import { verifiedNewScreenPrompt } from "@/lib/verify/prompts"
+import { typecheckGate } from "@/lib/verify/gates/typecheck"
 import { toolCallsToFileMap, type ToolCallLog } from "@/lib/verify/tools"
 import { commitSnapshot } from "@/lib/versions/store"
 import { getAgents, heartbeat, runWithTools } from "./agents"
@@ -156,8 +157,9 @@ function inspectFile(path: string, code: string, files: ProjectFiles): { code: s
 /**
  * Checks a file and asks the model to repair it until it passes (or the
  * attempts run out). `reported` adds problems seen at runtime, which always
- * get at least one repair attempt. Returns the best version and what is
- * still wrong.
+ * get at least one repair attempt. `extra` adds a check that inspectFile
+ * can't do (the type checker), run on the first version and on every fix.
+ * Returns the best version and what is still wrong.
  */
 async function checkAndFix(
   run: LiveRun,
@@ -165,10 +167,15 @@ async function checkAndFix(
   code: string,
   files: ProjectFiles,
   label: string,
-  reported: string[] = []
+  reported: string[] = [],
+  extra?: (code: string) => Promise<string[]>
 ): Promise<{ code: string; problems: string[] }> {
   const { fixer } = getAgents()
-  let { code: current, problems } = inspectFile(path, code, files)
+  const inspect = async (candidate: string) => {
+    const r = inspectFile(path, candidate, files)
+    return { code: r.code, problems: [...r.problems, ...(extra ? await extra(r.code) : [])] }
+  }
+  let { code: current, problems } = await inspect(code)
   problems = [...reported, ...problems]
   // Only problems that stop the app from running are worth a (slow) rewrite.
   // Style warnings ride along in the same request when there is one.
@@ -190,7 +197,7 @@ async function checkAndFix(
         }
       }
       if (candidate === null) continue
-      const next = inspectFile(path, candidate, files)
+      const next = await inspect(candidate)
       // Keep the fix only if it is no worse. A runtime report counts as fixed once the model has rewritten the file.
       if (next.problems.length <= problems.length) {
         current = next.code
@@ -326,6 +333,31 @@ async function buildShell(
   return out
 }
 
+/**
+ * Type-checks newly written shared components against the real data model, which doesn't exist yet while the shell
+ * is written. Screens pass the type and render gates; components only get inspectFile, so a bad one (Postmark's
+ * `t.shadow.sm`, when shadows live in useTokens()) crashed every screen that used it. Fixed like any shell file, or
+ * dropped, as buildShell does, so no screen is built on it.
+ */
+export async function typecheckComponents(run: LiveRun, projectKey: string, shell: ProjectFiles, files: ProjectFiles): Promise<ProjectFiles> {
+  const paths = Object.keys(shell).filter((p) => p.startsWith("components/") && /\.tsx?$/.test(p))
+  if (!paths.length) return shell
+  const errorsIn = (r: Awaited<ReturnType<typeof typecheckGate>>, path: string) =>
+    r.diagnostics.filter((d) => d.severity === "error" && d.file === path).map((d) => `Type error at line ${d.line} (${d.code}): ${d.message}`)
+  const first = await typecheckGate({ files }, paths, projectKey)
+  const out = { ...shell }
+  for (const path of paths) {
+    if (!errorsIn(first, path).length) continue
+    const recheck = async (code: string) => errorsIn(await typecheckGate({ files: { ...files, [path]: code } }, [path], projectKey), path)
+    const r = await checkAndFix(run, path, shell[path], files, path.replace(/^components\//, ""), [], recheck)
+    if (blocking(r.problems).length) {
+      console.warn("dropping shell component", path, r.problems)
+      delete out[path]
+    } else out[path] = r.code
+  }
+  return out
+}
+
 // ---------------------------------------------------------------- screen generation
 
 const STYLE_REF_LIMIT = 12_000
@@ -398,7 +430,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     logTiming(projectId, "foundation themes", Date.now() - t0)
     return t
   })
-  const [{ data: schemaData, motion: dataMotion, seeded }, shellFiles] = await Promise.all([
+  const [{ data: schemaData, motion: dataMotion, seeded }, shellBuilt] = await Promise.all([
     buildData(run, plan, doc, project.designDoc).then((r) => {
       logTiming(projectId, "foundation schema", Date.now() - t0)
       const seeded = r.seeded.then(async (full) => {
@@ -479,7 +511,10 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     ...storedSideFiles(doc.files ?? {}, (p) => SHELL_PATH.test(p)),
     ...missingDataLayer(doc.files ?? {}, data, dataMode, projectId, freshApp),
   }
-  let files: ProjectFiles = { ...platform, ...shellFiles, ...generated, ...sideFiles }
+  let files: ProjectFiles = { ...platform, ...shellBuilt, ...generated, ...sideFiles }
+  // Kept components were checked when they were written.
+  const shellFiles = keepComponents ? shellBuilt : await typecheckComponents(run, projectId, shellBuilt, files)
+  files = { ...platform, ...shellFiles, ...generated, ...sideFiles }
   await saveDoc(projectId, { ...doc, screens, themes, data, files, manifest, shellHash: sHash, componentsHash: cHash })
   run.emit({ type: "files", files })
 
