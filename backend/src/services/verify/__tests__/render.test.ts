@@ -114,6 +114,37 @@ export default function Home() {
     expect(r.diagnostics.some((d) => d.code === "render_error")).toBe(true)
   }, 15000)
 
+  it("opens a detail screen with a record of its own collection, not just the first one", async () => {
+    // trips comes first, so the entry screen used to get a trip id, show "not found" and never reach the crash.
+    const twoCollections = normalizeDataModel(
+      {
+        collections: [
+          { name: "trips", label: "Trips", fields: [{ name: "name", type: "string" }], seed: [{ id: "t1", name: "Lisbon", createdAt: "2026-01-01" }] },
+          { name: "entries", label: "Entries", fields: [{ name: "notes", type: "string" }], seed: [{ id: "e1", notes: "Tram 28", createdAt: "2026-01-02" }] },
+        ],
+        settings: {},
+        user: { name: "Alex", email: "alex@example.com" },
+      },
+      "test-hash"
+    )
+    const code = `import { Text } from "react-native"
+import { useLocalSearchParams } from "expo-router"
+import { useRecord } from "@/lib/backend"
+
+export default function EntryDetail() {
+  const { id } = useLocalSearchParams<{ id?: string }>()
+  const { data } = useRecord("entries", id)
+  if (!data) return <Text>Entry not found</Text>
+  const theme = {} as { shadow: { sm: string } }
+  return <Text>{data.notes} {theme.shadow.sm}</Text>
+}
+`
+    const files = platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, twoCollections)
+    const r = await renderGate({ files: { ...files, "app/home.tsx": code } }, ["app/home.tsx"])
+    expect(r.ok).toBe(false)
+    expect(r.diagnostics.some((d) => d.code === "render_error" && d.message.includes('{"id":"e1"}'))).toBe(true)
+  }, 15000)
+
   it("passes when the missing-record case is handled", async () => {
     const code = `import { Text } from "react-native"
 import { useLocalSearchParams } from "expo-router"

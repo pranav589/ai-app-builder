@@ -355,12 +355,16 @@ export function describeDataLayer(data: DataModel): string {
   return describeHooks(data, data.collections, withAuth(data))
 }
 
+/** `trip_` is the whole parent record, for display; the AI kept filtering children with `e.trip_ === trip.id`, which is never true. */
+const expandedNote = (fields: string[]) =>
+  `each record has its parent record under ${fields.map((f) => `${f}_`).join(", ")} (for showing it); to filter or match by parent, compare the id field (${fields.map((f) => `e.${f} === parent.id`).join(", ")}), never the _ field`
+
 function describeHooks(data: DataModel, collections: DataCollection[], auth: boolean): string {
   const lines = collections.map((c) => {
     const n = names(c)
     const extras = [
       Object.keys(c.derived ?? {}).length ? `computed ${Object.keys(c.derived!).join(", ")}` : "",
-      expandFields(c, data).length ? `each record has its parent under ${expandFields(c, data).map((f) => `${f.name}_`).join(", ")}` : "",
+      expandFields(c, data).length ? expandedNote(expandFields(c, data).map((f) => f.name)) : "",
       toggleField(c) ? `toggle(${toggleField(c)}) adds or removes the signed-in user's row` : "",
     ].filter(Boolean)
     return `- import { ${n.hook}, ${n.one} } from "@/hooks/${n.hook}": ${n.hook}() -> { items: ${n.type}[], isLoading, error, hasMore, loadMore(), refresh(), create(values: ${n.input}), update(id, patch: ${n.patch}; null clears a field), remove(id)${toggleField(c) ? ", toggle(id)" : ""} }; ${n.one}(id) -> { item: ${n.type} | undefined, isLoading, error }${extras.length ? ` (${extras.join("; ")})` : ""}`

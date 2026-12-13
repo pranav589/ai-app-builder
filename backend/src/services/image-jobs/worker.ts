@@ -1,6 +1,7 @@
 import { uploadToImageKit } from "@/lib/imagekit"
 import { generateWithCloudflare, ImageQuotaError, SEED_PHOTO_STYLE } from "@/lib/imagekit/generate"
 import { saveGeneratedImage } from "@/lib/image-library"
+import { reportMessage } from "../ops/monitoring"
 import { claimDueJobs, generatedFileName, generatedImageUrl, GENERATED_FOLDER, imageQueueEnabled, markDone, markFailed, MAX_ATTEMPTS, retryAt, type ClaimedJob } from "./queue"
 
 const CONCURRENCY = 3
@@ -40,6 +41,7 @@ async function runJob(job: ClaimedJob): Promise<void> {
     } else if (job.attempts >= MAX_ATTEMPTS) {
       await markFailed(job.id, message)
       console.warn(`image job ${job.id} failed for good: ${message}`)
+      reportMessage(`image job failed for good: ${message}`)
     } else {
       await retryAt(job.id, new Date(Date.now() + RETRY_DELAY_S[job.attempts - 1] * 1000), message)
     }
