@@ -289,7 +289,7 @@ one endpoint. **Response is a Server-Sent Events stream**, not a single JSON bod
   - `action` is one of `start`, `resume`, `rejoin`, `message`, `approve`, `backend` (anything else is `400 "Bad request"`).
   - `text` is trimmed; required (non-empty) for `message`, at most 4000 characters for any action (`MAX_PROMPT_LENGTH`).
   - `screenId` / `element` attach the chat message to a screen or to a tapped canvas element (`shared/agent/element-context.ts`), so "this" or "it" means something specific. The server routes such a message straight to a targeted edit, with no classification call.
-  - `provider` is a backend provider id from `shared/app-backend/providers.ts` (`cloudhike` or `supabase`, default `cloudhike`); `services` lists the services to set up. Both are used only by `action: "backend"`.
+  - `provider` is a backend provider id from `shared/app-backend/providers.ts` (`cloudhike` or `supabase`, default `supabase`); `services` lists the services to set up. Both are used only by `action: "backend"`.
 
 | `action` | What the server does |
 |---|---|

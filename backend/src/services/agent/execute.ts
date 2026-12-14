@@ -6,7 +6,7 @@ import { AgentConfigError } from "./config"
 import { latestPlan, NEW_SCREEN_NUDGE, routeMessage, runGeneration, runPlanning, runVerifiedEdit, setPhase } from "./orchestrator"
 import { claimRun, createEventSink, finishRun, holdRun, type RunInput } from "./run-store"
 import { asksForFullRebuild, asksForRetry, failedScreens } from "./retry-screens"
-import { DEFAULT_BACKEND_PROVIDER, parseServices } from "@app/shared/app-backend/providers"
+import { LEGACY_BACKEND_PROVIDER, parseServices } from "@app/shared/app-backend/providers"
 import { syncBackendSchema } from "@/lib/app-backend/backend.service"
 import { getProvider } from "@/lib/app-backend/registry"
 import type { AgentPhase } from "@app/shared/agent/types"
@@ -60,7 +60,7 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
   try {
     if (input.task === "backend") {
       // Runs queued before providers were pluggable carry no provider: they were CloudHike's.
-      const provider = getProvider(input.provider ?? DEFAULT_BACKEND_PROVIDER)
+      const provider = getProvider(input.provider ?? LEGACY_BACKEND_PROVIDER)
       await step("backend-provision", () => provider.provision(run, projectId, input.userId!, parseServices(provider.id, input.services)))
     } else if (input.task === "plan") {
       // The fast router (Phase 8): a verified project with a built app gets
