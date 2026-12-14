@@ -17,6 +17,11 @@ function dispatch(projectId: string, e: ProjectStatusEvent) {
   for (const l of subscribers.get(projectId) ?? []) l(e)
 }
 
+/** For a change the database never sees (something only this process knows, like a live preview becoming ready). */
+export function publishProjectStatus(projectId: string, table: ProjectStatusTable) {
+  dispatch(projectId, { table })
+}
+
 export function handleNotification(payload: string) {
   try {
     const { table, projectId } = JSON.parse(payload) as { table: ProjectStatusTable; projectId: string }

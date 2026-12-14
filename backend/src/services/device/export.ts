@@ -22,6 +22,8 @@ import { assetPluginSource, DEVICE_ASSET_PLUGIN, DEVICE_ENTRY, DEVICE_ERRORS, er
 
 // The backend runs from backend/, but the exports and the shared Expo install live at the repo root (gitignored there).
 export const DEVICE_ROOT = path.resolve(process.cwd(), "..", ".device")
+/** Metro's transform cache, kept here (not in the OS temp dir) so a reboot or tmp cleanup doesn't make the next bundle re-transform React Native and Expo from scratch. */
+export const METRO_CACHE_DIR = path.join(DEVICE_ROOT, "_cache", "metro")
 export const SDK_DEPS_DIR = path.join(DEVICE_ROOT, "_deps", "sdk-58")
 /** scripts/device-preview.ts always starts Metro on this port, so the bundle gate and the QR dialog can both assume it without asking the running process. */
 export const METRO_PORT = 8081

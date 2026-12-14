@@ -5,11 +5,12 @@ import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { DEVICE_ROOT, DeviceDepsMissingError, syncExpoProject } from "./export"
 import { deviceLaneStatus, MetroPortBusyError, startDeviceLane, stopDeviceLane } from "./lane"
 import { cancelDeviceBuild, isDeviceBuildRunning, startDeviceBuild } from "./build"
-import { ensureMetro, isLive, LivePreviewBusyError, notifyPhones } from "./hot"
+import { ensureMetro, isLive, isWarm, LivePreviewBusyError, markWarm, notifyPhones } from "./hot"
 import { lanIPv4 } from "./lan"
 import { buildDeviceManifest, buildDevDeviceManifest, devBundleUrl, usesReactCompiler, type DeviceManifestPlatform } from "./manifest"
 import type { BuildPlatform } from "@app/shared/api-types"
 import { withBackend } from "@/lib/app-project/with-backend"
+import { publishProjectStatus } from "../http/project-events"
 import { logTiming } from "@/lib/timing"
 import { workspaceFromDoc } from "../verify/workspace"
 import { withCurrentPlatform } from "../agent/verify-glue"
@@ -80,6 +81,11 @@ export async function stopMetroLane(userId: string, projectId: string) {
   return { ok: true }
 }
 
+// The dialog polls while it has no QR, so a start that fails (missing deps, Metro error) is not retried on every poll.
+const START_RETRY_MS = 30_000
+const failedToStart = new Map<string, number>()
+const recentlyFailedToStart = (projectId: string) => Date.now() - (failedToStart.get(projectId) ?? 0) < START_RETRY_MS
+
 export async function getDeviceBuildStatus(userId: string, projectId: string, reqHost?: string, backendPort = 4000) {
   const [project] = await db
     .select({ currentVersion: projects.currentVersion })
@@ -89,16 +95,22 @@ export async function getDeviceBuildStatus(userId: string, projectId: string, re
   if (!project) return null
 
   const [build] = await db.select().from(deviceBuilds).where(eq(deviceBuilds.projectId, projectId)).limit(1)
-  if (!build) return { status: "none" as const }
 
   const host = publicDeviceHost(reqHost, backendPort)
-  // The dialog showing this is open, so a scan is likely next.
-  if (!isLive(projectId)) {
-    warmLivePreview(projectId, reqHost, build.platform).catch((e) => {
+  // The dialog showing this is open, so a scan is likely next. Started even with no build yet: the live preview is
+  // what a scan opens, and it is usually ready long before the first production build is.
+  if (!isLive(projectId) && !recentlyFailedToStart(projectId)) {
+    warmLivePreview(projectId, reqHost, build?.platform ?? "android").catch((e) => {
       // Busy is expected under load (the phone gets the last build), and this runs on every status poll.
-      if (!(e instanceof LivePreviewBusyError)) console.error("live device preview failed to start", projectId, e)
+      if (e instanceof LivePreviewBusyError) return
+      failedToStart.set(projectId, Date.now())
+      console.error("live device preview failed to start", projectId, e)
     })
   }
+  // A warm live preview is what the manifest route serves first, so its QR is good before any build is ready.
+  const liveUrl = isWarm(projectId) ? `exp://${host}/api/device/${projectId}/manifest` : null
+  if (!build) return liveUrl ? { status: "none" as const, live: true, manifestUrl: liveUrl } : { status: "none" as const }
+
   // A row left "building" by a server restart has no process to finish it.
   const orphaned = build.status === "building" && !isDeviceBuildRunning(projectId)
   return {
@@ -109,7 +121,7 @@ export async function getDeviceBuildStatus(userId: string, projectId: string, re
     stale: build.status === "ready" && build.builtVersion !== project.currentVersion && !isLive(projectId),
     // Whether the live preview (Fast Refresh) is running: a phone on it needs no reopening after an edit.
     live: isLive(projectId),
-    manifestUrl: build.status === "ready" ? `exp://${host}/api/device/${projectId}/manifest` : null,
+    manifestUrl: liveUrl ?? (build.status === "ready" ? `exp://${host}/api/device/${projectId}/manifest` : null),
   }
 }
 
@@ -163,6 +175,11 @@ async function warmLivePreview(projectId: string, reqHost: string | undefined, p
   // Metro keys a build by path and options, not host: the phone's request through the proxy reuses this one.
   const res = await fetch(devBundleUrl(`http://127.0.0.1:${port}`, platform, usesReactCompiler(dir)))
   await res.arrayBuffer()
+  if (res.ok) {
+    markWarm(projectId)
+    // No build row changed, so the database sends nothing: tell the open dialog its QR link exists now.
+    publishProjectStatus(projectId, "device_builds")
+  }
   logTiming(projectId, `device-live warm ${platform}`, Date.now() - t0, `status=${res.status}`)
 }
 
