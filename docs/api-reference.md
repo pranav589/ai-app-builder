@@ -888,6 +888,8 @@ Starts a build (`expo export` for one platform on the project's current files, u
 isn't already running; no-ops otherwise. Body: `{ "platform": "android" | "ios" }` (defaults to `android`). Returns immediately with the same shape as the `GET`
 above (usually `{"status": "building"}` on the first response) -- follow `GET` (kept fresh by `status-stream`) for completion.
 
+**Errors**: `409` `{ "error": "Your app has no screens yet. Once the build finishes you can test it on your phone." }` when no screen has been built yet (there are no app files to bundle). `GET` likewise does not start the live preview for such a project.
+
 ### `GET /api/device/[projectId]/manifest`
 **Public, unauthenticated.** What the QR code / "Enter URL manually" link in Expo Go actually
 opens (`exp://<host>/api/device/[projectId]/manifest`). Reads the `expo-platform` request header

@@ -7,7 +7,7 @@ import { FONT_PAIRINGS, fontPairingName, type FontPairingId } from "@app/shared/
 export const LAYOUT_ARCHETYPES = {
   "hero-feed": "A large hero or featured card first, then horizontal carousels and image-led cards grouped under section headers (discovery, home, explore).",
   detail: "A full-bleed image or gradient header with the title overlapping it, key facts in a tidy row, then sections, with a sticky bottom call-to-action bar.",
-  dashboard: "A greeting, then one full-width StatHero carrying the headline number (very large, with a one-line caption and day dots), a bento grid of stat tiles with mixed sizes, then a short recent-activity list whose rows open their detail screens.",
+  dashboard: "A greeting, then one full-width StatHero carrying the headline number (very large, with a one-line caption; day dots only when the number is a streak or daily count), a bento grid of stat tiles with mixed sizes, then a short recent-activity list whose rows open their detail screens.",
   list: "A large title, a search field and a row of filter chips pinned at the top, then rich rows (leading image or icon tile, two text lines, trailing meta) as the only thing that scrolls.",
   form: "A short intro line, grouped fields in surface cards with clear labels and inline validation, one primary button pinned to the bottom.",
   settings: "A profile summary header, then iOS-style grouped inset lists with icon tiles, toggles and chevrons.",

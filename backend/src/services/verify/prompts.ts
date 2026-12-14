@@ -96,13 +96,13 @@ form (a create or edit screen: the submit button stays above the keyboard):
 dashboard (a home screen built around one number, using StatHero, like a streak, balance or today's total):
   <Screen>
     <Stack gap="xs"><Text variant="callout" tone="muted">{todayLabel}</Text><Text variant="largeTitle">{greeting}</Text></Stack>
-    <StatHero label="Current streak" value={streak} caption="Best: 21 days. Keep it going today." days={lastSevenDays.map((d) => d.done)} />
+    <StatHero label="Current streak" icon="flame" value={streak} caption="Best: 21 days. Keep it going today." days={lastSevenDays.map((d) => d.done)} />
     <Row gap="md"><Card><Stat label="This week" value="5/7" caption="+2 vs last week" /></Card><Card><Stat label="Completion" value="82%" /></Card></Row>
     <Section title="Today" action={{ label: "See all", onPress: () => go("habits") }}>
       <Stack gap="sm">{today.slice(0, 5).map((h) => <ListItem key={h.id} title={h.name} subtitle={h.note} onPress={() => go("habit-detail", { id: h.id })} />)}</Stack>
     </Section>
   </Screen>
-The headline number is the biggest thing on the screen and is a StatHero (a full-width gradient block: label, the number very large, a caption, optional day dots), never a small floating card with a tiny icon and never a hand-built glow. Pass the real computed value; it must agree with the numbers shown further down the screen. Show a populated state from the sample data, and make each list row open its detail screen.
+The headline number is the biggest thing on the screen and is a StatHero (a full-width gradient block: label, the number very large, a caption; day dots and a flame icon only for a streak or daily-completion count, never for a balance or total), never a small floating card with a tiny icon and never a hand-built glow. Pass the real computed value; it must agree with the numbers shown further down the screen. Show a populated state from the sample data, and make each list row open its detail screen.
 
 # When a request is out of scope
 - A public, keyless HTTP API the user named is fine: call it with fetch from a hook (hooks/use<Name>.ts) using only the URL and fields they gave, returning { data, isLoading, error } and showing loading and error states in the screen. An API that needs a key can't be built yet: call ask_question rather than putting a key in the code.
