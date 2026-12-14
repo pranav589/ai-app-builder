@@ -1362,7 +1362,10 @@ A fixed rule list, in order:
    `layout_absolute` (an object with `position: "absolute"` and `bottom` in an `app/` file:
    use `fab`/`dock`/`footer`), `layout_root` (a screen whose returned root isn't
    `Screen`/`ListScreen`, or a component imported from `@/components/`),
-   `layout_footer` (a `StickyCTA` that isn't a footer) and `layout_keyboard`
+   `layout_footer` (a `StickyCTA` that isn't a footer), `layout_padded` (`padded={false}` on a
+   scrolling `Screen` or any `ListScreen`: `Hero rounded={false}` and `HScroll` bleed to the
+   edges themselves through the kit's screen-margin context, so every section keeps one
+   margin) and `layout_keyboard`
    (`KeyboardAvoidingView`/`SafeAreaView` in a screen, except inside a `Modal`). Like the
    other policy rules only an *added* violation blocks a file, and the message names the fix
    so the repair loop can act on it. `eval/score-app.ts` runs the same check over built

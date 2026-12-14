@@ -128,6 +128,8 @@ export function layoutViolations(file: string, code: string): Violation[] {
         add(n, "layout_scroll", `A vertical <${name}> inside a screen that already scrolls makes two nested scrolls. Put the content directly in <Screen> (it scrolls), or use <Screen scroll={false}> when this is the only scroller.`)
       if (isScreenFile && name === "StickyCTA" && ![...ancestors(n)].some((p) => ts.isJsxAttribute(p) && p.name.getText() === "footer" && KIT_ROOTS.has(tag(p.parent.parent as ts.JsxOpeningLikeElement))))
         add(n, "layout_footer", `<StickyCTA> is the screen's pinned bottom bar: pass it as the footer of the Screen or ListScreen (<Screen footer={<StickyCTA ... />}>), not as a sibling after it.`)
+      if (isScreenFile && KIT_ROOTS.has(name) && isFalse(attr(o, "padded")) && (name === "ListScreen" || !isFalse(attr(o, "scroll"))))
+        add(n, "layout_padded", `<${name} padded={false}> leaves every section without a screen margin, so the content sits on different edges. Remove it: <Hero rounded={false}> and <HScroll> already reach the screen edges inside the padded screen. (padded={false} is only for a <Screen scroll={false}> that is one full-bleed visual.)`)
       if (isScreenFile && (name === "KeyboardAvoidingView" || name === "SafeAreaView") && !above.some((a) => tag(a) === "Modal"))
         add(n, "layout_keyboard", `<${name}> isn't needed: Screen and ListScreen already handle the safe areas and keep the footer above the keyboard. Remove it and put the content in <Screen>.`)
     }

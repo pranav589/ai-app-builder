@@ -19,7 +19,7 @@ import { TYPE, useTokens, weight } from "./tokens"
 type IconName = React.ComponentProps<typeof Ionicons>["name"]
 
 // #region props
-/** Header block with a photo (or a theme gradient when image is empty), a dark scrim and the title over it. onBack adds a back button on a white circle in its top-left corner, readable on any photo: a stack screen's Hero always sets it, instead of a separate back IconButton. Pass image={record.photo}; children render under the title (a Badge row, a price). rounded={false} for an edge-to-edge hero (put it in a Screen with padded={false}). */
+/** Header block with a photo (or a theme gradient when image is empty), a dark scrim and the title over it. onBack adds a back button on a white circle in its top-left corner, readable on any photo: a stack screen's Hero always sets it, instead of a separate back IconButton. Pass image={record.photo}; children render under the title (a Badge row, a price). rounded={false} for an edge-to-edge hero: it reaches the screen edges by itself inside the padded Screen. */
 export type HeroProps = { title: string; subtitle?: string; image?: string; height?: number; rounded?: boolean; onPress?: () => void; onBack?: () => void; children?: React.ReactNode }
 /** Photo-first card for listings, places, products, recipes: image on top (4:3), title, one muted line, optional trailing meta (a Rating or PriceTag). Heart button when onToggleFavorite is set; badge is a small label over the photo's top-left, overlay a bolder one at its bottom-left (the price: overlay="$340"). With no image it shows a tinted tile with the icon, so never hand-build a photo card or its empty state. No border, no box: the photo is the card. */
 export type MediaCardProps = { title: string; subtitle?: string; image?: string; icon?: IconName; badge?: string; overlay?: string; meta?: React.ReactNode; favorite?: boolean; onToggleFavorite?: () => void; onPress?: () => void; width?: number; aspectRatio?: number }
@@ -27,7 +27,7 @@ export type MediaCardProps = { title: string; subtitle?: string; image?: string;
 export type PhotoProps = { uri?: string; icon?: IconName; style?: StyleProp<ViewStyle> }
 /** A pill for filters and categories. selected fills it with the primary color. */
 export type ChipProps = { label: string; selected?: boolean; icon?: IconName; onPress?: () => void }
-/** A horizontal scroller for ChipRow-style filters or a carousel of MediaCards (give each card a width, e.g. 240). Edge-to-edge needs the Screen padded={false}. */
+/** A horizontal scroller for ChipRow-style filters or a carousel of MediaCards (give each card a width, e.g. 240). It reaches the screen edges by itself and its first card lines up with the content. */
 export type HScrollProps = { children?: React.ReactNode; gap?: keyof ReturnType<typeof useTheme>["spacing"] }
 /** A round avatar: the photo when uri is set, else the name's initials on a soft primary tile. */
 export type AvatarProps = { name: string; uri?: string; size?: number }
@@ -100,7 +100,8 @@ export function Hero({ title, subtitle, image, height = 280, rounded = true, onP
   // Over a photo the text is white on a dark scrim; over the plain brand gradient it is the color made for the primary fill.
   const ink = image ? WHITE : t.colors.onPrimary
   const inkSoft = image ? "rgba(255,255,255,0.85)" : t.colors.onPrimary
-  const box = { height, overflow: "hidden" as const, justifyContent: "flex-end" as const, borderRadius: rounded ? t.radius.xl : 0 }
+  const margin = React.useContext(ScreenMarginContext)
+  const box = { height, overflow: "hidden" as const, justifyContent: "flex-end" as const, borderRadius: rounded ? t.radius.xl : 0, marginHorizontal: rounded ? 0 : -margin }
   const content = (
     <>
       <Backdrop image={image} gradient={k.gradients.primary} />
@@ -218,8 +219,10 @@ export function Chip({ label, selected = false, icon, onPress, ...rest }: ChipPr
 
 export function HScroll({ children, gap = "md", ...rest }: HScrollProps) {
   const t = useTheme()
+  const margin = React.useContext(ScreenMarginContext)
+  // Scrolls edge to edge, but rests aligned with the screen's content.
   return (
-    <ScrollView {...rest} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: t.spacing[gap] }}>
+    <ScrollView {...rest} horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -margin }} contentContainerStyle={{ gap: t.spacing[gap], paddingHorizontal: margin }}>
       {children}
     </ScrollView>
   )
@@ -277,6 +280,9 @@ export function PriceTag({ amount, prefix = "", unit, ...rest }: PriceTagProps) 
   )
 }
 
+/** The screen margin the enclosing Screen or ListScreen pads its content with: what an edge-to-edge piece (a Hero, a carousel) reaches out past, so the screen itself always stays padded. */
+export const ScreenMarginContext = React.createContext(0)
+
 /** True inside a Screen's footer, which already draws the bar (surface, hairline, safe-area padding) around its content. */
 export const FooterContext = React.createContext(false)
 
@@ -287,9 +293,10 @@ export function StickyCTA({ label, onPress, disabled = false, leading, ...rest }
   const bar = inFooter ? {} : { paddingHorizontal: t.spacing.lg, paddingTop: t.spacing.md, paddingBottom: t.spacing.md + insets.bottom, backgroundColor: t.colors.surface, borderTopWidth: 1, borderColor: t.colors.border }
   return (
     <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.lg, ...bar }}>
-      {leading ? <View style={{ flex: 1 }}>{leading}</View> : null}
-      <PressableScale haptic={false} accessibilityLabel={label} disabled={disabled} onPress={onPress} style={{ flex: leading ? 1 : undefined, flexGrow: 1, minHeight: 52, borderRadius: t.radius.lg, backgroundColor: t.colors.primary, opacity: disabled ? 0.5 : 1, alignItems: "center", justifyContent: "center", paddingHorizontal: t.spacing.xl }}>
-        <RNText style={[TYPE.body, { color: t.colors.onPrimary, ...weight("body", "600") }]}>{label}</RNText>
+      {leading ? <View style={{ flexShrink: 1, flexGrow: 1 }}>{leading}</View> : null}
+      {/* With a leading block the button takes the width of its label (capped so the block keeps room), never a half that wraps the label. */}
+      <PressableScale haptic={false} accessibilityLabel={label} disabled={disabled} onPress={onPress} style={{ flexGrow: leading ? 0 : 1, flexShrink: 0, maxWidth: leading ? "70%" : undefined, minHeight: 52, borderRadius: t.radius.lg, backgroundColor: t.colors.primary, opacity: disabled ? 0.5 : 1, alignItems: "center", justifyContent: "center", paddingHorizontal: t.spacing.xl }}>
+        <RNText numberOfLines={1} style={[TYPE.body, { color: t.colors.onPrimary, ...weight("body", "600") }]}>{label}</RNText>
       </PressableScale>
     </View>
   )
