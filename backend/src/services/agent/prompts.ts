@@ -148,7 +148,7 @@ Shape:
       "name": "1-2 word evocative name",
       "mode": "light" | "dark",
       "radius": "sharp" | "soft" | "round",
-      "colors": { ${THEME_COLOR_KEYS.map((k) => `"${k}": "#RRGGBB"`).join(", ")} }
+      "colors": { ${THEME_COLOR_KEYS.filter((k) => k !== "onPrimary" && k !== "onAccent").map((k) => `"${k}": "#RRGGBB"`).join(", ")} }
     }
   ],
   "motion": "subtle" | "expressive" | "bold",
@@ -173,7 +173,7 @@ Shape:
 Theme rules:
 - Return 5 themes. The first one must faithfully follow the approved palette you are given (same primary, background, surface, text). Then: one polished dark theme of the same brand, and three distinct alternatives that still suit the product (e.g. a warmer, a calmer, a bolder take). At least one more light theme besides the first.
 - Token meanings: ${THEME_COLOR_KEYS.map((k) => `${k} = ${THEME_TOKEN_DOCS[k]}`).join("; ")}.
-- Contrast: text on background and on surface at least 7:1; textMuted at least 4.5:1; onPrimary on primary at least 4.5:1; onAccent on accent at least 4.5:1. primarySoft must be a gentle tint that text and primary both read well on.
+- Contrast: text on background and on surface at least 7:1; textMuted at least 4.5:1. Leave out onPrimary and onAccent: they are filled in from primary and accent (white, or near-black on a light color), so pick a primary and accent that white or near-black text reads on. primarySoft must be a gentle tint that text and primary both read well on.
 - Dark themes: background near-black but not pure #000 (e.g. #0E1014 family), surface a step lighter, borders subtle, primary lifted slightly for dark backgrounds.
 
 Motion rule: pick the level that fits the product, its audience and the design direction. "subtle" for tools used many times a day for quick tasks: productivity, finance, health records, business and admin apps. "expressive" (the usual choice for consumer apps): lifestyle, habits, fitness, social, shopping, food, travel. "bold" for games, kids, entertainment, music, creative and brand-showcase apps, or whenever the design direction asks for rich, playful or animated.

@@ -19,6 +19,8 @@ export type Tokens = {
   type: Record<"largeTitle" | "title" | "heading" | "body" | "callout" | "caption" | "label", TypeStyle>
   shadow: Record<"sm" | "md" | "lg", string>
   gradients: Record<"primary" | "soft" | "scrim", Gradient>
+  /** The text or icon color for a surface filled with a color that comes from data or your own hex (a category color, a tag swatch, a user's pick): white on a dark or mid-tone fill, near-black on a light one. Never hard-code white or black text on such a fill: style={{ color: t.onColor(item.color) }}. A surface filled with a theme color takes tone="onPrimary" instead. */
+  onColor: (background: string) => string
 }
 // #endregion props
 
@@ -81,6 +83,21 @@ function mix(a: string, b: string, t: number) {
   return "#" + [16, 8, 0].map((s) => ch(s).toString(16).padStart(2, "0")).join("")
 }
 
+function luminance(hex: string) {
+  const n = parseInt(hex.slice(1), 16)
+  const [r, g, b] = [16, 8, 0].map((s) => {
+    const v = ((n >> s) & 255) / 255
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+// White whenever it reaches 3:1 (bold labels), as the theme's own onPrimary does; anything that isn't #rrggbb gets the theme's text color.
+function onColor(background: string, fallback: string) {
+  if (!/^#[0-9a-f]{6}$/i.test(background)) return fallback
+  return 1.05 / (luminance(background) + 0.05) >= 3 ? "#ffffff" : "#111111"
+}
+
 const cache = new WeakMap<object, Tokens>()
 
 export function useTokens(): Tokens {
@@ -96,6 +113,7 @@ export function useTokens(): Tokens {
         soft: [c.primarySoft, mix(c.primarySoft, c.primary, 0.3)],
         scrim: ["rgba(0,0,0,0)", "rgba(0,0,0,0.7)"],
       },
+      onColor: (background) => onColor(background, c.text),
     }
     cache.set(t, tokens)
   }

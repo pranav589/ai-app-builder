@@ -133,6 +133,12 @@ export function mix(a: string, b: string, t: number) {
   return toHex(r1 + (r2 - r1) * t, g1 + (g2 - g1) * t, b1 + (b2 - b1) * t)
 }
 
+/**
+ * Label color on a filled brand color. White whenever it reaches 3:1 (the floor for bold labels): people expect white on a
+ * coral, red or teal button even where near-black scores a higher ratio. Near-black only on light fills like yellow.
+ */
+const onBrand = (bg: string) => (contrast(bg, "#ffffff") >= 3 ? "#ffffff" : "#111111")
+
 const readableOn = (bg: string) => (contrast(bg, "#ffffff") >= contrast(bg, "#111111") ? "#ffffff" : "#111111")
 
 function rgbToHsl([r, g, b]: [number, number, number]): [number, number, number] {
@@ -186,10 +192,10 @@ export function completeColors(seed: Seed, mode: "light" | "dark"): ThemeColors 
   const surface = pick(seed.surface, dark ? mix(background, "#ffffff", 0.06) : "#ffffff")
   const c: ThemeColors = {
     primary,
-    onPrimary: pick(seed.onPrimary, readableOn(primary)),
+    onPrimary: pick(seed.onPrimary, onBrand(primary)),
     primarySoft: pick(seed.primarySoft, mix(surface, primary, dark ? 0.22 : 0.12)),
     accent,
-    onAccent: pick(seed.onAccent, readableOn(accent)),
+    onAccent: pick(seed.onAccent, onBrand(accent)),
     background,
     surface,
     surfaceAlt: pick(seed.surfaceAlt, mix(surface, text, dark ? 0.08 : 0.05)),
@@ -200,8 +206,8 @@ export function completeColors(seed: Seed, mode: "light" | "dark"): ThemeColors 
     warning: pick(seed.warning, dark ? "#fbbf24" : "#d97706"),
     danger: pick(seed.danger, dark ? "#f87171" : "#dc2626"),
   }
-  if (contrast(c.onPrimary, c.primary) < 3) c.onPrimary = readableOn(c.primary)
-  if (contrast(c.onAccent, c.accent) < 3) c.onAccent = readableOn(c.accent)
+  if (contrast(c.onPrimary, c.primary) < 3) c.onPrimary = onBrand(c.primary)
+  if (contrast(c.onAccent, c.accent) < 3) c.onAccent = onBrand(c.accent)
   if (contrast(c.textMuted, c.background) < 3.2) c.textMuted = mix(c.text, c.background, 0.3)
   return c
 }
@@ -285,6 +291,10 @@ export function fallbackThemes(plan: AppPlan): AppTheme[] {
   ]
 }
 
+/** The model's palette without the label colors: they follow from primary and accent (onBrand), and a model picking them tends to choose black on a mid-tone brand color. */
+const withoutLabelColors = (colors: Partial<ThemeColors>): Partial<ThemeColors> =>
+  Object.fromEntries(Object.entries(colors).filter(([k]) => k !== "onPrimary" && k !== "onAccent"))
+
 /** Validates an AI theme package; the plan's own theme always comes first. */
 export function normalizeThemes(raw: unknown, plan: AppPlan): AppTheme[] {
   const list = Array.isArray(raw) ? raw : []
@@ -295,7 +305,7 @@ export function normalizeThemes(raw: unknown, plan: AppPlan): AppTheme[] {
   if (first?.colors && typeof first.colors === "object") {
     const p = base.colors
     base.colors = completeColors(
-      { ...first.colors, primary: p.primary, accent: p.accent, background: p.background, surface: p.surface, text: p.text },
+      { ...withoutLabelColors(first.colors), primary: p.primary, accent: p.accent, background: p.background, surface: p.surface, text: p.text },
       base.mode
     )
     if (typeof first.name === "string" && first.name.trim()) base.name = first.name.trim().slice(0, 24)
@@ -318,7 +328,7 @@ export function normalizeThemes(raw: unknown, plan: AppPlan): AppTheme[] {
       name,
       mode,
       radius: (["sharp", "soft", "round"] as const).includes(t.radius as ThemeRadius) ? (t.radius as ThemeRadius) : base.radius,
-      colors: completeColors(colors as Seed, mode),
+      colors: completeColors(withoutLabelColors(colors) as Seed, mode),
     })
   }
   if (out.length < 3) {
