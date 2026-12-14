@@ -15,6 +15,8 @@ describe("backend provider registry", () => {
 
   it("answers the provider a stored row was set up with", () => {
     expect(providerFor({ provider: "cloudhike" }).id).toBe("cloudhike")
+    // A row naming nothing we know was set up before providers were pluggable: CloudHike's, whatever the default is now.
+    expect(providerFor({ provider: "" }).id).toBe("cloudhike")
     expect(providerFor({ provider: "supabase" }).id).toBe("supabase")
   })
 })

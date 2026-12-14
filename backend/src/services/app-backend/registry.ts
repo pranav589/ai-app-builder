@@ -1,4 +1,4 @@
-import { DEFAULT_BACKEND_PROVIDER, isBackendProviderId, type BackendProviderId } from "@app/shared/app-backend/providers"
+import { isBackendProviderId, LEGACY_BACKEND_PROVIDER, type BackendProviderId } from "@app/shared/app-backend/providers"
 import { cloudhikeProvider } from "./cloudhike"
 import { supabaseProvider } from "./supabase"
 import type { BackendProvider } from "./types"
@@ -23,5 +23,5 @@ export function getProvider(id: unknown): BackendProvider {
 
 /** The provider a stored app_backends row was set up with. */
 export function providerFor(row: { provider: string }): BackendProvider {
-  return PROVIDERS[isBackendProviderId(row.provider) ? row.provider : DEFAULT_BACKEND_PROVIDER]
+  return PROVIDERS[isBackendProviderId(row.provider) ? row.provider : LEGACY_BACKEND_PROVIDER]
 }

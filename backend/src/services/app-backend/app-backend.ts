@@ -4,7 +4,7 @@ import { and, eq, isNull, sql } from "drizzle-orm"
 import { appBackends, db, projects, type AppBackendRow } from "@/db"
 import { decryptSecret, encryptSecret } from "@/lib/crypto/secret-box"
 import type { BackendInfo } from "@app/shared/agent/types"
-import { DEFAULT_BACKEND_PROVIDER, isBackendProviderId, type BackendProviderId } from "@app/shared/app-backend/providers"
+import { isBackendProviderId, LEGACY_BACKEND_PROVIDER, type BackendProviderId } from "@app/shared/app-backend/providers"
 import type { BackendConfig } from "@app/shared/app-runtime/app-doc"
 import { AppBackendError, type AppEnv } from "./contract"
 
@@ -48,7 +48,7 @@ export const sealEnv = (env: AppEnv) => encryptSecret(JSON.stringify(env))
 export function backendInfo(row: AppBackendRow | null): BackendInfo | null {
   if (!row) return null
   return {
-    provider: isBackendProviderId(row.provider) ? row.provider : DEFAULT_BACKEND_PROVIDER,
+    provider: isBackendProviderId(row.provider) ? row.provider : LEGACY_BACKEND_PROVIDER,
     status: row.status,
     projectId: row.externalProjectId,
     projectName: row.externalProjectName,
