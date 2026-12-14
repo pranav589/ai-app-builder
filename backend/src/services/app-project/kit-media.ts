@@ -39,7 +39,7 @@ export type RatingProps = { value: number; count?: number }
 export type PriceTagProps = { amount: number | string; prefix?: string; unit?: string }
 /** A bottom action bar with one primary button and an optional left block (a PriceTag, a total). Pass it as the Screen's footer: <Screen footer={<StickyCTA .../>}>. */
 export type StickyCTAProps = { label: string; onPress: () => void; disabled?: boolean; leading?: React.ReactNode }
-/** The headline number of a home screen (a streak, a balance, today's total) as a full-width gradient hero: a small label, the value very large, an optional caption, and an optional row of up to 7 day dots (oldest first, true = done, with a check). Use it instead of building a number card by hand; it never needs a photo. onPress makes it tappable. */
+/** The headline number of a home screen (a streak, a balance, today's total) as a full-width gradient hero: a small label, the value very large (it shrinks to fit the card, so a long amount stays on one line), an optional caption, an optional icon beside the label, and an optional row of up to 7 day dots (oldest first, true = done, with a check). Pass icon only when it fits the number ("flame" for a streak, never for a balance), and days only when the number counts daily completions (a streak, a habit): a balance or a total has no day dots. Use it instead of building a number card by hand; it never needs a photo. onPress makes it tappable. */
 export type StatHeroProps = { value: string | number; label: string; caption?: string; icon?: IconName; days?: boolean[]; onPress?: () => void }
 // #endregion props
 
@@ -121,19 +121,34 @@ export function Hero({ title, subtitle, image, height = 280, rounded = true, onP
   return <View {...rest} style={box}>{content}</View>
 }
 
-export function StatHero({ value, label, caption, icon = "flame", days, onPress, ...rest }: StatHeroProps) {
+const STAT_MAX_SIZE = 76
+const STAT_MIN_SIZE = 32
+// A tabular numeral is about this many font sizes wide, with the sign and separators included.
+const STAT_GLYPH_EM = 0.62
+
+export function StatHero({ value, label, caption, icon, days, onPress, ...rest }: StatHeroProps) {
   const t = useTheme()
   const k = useTokens()
   const ink = t.colors.onPrimary
+  const text = String(value)
+  // The number takes the width of the card; sizing it from that keeps "$2958.02" on one line on any screen.
+  const [room, setRoom] = React.useState(0)
+  const size = room ? Math.max(STAT_MIN_SIZE, Math.min(STAT_MAX_SIZE, Math.floor(room / (text.length * STAT_GLYPH_EM)))) : STAT_MAX_SIZE
   const box = { overflow: "hidden" as const, borderRadius: t.radius.xl, padding: t.spacing.xl, gap: t.spacing.sm }
   const content = (
     <>
       <LinearGradient colors={k.gradients.primary} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.xs }}>
-        <Ionicons name={icon} size={18} color={ink} />
+        {icon ? <Ionicons name={icon} size={18} color={ink} /> : null}
         <RNText style={[TYPE.label, { color: ink, opacity: 0.9 }]}>{label}</RNText>
       </View>
-      <RNText style={[TYPE.largeTitle, { color: ink, fontSize: 76, lineHeight: 84, letterSpacing: -2, fontVariant: ["tabular-nums"] }]}>{String(value)}</RNText>
+      <RNText
+        numberOfLines={1}
+        onLayout={(e) => setRoom(e.nativeEvent.layout.width)}
+        style={[TYPE.largeTitle, { color: ink, fontSize: size, lineHeight: Math.round(size * 1.1), letterSpacing: -size / 38, fontVariant: ["tabular-nums"] }]}
+      >
+        {text}
+      </RNText>
       {caption ? <RNText style={[TYPE.callout, { color: ink, opacity: 0.9 }]}>{caption}</RNText> : null}
       {days ? (
         <View style={{ flexDirection: "row", gap: t.spacing.sm, marginTop: t.spacing.sm }}>

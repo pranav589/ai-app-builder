@@ -136,7 +136,7 @@ export default function Home() {
     <View style={{ flex: 1 }}>
       <Screen>
         <Hero title="Seaside loft" subtitle="Lisbon" onBack={() => {}} />
-        <StatHero label="Current streak" value={12} caption="Best: 19 days" days={[true, true, false, true, true, true, false]} />
+        <StatHero label="Current streak" icon="flame" value={12} caption="Best: 19 days" days={[true, true, false, true, true, true, false]} />
         <AvatarStack people={[{ name: "Ana Silva" }, { name: "Bo Chen" }, { name: "Cy Dube" }]} max={2} />
         <HScroll>
           <Chip label="All" selected onPress={() => {}} />

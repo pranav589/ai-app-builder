@@ -88,7 +88,7 @@ const recentlyFailedToStart = (projectId: string) => Date.now() - (failedToStart
 
 export async function getDeviceBuildStatus(userId: string, projectId: string, reqHost?: string, backendPort = 4000) {
   const [project] = await db
-    .select({ currentVersion: projects.currentVersion })
+    .select({ currentVersion: projects.currentVersion, previewScreens: projects.previewScreens })
     .from(projects)
     .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
     .limit(1)
@@ -99,7 +99,7 @@ export async function getDeviceBuildStatus(userId: string, projectId: string, re
   const host = publicDeviceHost(reqHost, backendPort)
   // The dialog showing this is open, so a scan is likely next. Started even with no build yet: the live preview is
   // what a scan opens, and it is usually ready long before the first production build is.
-  if (!isLive(projectId) && !recentlyFailedToStart(projectId)) {
+  if (!isLive(projectId) && !recentlyFailedToStart(projectId) && hasReadyScreen(project.previewScreens)) {
     warmLivePreview(projectId, reqHost, build?.platform ?? "android").catch((e) => {
       // Busy is expected under load (the phone gets the last build), and this runs on every status poll.
       if (e instanceof LivePreviewBusyError) return
@@ -124,6 +124,9 @@ export async function getDeviceBuildStatus(userId: string, projectId: string, re
     manifestUrl: liveUrl ?? (build.status === "ready" ? `exp://${host}/api/device/${projectId}/manifest` : null),
   }
 }
+
+/** Nothing can run on a phone until a screen has been built: there are no app files to bundle before that. */
+const hasReadyScreen = (previewScreens: unknown) => readAppDoc(previewScreens).screens.some((s) => s.state === "ready")
 
 /** The files a device export of the stored doc ships. */
 const storedFiles = (previewScreens: unknown) => withCurrentPlatform(workspaceFromDoc(readAppDoc(previewScreens))).files
@@ -279,7 +282,7 @@ async function refreshNow(projectId: string) {
     if (build.builtVersion !== project.currentVersion) await buildStoredProject(projectId, build.userId, project, build.platform)
     return
   }
-  if (!project.userId || started.has(projectId) || !readAppDoc(project.previewScreens).screens.some((s) => s.state === "ready")) return
+  if (!project.userId || started.has(projectId) || !hasReadyScreen(project.previewScreens)) return
   started.add(projectId)
   await buildStoredProject(projectId, project.userId, project, "android")
 }
@@ -291,6 +294,9 @@ export async function triggerDeviceBuild(userId: string, projectId: string, plat
     .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
     .limit(1)
   if (!project) return null
+  if (!hasReadyScreen(project.previewScreens)) {
+    throw Object.assign(new Error("Your app has no screens yet. Once the build finishes you can test it on your phone."), { status: 409, reason: "no_screens" })
+  }
 
   try {
     await buildStoredProject(projectId, userId, project, platform)
