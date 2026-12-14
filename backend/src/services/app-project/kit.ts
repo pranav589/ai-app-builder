@@ -35,7 +35,7 @@ import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect"
 import { useTheme, type Theme } from "@/theme"
 import { PressableScale, Skeleton, useMotion } from "@/motion"
 import { TYPE, useFontsReady, useTokens, weight } from "./tokens"
-import { FooterContext } from "./media"
+import { FooterContext, ScreenMarginContext } from "./media"
 
 export * from "./media"
 export { useTokens, type Tokens } from "./tokens"
@@ -164,7 +164,11 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
         ) : null}
       </View>
     )
-    return <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>{frame}</KeyboardAvoidingView>
+    return (
+      <ScreenMarginContext.Provider value={base}>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>{frame}</KeyboardAvoidingView>
+      </ScreenMarginContext.Provider>
+    )
   }
   return { ready, base, pad, wrap }
 }

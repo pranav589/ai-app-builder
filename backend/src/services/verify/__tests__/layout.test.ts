@@ -82,6 +82,13 @@ export default function Home({ ok }: { ok: boolean }) {
     expect(codes(screen(`<Screen><KeyboardAvoidingView><Text>x</Text></KeyboardAvoidingView></Screen>`, kav))).toContain("layout_keyboard")
     expect(codes(screen(`<Screen><Modal><KeyboardAvoidingView><Text>x</Text></KeyboardAvoidingView></Modal></Screen>`, kav))).not.toContain("layout_keyboard")
   })
+
+  it("keeps one screen margin: padded={false} only on a single full-bleed visual", () => {
+    expect(codes(screen(`<Screen padded={false}><Text>x</Text></Screen>`))).toContain("layout_padded")
+    expect(codes(screen(`<ListScreen padded={false} data={[]} keyExtractor={(r) => r.id} renderItem={() => null} />`))).toContain("layout_padded")
+    expect(codes(screen(`<Screen scroll={false} padded={false}><Text>x</Text></Screen>`))).not.toContain("layout_padded")
+    expect(codes(screen(`<Screen><Hero title="a" rounded={false} /></Screen>`))).not.toContain("layout_padded")
+  })
 })
 
 describe("layout gate in the policy gate", () => {
