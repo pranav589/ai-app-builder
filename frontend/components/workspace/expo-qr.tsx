@@ -108,7 +108,8 @@ export function ExpoQrDialog({
   const building = build.status === "building"
   // A build holds one platform only, so a phone of the other kind needs its own build.
   const [platform, setPlatform] = React.useState<BuildPlatform>("android")
-  const url = build.status === "ready" && build.platform === platform ? build.manifestUrl ?? null : null
+  // A live preview serves either platform; a finished build holds only the one it was made for.
+  const url = build.manifestUrl && (build.live || (build.status === "ready" && build.platform === platform)) ? build.manifestUrl : null
   const [copied, setCopied] = React.useState(false)
 
   // Opening the dialog is the request for a QR: show the phone's existing build, or start one,

@@ -24,7 +24,8 @@ const RECENT_MS = 2 * 60_000
 const METRO_START_TIMEOUT_MS = 90_000
 
 /** `port` resolves once Metro answers; `child` is set as soon as it's spawned. */
-type Bundler = { port: Promise<number>; child?: ChildProcess; lastUsed: number; assetBase: string }
+/** `warm`: the dev bundle a phone fetches first has been built, so a scan now doesn't wait for Metro. */
+type Bundler = { port: Promise<number>; child?: ChildProcess; lastUsed: number; assetBase: string; warm: boolean }
 
 const bundlers = new Map<string, Bundler>()
 /** Open Fast Refresh sockets per project: a Metro someone is following is never reaped. */
@@ -34,6 +35,14 @@ const clients = new Map<string, Set<(message: object) => void>>()
 
 /** Whether this project has a live Metro, i.e. whether an edit should go to it. */
 export const isLive = (projectId: string) => bundlers.has(projectId)
+
+/** Whether the project's live Metro has its first bundle built (false once it stops: the record goes with it). */
+export const isWarm = (projectId: string) => bundlers.get(projectId)?.warm === true
+
+export const markWarm = (projectId: string) => {
+  const b = bundlers.get(projectId)
+  if (b) b.warm = true
+}
 
 export const liveBundlerCount = () => bundlers.size
 
@@ -105,7 +114,7 @@ function stopBundler(projectId: string, which?: Bundler) {
 }
 
 function startBundler(projectId: string, projectDir: string, assetBase: string): Bundler {
-  const bundler: Bundler = { port: Promise.resolve(0), lastUsed: Date.now(), assetBase }
+  const bundler: Bundler = { port: Promise.resolve(0), lastUsed: Date.now(), assetBase, warm: false }
   bundler.port = (async () => {
     const port = await freePort()
     if (bundlers.get(projectId) !== bundler) throw new Error("Metro was stopped before it started.")

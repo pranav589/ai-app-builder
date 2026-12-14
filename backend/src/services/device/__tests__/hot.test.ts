@@ -76,3 +76,16 @@ describe("ensureMetro", () => {
     expect(hot.liveBundlerCount()).toBe(2)
   })
 })
+
+describe("warm", () => {
+  it("is false until marked, and gone once the Metro is stopped", async () => {
+    await start("a")
+    expect(hot.isWarm("a")).toBe(false)
+    hot.markWarm("a")
+    expect(hot.isWarm("a")).toBe(true)
+    await start("b")
+    later()
+    await start("c") // at the cap: a, the least recently used, makes way
+    expect(hot.isWarm("a")).toBe(false)
+  })
+})

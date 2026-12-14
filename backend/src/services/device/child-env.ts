@@ -2,6 +2,8 @@ import type { ChildProcess } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 
+import { METRO_CACHE_DIR } from "./export"
+
 // The environment for the Expo/Metro processes that build a project's generated code. They need a working Node and
 // OS environment, not this server's secrets (database URL, LLM and S3 keys, encryption key, tokens), so those aren't
 // passed on: the child gets this list plus Expo's own EXPO_* settings.
@@ -25,7 +27,7 @@ export function expoChildEnv(source: NodeJS.ProcessEnv = process.env, extra: Nod
     if (value === undefined) continue
     if (PASS.has(key) || (key.startsWith("EXPO_") && !EXPO_SECRETS.has(key))) env[key] = value
   }
-  return { ...env, ...extra }
+  return { EXPO_METRO_CACHE_OUTPUT_DIR: METRO_CACHE_DIR, ...env, ...extra }
 }
 
 /**
