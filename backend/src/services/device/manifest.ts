@@ -41,6 +41,9 @@ const ASSET_CONTENT_TYPE: Record<string, string> = {
 
 const SIGNED_URL_TTL_SECONDS = 3600
 
+/** A stored build's id, from where its files are (build.ts). */
+export const buildIdOf = (s3Prefix: string) => path.posix.basename(s3Prefix)
+
 function assetKey(assetPath: string): string {
   return assetPath.split(/[\\/]/).pop()!
 }
@@ -58,18 +61,18 @@ function expoClientOf(appJsonText: string): ExpoClient {
 
 /**
  * The fields both manifests share. Expo Go hands expoClient to the running app as
- * Constants.expoConfig, so `deviceLive` tells the device entry (live-entry.ts) where to listen and `deviceErrors`
+ * Constants.expoConfig, so `deviceLive` tells the device entry (live-entry.ts) where to listen and which build it is, and `deviceErrors`
  * where to report uncaught errors.
  * The scope key is stable across rebuilds, so Expo Go's "recently opened" list treats repeat
  * builds as the same app rather than creating a new entry each time.
  */
-function manifestBase(expoClient: ExpoClient, opts: { projectId: string; projectName: string; liveUrl: string; errorsUrl: string }) {
+function manifestBase(expoClient: ExpoClient, opts: { projectId: string; projectName: string; liveUrl: string; errorsUrl: string }, build?: string) {
   return {
     id: randomUUID(),
     createdAt: new Date().toISOString(),
     runtimeVersion: SDK_RUNTIME_VERSION,
     metadata: {},
-    expoClient: { ...expoClient, extra: { ...expoClient.extra, deviceLive: { url: opts.liveUrl }, deviceErrors: { url: opts.errorsUrl } } },
+    expoClient: { ...expoClient, extra: { ...expoClient.extra, deviceLive: { url: opts.liveUrl, build }, deviceErrors: { url: opts.errorsUrl } } },
     scopeKey: `@anonymous/${expoClient.slug ?? slugify(opts.projectName)}-${opts.projectId}`,
   }
 }
@@ -121,7 +124,7 @@ export async function buildDeviceManifest(opts: {
   ])
 
   const launchHash = hashes[bundleRelKey]
-  const { expoClient, scopeKey, ...base } = manifestBase(expoClientOf(appJsonText), opts)
+  const { expoClient, scopeKey, ...base } = manifestBase(expoClientOf(appJsonText), opts, buildIdOf(s3Prefix))
   const manifest = {
     ...base,
     // Not Metro's fixed "bundle": Expo Go caches downloaded assets by key and skips the download

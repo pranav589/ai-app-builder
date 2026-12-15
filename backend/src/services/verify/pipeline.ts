@@ -6,6 +6,7 @@ import { parseGate } from "./gates/parse"
 import { policyGate } from "./gates/policy"
 import { typecheckGate } from "./gates/typecheck"
 import { renderGate } from "./gates/render"
+import { responsiveGate } from "./gates/responsive"
 import { logTiming } from "../timing"
 
 export type Verdict = {
@@ -19,7 +20,7 @@ export type Verdict = {
 
 export type Gate = (ws: Workspace, changed?: string[], key?: string, base?: Workspace) => GateResult | Promise<GateResult>
 
-const GATES: Gate[] = [parseGate, policyGate, typecheckGate, renderGate]
+const GATES: Gate[] = [parseGate, policyGate, typecheckGate, renderGate, responsiveGate]
 
 /**
  * `changed` scopes the gates to the files this attempt actually touched, so

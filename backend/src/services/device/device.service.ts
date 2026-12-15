@@ -5,9 +5,11 @@ import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { DEVICE_ROOT, DeviceDepsMissingError, syncExpoProject } from "./export"
 import { deviceLaneStatus, MetroPortBusyError, startDeviceLane, stopDeviceLane } from "./lane"
 import { cancelDeviceBuild, isDeviceBuildRunning, startDeviceBuild } from "./build"
-import { ensureMetro, isLive, isWarm, LivePreviewBusyError, markWarm, notifyPhones } from "./hot"
+import { clearReleased, ensureMetro, hasRoomFor, isFollowed, isLive, isWarm, LivePreviewBusyError, markWarm, touchLive, wasReleased } from "./hot"
+import { devPhoneHost, notifyPhones, type PhoneMessage } from "./phones"
+import { joinQueue, nextInLine, queuePosition, type Waiter } from "./queue"
 import { lanIPv4 } from "./lan"
-import { buildDeviceManifest, buildDevDeviceManifest, devBundleUrl, usesReactCompiler, type DeviceManifestPlatform } from "./manifest"
+import { buildDeviceManifest, buildIdOf, buildDevDeviceManifest, devBundleUrl, usesReactCompiler, type DeviceManifestPlatform } from "./manifest"
 import type { BuildPlatform } from "@app/shared/api-types"
 import { withBackend } from "@/lib/app-project/with-backend"
 import { publishProjectStatus } from "../http/project-events"
@@ -98,18 +100,16 @@ export async function getDeviceBuildStatus(userId: string, projectId: string, re
 
   const host = publicDeviceHost(reqHost, backendPort)
   // The dialog showing this is open, so a scan is likely next. Started even with no build yet: the live preview is
-  // what a scan opens, and it is usually ready long before the first production build is.
-  if (!isLive(projectId) && !recentlyFailedToStart(projectId) && hasReadyScreen(project.previewScreens)) {
-    warmLivePreview(projectId, reqHost, build?.platform ?? "android").catch((e) => {
-      // Busy is expected under load (the phone gets the last build), and this runs on every status poll.
-      if (e instanceof LivePreviewBusyError) return
-      failedToStart.set(projectId, Date.now())
-      console.error("live device preview failed to start", projectId, e)
-    })
+  // what a scan opens, and it is usually ready long before the first production build is. With no slot free it waits in
+  // line, and each later request says the dialog is still open.
+  if (!recentlyFailedToStart(projectId) && hasReadyScreen(project.previewScreens) && !wasReleased(projectId)) {
+    requestLivePreview({ projectId, reqHost, platform: build?.platform ?? "android" })
   }
+  const position = queuePosition(projectId)
+  const waiting = { ...(position && { queuePosition: position }), ...(wasReleased(projectId) && { released: true }) }
   // A warm live preview is what the manifest route serves first, so its QR is good before any build is ready.
   const liveUrl = isWarm(projectId) ? `exp://${host}/api/device/${projectId}/manifest` : null
-  if (!build) return liveUrl ? { status: "none" as const, live: true, manifestUrl: liveUrl } : { status: "none" as const }
+  if (!build) return liveUrl ? { status: "none" as const, live: true, manifestUrl: liveUrl } : { status: "none" as const, ...waiting }
 
   // A row left "building" by a server restart has no process to finish it.
   const orphaned = build.status === "building" && !isDeviceBuildRunning(projectId)
@@ -122,8 +122,40 @@ export async function getDeviceBuildStatus(userId: string, projectId: string, re
     // Whether the live preview (Fast Refresh) is running: a phone on it needs no reopening after an edit.
     live: isLive(projectId),
     manifestUrl: liveUrl ?? (build.status === "ready" ? `exp://${host}/api/device/${projectId}/manifest` : null),
+    ...waiting,
   }
 }
+
+/** Asks for a live preview again after the project's made way for another one; same answer as getDeviceBuildStatus. */
+export async function resumeLivePreview(userId: string, projectId: string, reqHost?: string) {
+  // Answers null for someone else's project, which must not be resumed.
+  if (!(await getDeviceBuildStatus(userId, projectId, reqHost))) return null
+  clearReleased(projectId)
+  return getDeviceBuildStatus(userId, projectId, reqHost)
+}
+
+/** Gets the project a live preview: now if there is room, otherwise when its turn comes. */
+function requestLivePreview(waiter: Waiter) {
+  if (isLive(waiter.projectId)) return
+  clearReleased(waiter.projectId)
+  joinQueue(waiter)
+  admitWaiting()
+}
+
+/** Starts live previews for the projects waiting in line, for as long as there is room. */
+function admitWaiting() {
+  for (let next = nextInLine(); next && hasRoomFor(next.projectId); next = nextInLine()) {
+    const { projectId } = next
+    // Takes the slot (and leaves the line) before its first await.
+    warmLivePreview(next).catch((e) => {
+      failedToStart.set(projectId, Date.now())
+      console.error("live device preview failed to start", projectId, e)
+      publishProjectStatus(projectId, "device_builds")
+    })
+  }
+}
+// A slot also frees up by time passing (an idle project), which nothing announces.
+setInterval(admitWaiting, 5000).unref()
 
 /** Nothing can run on a phone until a screen has been built: there are no app files to bundle before that. */
 const hasReadyScreen = (previewScreens: unknown) => readAppDoc(previewScreens).screens.some((s) => s.state === "ready")
@@ -131,8 +163,15 @@ const hasReadyScreen = (previewScreens: unknown) => readAppDoc(previewScreens).s
 /** The files a device export of the stored doc ships. */
 const storedFiles = (previewScreens: unknown) => withCurrentPlatform(workspaceFromDoc(readAppDoc(previewScreens))).files
 
+/** Projects changed without a new version (a theme switch) since their last build, which the version numbers can't show. */
+const changedInPlace = new Set<string>()
+const isStale = (projectId: string, build: { builtVersion: number | null }, project: { currentVersion: number }) =>
+  build.builtVersion !== project.currentVersion || changedInPlace.has(projectId)
+
 /** Starts a build of the project's stored doc, as of `currentVersion`. */
 function buildStoredProject(projectId: string, userId: string, project: { currentVersion: number; previewScreens: unknown }, platform: BuildPlatform) {
+  // A running build read the files before this; it doesn't count (startDeviceBuild does nothing then).
+  if (!isDeviceBuildRunning(projectId)) changedInPlace.delete(projectId)
   return startDeviceBuild({ projectId, userId, currentVersion: project.currentVersion, platform, files: storedFiles(project.previewScreens) })
 }
 
@@ -145,25 +184,34 @@ const FULL_BUILD_IDLE_MS = 20_000
 /** Where the phone reaches the project's Metro through this server (metro-proxy.ts). */
 const metroBase = (origin: { http: string }, projectId: string) => `${origin.http}/api/device/${projectId}/metro`
 
-/** Writes the stored project's current files into its device export (only the ones that changed). */
-async function syncStored(projectId: string, previewScreens: unknown) {
-  const { files } = await withBackend(projectId, storedFiles(previewScreens))
-  return syncExpoProject(projectId, files)
+const syncs = new Map<string, Promise<unknown>>()
+
+/**
+ * Writes the stored project's current files into its device export (only the ones that changed). One at a time per
+ * project, each reading the project when its turn comes, so a slow earlier one can't put older files back.
+ */
+function syncStored(projectId: string): Promise<{ changed: string[] }> {
+  const run = (syncs.get(projectId) ?? Promise.resolve()).then(async () => {
+    const [project] = await db.select({ previewScreens: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1)
+    if (!project) throw Object.assign(new Error("Project not found."), { status: 404 })
+    const { files } = await withBackend(projectId, storedFiles(project.previewScreens))
+    return syncExpoProject(projectId, files)
+  })
+  const settled = run.catch(() => {}).then(() => {
+    if (syncs.get(projectId) === settled) syncs.delete(projectId)
+  })
+  syncs.set(projectId, settled)
+  return run
 }
 
 /**
  * The project's live Metro (hot.ts), started on its latest files if it isn't running. A running one
  * needs no sync here: every edit already writes its export (syncLive). Throws when the project
- * doesn't exist or Metro can't start.
+ * doesn't exist, Metro can't start, or there is no room for it (LivePreviewBusyError).
  */
 async function startLivePreview(projectId: string, origin: { http: string }): Promise<{ port: number; dir: string }> {
-  let dir = path.join(DEVICE_ROOT, projectId)
-  if (!isLive(projectId)) {
-    const [project] = await db.select({ previewScreens: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1)
-    if (!project) throw Object.assign(new Error("Project not found."), { status: 404 })
-    dir = (await syncStored(projectId, project.previewScreens)).dir
-  }
-  return { port: await ensureMetro(projectId, dir, metroBase(origin, projectId)), dir }
+  const dir = path.join(DEVICE_ROOT, projectId)
+  return { port: await ensureMetro(projectId, dir, metroBase(origin, projectId), () => syncStored(projectId)), dir }
 }
 
 /** For the proxies: the port of the project's live Metro, as reached from `reqHost`. */
@@ -172,7 +220,7 @@ export async function liveMetroPort(projectId: string, reqHost?: string): Promis
 }
 
 /** Starts the project's Metro and has it build the bundle a phone will ask for, so the scan waits for neither. */
-async function warmLivePreview(projectId: string, reqHost: string | undefined, platform: BuildPlatform) {
+async function warmLivePreview({ projectId, reqHost, platform }: Waiter) {
   const t0 = Date.now()
   const { port, dir } = await startLivePreview(projectId, publicDeviceOrigin(reqHost))
   // Metro keys a build by path and options, not host: the phone's request through the proxy reuses this one.
@@ -182,6 +230,8 @@ async function warmLivePreview(projectId: string, reqHost: string | undefined, p
     markWarm(projectId)
     // No build row changed, so the database sends nothing: tell the open dialog its QR link exists now.
     publishProjectStatus(projectId, "device_builds")
+    // A phone still showing the app from a Metro that has since stopped: React Native doesn't reconnect Fast Refresh.
+    if (!isFollowed(projectId)) notifyPhones(projectId, { type: "reload" })
   }
   logTiming(projectId, `device-live warm ${platform}`, Date.now() - t0, `status=${res.status}`)
 }
@@ -215,14 +265,16 @@ function syncLive(projectId: string): Promise<void> {
 
 /**
  * Writing the files is the whole update: Metro's watcher turns them into a Fast Refresh update on
- * every connected phone. App config is only read when the app loads, so a change there reloads it.
+ * every connected phone. App config is only read when the app loads, so a change there reloads it, and so does a
+ * phone whose Fast Refresh socket was lost (it only reconnects by loading again).
  */
 async function syncLiveOnce(projectId: string) {
   const t0 = Date.now()
-  const [project] = await db.select({ previewScreens: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1)
-  if (!project) return
-  const { changed } = await syncStored(projectId, project.previewScreens)
-  if (changed.includes("app.json") || changed.includes("package.json")) notifyPhones(projectId, { type: "reload" })
+  touchLive(projectId)
+  const { changed } = await syncStored(projectId)
+  const configChanged = changed.includes("app.json") || changed.includes("package.json")
+  // Until the first bundle is built, the phone is told to reload when it is (warmLivePreview).
+  if (configChanged || (isWarm(projectId) && !isFollowed(projectId))) notifyPhones(projectId, { type: "reload" })
   logTiming(projectId, "device-live sync", Date.now() - t0, `changed=${changed.length}`)
   scheduleFullBuild(projectId)
 }
@@ -248,20 +300,24 @@ function scheduleFullBuild(projectId: string) {
 
 /** Full-builds a project whose row exists but trails its current version. */
 async function refreshStale(projectId: string) {
-  if (isDeviceBuildRunning(projectId)) return
+  // The running build started before this change: look again once it's had time to finish.
+  if (isDeviceBuildRunning(projectId)) return scheduleFullBuild(projectId)
   const { build, project } = await loadBuildAndProject(projectId)
-  if (build && project && build.builtVersion !== project.currentVersion) await buildStoredProject(projectId, build.userId, project, build.platform)
+  if (build && project && isStale(projectId, build, project)) await buildStoredProject(projectId, build.userId, project, build.platform)
 }
 
 /**
  * After a project's files change (a run committed, a version was restored, a theme
  * switched, a backend connected): gets the change to the phone. A project with a live
- * Metro gets it by Fast Refresh within a second or so; otherwise a project that
+ * Metro gets it by Fast Refresh within a second or so. One whose Metro stopped while a phone still has the app open
+ * asks for a new one, and the phone reloads into it. Otherwise (and meanwhile) a project that
  * already used phone preview just has its full build refreshed, and one that never did
  * gets a first build once it has screens, so its first QR is already there. Debounced so
  * a burst of commits is one update. Fire-and-forget: failures land on the build row or the log.
+ * `inPlace`: the change made no new version.
  */
-export function refreshDeviceBuild(projectId: string): void {
+export function refreshDeviceBuild(projectId: string, { inPlace = false } = {}): void {
+  if (inPlace) changedInPlace.add(projectId)
   clearTimeout(refreshTimers.get(projectId))
   refreshTimers.set(
     projectId,
@@ -275,11 +331,13 @@ const refreshTimers = new Map<string, NodeJS.Timeout>()
 
 async function refreshNow(projectId: string) {
   if (isLive(projectId)) return syncLive(projectId)
-  if (isDeviceBuildRunning(projectId)) return
   const { build, project } = await loadBuildAndProject(projectId)
   if (!project) return
+  const devHost = devPhoneHost(projectId)
+  if (devHost && hasReadyScreen(project.previewScreens)) requestLivePreview({ projectId, reqHost: devHost, platform: build?.platform ?? "android" })
+  if (isDeviceBuildRunning(projectId)) return scheduleFullBuild(projectId)
   if (build) {
-    if (build.builtVersion !== project.currentVersion) await buildStoredProject(projectId, build.userId, project, build.platform)
+    if (isStale(projectId, build, project)) await buildStoredProject(projectId, build.userId, project, build.platform)
     return
   }
   if (!project.userId || started.has(projectId) || !hasReadyScreen(project.previewScreens)) return
@@ -310,6 +368,19 @@ export async function triggerDeviceBuild(userId: string, projectId: string, plat
   }
 }
 
+/**
+ * What a phone that just connected missed while it was away: null when it is up to date. `have` is the newest build it
+ * knows of; `again` is set when it lost an earlier connection.
+ */
+export async function catchUpMessage(projectId: string, phone: { have: string; dev: boolean; again: boolean }): Promise<PhoneMessage | null> {
+  // Fast Refresh went with the old connection and only comes back by loading again. Never on a first connect: the
+  // app just loaded, and its Fast Refresh socket may be a moment behind this one.
+  if (phone.dev && phone.again && isLive(projectId) && !isFollowed(projectId)) return { type: "reload" }
+  const [build] = await db.select({ s3Prefix: deviceBuilds.s3Prefix }).from(deviceBuilds).where(eq(deviceBuilds.projectId, projectId)).limit(1)
+  const id = build?.s3Prefix ? buildIdOf(build.s3Prefix) : null
+  return id && id !== phone.have ? { type: "build", id, live: isLive(projectId) } : null
+}
+
 /** The live preview's development manifest, or the last production build's when the live preview can't start. */
 export async function getPublicDeviceManifest(projectId: string, platform: DeviceManifestPlatform, reqHost?: string) {
   const [project] = await db.select({ id: projects.id, name: projects.name }).from(projects).where(eq(projects.id, projectId)).limit(1)
@@ -320,7 +391,7 @@ export async function getPublicDeviceManifest(projectId: string, platform: Devic
   const errorsUrl = `${origin.http}/api/device/${projectId}/errors`
   try {
     const { dir } = await startLivePreview(projectId, origin)
-    const manifest = buildDevDeviceManifest({ projectDir: dir, platform, projectId, projectName: project.name, host: publicDeviceHost(reqHost), metroBase: metroBase(origin, projectId), liveUrl, errorsUrl })
+    const manifest = buildDevDeviceManifest({ projectDir: dir, platform, projectId, projectName: project.name, host: publicDeviceHost(reqHost), metroBase: metroBase(origin, projectId), liveUrl: `${liveUrl}?dev=1`, errorsUrl })
     return { ...manifest, live: true }
   } catch (e) {
     if (e instanceof LivePreviewBusyError) logTiming(projectId, "device-live busy", 0, "serving the last build")

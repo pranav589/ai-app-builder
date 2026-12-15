@@ -74,7 +74,7 @@ hero-feed (a home or discovery screen whose feed scrolls under a hero):
         <Stack gap="xs"><Text variant="largeTitle">Explore</Text><Text variant="callout" tone="muted">Places picked for you</Text></Stack>
         <HScroll>{categories.map((c) => <Chip key={c} label={c} selected={c === active} onPress={() => setActive(c)} />)}</HScroll>
         {featured ? <Hero title={featured.name} subtitle={featured.city} image={featured.photo} onPress={() => go("place-detail", { id: featured.id })} /> : null}
-        <Section title="Popular nearby"><HScroll>{popular.map((p) => <MediaCard key={p.id} width={250} title={p.name} subtitle={p.city} image={p.photo} badge={p.tag} overlay={"$" + p.price} meta={<Rating value={p.rating ?? 0} />} onPress={() => go("place-detail", { id: p.id })} />)}</HScroll></Section>
+        <Section title="Popular nearby"><HScroll>{popular.map((p) => <MediaCard key={p.id} width="70%" title={p.name} subtitle={p.city} image={p.photo} badge={p.tag} overlay={"$" + p.price} meta={<Rating value={p.rating ?? 0} />} onPress={() => go("place-detail", { id: p.id })} />)}</HScroll></Section>
         <Text variant="heading">All places</Text>
       </Stack>
     }
@@ -83,7 +83,7 @@ hero-feed (a home or discovery screen whose feed scrolls under a hero):
 
 detail (a record's screen, with a way back and a pinned primary action):
   <Screen footer={<StickyCTA label="Reserve" leading={<PriceTag amount={place.price ?? 0} prefix="$" unit="night" />} onPress={reserve} />}>
-    <Hero title={place.name} subtitle={place.city} image={place.photo} height={320} onBack={goBack} />
+    <Hero title={place.name} subtitle={place.city} image={place.photo} rounded={false} onBack={goBack} />
     <Row justify="between"><Rating value={place.rating ?? 0} count={place.reviews} /><Badge label={place.tag ?? "New"} /></Row>
     <Section title="About"><Text variant="body">{place.description}</Text></Section>
   </Screen>

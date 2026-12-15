@@ -34,11 +34,11 @@ import { Ionicons } from "@expo/vector-icons"
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect"
 import { useTheme, type Theme } from "@/theme"
 import { PressableScale, Skeleton, useMotion } from "@/motion"
-import { TYPE, useFontsReady, useTokens, weight } from "./tokens"
-import { FooterContext, ScreenMarginContext } from "./media"
+import { MAX_CONTENT_WIDTH, ScreenMarginContext, ScreenTopContext, TYPE, fitColumns, fontScaleCap, useFontsReady, useTokens, weight } from "./tokens"
+import { FooterContext } from "./media"
 
 export * from "./media"
-export { useTokens, type Tokens } from "./tokens"
+export { useLayout, useTokens, type Layout, type Tokens } from "./tokens"
 
 // #region props
 export type IconName = React.ComponentProps<typeof Ionicons>["name"]
@@ -48,7 +48,7 @@ export type Space = keyof Theme["spacing"]
 
 /** Page container. Put one at the root of every screen that is not a list of records. Scrolls by default. Screen anatomy: header = the fixed top (back button, title, search field, filter chips), it never scrolls; the content below it is the one scrolling body, filling the remaining height; footer = the fixed bottom bar (a StickyCTA, a submit Button, a message composer), it rises with the keyboard and clears the home indicator, so never position it yourself. fab: the screen's one floating action (add, compose), drawn bottom-right on a primary circle (give text for an extended pill, e.g. "Sell"); the content gets bottom padding so nothing ends up under it, so never position a floating button yourself. dock: a persistent bar shared by the main screens (a mini audio player, a now-playing or cart bar); Screen docks it just above the tab bar with the screen margin on both sides and pads the content so nothing hides under it, so pass the element here and never position it yourself: the element is laid out in normal flow, so it has no position, left, right or bottom of its own (remove them if the component had any). scroll={false}: for a body that does not scroll (onboarding pages) or scrolls by itself; with padded={false} too the body is full-bleed, with no padding at all, under the status bar (a ParallaxScroll, a map). Never put a FlatList or SectionList inside a Screen: a list of records is a ListScreen. */
 export type ScreenProps = { children?: React.ReactNode; scroll?: boolean; padded?: boolean; fab?: { icon: IconName; label: string; onPress: () => void; text?: string }; dock?: React.ReactNode; header?: React.ReactNode; footer?: React.ReactNode }
-/** A screen whose body is a list of records (a collection from a data hook, messages, search results, a feed). The list is the only thing that scrolls and fills the height under header, so a title, SearchField and filter chips stay put while rows scroll under the fab, dock and footer (all work as in Screen). Pass data, or sections for rows grouped under sticky headings ({ title, data }); renderItem draws one row; keyExtractor returns the record id. empty: shown centred in the body when there are no rows. loading: skeleton rows in the body instead of rows (pass the data hook's isLoading). numColumns: a grid. inverted: a chat, newest at the bottom (data newest first). ListHeaderComponent: content that should scroll away with the rows (a hero, a stat strip, a profile block). itemGap: space between rows. onRefresh with refreshing: pull to refresh. */
+/** A screen whose body is a list of records (a collection from a data hook, messages, search results, a feed). The list is the only thing that scrolls and fills the height under header, so a title, SearchField and filter chips stay put while rows scroll under the fab, dock and footer (all work as in Screen). Pass data, or sections for rows grouped under sticky headings ({ title, data }); renderItem draws one row; keyExtractor returns the record id. empty: shown centred in the body when there are no rows. loading: skeleton rows in the body instead of rows (pass the data hook's isLoading). numColumns: a grid, a number of columns or "auto" to fit as many tiles of at least minTileWidth (default 160) as the phone is wide, so a grid is 1 column on a small phone and 2 on a big one. inverted: a chat, newest at the bottom (data newest first). ListHeaderComponent: content that should scroll away with the rows (a hero, a stat strip, a profile block). itemGap: space between rows. onRefresh with refreshing: pull to refresh. */
 export type ListScreenProps<T> = {
   data?: T[]
   sections?: { title: string; data: T[] }[]
@@ -61,7 +61,8 @@ export type ListScreenProps<T> = {
   padded?: boolean
   empty?: EmptyStateProps
   loading?: boolean
-  numColumns?: number
+  numColumns?: number | "auto"
+  minTileWidth?: number
   inverted?: boolean
   ListHeaderComponent?: React.ReactElement
   itemGap?: Space
@@ -166,19 +167,24 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
     )
     return (
       <ScreenMarginContext.Provider value={base}>
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>{frame}</KeyboardAvoidingView>
+        <ScreenTopContext.Provider value={pad.top}>
+          <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>{frame}</KeyboardAvoidingView>
+        </ScreenTopContext.Provider>
       </ScreenMarginContext.Provider>
     )
   }
   return { ready, base, pad, wrap }
 }
 
+// On a window wider than a phone the content stays phone-width and centred.
+const CENTERED = { width: "100%", maxWidth: MAX_CONTENT_WIDTH, alignSelf: "center" } as const
+
 export function Screen({ children, scroll = true, padded = true, fab, dock, header, footer, ...rest }: ScreenProps) {
   const t = useTheme()
   const f = useFrame({ padded, fullBleed: !scroll && !padded, fab, dock, header, footer })
   // Hold the content back until the app's fonts are in, so no text flashes in the system font.
   if (!f.ready) return <View style={{ flex: 1, backgroundColor: t.colors.background }} />
-  const content = { paddingTop: f.pad.top, paddingBottom: f.pad.bottom, paddingHorizontal: f.base, gap: t.spacing.lg }
+  const content = { ...CENTERED, paddingTop: f.pad.top, paddingBottom: f.pad.bottom, paddingHorizontal: f.base, gap: t.spacing.lg }
   return f.wrap(
     scroll ? (
       <ScrollView {...rest} style={{ flex: 1 }} contentContainerStyle={content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
@@ -190,13 +196,15 @@ export function Screen({ children, scroll = true, padded = true, fab, dock, head
   )
 }
 
-export function ListScreen<T>({ data, sections, renderItem, keyExtractor, header, footer, fab, dock, padded = true, empty, loading = false, numColumns = 1, inverted = false, ListHeaderComponent, itemGap = "md", onRefresh, refreshing = false }: ListScreenProps<T>) {
+export function ListScreen<T>({ data, sections, renderItem, keyExtractor, header, footer, fab, dock, padded = true, empty, loading = false, numColumns = 1, minTileWidth = 160, inverted = false, ListHeaderComponent, itemGap = "md", onRefresh, refreshing = false }: ListScreenProps<T>) {
   const t = useTheme()
   const f = useFrame({ padded, fab, dock, header, footer })
+  const { width: windowWidth } = useWindowDimensions()
   if (!f.ready) return <View style={{ flex: 1, backgroundColor: t.colors.background }} />
   const gap = t.spacing[itemGap]
+  const columns = numColumns === "auto" ? fitColumns(Math.min(windowWidth, MAX_CONTENT_WIDTH) - 2 * f.base, minTileWidth, gap) : numColumns
   // An inverted list is drawn upside down, so its top padding is the visual bottom.
-  const content = { flexGrow: 1, paddingHorizontal: f.base, paddingTop: inverted ? f.pad.bottom : f.pad.top, paddingBottom: inverted ? f.pad.top : f.pad.bottom }
+  const content = { ...CENTERED, flexGrow: 1, paddingHorizontal: f.base, paddingTop: inverted ? f.pad.bottom : f.pad.top, paddingBottom: inverted ? f.pad.top : f.pad.bottom }
   const placeholder = loading ? (
     <View style={{ gap }}>
       {[0, 1, 2, 3, 4, 5].map((i) => <Skeleton key={i} height={72} radius={t.radius.lg} />)}
@@ -236,9 +244,11 @@ export function ListScreen<T>({ data, sections, renderItem, keyExtractor, header
         {...common}
         data={loading ? [] : data ?? []}
         keyExtractor={keyExtractor}
-        numColumns={numColumns}
-        columnWrapperStyle={numColumns > 1 ? { gap } : undefined}
-        renderItem={({ item, index }) => (numColumns > 1 ? <View style={{ flex: 1 }}>{renderItem(item, index)}</View> : renderItem(item, index))}
+        // A FlatList cannot change its column count in place, so a new count remounts it.
+        key={columns}
+        numColumns={columns}
+        columnWrapperStyle={columns > 1 ? { gap } : undefined}
+        renderItem={({ item, index }) => (columns > 1 ? <View style={{ flex: 1 }}>{renderItem(item, index)}</View> : renderItem(item, index))}
       />
     ),
   )
@@ -264,7 +274,7 @@ export function Row({ children, gap = "md", align = "center", justify = "start",
 export function Text({ children, variant = "body", tone, align = "left", numberOfLines, ...rest }: TextProps) {
   const t = useTheme()
   const color = toneColor(tone ?? (variant === "caption" ? "muted" : "default"), t.colors)
-  return <RNText {...rest} numberOfLines={numberOfLines} style={[TYPE[variant], { color, textAlign: align }]}>{children}</RNText>
+  return <RNText {...rest} numberOfLines={numberOfLines} maxFontSizeMultiplier={fontScaleCap(variant)} style={[TYPE[variant], { color, textAlign: align }]}>{children}</RNText>
 }
 
 export function Card({ children, onPress, padding = "lg", variant = "elevated", ...rest }: CardProps) {

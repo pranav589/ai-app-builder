@@ -5,8 +5,8 @@ import { AlertTriangle, Check, Copy, Mail, MessageCircle, MoreHorizontal, ScanFa
 import { cn } from "cn"
 
 import { RuntimeFrame, useAppRuntime, type FrameHandlers } from "./app-runtime"
-import { DEVICE_HEIGHT, DEVICE_WIDTH } from "./dummy-data"
-import { HomeIndicator, StatusBarOverlay, useDeviceScale, type DevicePlatform } from "./screen-mock"
+import { HomeIndicator, StatusBarOverlay, useDeviceScale, type DevicePlatform, type StatusBarStyle } from "./screen-mock"
+import { defaultDevice, deviceMetrics, type DeviceProfile } from "@app/shared/preview/devices"
 import type { ElementEdit, SelectedElement } from "@app/shared/preview/protocol"
 
 // The running app inside the preview device: one frame running the whole
@@ -28,6 +28,7 @@ function useSystemUI(appName: string) {
   const [sheet, setSheet] = React.useState<Sheet | null>(null)
   const [biometric, setBiometric] = React.useState<"scanning" | "done" | null>(null)
   const [banner, setBanner] = React.useState<Banner | null>(null)
+  const [statusBar, setStatusBar] = React.useState<StatusBarStyle>("auto")
   const seq = React.useRef(0)
   const granted = React.useRef(new Set<string>())
 
@@ -71,6 +72,11 @@ function useSystemUI(appName: string) {
   const request = React.useCallback(
     async (method: string, args: Record<string, unknown>): Promise<unknown> => {
       const s = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "")
+      if (method === "ui.statusBar") {
+        const style = s("style")
+        setStatusBar(style === "light" || style === "dark" ? style : "auto")
+        return null
+      }
       if (method === "ui.toast") {
         toast(s("text"), (s("tone") as Toast["tone"]) || "default")
         return null
@@ -188,7 +194,7 @@ function useSystemUI(appName: string) {
       appName={appName}
     />
   )
-  return { request, toast, ui }
+  return { request, toast, ui, statusBar }
 }
 
 function SystemOverlay({
@@ -358,6 +364,8 @@ function SystemOverlay({
 export function AppPreview({
   rootId,
   platform,
+  device = defaultDevice(platform),
+  largeText = false,
   appName,
   restartKey,
   onTopChange,
@@ -368,6 +376,10 @@ export function AppPreview({
 }: {
   rootId: string | null
   platform: DevicePlatform
+  /** The phone to pretend to be (the platform's usual one when omitted). Fixed while mounted: remount (key) to switch. */
+  device?: DeviceProfile
+  /** The phone's large-text setting, scaling the app's text. Fixed while mounted too. */
+  largeText?: boolean
   appName: string
   /** Changing it restarts the app on rootId. */
   restartKey?: unknown
@@ -380,8 +392,9 @@ export function AppPreview({
 }) {
   const { theme } = useAppRuntime()
   const ref = React.useRef<HTMLDivElement>(null)
-  const scale = useDeviceScale(ref)
+  const scale = useDeviceScale(ref, device.width, device.height)
   const system = useSystemUI(appName)
+  const metrics = React.useMemo(() => deviceMetrics(device, largeText), [device, largeText])
   const colors = theme?.colors ?? null
 
   const handlers: FrameHandlers = React.useMemo(
@@ -404,8 +417,8 @@ export function AppPreview({
       <div
         className="absolute top-1/2 left-1/2 origin-center overflow-hidden"
         style={{
-          width: DEVICE_WIDTH,
-          height: DEVICE_HEIGHT,
+          width: device.width,
+          height: device.height,
           transform: `translate(-50%, -50%) scale(${scale})`,
           visibility: scale ? "visible" : "hidden",
           background: colors?.background,
@@ -416,20 +429,21 @@ export function AppPreview({
             route={`/${rootId}`}
             mode="interactive"
             platform={platform}
+            device={metrics}
             appName={appName}
             handlers={handlers}
             resetKey={restartKey}
             inspect={inspect}
             edit={edit}
             className="absolute inset-0 size-full border-0 bg-transparent"
-            style={{ width: DEVICE_WIDTH, height: DEVICE_HEIGHT }}
+            style={{ width: device.width, height: device.height }}
           />
         ) : (
           <div className="flex size-full items-center justify-center p-10 text-center text-base text-muted-foreground">Nothing to run yet</div>
         )}
         {system.ui}
-        <StatusBarOverlay platform={platform} />
-        <HomeIndicator />
+        <StatusBarOverlay platform={platform} height={device.insets.top} style={system.statusBar} />
+        {device.homeIndicator && <HomeIndicator />}
       </div>
     </div>
   )

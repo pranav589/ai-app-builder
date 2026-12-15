@@ -7,27 +7,27 @@ export const MEDIA_PATH = "kit/media.tsx"
 
 export const MEDIA_SOURCE = `// Platform module: image-led kit components. Import from "@/kit", never rewrite.
 import * as React from "react"
-import { ScrollView, Text as RNText, View, type StyleProp, type ViewStyle } from "react-native"
+import { PixelRatio, ScrollView, Text as RNText, View, type StyleProp, type ViewStyle } from "react-native"
 import { Image } from "expo-image"
 import { LinearGradient } from "expo-linear-gradient"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Ionicons } from "@expo/vector-icons"
 import { useTheme } from "@/theme"
-import { PressableScale } from "@/motion"
-import { TYPE, useTokens, weight } from "./tokens"
+import { ParallaxHeaderContext, PressableScale } from "@/motion"
+import { MAX_CONTENT_WIDTH, ScreenMarginContext, ScreenTopContext, TYPE, fontScaleCap, useLayout, useTokens, weight } from "./tokens"
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"]
 
 // #region props
-/** Header block with a photo (or a theme gradient when image is empty), a dark scrim and the title over it. onBack adds a back button on a white circle in its top-left corner, readable on any photo: a stack screen's Hero always sets it, instead of a separate back IconButton. Pass image={record.photo}; children render under the title (a Badge row, a price). rounded={false} for an edge-to-edge hero: it reaches the screen edges by itself inside the padded Screen. */
-export type HeroProps = { title: string; subtitle?: string; image?: string; height?: number; rounded?: boolean; onPress?: () => void; onBack?: () => void; children?: React.ReactNode }
+/** Header block (about 0.72 of the phone width tall, so it suits any phone; pass height only for a deliberate exception) with a photo (or a theme gradient when image is empty), a dark scrim and the title over it (title is optional: leave it out when the content below shows the title, so it is never on screen twice). onBack adds a back button on a white circle in its top-left corner, readable on any photo: a stack screen's Hero always sets it, instead of a separate back IconButton. Pass image={record.photo}; children render under the title (a Badge row, a price). rounded={false} for an edge-to-edge hero: it reaches the screen edges by itself inside the padded Screen, and as the first thing on a screen it also runs up under the status bar to the top of the phone (the back button stays below it). */
+export type HeroProps = { title?: string; subtitle?: string; image?: string; height?: number; rounded?: boolean; onPress?: () => void; onBack?: () => void; children?: React.ReactNode }
 /** Photo-first card for listings, places, products, recipes: image on top (4:3), title, one muted line, optional trailing meta (a Rating or PriceTag). Heart button when onToggleFavorite is set; badge is a small label over the photo's top-left, overlay a bolder one at its bottom-left (the price: overlay="$340"). With no image it shows a tinted tile with the icon, so never hand-build a photo card or its empty state. No border, no box: the photo is the card. */
-export type MediaCardProps = { title: string; subtitle?: string; image?: string; icon?: IconName; badge?: string; overlay?: string; meta?: React.ReactNode; favorite?: boolean; onToggleFavorite?: () => void; onPress?: () => void; width?: number; aspectRatio?: number }
+export type MediaCardProps = { title: string; subtitle?: string; image?: string; icon?: IconName; badge?: string; overlay?: string; meta?: React.ReactNode; favorite?: boolean; onToggleFavorite?: () => void; onPress?: () => void; width?: number | \`\${number}%\`; aspectRatio?: number }
 /** A photo that fills the box its style gives it (a width and height, or flex or aspectRatio, plus a borderRadius). Shows the theme gradient and the icon while uri is empty, still loading or failed, then fades the photo in. A photo the app is still waiting for retries by itself, so it can appear after the screen opens. Use it for any record's photo; never hand-build an Image with your own empty state. */
 export type PhotoProps = { uri?: string; icon?: IconName; style?: StyleProp<ViewStyle> }
 /** A pill for filters and categories. selected fills it with the primary color. */
 export type ChipProps = { label: string; selected?: boolean; icon?: IconName; onPress?: () => void }
-/** A horizontal scroller for ChipRow-style filters or a carousel of MediaCards (give each card a width, e.g. 240). It reaches the screen edges by itself and its first card lines up with the content. */
+/** A horizontal scroller for ChipRow-style filters or a carousel of MediaCards (give each card a width as a share of the screen, width="70%", so it fits any phone). It reaches the screen edges by itself and its first card lines up with the content. */
 export type HScrollProps = { children?: React.ReactNode; gap?: keyof ReturnType<typeof useTheme>["spacing"] }
 /** A round avatar: the photo when uri is set, else the name's initials on a soft primary tile. */
 export type AvatarProps = { name: string; uri?: string; size?: number }
@@ -94,25 +94,48 @@ export function Photo({ uri, icon = "image-outline", style, ...rest }: PhotoProp
   )
 }
 
-export function Hero({ title, subtitle, image, height = 280, rounded = true, onPress, onBack, children, ...rest }: HeroProps) {
+const HERO_RATIO = 0.72
+
+export function Hero({ title, subtitle, image, height, rounded = true, onPress, onBack, children, ...rest }: HeroProps) {
   const t = useTheme()
   const k = useTokens()
+  const { width } = useLayout()
   // Over a photo the text is white on a dark scrim; over the plain brand gradient it is the color made for the primary fill.
   const ink = image ? WHITE : t.colors.onPrimary
   const inkSoft = image ? "rgba(255,255,255,0.85)" : t.colors.onPrimary
   const margin = React.useContext(ScreenMarginContext)
-  const box = { height, overflow: "hidden" as const, justifyContent: "flex-end" as const, borderRadius: rounded ? t.radius.xl : 0, marginHorizontal: rounded ? 0 : -margin }
+  // An edge-to-edge Hero that is the first thing on its screen reaches up to the top of the phone, under the status bar, as photo headers do in premium apps: it lifts itself by the padding above it, and its back button drops by the status-bar inset. One lower down, or a rounded card, stays where it is.
+  const padTop = React.useContext(ScreenTopContext)
+  // Inside a ParallaxScroll header the back button is the one ParallaxScroll keeps pinned (this one would scroll away with the photo), and the sheet climbs over the header's bottom, so the text stays above it.
+  const parallax = React.useContext(ParallaxHeaderContext)
+  const backRef = React.useRef(onBack)
+  backRef.current = onBack
+  const hasBack = Boolean(onBack)
+  React.useEffect(() => (parallax && hasBack ? parallax.pinBack(() => backRef.current?.()) : undefined), [parallax, hasBack])
+  const insets = useSafeAreaInsets()
+  const topRef = React.useRef<React.ComponentRef<typeof View>>(null)
+  const [lift, setLift] = React.useState(0)
+  const [underBar, setUnderBar] = React.useState(0)
+  const measureTop = () =>
+    topRef.current?.measureInWindow((_x, y) => {
+      const lifted = !rounded && padTop > 0 && Math.abs(y + lift - padTop) <= 2
+      setLift(lifted ? padTop : 0)
+      // The box's top once lifted is the top of the phone; the sentinel does not move, so it will not report that again.
+      setUnderBar(Math.max(0, insets.top - (lifted ? y - padTop + lift : y)))
+    })
+  const box = { height: (height ?? Math.round(Math.min(340, Math.max(220, Math.min(width, MAX_CONTENT_WIDTH) * HERO_RATIO)))) + lift, marginTop: -lift, overflow: "hidden" as const, justifyContent: "flex-end" as const, borderRadius: rounded ? t.radius.xl : 0, marginHorizontal: rounded ? 0 : -margin }
   const content = (
     <>
       <Backdrop image={image} gradient={k.gradients.primary} />
       {image ? <LinearGradient colors={k.gradients.scrim} style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: "75%" }} /> : null}
-      {onBack ? (
-        <PressableScale onPress={onBack} accessibilityLabel="Back" style={{ position: "absolute", top: t.spacing.md, left: t.spacing.md, width: 44, height: 44, borderRadius: 22, backgroundColor: GLASS, alignItems: "center", justifyContent: "center" }}>
+      <View ref={topRef} onLayout={measureTop} pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, width: 1, height: 1 }} />
+      {onBack && !parallax ? (
+        <PressableScale onPress={onBack} accessibilityLabel="Back" style={{ position: "absolute", top: t.spacing.md + underBar, left: t.spacing.md, width: 44, height: 44, borderRadius: 22, backgroundColor: GLASS, alignItems: "center", justifyContent: "center" }}>
           <Ionicons name="chevron-back" size={22} color="#111" />
         </PressableScale>
       ) : null}
-      <View style={{ padding: t.spacing.lg, gap: t.spacing.xs }}>
-        <RNText numberOfLines={2} style={[TYPE.title, { color: ink }]}>{title}</RNText>
+      <View style={{ padding: t.spacing.lg, paddingBottom: t.spacing.lg + (parallax?.overlap ?? 0), gap: t.spacing.xs }}>
+        {title ? <RNText numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={fontScaleCap("title")} style={[TYPE.title, { color: ink }]}>{title}</RNText> : null}
         {subtitle ? <RNText numberOfLines={2} style={[TYPE.callout, { color: inkSoft }]}>{subtitle}</RNText> : null}
         {children}
       </View>
@@ -124,6 +147,9 @@ export function Hero({ title, subtitle, image, height = 280, rounded = true, onP
 
 const STAT_MAX_SIZE = 76
 const STAT_MIN_SIZE = 32
+const STAT_FONT_CAP = 1.3
+const DOT_MAX = 30
+const DOT_MIN = 22
 // A tabular numeral is about this many font sizes wide, with the sign and separators included.
 const STAT_GLYPH_EM = 0.62
 
@@ -134,7 +160,11 @@ export function StatHero({ value, label, caption, icon, days, onPress, ...rest }
   const text = String(value)
   // The number takes the width of the card; sizing it from that keeps "$2958.02" on one line on any screen.
   const [room, setRoom] = React.useState(0)
-  const size = room ? Math.max(STAT_MIN_SIZE, Math.min(STAT_MAX_SIZE, Math.floor(room / (text.length * STAT_GLYPH_EM)))) : STAT_MAX_SIZE
+  // The system font size setting scales the number too, so divide it out of the size the width allows.
+  const fontScale = Math.min(PixelRatio.getFontScale(), STAT_FONT_CAP)
+  const size = room ? Math.max(STAT_MIN_SIZE, Math.min(STAT_MAX_SIZE, Math.floor(room / (text.length * STAT_GLYPH_EM * fontScale)))) : STAT_MAX_SIZE
+  // Seven dots and their gaps share the card's width; on a narrow phone they shrink instead of overflowing.
+  const dot = room ? Math.max(DOT_MIN, Math.min(DOT_MAX, Math.floor((room - 6 * t.spacing.sm) / 7))) : DOT_MAX
   const box = { overflow: "hidden" as const, borderRadius: t.radius.xl, padding: t.spacing.xl, gap: t.spacing.sm }
   const content = (
     <>
@@ -145,6 +175,7 @@ export function StatHero({ value, label, caption, icon, days, onPress, ...rest }
       </View>
       <RNText
         numberOfLines={1}
+        maxFontSizeMultiplier={STAT_FONT_CAP}
         onLayout={(e) => setRoom(e.nativeEvent.layout.width)}
         style={[TYPE.largeTitle, { color: ink, fontSize: size, lineHeight: Math.round(size * 1.1), letterSpacing: -size / 38, fontVariant: ["tabular-nums"] }]}
       >
@@ -154,7 +185,7 @@ export function StatHero({ value, label, caption, icon, days, onPress, ...rest }
       {days ? (
         <View style={{ flexDirection: "row", gap: t.spacing.sm, marginTop: t.spacing.sm }}>
           {days.slice(-7).map((done, i) => (
-            <View key={i} style={{ width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: done ? ink : "rgba(255,255,255,0.22)" }}>
+            <View key={i} style={{ width: dot, height: dot, borderRadius: dot / 2, alignItems: "center", justifyContent: "center", backgroundColor: done ? ink : "rgba(255,255,255,0.22)" }}>
               {done ? <Ionicons name="checkmark" size={16} color={t.colors.primary} /> : null}
             </View>
           ))}
@@ -169,8 +200,11 @@ export function StatHero({ value, label, caption, icon, days, onPress, ...rest }
 export function MediaCard({ title, subtitle, image, icon = "image-outline", badge, overlay, meta, favorite = false, onToggleFavorite, onPress, width, aspectRatio = 4 / 3, ...rest }: MediaCardProps) {
   const t = useTheme()
   const k = useTokens()
+  const { contentWidth } = useLayout()
+  // A percentage is of the screen's content width: inside a carousel the parent has no width of its own to take a share of.
+  const cardWidth = typeof width === "string" ? Math.round((contentWidth * parseFloat(width)) / 100) : width
   return (
-    <PressableScale {...rest} haptic={false} onPress={onPress} accessibilityLabel={title} style={{ width, gap: t.spacing.sm }}>
+    <PressableScale {...rest} haptic={false} onPress={onPress} accessibilityLabel={title} style={{ width: cardWidth, gap: t.spacing.sm }}>
       <View style={{ aspectRatio, borderRadius: t.radius.xl, overflow: "hidden", backgroundColor: t.colors.surfaceAlt, boxShadow: k.shadow.sm }}>
         <Backdrop image={image} icon={icon} gradient={k.gradients.soft} />
         {badge ? (
@@ -279,9 +313,6 @@ export function PriceTag({ amount, prefix = "", unit, ...rest }: PriceTagProps) 
     </View>
   )
 }
-
-/** The screen margin the enclosing Screen or ListScreen pads its content with: what an edge-to-edge piece (a Hero, a carousel) reaches out past, so the screen itself always stays padded. */
-export const ScreenMarginContext = React.createContext(0)
 
 /** True inside a Screen's footer, which already draws the bar (surface, hairline, safe-area padding) around its content. */
 export const FooterContext = React.createContext(false)

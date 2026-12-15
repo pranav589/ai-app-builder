@@ -1,0 +1,1 @@
+ALTER TABLE "device_errors" ADD COLUMN "device" jsonb;

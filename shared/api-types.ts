@@ -1,6 +1,7 @@
 // Shared API contracts and entity types for the web frontend, mobile client, and backend service.
 
 import type { StoredMessage } from "@app/shared/agent/types"
+import type { DeviceInfo } from "@app/shared/preview/device-info"
 import type { BackendProviderStatus } from "@app/shared/app-backend/providers"
 
 export interface User {
@@ -232,10 +233,12 @@ export interface DeviceErrorEntry {
   id: number
   message: string
   stack: string | null
-  /** "global": nothing caught it; "react": a React error boundary did. */
-  source: "global" | "react"
+  /** "global": nothing caught it; "react": a React error boundary did; "promise": a rejected promise nobody handled. */
+  source: "global" | "react" | "promise"
   fatal: boolean
   platform: "ios" | "android" | null
+  /** The phone the error was last seen on, when it said. */
+  device: DeviceInfo | null
   count: number
   /** Tries of "Fix this error" so far (it stops at 2) and what the last one did. */
   fixAttempts: number

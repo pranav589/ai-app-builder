@@ -25,6 +25,8 @@ import * as ui from "./shims/ui"
 // Filled in by the router module (it needs the loader, so it registers itself).
 export const lateModules: Record<string, unknown> = {}
 
+const PIXEL_RATIO = 3
+
 const reactNative = {
   ...RNW,
   Alert: native.Alert,
@@ -33,8 +35,14 @@ const reactNative = {
   Linking: native.Linking,
   Vibration: native.Vibration,
   Platform: native.Platform,
+  // react-native-web has no setColorScheme: the preview draws the app's own theme, so there is nothing to override.
+  Appearance: { ...RNW.Appearance, setColorScheme() {} },
+  // Phones are 3x; the font scale is the preview's large-text setting. A hairline is one physical pixel, as on a phone.
+  PixelRatio: { ...RNW.PixelRatio, get: () => PIXEL_RATIO, getFontScale: () => config.device.fontScale, roundToNearestPixel: (n: number) => Math.round(n * PIXEL_RATIO) / PIXEL_RATIO },
+  StyleSheet: { ...RNW.StyleSheet, hairlineWidth: 1 / PIXEL_RATIO },
+  Text: ui.ScaledText,
   SafeAreaView: ui.SafeAreaView,
-  StatusBar: Object.assign(() => null, { setBarStyle() {}, setBackgroundColor() {}, setHidden() {}, currentHeight: 0 }),
+  StatusBar: Object.assign(() => null, { setBarStyle() {}, setBackgroundColor() {}, setHidden() {}, currentHeight: config.platform === "android" ? config.device.insets.top : 0 }),
 }
 
 const withDefault = <T extends object>(m: T, def: unknown = m) => ({ __esModule: true, ...m, default: def })
@@ -49,7 +57,7 @@ const PACKAGES: Record<string, () => unknown> = {
   "expo-router/unstable-native-tabs": () => lateModules["expo-router/unstable-native-tabs"],
   "expo-symbols": () => withDefault({ SymbolView: ui.SymbolView }),
   "expo-glass-effect": () => withDefault({ GlassView: ui.GlassView, GlassContainer: ui.GlassContainer, isLiquidGlassAvailable: () => config.platform === "ios", isGlassEffectAPIAvailable: () => config.platform === "ios" }),
-  "expo-status-bar": () => withDefault({ StatusBar: ui.StatusBar, setStatusBarStyle() {}, setStatusBarHidden() {} }),
+  "expo-status-bar": () => withDefault({ StatusBar: ui.StatusBar, setStatusBarStyle: ui.setStatusBarStyle, setStatusBarHidden() {} }),
   "react-native-safe-area-context": () => withDefault(ui.safeArea),
   "@expo/vector-icons": () => withDefault(ui.icons),
   "@expo/vector-icons/Ionicons": () => withDefault({}, ui.icons.Ionicons),

@@ -28,7 +28,7 @@ export interface ChangeSet {
   files: FileChange[]
 }
 
-export type GateName = "manifest" | "parse" | "policy" | "tsc" | "render" | "bundle" | "uiFreeze"
+export type GateName = "manifest" | "parse" | "policy" | "tsc" | "render" | "responsive" | "bundle" | "uiFreeze"
 
 export interface Diagnostic {
   gate: GateName

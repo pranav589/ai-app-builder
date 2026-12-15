@@ -264,7 +264,7 @@ import { useTheme } from "@/theme"
 export default function TabsLayout() {
   const t = useTheme()
   return (
-    <NativeTabs tintColor={t.colors.primary}>
+    <NativeTabs tintColor={t.colors.primary} backgroundColor={t.colors.surface} indicatorColor={t.colors.primarySoft} iconColor={{ default: t.colors.textMuted, selected: t.colors.primary }} labelStyle={{ default: { color: t.colors.textMuted }, selected: { color: t.colors.primary } }}>
 ${tabs
   .map((s) => {
     const i = icon(s)

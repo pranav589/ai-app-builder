@@ -15,7 +15,21 @@ import type { ChangeSet, Diagnostic, FileMap, Workspace } from "@app/shared/veri
 export function workspaceFromDoc(doc: AppDoc): Workspace {
   const files: FileMap = { ...(doc.files ?? {}) }
   for (const s of doc.screens) if (s.path && s.code !== undefined) files[s.path] = s.code
+  if (doc.themes && files[THEMES_PATH]) files[THEMES_PATH] = withActiveTheme(files[THEMES_PATH], doc.themes.activeId)
   return { files, manifest: doc.manifest, connected: doc.backend.provider !== "local" }
+}
+
+const THEMES_PATH = "theme/themes.json"
+
+/** Switching theme only records the choice on the doc, so the app's own copy of it is brought in line here, for every reader. */
+function withActiveTheme(source: string, activeId: string): string {
+  try {
+    const pkg = JSON.parse(source) as { activeId?: string; themes?: { id: string }[] }
+    if (pkg.activeId === activeId || !pkg.themes?.some((t) => t.id === activeId)) return source
+    return JSON.stringify({ ...pkg, activeId }, null, 2) + "\n"
+  } catch {
+    return source
+  }
 }
 
 /**

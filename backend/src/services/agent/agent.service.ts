@@ -29,6 +29,7 @@ import type { ElementEdit } from "@app/shared/preview/protocol"
 import { logTiming } from "../timing"
 import { withUsageContext } from "../usage/context"
 import { refreshDeviceBuild } from "../device/device.service"
+import { touchLive } from "../device/hot"
 import { creditShortfall } from "../credits/credits.service"
 import { withUserLock } from "./user-lock"
 import { countFixAttempt, getDeviceErrorFix, markFixed, MAX_FIX_ATTEMPTS, noteFix, uncountFixAttempt } from "../device/errors"
@@ -153,6 +154,8 @@ export async function handleAgentAction(
     throw e
   }
 
+  // An edit on its way counts as use, so the project keeps its live phone preview while the agent works.
+  touchLive(projectId)
   void executeRun(run.id).catch((e) => console.error("in-process agent run failed", run.id, e))
   logTiming(projectId, `agent request pre-run (action=${action})`, Date.now() - t0)
 
@@ -228,7 +231,7 @@ export async function handleThemeSwitch(userId: string, projectId: string, theme
   if (!targetTheme) return { status: 404, body: { error: "That theme doesn't exist." } }
 
   await dbUpdateTheme(projectId, userId, themeId, targetTheme.colors.primary)
-  refreshDeviceBuild(projectId)
+  refreshDeviceBuild(projectId, { inPlace: true })
   return { status: 200, body: { ok: true, themeId } }
 }
 
@@ -304,7 +307,8 @@ export async function handleFixDeviceError(userId: string, projectId: string, er
 
   try {
     await countFixAttempt(errorId)
-    const run = await repairUnderLock(projectId, target.path, target.message)
+    // Where it happened is part of the problem: a layout that breaks only on a small phone or at a large text size needs a fix that works there.
+    const run = await repairUnderLock(projectId, target.path, target.seenOn ? `${target.message}\n(Reported by a phone: ${target.seenOn}.)` : target.message)
     if (!run) {
       await uncountFixAttempt(errorId)
       return { status: 409, body: { error: "The agent is busy." } }

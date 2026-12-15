@@ -3,6 +3,7 @@ import { and, desc, eq, isNull, notInArray, sql } from "drizzle-orm"
 
 import { db, deviceErrors, projects } from "@/db"
 import type { DeviceErrorEntry } from "@app/shared/api-types"
+import { describeDevice, type DeviceInfo } from "@app/shared/preview/device-info"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { overLimit } from "../app-backend/rate-limit"
 import { locateErrorFile } from "./locate-error"
@@ -16,7 +17,21 @@ const REPORTS_PER_MINUTE = 60
 /** After this many tries at one error the model is not called again; the person is told what was tried. */
 export const MAX_FIX_ATTEMPTS = 2
 
-export type DeviceErrorReport = { message: string; stack: string | null; source: "global" | "react"; fatal: boolean; platform: "ios" | "android" | null }
+export type DeviceErrorReport = { message: string; stack: string | null; source: "global" | "react" | "promise"; fatal: boolean; platform: "ios" | "android" | null; device: DeviceInfo | null }
+
+const finite = (v: unknown, min: number, max: number) => (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : null)
+const short = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 60) : null)
+
+/** The phone's description of itself, or null when it sent none or nonsense: a report without it is still a report. */
+export function parseDevice(raw: unknown): DeviceInfo | null {
+  if (!raw || typeof raw !== "object") return null
+  const d = raw as Record<string, unknown>
+  const width = finite(d.width, 1, 10_000)
+  const height = finite(d.height, 1, 10_000)
+  const fontScale = finite(d.fontScale, 0.1, 10)
+  if (width === null || height === null || fontScale === null) return null
+  return { width: Math.round(width), height: Math.round(height), fontScale: Math.round(fontScale * 100) / 100, osVersion: short(d.osVersion), model: short(d.model) }
+}
 
 /** The report as stored, or null when it isn't one. Everything is the phone's word, so it is trimmed and typed here. */
 export function parseReport(body: unknown): DeviceErrorReport | null {
@@ -27,9 +42,10 @@ export function parseReport(body: unknown): DeviceErrorReport | null {
   return {
     message,
     stack: typeof b.stack === "string" && b.stack ? b.stack.slice(0, STACK_MAX) : null,
-    source: b.source === "react" ? "react" : "global",
+    source: b.source === "react" || b.source === "promise" ? b.source : "global",
     fatal: b.fatal === true,
     platform: b.platform === "ios" || b.platform === "android" ? b.platform : null,
+    device: parseDevice(b.device),
   }
 }
 
@@ -50,10 +66,10 @@ export async function recordDeviceError(projectId: string, report: DeviceErrorRe
 
   const [row] = await db
     .insert(deviceErrors)
-    .values({ projectId, signature: signatureOf(report.message, report.stack), message: report.message, stack: report.stack, source: report.source, fatal: report.fatal, platform: report.platform })
+    .values({ projectId, signature: signatureOf(report.message, report.stack), message: report.message, stack: report.stack, source: report.source, fatal: report.fatal, platform: report.platform, device: report.device })
     .onConflictDoUpdate({
       target: [deviceErrors.projectId, deviceErrors.signature],
-      set: { count: sql`${deviceErrors.count} + 1`, lastSeenAt: sql`now()`, fixedAt: null, fatal: sql`${deviceErrors.fatal} or excluded.fatal`, stack: sql`coalesce(excluded.stack, ${deviceErrors.stack})` },
+      set: { count: sql`${deviceErrors.count} + 1`, lastSeenAt: sql`now()`, fixedAt: null, fatal: sql`${deviceErrors.fatal} or excluded.fatal`, stack: sql`coalesce(excluded.stack, ${deviceErrors.stack})`, device: sql`coalesce(excluded.device, ${deviceErrors.device})` },
     })
     .returning({ count: deviceErrors.count })
   if (row.count === 1) {
@@ -69,9 +85,10 @@ export async function listDeviceErrors(projectId: string): Promise<DeviceErrorEn
     id: r.id,
     message: r.message,
     stack: r.stack,
-    source: r.source === "react" ? "react" : "global",
+    source: r.source === "react" || r.source === "promise" ? r.source : "global",
     fatal: r.fatal,
     platform: r.platform === "ios" || r.platform === "android" ? r.platform : null,
+    device: parseDevice(r.device),
     count: r.count,
     fixAttempts: r.fixAttempts,
     fixNote: r.fixNote,
@@ -88,7 +105,7 @@ export async function clearDeviceErrors(projectId: string, id?: number): Promise
 /** What "Fix this error" needs for one of the project's errors: its message, the file it most likely came from, and the tries so far. */
 export async function getDeviceErrorFix(userId: string, projectId: string, id: number) {
   const [row] = await db
-    .select({ message: deviceErrors.message, stack: deviceErrors.stack, attempts: deviceErrors.fixAttempts, note: deviceErrors.fixNote, previewScreens: projects.previewScreens })
+    .select({ message: deviceErrors.message, stack: deviceErrors.stack, platform: deviceErrors.platform, device: deviceErrors.device, attempts: deviceErrors.fixAttempts, note: deviceErrors.fixNote, previewScreens: projects.previewScreens })
     .from(deviceErrors)
     .innerJoin(projects, eq(projects.id, deviceErrors.projectId))
     .where(and(eq(deviceErrors.id, id), eq(deviceErrors.projectId, projectId), eq(projects.userId, userId)))
@@ -97,7 +114,9 @@ export async function getDeviceErrorFix(userId: string, projectId: string, id: n
   const doc = readAppDoc(row.previewScreens)
   const files: Record<string, string> = { ...doc.files }
   for (const s of doc.screens) if (s.path && s.code) files[s.path] = s.code
-  return { message: row.message, attempts: row.attempts, note: row.note, path: locateErrorFile(files, row.message, row.stack) }
+  const device = parseDevice(row.device)
+  const seenOn = device ? describeDevice(row.platform === "ios" || row.platform === "android" ? row.platform : null, device) : null
+  return { message: row.message, seenOn, attempts: row.attempts, note: row.note, path: locateErrorFile(files, row.message, row.stack) }
 }
 
 export async function countFixAttempt(id: number): Promise<void> {

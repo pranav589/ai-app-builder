@@ -10,6 +10,7 @@ import { KIT_PATH, KIT_SOURCE } from "./kit"
 import { MEDIA_PATH, MEDIA_SOURCE } from "./kit-media"
 import { TOKENS_PATH, TOKENS_SOURCE } from "./kit-tokens"
 import { MOTION_LEVEL_PATH, MOTION_PATH, MOTION_SOURCE, motionLevelSource } from "./motion"
+import { themeDevice } from "./templates"
 
 /** The kits' constant source files (the component kit is split across kit/index, kit/media and kit/tokens), by project path. */
 export const PLATFORM_KIT_FILES: Record<string, string> = {
@@ -20,19 +21,24 @@ export const PLATFORM_KIT_FILES: Record<string, string> = {
   [ANIMATION_PATH]: ANIMATION_SOURCE,
 }
 
+const THEME_PATH = "theme/index.tsx"
+
 /**
  * The kit files a stored project is missing or holds a stale copy of. Edit
  * paths read files as persisted and don't go through a full build, so a
  * project built before a kit fix (or before the motion kit existed) would
  * otherwise keep the old copy. The motion level is per-project, so it's
  * only added when absent, never overwritten; so is the font module, which names
- * the app's chosen pairing (an older project gets the system font).
+ * the app's chosen pairing (an older project gets the system font). The theme module keeps its storage key, which
+ * names the app: with another one, people would lose the theme they picked.
  */
 export function platformKitUpdates(files: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [path, source] of Object.entries(PLATFORM_KIT_FILES)) if (files[path] !== source) out[path] = source
   if (!(MOTION_LEVEL_PATH in files)) out[MOTION_LEVEL_PATH] = motionLevelSource("subtle")
   if (!(FONTS_PATH in files)) out[FONTS_PATH] = fontsSource()
+  const themeSlug = /^const KEY = "app:(.*):theme"$/m.exec(files[THEME_PATH] ?? "")?.[1]
+  if (themeSlug !== undefined && files[THEME_PATH] !== themeDevice(themeSlug)) out[THEME_PATH] = themeDevice(themeSlug)
   return out
 }
 
