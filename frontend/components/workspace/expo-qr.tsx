@@ -227,11 +227,17 @@ export function ExpoQrDialog({
           </ol>
         </div>
 
+        {build.live && (
+          <p className="rounded-(--r-md) border border-border bg-muted/50 p-3 text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">Keep this project&apos;s page open.</span> You can close this popup, but changes stop showing up on
+            your phone if you go back, or close the tab or browser.
+          </p>
+        )}
         {waiting && (
           <div className="flex min-w-0 items-center gap-3 rounded-(--r-md) border border-border bg-muted/50 p-3 text-xs text-muted-foreground" role="status">
             <p className="min-w-0 flex-1">
               {build.queuePosition
-                ? `Instant updates are busy right now, and you're ${ordinal(build.queuePosition)} in line. You can use your app meanwhile. Keep this open, and scan again when this message goes away.`
+                ? `Instant updates are busy right now, and you're ${ordinal(build.queuePosition)} in line. You can use your app meanwhile. Keep this popup open, and scan again when this message goes away.`
                 : "Instant updates paused because you hadn't made changes for a while and someone else was waiting."}
             </p>
             {build.released && (

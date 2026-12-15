@@ -4,7 +4,7 @@
 // into the project's export becomes a hot update on the phone in well under a second, keeping state.
 //
 // Bounded on purpose: Metro is heavy, so at most MAX_BUNDLERS run at once and one no phone is following is stopped
-// after IDLE_MS. When they're all taken, projects wait their turn (queue.ts), and only then does a project nobody is
+// after IDLE_MS, or soon after the project's page is closed everywhere, phone or not: edits come from that page. When they're all taken, projects wait their turn (queue.ts), and only then does a project nobody is
 // editing give its place up, even with a phone on it.
 
 import { spawn, type ChildProcess } from "node:child_process"
@@ -15,11 +15,14 @@ import { killTree } from "./kill-tree"
 import { deprioritize, expoChildEnv, METRO_WORKERS } from "./child-env"
 import { hasHeadroom } from "./memory"
 import { leaveQueue, nextInLine } from "./queue"
-import { publishProjectStatus } from "../http/project-events"
+import { isProjectOpen, publishProjectStatus } from "../http/project-events"
+import { logTiming } from "@/lib/timing"
 
 // A running Metro holds about 0.3 GB, and about 0.9 GB while it builds its first bundle (2 workers, measured 2026-12-09).
 const MAX_BUNDLERS = Math.max(1, Number(process.env.DEVICE_MAX_BUNDLERS) || 3)
 const IDLE_MS = 10 * 60_000
+// Long enough for a page reload, or a browser reconnecting its status stream, not to count as leaving.
+const CLOSED_GRACE_MS = 15_000
 // A Metro used this recently is busy even with no phone socket open yet: it may be building the bundle a phone is
 // about to fetch (the QR dialog warms it ahead of the scan), or a phone may be mid-load. Stopping it then killed that
 // build mid-way, and two projects could keep stopping each other's.
@@ -30,7 +33,7 @@ const METRO_START_TIMEOUT_MS = 90_000
 
 /** `port` resolves once Metro answers; `child` is set as soon as it's spawned. */
 /** `warm`: the dev bundle a phone fetches first has been built, so a scan now doesn't wait for Metro. */
-type Bundler = { port: Promise<number>; child?: ChildProcess; lastUsed: number; assetBase: string; warm: boolean }
+type Bundler = { port: Promise<number>; child?: ChildProcess; lastUsed: number; assetBase: string; warm: boolean; closedSince?: number }
 
 const bundlers = new Map<string, Bundler>()
 /** Open Fast Refresh sockets per project: a Metro someone is following is never reaped. */
@@ -65,10 +68,10 @@ export const clearReleased = (projectId: string) => void released.delete(project
 
 export const liveBundlerCount = () => bundlers.size
 
-/** No room for another live Metro: the phone is served the project's last build instead (device.service.ts). */
-export class LivePreviewBusyError extends Error {
+/** No live Metro for this project now (no room, or nobody has its page open): the phone is served the project's last build instead (device.service.ts). */
+export class LivePreviewUnavailableError extends Error {
   constructor() {
-    super("No room for another live preview right now.")
+    super("The live preview isn't available right now.")
   }
 }
 
@@ -167,7 +170,7 @@ export function ensureMetro(projectId: string, projectDir: string, assetBase: st
     if (bundler) stopBundler(projectId)
     else {
       const room = roomFor(projectId)
-      if (!room) throw new LivePreviewBusyError()
+      if (!room) throw new LivePreviewUnavailableError()
       if (room.stop) {
         stopBundler(room.stop)
         released.add(room.stop)
@@ -186,7 +189,14 @@ export function ensureMetro(projectId: string, projectDir: string, assetBase: st
 }
 
 setInterval(() => {
-  for (const [id, b] of bundlers) if (!phones.has(id) && Date.now() - b.lastUsed > IDLE_MS) stopBundler(id)
-}, 60_000).unref()
+  const now = Date.now()
+  for (const [id, b] of bundlers) {
+    b.closedSince = isProjectOpen(id) ? undefined : (b.closedSince ?? now)
+    const closed = b.closedSince !== undefined && now - b.closedSince >= CLOSED_GRACE_MS
+    if (!closed && (phones.has(id) || now - b.lastUsed <= IDLE_MS)) continue
+    logTiming(id, "device-live stop", 0, closed ? "project page closed" : "idle")
+    stopBundler(id)
+  }
+}, 5000).unref()
 
 process.once("exit", () => [...bundlers.keys()].forEach((id) => stopBundler(id)))

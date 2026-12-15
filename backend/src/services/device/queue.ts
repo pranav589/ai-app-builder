@@ -2,6 +2,7 @@
 // a restart, open dialogs rejoin with their next status request.
 
 import type { BuildPlatform } from "@app/shared/api-types"
+import { isProjectOpen } from "../http/project-events"
 import { devPhoneHost } from "./phones"
 
 export type Waiter = { projectId: string; reqHost?: string; platform: BuildPlatform }
@@ -18,9 +19,9 @@ export function joinQueue(waiter: Waiter) {
 
 export const leaveQueue = (projectId: string) => void line.delete(projectId)
 
-/** The projects still waiting: one whose dialog went away leaves, unless a phone is waiting for the update itself. */
+/** The projects still waiting: one whose dialog went away leaves, unless its page is open and a phone is waiting for the update itself. */
 function present(): Waiter[] {
-  for (const [id, w] of line) if (Date.now() - w.seenAt > PRESENT_MS && !devPhoneHost(id)) line.delete(id)
+  for (const [id, w] of line) if (Date.now() - w.seenAt > PRESENT_MS && !(isProjectOpen(id) && devPhoneHost(id))) line.delete(id)
   return [...line.values()]
 }
 

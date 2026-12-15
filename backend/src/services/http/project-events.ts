@@ -54,6 +54,9 @@ function start() {
   })
 }
 
+/** Whether someone has the project's page open right now: each open workspace holds one status stream. */
+export const isProjectOpen = (projectId: string) => subscribers.has(projectId)
+
 export function subscribeToProject(projectId: string, listener: Listener): () => void {
   if (!started) start()
   let set = subscribers.get(projectId)

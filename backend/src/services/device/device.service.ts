@@ -5,14 +5,14 @@ import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { DEVICE_ROOT, DeviceDepsMissingError, syncExpoProject } from "./export"
 import { deviceLaneStatus, MetroPortBusyError, startDeviceLane, stopDeviceLane } from "./lane"
 import { cancelDeviceBuild, isDeviceBuildRunning, startDeviceBuild } from "./build"
-import { clearReleased, ensureMetro, hasRoomFor, isFollowed, isLive, isWarm, LivePreviewBusyError, markWarm, touchLive, wasReleased } from "./hot"
+import { clearReleased, ensureMetro, hasRoomFor, isFollowed, isLive, isWarm, LivePreviewUnavailableError, markWarm, touchLive, wasReleased } from "./hot"
 import { devPhoneHost, notifyPhones, type PhoneMessage } from "./phones"
 import { joinQueue, nextInLine, queuePosition, type Waiter } from "./queue"
 import { lanIPv4 } from "./lan"
 import { buildDeviceManifest, buildIdOf, buildDevDeviceManifest, devBundleUrl, usesReactCompiler, type DeviceManifestPlatform } from "./manifest"
 import type { BuildPlatform } from "@app/shared/api-types"
 import { withBackend } from "@/lib/app-project/with-backend"
-import { publishProjectStatus } from "../http/project-events"
+import { isProjectOpen, publishProjectStatus } from "../http/project-events"
 import { logTiming } from "@/lib/timing"
 import { workspaceFromDoc } from "../verify/workspace"
 import { withCurrentPlatform } from "../agent/verify-glue"
@@ -207,16 +207,22 @@ function syncStored(projectId: string): Promise<{ changed: string[] }> {
 /**
  * The project's live Metro (hot.ts), started on its latest files if it isn't running. A running one
  * needs no sync here: every edit already writes its export (syncLive). Throws when the project
- * doesn't exist, Metro can't start, or there is no room for it (LivePreviewBusyError).
+ * doesn't exist, Metro can't start, or there is no room for it (LivePreviewUnavailableError).
  */
 async function startLivePreview(projectId: string, origin: { http: string }): Promise<{ port: number; dir: string }> {
   const dir = path.join(DEVICE_ROOT, projectId)
   return { port: await ensureMetro(projectId, dir, metroBase(origin, projectId), () => syncStored(projectId)), dir }
 }
 
+/** startLivePreview for a phone's request: alone, a phone can't start one for a project whose page is closed. */
+async function livePreviewForPhone(projectId: string, origin: { http: string }) {
+  if (!isLive(projectId) && !isProjectOpen(projectId)) throw new LivePreviewUnavailableError()
+  return startLivePreview(projectId, origin)
+}
+
 /** For the proxies: the port of the project's live Metro, as reached from `reqHost`. */
 export async function liveMetroPort(projectId: string, reqHost?: string): Promise<number> {
-  return (await startLivePreview(projectId, publicDeviceOrigin(reqHost))).port
+  return (await livePreviewForPhone(projectId, publicDeviceOrigin(reqHost))).port
 }
 
 /** Starts the project's Metro and has it build the bundle a phone will ask for, so the scan waits for neither. */
@@ -334,7 +340,7 @@ async function refreshNow(projectId: string) {
   const { build, project } = await loadBuildAndProject(projectId)
   if (!project) return
   const devHost = devPhoneHost(projectId)
-  if (devHost && hasReadyScreen(project.previewScreens)) requestLivePreview({ projectId, reqHost: devHost, platform: build?.platform ?? "android" })
+  if (devHost && isProjectOpen(projectId) && hasReadyScreen(project.previewScreens)) requestLivePreview({ projectId, reqHost: devHost, platform: build?.platform ?? "android" })
   if (isDeviceBuildRunning(projectId)) return scheduleFullBuild(projectId)
   if (build) {
     if (isStale(projectId, build, project)) await buildStoredProject(projectId, build.userId, project, build.platform)
@@ -390,11 +396,11 @@ export async function getPublicDeviceManifest(projectId: string, platform: Devic
   const liveUrl = `${origin.ws}/api/device/${projectId}/live`
   const errorsUrl = `${origin.http}/api/device/${projectId}/errors`
   try {
-    const { dir } = await startLivePreview(projectId, origin)
+    const { dir } = await livePreviewForPhone(projectId, origin)
     const manifest = buildDevDeviceManifest({ projectDir: dir, platform, projectId, projectName: project.name, host: publicDeviceHost(reqHost), metroBase: metroBase(origin, projectId), liveUrl: `${liveUrl}?dev=1`, errorsUrl })
     return { ...manifest, live: true }
   } catch (e) {
-    if (e instanceof LivePreviewBusyError) logTiming(projectId, "device-live busy", 0, "serving the last build")
+    if (e instanceof LivePreviewUnavailableError) logTiming(projectId, "device-live unavailable", 0, "serving the last build")
     else console.error("live device preview unavailable, serving the last build", projectId, e)
   }
 

@@ -911,7 +911,7 @@ needed (a few seconds when cold), and `launchAsset.url` is
 with `extra.expoGo` (`developer`, `debuggerHost`, `packagerOpts.dev`) so Expo Go runs it with Fast
 Refresh. `assets` is empty (assets are fetched from Metro on demand).
 
-If the live preview can't start (including when every slot is taken or others are waiting for one), it falls back to the last **production** build: presigned S3 URLs
+If the live preview can't start (including when every slot is taken, others are waiting for one, or nobody has the project's page open), it falls back to the last **production** build: presigned S3 URLs
 for that platform's bundle and assets. A rebuild in progress keeps serving the previous build. In
 that case it 404s (plain text, not a manifest) when the project has no build yet, or the build was
 made for the other platform.

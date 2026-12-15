@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+const page = vi.hoisted(() => ({ open: true }))
+vi.mock("../../http/project-events", () => ({ isProjectOpen: () => page.open }))
+
 import { subscribe } from "../phones"
 import { joinQueue, leaveQueue, nextInLine, queuePosition } from "../queue"
 
@@ -36,7 +39,9 @@ describe("the live preview queue", () => {
     join("b")
     vi.advanceTimersByTime(10 * 60_000)
     expect([queuePosition("a"), queuePosition("b")]).toEqual([1, null])
-    leave.forEach((l) => l())
+    page.open = false
     expect(queuePosition("a")).toBeNull()
+    page.open = true
+    leave.forEach((l) => l())
   })
 })
