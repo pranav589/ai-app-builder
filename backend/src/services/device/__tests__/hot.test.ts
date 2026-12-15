@@ -5,6 +5,8 @@ const headroom = vi.hoisted(() => ({ ok: true }))
 vi.mock("node:child_process", () => ({ spawn: vi.fn(() => Object.assign(new EventEmitter(), { exitCode: null })) }))
 vi.mock("../kill-tree", () => ({ killTree: vi.fn() }))
 vi.mock("../memory", () => ({ hasHeadroom: () => headroom.ok }))
+const page = vi.hoisted(() => ({ open: true }))
+vi.mock("../../http/project-events", () => ({ isProjectOpen: () => page.open, publishProjectStatus: vi.fn() }))
 
 type Hot = typeof import("../hot")
 let hot: Hot
@@ -46,7 +48,7 @@ describe("ensureMetro", () => {
     hot.trackPhone("a")
     hot.trackPhone("b")
     later()
-    expect(() => start("c")).toThrow(hot.LivePreviewBusyError)
+    expect(() => start("c")).toThrow(hot.LivePreviewUnavailableError)
     expect([hot.isLive("a"), hot.isLive("b"), hot.isLive("c")]).toEqual([true, true, false])
   })
 
@@ -57,13 +59,13 @@ describe("ensureMetro", () => {
     await start("b") // under the cap, but memory is short: a (unfollowed, idle) makes way
     expect([hot.isLive("a"), hot.isLive("b")]).toEqual([false, true])
     hot.trackPhone("b")
-    expect(() => start("c")).toThrow(hot.LivePreviewBusyError)
+    expect(() => start("c")).toThrow(hot.LivePreviewUnavailableError)
   })
 
   it("never stops a Metro that was just started, even with no phone on it yet (it may be warming the bundle a phone is about to fetch)", async () => {
     await start("a")
     await start("b")
-    expect(() => start("c")).toThrow(hot.LivePreviewBusyError)
+    expect(() => start("c")).toThrow(hot.LivePreviewUnavailableError)
     expect([hot.isLive("a"), hot.isLive("b")]).toEqual([true, true])
     later()
     await start("c") // now a, the least recently used, is idle and makes way
@@ -101,7 +103,7 @@ describe("with projects waiting in line", () => {
   it("nobody gets in ahead of the line, even when a slot is free", async () => {
     await start("a")
     join("b")
-    expect(() => start("c")).toThrow(hot.LivePreviewBusyError)
+    expect(() => start("c")).toThrow(hot.LivePreviewUnavailableError)
     await start("b")
     expect(hot.isLive("b")).toBe(true)
   })
@@ -110,7 +112,7 @@ describe("with projects waiting in line", () => {
     await start("a")
     let written = () => {}
     const b = hot.ensureMetro("b", "/tmp/b", "http://host", () => new Promise<void>((r) => (written = r)))
-    expect(() => start("c")).toThrow(hot.LivePreviewBusyError)
+    expect(() => start("c")).toThrow(hot.LivePreviewUnavailableError)
     written()
     await expect(b).resolves.toBeGreaterThan(0)
   })
@@ -118,6 +120,40 @@ describe("with projects waiting in line", () => {
   it("a project whose files can't be written gives its slot back", async () => {
     await expect(hot.ensureMetro("a", "/tmp/a", "http://host", () => Promise.reject(new Error("no deps")))).rejects.toThrow("no deps")
     expect(hot.isLive("a")).toBe(false)
+  })
+})
+
+describe("when the project's page is closed", () => {
+  beforeEach(async () => {
+    vi.useRealTimers() // it keeps the outer setup otherwise
+    vi.useFakeTimers({ toFake: ["Date", "setInterval"] })
+    vi.resetModules()
+    hot = await import("../hot")
+  })
+  afterEach(() => void (page.open = true))
+
+  it("stops its Metro, even with a phone on it", async () => {
+    await start("a")
+    hot.trackPhone("a")
+    vi.advanceTimersByTime(60_000)
+    expect(hot.isLive("a")).toBe(true)
+    page.open = false
+    vi.advanceTimersByTime(10_000)
+    expect(hot.isLive("a")).toBe(true)
+    vi.advanceTimersByTime(15_000)
+    expect(hot.isLive("a")).toBe(false)
+    expect(hot.wasReleased("a")).toBe(false) // coming back starts it again without asking
+  })
+
+  it("keeps it through a page reload", async () => {
+    await start("a")
+    page.open = false
+    vi.advanceTimersByTime(10_000)
+    page.open = true
+    vi.advanceTimersByTime(5_000)
+    page.open = false
+    vi.advanceTimersByTime(10_000)
+    expect(hot.isLive("a")).toBe(true)
   })
 })
 

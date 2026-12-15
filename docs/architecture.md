@@ -264,7 +264,11 @@ Key properties of this flow:
     of the line. A project that made way only comes back when asked (the dialog's Resume, or its next edit), or
     two idle projects would keep taking the slot from each other. If everyone with a slot keeps editing, the line
     doesn't move.
-  - **A phone that lost its Metro** (it made way, or this server restarted) still has its entry socket, which
+  - **The project's page has to stay open.** Each open workspace holds one status stream (`isProjectOpen` in
+    `project-events.ts`); 15 s after the last one closes (back, tab or browser closed) the project's Metro stops, phone or
+    not, and a phone's own request can't start it again: it gets the last build. The dialog says so. Reopening the page and the
+    dialog, or the next edit while a phone is connected, starts it again.
+  - **A phone that lost its Metro** (it made way, its page was closed, or this server restarted) still has its entry socket, which
     reconnects (`phones.ts`; the development manifest marks its URL `?dev=1`). With no slot free, its next edit shows
     the same "Update ready" notice as the production fallback below, once that build is done. The edit also asks for a
     live preview again, and once the bundle is built the phone gets `{type:"reload"}`, because React Native never
