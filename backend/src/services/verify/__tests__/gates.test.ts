@@ -75,6 +75,13 @@ describe("policyGate", () => {
     expect(policyGate(ws({ "hooks/useWeather.ts": xhr })).diagnostics.some((d) => d.code === "network")).toBe(true)
   })
 
+  it("flags StyleSheet.absoluteFillObject, which is gone from React Native", () => {
+    const bad = `import { StyleSheet } from "react-native"\nconst s = StyleSheet.create({ rules: { ...StyleSheet.absoluteFillObject } })\nexport default function Home() { return null }`
+    expect(policyGate(ws({ "app/home.tsx": bad })).diagnostics.some((d) => d.code === "removed_api")).toBe(true)
+    const ok = bad.replace("absoluteFillObject", "absoluteFill")
+    expect(policyGate(ws({ "app/home.tsx": ok })).diagnostics.some((d) => d.code === "removed_api")).toBe(false)
+  })
+
   it("flags reaching Function through a constructor chain", () => {
     for (const body of [
       'fetch.constructor("return process")()',

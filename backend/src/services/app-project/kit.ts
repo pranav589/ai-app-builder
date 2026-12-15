@@ -27,9 +27,9 @@ export const KIT_SOURCE = `// Platform module: the screen component kit. Screens
 // from these instead of raw View/Text boilerplate, so spacing, color and
 // type scale stay consistent across the whole app. Import, never rewrite.
 import * as React from "react"
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, SectionList, Switch, Text as RNText, TextInput, useWindowDimensions, View } from "react-native"
+import { FlatList, Keyboard, Platform, Pressable, ScrollView, SectionList, Switch, Text as RNText, TextInput, useWindowDimensions, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated"
+import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated"
 import { Ionicons } from "@expo/vector-icons"
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect"
 import { useTheme, type Theme } from "@/theme"
@@ -111,6 +111,23 @@ function toneColor(tone: Tone | undefined, c: Theme["colors"]) {
 
 type FrameOptions = Pick<ScreenProps, "fab" | "dock" | "header" | "footer"> & { padded: boolean; fullBleed?: boolean }
 
+// Lifts the screen by how far the keyboard rises above what already clears the bottom edge (the tab bar). Driven by the keyboard events, not by reanimated's keyboard hook: on Android it rewrites the activity's window insets and resets them whenever a screen unmounts, which doubled the native tab bar after a tab change.
+function KeyboardLift({ floor, children }: { floor: number; children: React.ReactNode }) {
+  const lift = useSharedValue(0)
+  React.useEffect(() => {
+    const ios = Platform.OS === "ios"
+    const move = (to: number, duration: number) => lift.set(withTiming(to, { duration }))
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", (e) => move(Math.max(0, e.endCoordinates.height - floor), ios ? e.duration || 250 : 160))
+    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", (e) => move(0, ios ? e.duration || 250 : 160))
+    return () => {
+      show.remove()
+      hide.remove()
+    }
+  }, [floor, lift])
+  const style = useAnimatedStyle(() => ({ paddingBottom: lift.get() }))
+  return <Animated.View style={[{ flex: 1 }, style]}>{children}</Animated.View>
+}
+
 // The frame every screen shares: a fixed header and footer around one body, with the floating action and dock laid over it. It hands back the padding the body's content needs so nothing ends up under them.
 function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: FrameOptions) {
   const t = useTheme()
@@ -126,18 +143,23 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
   const ready = useFontsReady()
   const base = padded ? t.spacing.lg : 0
   // The dock clears the tab bar by the inset the screen shares with it, wherever the platform puts the bar: some end the content above it (nothing to add), some run the content under it (the whole inset).
+  // Everything that clears the bottom edge (the dock, the floating action, the list's end padding) uses this, never the raw inset: on Android the inset is the navigation bar, which the native tab bar already sits above, so the raw inset lifts them a bar too high.
   const clearance = Math.max(0, insets.bottom - below)
   // Room under the content for the dock and the floating action, so the last row stays reachable.
   const dockSpace = dock ? dockHeight + t.spacing.sm : 0
   // A full-bleed body (a ParallaxScroll, a map) handles the safe areas itself.
   const pad = {
     top: header ? t.spacing.sm : fullBleed ? 0 : base + insets.top,
-    bottom: (fullBleed ? 0 : base + (footer ? 0 : insets.bottom)) + (fab ? 88 : 0) + dockSpace,
+    bottom: (fullBleed ? 0 : base + (footer ? 0 : clearance)) + (fab ? 88 : 0) + dockSpace,
   }
+
+  // Android reports the keyboard above the navigation bar, iOS from the screen's edge.
+  const navInset = insets.bottom
+  const keyboardFloor = Platform.OS === "android" ? Math.max(0, below - navInset) : Math.max(below, navInset)
 
   const wrap = (body: React.ReactNode) => {
     const frame = (
-      <View ref={rootRef} onLayout={measureBelow} style={{ flex: 1, backgroundColor: t.colors.background }}>
+      <View style={{ flex: 1, backgroundColor: t.colors.background }}>
         {header ? <View style={{ paddingTop: t.spacing.lg + insets.top, paddingHorizontal: t.spacing.lg, paddingBottom: t.spacing.sm, gap: t.spacing.md }}>{header}</View> : null}
         {body}
         {footer ? (
@@ -157,7 +179,7 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
           <PressableScale
             onPress={fab.onPress}
             accessibilityLabel={fab.label}
-            style={{ position: "absolute", right: t.spacing.lg, bottom: t.spacing.lg + (footer ? footerHeight : insets.bottom) + dockSpace, minWidth: 56, height: 56, paddingHorizontal: fab.text ? t.spacing.xl : 0, borderRadius: t.radius.pill, backgroundColor: t.colors.primary, boxShadow: k.shadow.lg, flexDirection: "row", gap: t.spacing.sm, alignItems: "center", justifyContent: "center" }}
+            style={{ position: "absolute", right: t.spacing.lg, bottom: t.spacing.lg + (footer ? footerHeight : clearance) + dockSpace, minWidth: 56, height: 56, paddingHorizontal: fab.text ? t.spacing.xl : 0, borderRadius: t.radius.pill, backgroundColor: t.colors.primary, boxShadow: k.shadow.lg, flexDirection: "row", gap: t.spacing.sm, alignItems: "center", justifyContent: "center" }}
           >
             <Ionicons name={fab.icon} size={24} color={t.colors.onPrimary} />
             {fab.text ? <RNText style={[TYPE.body, { color: t.colors.onPrimary, ...weight("body", "600") }]}>{fab.text}</RNText> : null}
@@ -168,7 +190,10 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
     return (
       <ScreenMarginContext.Provider value={base}>
         <ScreenTopContext.Provider value={pad.top}>
-          <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>{frame}</KeyboardAvoidingView>
+          {/* Measured on a view the keyboard never resizes: measured on the lifted one, the clearance flips while the keyboard opens and the footer jumps. Android draws edge-to-edge and does not resize the window for the keyboard, so every native platform lifts the screen itself. */}
+          <View ref={rootRef} onLayout={measureBelow} style={{ flex: 1 }}>
+            {Platform.OS === "web" ? frame : <KeyboardLift floor={keyboardFloor}>{frame}</KeyboardLift>}
+          </View>
         </ScreenTopContext.Provider>
       </ScreenMarginContext.Provider>
     )
