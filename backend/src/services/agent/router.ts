@@ -1,4 +1,5 @@
 import { and, desc, eq } from "drizzle-orm"
+import { STYLE_PATH } from "@/lib/app-project/kit-style"
 
 import { db, messages } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
@@ -106,6 +107,13 @@ export async function routeMessage(run: LiveRun, projectId: string): Promise<{ h
     run.emit({ type: "run_state", state: "routed" })
     run.emit({ type: "status", text: "Updating the theme" })
     return { handled: await runThemeEdit(run, projectId, project.userId, doc, plan, reply.theme) }
+  }
+
+  // The app's look is one file, so the request goes to the coder with that file as its target.
+  if (reply.route === "design_system") {
+    run.emit({ type: "run_state", state: "routed" })
+    const { needsPlan } = await runVerifiedEdit(run, projectId, { targets: [STYLE_PATH], instruction: message }, { loaded: { project, plan }, chat, lookReview: true })
+    return { handled: !needsPlan }
   }
 
   if (reply.route === "edit") {

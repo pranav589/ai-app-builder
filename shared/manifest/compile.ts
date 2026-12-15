@@ -56,7 +56,8 @@ type GoArgs = { [S in ScreenId]: ScreenParams[S] extends undefined ? [screen: S]
 
 /** go("habit-detail", { id }) navigates by screen id, not a string path; params are typed per screen. */
 export function go(...args: GoArgs): void {
-  const [screen, params] = args
+  // An app with no screen that takes params has only one-element tuples, so the second slot needs the wider type to be readable.
+  const [screen, params] = args as [ScreenId, Record<string, unknown>?]
   router.push((params ? { pathname: HREF[screen], params } : HREF[screen]) as Href)
 }
 
@@ -122,17 +123,35 @@ export default function RootLayout() {
 }
 
 function tabsLayoutFile(m: AppManifest): string {
-  return `${GENERATED_HEADER}import { NativeTabs } from "expo-router/native-tabs"
+  return `${GENERATED_HEADER}import * as React from "react"
+import { NativeTabs } from "expo-router/native-tabs"
+import { Keyboard, Platform } from "react-native"
 import { useTheme } from "@/theme"
+import { weight } from "@/kit/tokens"
+
+// The kit pads for the safe areas itself (useFrame), so on iOS the tab screens' automatic scroll-view insets would pad the content a second time. Android needs them: they are what keeps the content above the tab bar.
+const IOS = Platform.OS === "ios"
+
+// Android's tab bar would otherwise ride up above the keyboard and eat the room the form needs; iOS already leaves it under the keyboard.
+function useKeyboardOpen() {
+  const [open, setOpen] = React.useState(false)
+  React.useEffect(() => {
+    if (IOS) return
+    const subs = [Keyboard.addListener("keyboardDidShow", () => setOpen(true)), Keyboard.addListener("keyboardDidHide", () => setOpen(false))]
+    return () => subs.forEach((s) => s.remove())
+  }, [])
+  return open
+}
 
 export default function TabsLayout() {
   const t = useTheme()
+  const keyboardOpen = useKeyboardOpen()
   return (
-    <NativeTabs tintColor={t.colors.primary} backgroundColor={t.colors.surface} indicatorColor={t.colors.primarySoft} iconColor={{ default: t.colors.textMuted, selected: t.colors.primary }} labelStyle={{ default: { color: t.colors.textMuted }, selected: { color: t.colors.primary } }}>
+    <NativeTabs hidden={keyboardOpen} tintColor={t.colors.primary} backgroundColor={t.colors.surface} indicatorColor={t.colors.primarySoft} iconColor={{ default: t.colors.textMuted, selected: t.colors.primary }} labelStyle={{ default: { color: t.colors.textMuted, ...weight("body", "500") }, selected: { color: t.colors.primary, ...weight("body", "600") } }}>
 ${m.navigation.tabs
   .map((id) => {
     const i = iconOf(m.screens[id])
-    return `      <NativeTabs.Trigger name="${id}">
+    return `      <NativeTabs.Trigger name="${id}" disableAutomaticContentInsets={IOS}>
         <NativeTabs.Trigger.Label>${m.screens[id].title.replace(/[<>{}]/g, "")}</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf={{ default: "${i.sf}", selected: "${i.sfSelected}" }} md="${i.md}" />
       </NativeTabs.Trigger>`

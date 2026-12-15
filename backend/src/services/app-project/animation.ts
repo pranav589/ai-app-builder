@@ -27,6 +27,7 @@ import LottieView from "lottie-react-native"
 import { useReducedMotion } from "react-native-reanimated"
 import { Ionicons } from "@expo/vector-icons"
 import { useTheme } from "@/theme"
+import { TYPE } from "@/kit/tokens"
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"]
 type Entry = { file: string; icon: IconName; loop: boolean }
@@ -52,7 +53,7 @@ const STILL_FRAME = 0.35
 
 export function AnimationCredits({ ...rest }: AnimationCreditsProps) {
   const t = useTheme()
-  return <RNText {...rest} style={{ color: t.colors.textMuted, fontSize: 12, textAlign: "center" }}>{"Animations: " + CREDITS}</RNText>
+  return <RNText {...rest} style={[TYPE.caption, { color: t.colors.textMuted, textAlign: "center" }]}>{"Animations: " + CREDITS}</RNText>
 }
 
 export function Animation({ name, size = 160, loop, style, ...rest }: AnimationProps) {

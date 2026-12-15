@@ -27,14 +27,15 @@ export const KIT_SOURCE = `// Platform module: the screen component kit. Screens
 // from these instead of raw View/Text boilerplate, so spacing, color and
 // type scale stay consistent across the whole app. Import, never rewrite.
 import * as React from "react"
-import { FlatList, Keyboard, Platform, Pressable, ScrollView, SectionList, Switch, Text as RNText, TextInput, useWindowDimensions, View } from "react-native"
+import { ActivityIndicator, FlatList, Dimensions, Keyboard, Platform, Pressable, ScrollView, SectionList, Switch, Text as RNText, TextInput, useWindowDimensions, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated"
 import { Ionicons } from "@expo/vector-icons"
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect"
 import { useTheme, type Theme } from "@/theme"
 import { PressableScale, Skeleton, useMotion } from "@/motion"
-import { MAX_CONTENT_WIDTH, ScreenMarginContext, ScreenTopContext, TYPE, fitColumns, fontScaleCap, useFontsReady, useTokens, weight } from "./tokens"
+import { STYLE } from "./style"
+import { MAX_CONTENT_WIDTH, ScreenMarginContext, ScreenTopContext, TYPE, cornerOf, fitColumns, fontScaleCap, useFontsReady, useTokens, useWindowTop, weight } from "./tokens"
 import { FooterContext } from "./media"
 
 export * from "./media"
@@ -79,7 +80,8 @@ export type TextProps = { children?: React.ReactNode; variant?: "largeTitle" | "
 export type CardProps = { children?: React.ReactNode; onPress?: () => void; padding?: Space; variant?: "elevated" | "outlined" | "tinted" }
 /** A floating surface over content (a mini player, a toolbar, a chip bar): Liquid Glass on iOS 26+, a solid themed surface with a hairline border everywhere else. Always use this instead of GlassView, which has no background on Android and older iOS, so the control would be invisible there. radius: "pill" for a capsule. Its children stack in a column; put a Row inside for a horizontal bar. */
 export type GlassProps = { children?: React.ReactNode; padding?: Space; radius?: "md" | "lg" | "xl" | "pill" }
-export type ButtonProps = { label: string; onPress: () => void; variant?: "primary" | "secondary" | "ghost" | "danger"; icon?: IconName; disabled?: boolean; fullWidth?: boolean }
+/** loading: a spinner replaces the icon and presses are ignored while a submit is in flight; keep the label so the button does not change width. */
+export type ButtonProps = { label: string; onPress: () => void; variant?: "primary" | "secondary" | "ghost" | "danger"; icon?: IconName; disabled?: boolean; loading?: boolean; fullWidth?: boolean }
 export type IconButtonProps = { icon: IconName; onPress: () => void; label: string; tone?: Tone }
 export type ListItemProps = { title: string; subtitle?: string; leading?: React.ReactNode; trailing?: React.ReactNode; onPress?: () => void }
 /** A labelled number. */
@@ -111,21 +113,42 @@ function toneColor(tone: Tone | undefined, c: Theme["colors"]) {
 
 type FrameOptions = Pick<ScreenProps, "fab" | "dock" | "header" | "footer"> & { padded: boolean; fullBleed?: boolean }
 
-// Lifts the screen by how far the keyboard rises above what already clears the bottom edge (the tab bar). Driven by the keyboard events, not by reanimated's keyboard hook: on Android it rewrites the activity's window insets and resets them whenever a screen unmounts, which doubled the native tab bar after a tab change.
-function KeyboardLift({ floor, children }: { floor: number; children: React.ReactNode }) {
+// Lifts the screen by how far the keyboard covers it. Driven by the keyboard events, not by reanimated's keyboard hook: on Android it rewrites the activity's window insets and resets them whenever a screen unmounts, which doubled the native tab bar after a tab change.
+// iOS never resizes the window, so the lift is the keyboard's height above what already clears the bottom edge (the tab bar). Android may resize the window (the tab bar then rides above the keyboard), so there the lift is measured: how far the screen's bottom edge still sits below the keyboard's top. Lifting by the height there double-counts and squeezes the screen to a sliver.
+function KeyboardLift({ floor, navInset, onOpen, children }: { floor: number; navInset: number; onOpen: (open: boolean) => void; children: React.ReactNode }) {
   const lift = useSharedValue(0)
+  const windowTop = useWindowTop()
+  const ref = React.useRef<React.ComponentRef<typeof View>>(null)
+  const keyboard = React.useRef<{ height: number } | null>(null)
+  const android = Platform.OS === "android"
+  // The keyboard's top edge in the window's own coordinates (below the status bar): Android reports its height above the navigation bar.
+  const settle = React.useCallback(() => {
+    const open = keyboard.current
+    if (!open) return
+    ref.current?.measureInWindow((_x, y, _w, h) => lift.set(withTiming(Math.max(0, y + h - (Dimensions.get("screen").height - windowTop - navInset - open.height)), { duration: 120 })))
+  }, [lift, navInset, windowTop])
   React.useEffect(() => {
-    const ios = Platform.OS === "ios"
     const move = (to: number, duration: number) => lift.set(withTiming(to, { duration }))
-    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", (e) => move(Math.max(0, e.endCoordinates.height - floor), ios ? e.duration || 250 : 160))
-    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", (e) => move(0, ios ? e.duration || 250 : 160))
+    const show = Keyboard.addListener(android ? "keyboardDidShow" : "keyboardWillShow", (e) => {
+      onOpen(true)
+      if (android) {
+        keyboard.current = { height: e.endCoordinates.height }
+        settle()
+      } else move(Math.max(0, e.endCoordinates.height - floor), e.duration || 250)
+    })
+    const hide = Keyboard.addListener(android ? "keyboardDidHide" : "keyboardWillHide", (e) => {
+      onOpen(false)
+      keyboard.current = null
+      move(0, android ? 160 : e.duration || 250)
+    })
     return () => {
       show.remove()
       hide.remove()
     }
-  }, [floor, lift])
-  const style = useAnimatedStyle(() => ({ paddingBottom: lift.get() }))
-  return <Animated.View style={[{ flex: 1 }, style]}>{children}</Animated.View>
+  }, [android, floor, lift, onOpen, settle])
+  const style = useAnimatedStyle(() => ({ paddingBottom: lift.get() }), [lift])
+  // The window resize lands after the keyboard event, so a layout pass is what says how much is still covered.
+  return <Animated.View ref={ref} onLayout={android ? settle : undefined} style={[{ flex: 1 }, style]}>{children}</Animated.View>
 }
 
 // The frame every screen shares: a fixed header and footer around one body, with the floating action and dock laid over it. It hands back the padding the body's content needs so nothing ends up under them.
@@ -144,7 +167,9 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
   const base = padded ? t.spacing.lg : 0
   // The dock clears the tab bar by the inset the screen shares with it, wherever the platform puts the bar: some end the content above it (nothing to add), some run the content under it (the whole inset).
   // Everything that clears the bottom edge (the dock, the floating action, the list's end padding) uses this, never the raw inset: on Android the inset is the navigation bar, which the native tab bar already sits above, so the raw inset lifts them a bar too high.
-  const clearance = Math.max(0, insets.bottom - below)
+  // While the keyboard is up it covers the home indicator or navigation bar, so there is nothing left to clear: keeping the inset would float the footer that far above the keyboard.
+  const [keyboardOpen, setKeyboardOpen] = React.useState(false)
+  const clearance = keyboardOpen ? 0 : Math.max(0, insets.bottom - below)
   // Room under the content for the dock and the floating action, so the last row stays reachable.
   const dockSpace = dock ? dockHeight + t.spacing.sm : 0
   // A full-bleed body (a ParallaxScroll, a map) handles the safe areas itself.
@@ -192,7 +217,7 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
         <ScreenTopContext.Provider value={pad.top}>
           {/* Measured on a view the keyboard never resizes: measured on the lifted one, the clearance flips while the keyboard opens and the footer jumps. Android draws edge-to-edge and does not resize the window for the keyboard, so every native platform lifts the screen itself. */}
           <View ref={rootRef} onLayout={measureBelow} style={{ flex: 1 }}>
-            {Platform.OS === "web" ? frame : <KeyboardLift floor={keyboardFloor}>{frame}</KeyboardLift>}
+            {Platform.OS === "web" ? frame : <KeyboardLift floor={keyboardFloor} navInset={navInset} onOpen={setKeyboardOpen}>{frame}</KeyboardLift>}
           </View>
         </ScreenTopContext.Provider>
       </ScreenMarginContext.Provider>
@@ -312,7 +337,7 @@ export function Card({ children, onPress, padding = "lg", variant = "elevated", 
       : variant === "outlined" || t.dark
         ? { backgroundColor: t.colors.surface, borderWidth: 1, borderColor: t.colors.border }
         : { backgroundColor: t.colors.surface, boxShadow: k.shadow.md }
-  const style = { ...look, borderRadius: t.radius.lg, padding: t.spacing[padding], gap: t.spacing.sm }
+  const style = { ...look, borderRadius: cornerOf(t, STYLE.radius.card), padding: t.spacing[padding], gap: t.spacing.sm }
   if (onPress) return <PressableScale {...rest} haptic={false} onPress={onPress} style={style}>{children}</PressableScale>
   return <View {...rest} style={style}>{children}</View>
 }
@@ -325,7 +350,7 @@ export function Glass({ children, padding = "sm", radius = "lg", ...rest }: Glas
   return <View {...rest} style={{ ...base, backgroundColor: t.colors.surface, borderWidth: 1, borderColor: t.colors.border }}>{children}</View>
 }
 
-export function Button({ label, onPress, variant = "primary", icon, disabled = false, fullWidth = false, ...rest }: ButtonProps) {
+export function Button({ label, onPress, variant = "primary", icon, disabled = false, loading = false, fullWidth = false, ...rest }: ButtonProps) {
   const t = useTheme()
   const bg = variant === "primary" ? t.colors.primary : variant === "danger" ? t.colors.danger : variant === "secondary" ? t.colors.surface : "transparent"
   const fg = variant === "primary" || variant === "danger" ? t.colors.onPrimary : t.colors.primary
@@ -334,12 +359,12 @@ export function Button({ label, onPress, variant = "primary", icon, disabled = f
       {...rest}
       haptic={false}
       accessibilityLabel={label}
-      disabled={disabled}
+      disabled={disabled || loading}
       onPress={onPress}
       style={{
         backgroundColor: bg,
-        borderRadius: t.radius.lg,
-        minHeight: 52,
+        borderRadius: cornerOf(t, STYLE.radius.button),
+        minHeight: STYLE.height.button,
         paddingHorizontal: t.spacing.xl,
         borderWidth: variant === "secondary" ? 1 : 0,
         borderColor: t.colors.border,
@@ -350,18 +375,21 @@ export function Button({ label, onPress, variant = "primary", icon, disabled = f
         alignSelf: fullWidth ? "stretch" : "flex-start",
       }}
     >
-      {icon ? <Ionicons name={icon} size={18} color={fg} /> : null}
+      {loading ? <ActivityIndicator size="small" color={fg} /> : icon ? <Ionicons name={icon} size={18} color={fg} /> : null}
       <RNText style={[TYPE.body, { color: fg, ...weight("body", "600") }]}>{label}</RNText>
     </PressableScale>
   )
 }
 
+// The smallest comfortable touch target: 44pt on iOS, 48dp on Android.
+const TOUCH = Platform.OS === "android" ? 48 : 44
+
 export function IconButton({ icon, onPress, label, tone = "primary", ...rest }: IconButtonProps) {
   const t = useTheme()
   return (
-    <Pressable {...rest} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: t.radius.pill }}>
+    <PressableScale {...rest} haptic={false} accessibilityLabel={label} onPress={onPress} style={{ width: TOUCH, height: TOUCH, alignItems: "center", justifyContent: "center", borderRadius: t.radius.pill }}>
       <Ionicons name={icon} size={22} color={toneColor(tone, t.colors)} />
-    </Pressable>
+    </PressableScale>
   )
 }
 
@@ -378,7 +406,7 @@ export function ListItem({ title, subtitle, leading, trailing, onPress, ...rest 
     </>
   )
   const style = { flexDirection: "row" as const, alignItems: "center" as const, gap: t.spacing.md, paddingVertical: t.spacing.md, minHeight: 56, borderBottomWidth: 1, borderColor: t.colors.border }
-  if (onPress) return <Pressable {...rest} accessibilityRole="button" onPress={onPress} style={style}>{body}</Pressable>
+  if (onPress) return <Pressable {...rest} accessibilityRole="button" onPress={onPress} style={({ pressed }) => [style, pressed ? { backgroundColor: t.colors.surfaceAlt } : null]}>{body}</Pressable>
   return <View {...rest} style={style}>{body}</View>
 }
 
@@ -415,7 +443,7 @@ export function ProgressBar({ value, tone = "primary", ...rest }: ProgressBarPro
 export function SearchField({ value, onChangeText, placeholder = "Search", onSubmit, ...rest }: SearchFieldProps) {
   const t = useTheme()
   return (
-    <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.sm, minHeight: 48, paddingHorizontal: t.spacing.md, borderRadius: t.radius.pill, backgroundColor: t.colors.surfaceAlt }}>
+    <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.sm, minHeight: STYLE.height.search, paddingHorizontal: t.spacing.md, borderRadius: cornerOf(t, STYLE.radius.search), backgroundColor: t.colors.surfaceAlt }}>
       <Ionicons name="search" size={20} color={t.colors.textMuted} />
       <TextInput
         accessibilityLabel={placeholder}
@@ -430,9 +458,9 @@ export function SearchField({ value, onChangeText, placeholder = "Search", onSub
         style={[TYPE.body, { flex: 1, color: t.colors.text, paddingVertical: t.spacing.sm }]}
       />
       {value ? (
-        <Pressable accessibilityLabel="Clear search" hitSlop={8} onPress={() => onChangeText("")}>
+        <PressableScale haptic={false} accessibilityLabel="Clear search" onPress={() => onChangeText("")} style={{ padding: 6, margin: -6 }}>
           <Ionicons name="close-circle" size={20} color={t.colors.textMuted} />
-        </Pressable>
+        </PressableScale>
       ) : null}
     </View>
   )
@@ -451,7 +479,7 @@ export function TextField({ label, value, onChangeText, placeholder, keyboard = 
         multiline={multiline}
         keyboardType={keyboard === "number" ? "numeric" : keyboard === "email" ? "email-address" : "default"}
         placeholderTextColor={t.colors.textMuted}
-        style={[TYPE.body, { borderWidth: 1, borderColor: t.colors.border, borderRadius: t.radius.lg, paddingHorizontal: t.spacing.lg, paddingVertical: t.spacing.md, color: t.colors.text, backgroundColor: t.colors.surface, minHeight: multiline ? 112 : 52 }]}
+        style={[TYPE.body, { borderWidth: 1, borderColor: t.colors.border, borderRadius: cornerOf(t, STYLE.radius.field), paddingHorizontal: t.spacing.lg, paddingVertical: t.spacing.md, color: t.colors.text, backgroundColor: t.colors.surface, minHeight: multiline ? 112 : STYLE.height.field }]}
       />
     </View>
   )
@@ -459,13 +487,15 @@ export function TextField({ label, value, onChangeText, placeholder, keyboard = 
 
 export function Toggle({ label, value, onValueChange, description, ...rest }: ToggleProps) {
   const t = useTheme()
+  // iOS draws a white thumb on any track. Android tints the track faintly and the thumb in both states, so a white thumb on a pale track is nearly invisible: the thumb carries the colour there, as Material switches do.
+  const thumb = Platform.OS === "android" ? (value ? t.colors.primary : t.dark ? "#bdbdbd" : "#ececec") : "#fff"
   return (
     <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.md }}>
       <View style={{ flex: 1 }}>
         <RNText style={[TYPE.body, { color: t.colors.text }]}>{label}</RNText>
         {description ? <RNText style={[TYPE.caption, { color: t.colors.textMuted }]}>{description}</RNText> : null}
       </View>
-      <Switch accessibilityLabel={label} value={value} onValueChange={onValueChange} trackColor={{ false: t.colors.border, true: t.colors.primary }} thumbColor="#fff" />
+      <Switch accessibilityLabel={label} value={value} onValueChange={onValueChange} trackColor={{ false: t.colors.border, true: t.colors.primary }} thumbColor={thumb} />
     </View>
   )
 }

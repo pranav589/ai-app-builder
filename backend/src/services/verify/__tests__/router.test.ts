@@ -59,9 +59,17 @@ describe("routerPrompt", () => {
   })
 })
 
+const ROUTERS_DESIGN = () => ROUTER_INSTRUCTIONS.split("\n").find((l) => l.startsWith("- design_system")) ?? ""
+
 describe("ROUTER_INSTRUCTIONS", () => {
   it("maps a user's 'accent color' to primary, since that's the button color they see", () => {
     expect(ROUTER_INSTRUCTIONS).toMatch(/"accent color".*which is "primary"/s)
+  })
+
+  it("sends an app-wide change of a control's shape or the type scale to design_system, and one screen's to edit", () => {
+    expect(ROUTERS_DESIGN()).toMatch(/pill-shaped or square buttons.*type scale/s)
+    expect(ROUTERS_DESIGN()).toMatch(/one screen or one element is "edit"/)
+    expect(parseRouterReply("<route>design_system</route>")).toEqual({ route: "design_system", targets: [], answer: undefined })
   })
 })
 

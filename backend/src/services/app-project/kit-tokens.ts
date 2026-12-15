@@ -7,13 +7,15 @@ export const TOKENS_PATH = "kit/tokens.ts"
 
 export const TOKENS_SOURCE = `// Platform module: design tokens derived from the active theme. Import, never rewrite.
 import * as React from "react"
-import { useWindowDimensions } from "react-native"
+import { Platform, useWindowDimensions } from "react-native"
+import { useSafeAreaInsets } from "react-native-safe-area-context"
 import * as Font from "expo-font"
-import { useTheme } from "@/theme"
+import { useTheme, type Theme } from "@/theme"
 import { FONT_FACES, FONT_FAMILY } from "@/fonts"
+import { STYLE } from "./style"
 
 // #region props
-export type TypeStyle = { fontSize: number; lineHeight: number; fontWeight?: "400" | "500" | "600" | "700"; fontFamily?: string; letterSpacing?: number }
+export type TypeStyle = { fontSize: number; lineHeight: number; fontWeight?: "400" | "500" | "600" | "700"; fontFamily?: string; letterSpacing?: number; includeFontPadding?: boolean }
 export type Gradient = readonly [string, string]
 /** Design tokens for the active theme, from useTokens() in "@/kit". type: the type scale, spread into a text style (style={t.type.heading}). shadow: layered boxShadow strings, e.g. boxShadow: t.shadow.md (hairline borders read better than shadows in dark themes, so shadows are softer there). gradients: LinearGradient colors; "primary" for a branded hero or button, "soft" for the empty tile where a photo would go (a gentle tint of the primary color; put an Icon on it),  "scrim" (clear to dark) over a photo so text on it stays readable. */
 export type Tokens = {
@@ -25,7 +27,18 @@ export type Tokens = {
 }
 /** The phone's size, from useLayout() in "@/kit". Size from it, never from a fixed width: width and height are the window's; size is "compact" under 360pt wide, "regular" up to 413, "large" from 414; contentWidth is what a screen's content can fill (the screen margins already taken off, capped at the 480pt a tablet centres its content at); columns(minTile) is how many tiles at least minTile wide fit side by side in contentWidth (at least 1), for a grid you build by hand. */
 export type Layout = { width: number; height: number; size: "compact" | "regular" | "large"; contentWidth: number; columns: (minTile: number, gap?: number) => number }
+/** A corner radius: one of the theme's (sm, md, lg, xl, pill) or a number of points. */
+export type Radius = keyof Theme["radius"] | number
+export type TypeSpec = { size: number; lineHeight: number; weight: "400" | "500" | "600" | "700"; letterSpacing?: number }
+/** The app's look, in "kit/style.ts". type: the scale useTokens().type and <Text variant> read. radius: the corner of each control and surface. height: the minimum height of each control (at least 44). */
+export type AppStyle = {
+  type: Record<"largeTitle" | "title" | "heading" | "body" | "callout" | "caption" | "label", TypeSpec>
+  radius: Record<"button" | "card" | "field" | "chip" | "search", Radius>
+  height: Record<"button" | "field" | "chip" | "search", number>
+}
 // #endregion props
+
+export const cornerOf = (t: Theme, radius: Radius) => (typeof radius === "number" ? radius : t.radius[radius])
 
 /** The screen margin the enclosing Screen or ListScreen pads its content with: what an edge-to-edge piece (a Hero, a carousel) reaches out past, so the screen itself always stays padded. */
 export const ScreenMarginContext = React.createContext(0)
@@ -69,21 +82,24 @@ export function weight(role: Role, w: Weight): Pick<TypeStyle, "fontFamily" | "f
   return family ? { fontFamily: family } : { fontWeight: w }
 }
 
-const style = (role: Role, w: Weight, fontSize: number, lineHeight: number, letterSpacing?: number): TypeStyle => ({
-  fontSize,
+// includeFontPadding off: Android adds the font's own ascent/descent padding by default, which pushes text off-centre in a fixed-height button or row; iOS never does.
+const style = (role: Role, { size, lineHeight, weight: w, letterSpacing }: TypeSpec): TypeStyle => ({
+  fontSize: size,
   lineHeight,
+  includeFontPadding: false,
   ...(letterSpacing === undefined ? {} : { letterSpacing }),
   ...weight(role, w),
 })
 
+// Titles and headings use the app's heading face, everything else its body face.
 export const TYPE: Tokens["type"] = {
-  largeTitle: style("heading", "700", 34, 41, -0.6),
-  title: style("heading", "700", 28, 34, -0.4),
-  heading: style("heading", "600", 20, 26, -0.2),
-  body: style("body", "400", 17, 24),
-  callout: style("body", "400", 15, 21),
-  caption: style("body", "400", 13, 18),
-  label: style("body", "600", 13, 18),
+  largeTitle: style("heading", STYLE.type.largeTitle),
+  title: style("heading", STYLE.type.title),
+  heading: style("heading", STYLE.type.heading),
+  body: style("body", STYLE.type.body),
+  callout: style("body", STYLE.type.callout),
+  caption: style("body", STYLE.type.caption),
+  label: style("body", STYLE.type.label),
 }
 
 let loading: Promise<void> | undefined
@@ -127,10 +143,10 @@ function luminance(hex: string) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-// White whenever it reaches 3:1 (bold labels), as the theme's own onPrimary does; anything that isn't #rrggbb gets the theme's text color.
+// White whenever it reaches 2.5:1 (bold labels), as the theme's own onPrimary does (ON_FILL_MIN in shared/app-runtime/theme.ts); anything that isn't #rrggbb gets the theme's text color.
 function onColor(background: string, fallback: string) {
   if (!/^#[0-9a-f]{6}$/i.test(background)) return fallback
-  return 1.05 / (luminance(background) + 0.05) >= 3 ? "#ffffff" : "#111111"
+  return 1.05 / (luminance(background) + 0.05) >= 2.5 ? "#ffffff" : "#111111"
 }
 
 const cache = new WeakMap<object, Tokens>()
@@ -153,5 +169,11 @@ export function useTokens(): Tokens {
     cache.set(t, tokens)
   }
   return tokens
+}
+
+/** How far to add to a \`measureInWindow\` y to get the y from the top of the screen. React Native on Android measures from below the status bar (its window height leaves out both bars), iOS from the screen's top: found on an emulator, a view placed at 100 measured 76 under a 24 status bar. */
+export function useWindowTop() {
+  const { top } = useSafeAreaInsets()
+  return Platform.OS === "android" ? top : 0
 }
 `

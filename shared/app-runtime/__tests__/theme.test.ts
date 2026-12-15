@@ -40,6 +40,11 @@ describe("text on brand colors", () => {
 
   it("puts near-black on a light fill white can't be read on", () => {
     expect(completeColors({ ...base, primary: "#f5c518" }, "light").onPrimary).toBe("#111111")
+    expect(completeColors({ ...base, primary: "#f5a00b" }, "light").onPrimary).toBe("#111111")
+  })
+
+  it("puts white on a bright orange, which near-black made look wrong", () => {
+    expect(completeColors({ ...base, primary: "#f97316" }, "light").onPrimary).toBe("#ffffff")
   })
 
   it("derives the label colors itself instead of taking the model's pick", () => {

@@ -8,6 +8,8 @@ import { describeExistingDataLayer, missingAuthLayer } from "@/lib/app-project/d
 import { coderAdapter } from "@/lib/verify/coder"
 import { asksAboutLook, changeEvidence, describeStores, kitPartsBehind, sameLayout, selectFiles } from "@/lib/verify/context"
 import { groundReply } from "@/lib/verify/reply-check"
+import { reviewLook, screenshotScreens } from "@/lib/verify/visual-review"
+import { screensToCheck } from "@/lib/verify/gates/render-host"
 import { describeScreenLayout } from "@/lib/verify/gates/render"
 import { verifiedEditPrompt } from "@/lib/verify/prompts"
 import type { PendingEdit } from "@/lib/verify/router"
@@ -38,7 +40,7 @@ export async function runVerifiedEdit(
   run: LiveRun,
   projectId: string,
   edit: EditRequest,
-  opts: { escalate?: boolean; chat?: RecentChat; loaded?: { project: Awaited<ReturnType<typeof loadProject>>; plan: Awaited<ReturnType<typeof latestPlan>> } } = {}
+  opts: { escalate?: boolean; lookReview?: boolean; chat?: RecentChat; loaded?: { project: Awaited<ReturnType<typeof loadProject>>; plan: Awaited<ReturnType<typeof latestPlan>> } } = {}
 ): Promise<{ needsPlan: boolean }> {
   const t0 = Date.now()
   // The router already read these in this run; nothing writes them in between.
@@ -126,6 +128,18 @@ export async function runVerifiedEdit(
         result = retry
         looksSame = await sameAsBefore(result.ws)
       }
+    }
+  }
+  // A change that restyles the whole app is judged by how the screens look: the gates only know the code is valid. One fix round at most.
+  if (opts.lookReview && result.state === "committed" && result.changed.length && !result.declined) {
+    run.emit({ type: "status", text: "Checking how it looks", since: Date.now() })
+    const styled = result.ws
+    const problem = await reviewLook(edit.instruction, await screenshotScreens(styled, screensToCheck(styled, result.changed)))
+    if (problem) {
+      const note = `\n\nYour previous attempt is in the files above. Looking at the screens after it: ${problem}\nFix that and keep everything the request asked for.`
+      const retry = await withUsageContext({ repair: true }, () => attempt(styled, buildPrompt(styled, layout) + note))
+      emitAttempts(run, retry.attempts)
+      if (retry.state === "committed" && retry.changed.length) result = retry
     }
   }
   logTiming(projectId, "edit-change", Date.now() - tChange, `attempts=${result.attempts.length} state=${result.state}`)

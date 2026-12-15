@@ -5,6 +5,7 @@ import { AlertTriangle, Check, Copy, Mail, MessageCircle, MoreHorizontal, ScanFa
 import { cn } from "cn"
 
 import { RuntimeFrame, useAppRuntime, type FrameHandlers } from "./app-runtime"
+import { AndroidAlert, AndroidBiometric, AndroidSheet } from "./system-ui-android"
 import { HomeIndicator, StatusBarOverlay, useDeviceScale, type DevicePlatform, type StatusBarStyle } from "./screen-mock"
 import { defaultDevice, deviceMetrics, type DeviceProfile } from "@app/shared/preview/devices"
 import type { ElementEdit, SelectedElement } from "@app/shared/preview/protocol"
@@ -22,7 +23,7 @@ type Toast = { id: number; text: string; tone: "default" | "success" | "error" }
 type Sheet = { kind: "share"; text: string; resolve: (v: boolean) => void } | { kind: "actions"; title: string; actions: DialogAction[]; resolve: (v: string) => void }
 type Banner = { id: number; title: string; body: string }
 
-function useSystemUI(appName: string) {
+function useSystemUI(appName: string, platform: DevicePlatform) {
   const [toasts, setToasts] = React.useState<Toast[]>([])
   const [dialog, setDialog] = React.useState<Dialog | null>(null)
   const [sheet, setSheet] = React.useState<Sheet | null>(null)
@@ -53,20 +54,27 @@ function useSystemUI(appName: string) {
   const permission = React.useCallback(
     async (what: string) => {
       if (granted.current.has(what)) return true
-      const copy: Record<string, [string, string, string]> = {
+      const android = platform === "android"
+      const ios: Record<string, [string, string, string]> = {
         location: [`Allow “${appName}” to use your location?`, "Your location is used to show places and results near you.", "Allow While Using App"],
         notifications: [`“${appName}” Would Like to Send You Notifications`, "Notifications may include alerts, sounds and icon badges.", "Allow"],
         camera: [`“${appName}” Would Like to Access the Camera`, "The camera is used to take photos in the app.", "Allow"],
       }
-      const [title, body, yes] = copy[what] ?? [`Allow “${appName}” to access ${what}?`, "", "Allow"]
-      const v = await ask(title, body, [
-        { label: "Don’t Allow", value: "no", style: "cancel" },
+      // Android's own permission dialogs: a plain question, "While using the app" for location and camera.
+      const droid: Record<string, [string, string, string]> = {
+        location: [`Allow ${appName} to access this device’s location?`, "", "While using the app"],
+        notifications: [`Allow ${appName} to send you notifications?`, "", "Allow"],
+        camera: [`Allow ${appName} to take pictures and record video?`, "", "While using the app"],
+      }
+      const [title, body, yes] = (android ? droid : ios)[what] ?? [`Allow “${appName}” to access ${what}?`, "", "Allow"]
+      const v = await ask(title, body || undefined, [
+        { label: android ? "Don’t allow" : "Don’t Allow", value: "no", style: "cancel" },
         { label: yes, value: "yes" },
       ])
       if (v === "yes") granted.current.add(what)
       return v === "yes"
     },
-    [appName, ask]
+    [appName, ask, platform]
   )
 
   const request = React.useCallback(
@@ -190,6 +198,7 @@ function useSystemUI(appName: string) {
         } else if (sheet?.kind === "share" && v !== "cancel") toast("Shared", "success")
       }}
       biometric={biometric}
+      platform={platform}
       banner={banner}
       appName={appName}
     />
@@ -206,6 +215,7 @@ function SystemOverlay({
   biometric,
   banner,
   appName,
+  platform,
 }: {
   toasts: Toast[]
   dialog: Dialog | null
@@ -215,10 +225,12 @@ function SystemOverlay({
   biometric: "scanning" | "done" | null
   banner: Banner | null
   appName: string
+  platform: DevicePlatform
 }) {
   const { theme } = useAppRuntime()
   const dark = theme?.mode === "dark"
   const glass = dark ? "bg-[#2c2c2e]/95 text-white" : "bg-white/95 text-[#111]"
+  const android = platform === "android"
   return (
     <>
       {/* Notification banner */}
@@ -258,7 +270,8 @@ function SystemOverlay({
       </div>
 
       {/* Alert */}
-      {dialog && (
+      {dialog && android && <AndroidAlert title={dialog.title} message={dialog.message} actions={dialog.actions} dark={dark} onChoose={onDialog} />}
+      {dialog && !android && (
         <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/35 animate-in fade-in-0 duration-150">
           <div role="alertdialog" aria-label={dialog.title} className={cn("w-[270px] overflow-hidden rounded-[14px] text-center backdrop-blur-xl animate-in zoom-in-110 fade-in-0 duration-200", glass)}>
             <div className="px-4 pt-5 pb-4">
@@ -286,7 +299,8 @@ function SystemOverlay({
       )}
 
       {/* Share / action sheets */}
-      {sheet && (
+      {sheet && android && <AndroidSheet share={sheet.kind === "share" ? sheet.text : undefined} title={sheet.kind === "actions" ? sheet.title : undefined} actions={sheet.kind === "actions" ? sheet.actions : undefined} appName={appName} dark={dark} onChoose={onSheet} />}
+      {sheet && !android && (
         <div className="absolute inset-0 z-50 flex flex-col justify-end bg-black/35 animate-in fade-in-0 duration-150" onClick={() => onSheet("cancel")}>
           <div className="space-y-2 px-2 pb-[34px] animate-in slide-in-from-bottom-10 duration-300" onClick={(e) => e.stopPropagation()}>
             {sheet.kind === "share" ? (
@@ -342,8 +356,9 @@ function SystemOverlay({
         </div>
       )}
 
-      {/* Face ID */}
-      {biometric && (
+      {/* Face ID, or the Android fingerprint prompt */}
+      {biometric && android && <AndroidBiometric state={biometric} dark={dark} />}
+      {biometric && !android && (
         <div className="absolute inset-0 z-50 flex items-center justify-center animate-in fade-in-0 duration-150">
           <div className={cn("flex size-[150px] flex-col items-center justify-center gap-3 rounded-[28px] backdrop-blur-xl", glass)}>
             {biometric === "scanning" ? (
@@ -393,7 +408,7 @@ export function AppPreview({
   const { theme } = useAppRuntime()
   const ref = React.useRef<HTMLDivElement>(null)
   const scale = useDeviceScale(ref, device.width, device.height)
-  const system = useSystemUI(appName)
+  const system = useSystemUI(appName, platform)
   const metrics = React.useMemo(() => deviceMetrics(device, largeText), [device, largeText])
   const colors = theme?.colors ?? null
 

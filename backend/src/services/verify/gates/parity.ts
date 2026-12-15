@@ -5,7 +5,7 @@
 import type { Diagnostic } from "@app/shared/verify/types"
 
 const PROPS: { code: string; re: RegExp; message: string }[] = [
-  { code: "parity_blur_method", re: /\bexperimentalBlurMethod\b/, message: "experimentalBlurMethod changes how a phone blurs, and the preview cannot show it. Leave BlurView at its default." },
+  { code: "parity_blur_method", re: /\b(experimentalBlurMethod|blurMethod|BlurTargetView)\b/, message: "experimentalBlurMethod, blurMethod and BlurTargetView change how an Android phone blurs, and the preview cannot show it. Leave BlurView at its default." },
   { code: "parity_ripple", re: /\bandroid_ripple\b/, message: "android_ripple draws a touch ripple on Android phones only; the preview shows none. Use PressableScale from @/motion, which looks the same everywhere." },
   { code: "parity_elevation", re: /\belevation\s*:/, message: "elevation is Android's shadow and the preview draws none. Use boxShadow, which both draw." },
 ]

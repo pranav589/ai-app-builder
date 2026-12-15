@@ -14,16 +14,29 @@ Feels like a top App Store app in 2026: image-first, calm, and identical in rhyt
 
 ## Typography
 - Hierarchy comes from weight and size, not color alone.
-- Scale: largeTitle 34 (one per screen, at the top), title 28, heading 20, body 17, callout 15 (secondary, muted), caption 13, label 13.
+- Use the kit's type scale (largeTitle, title, heading, body, callout, caption, label): one largeTitle per screen at the top, callout for muted secondary text. The app's own scale is in kit/style.ts, so never hard-code sizes.
+- At most two weights on a screen; let size and spacing, not extra weights, carry the rest.
 - Numbers (prices, stats, ratings) are tabular.
 
 ## Hierarchy and action
-- Exactly one primary action per screen (a primary Button, 52pt tall).
+- Exactly one primary action per screen (a primary Button).
 - Secondary actions are secondary or ghost Buttons, tinted fills or Chips.
 
 ## Imagery
 - Lead with the picture: anything that has a photo (a listing, place, product, recipe, person) is shown large with radius.xl, never as a tiny bordered thumbnail beside text, except in a dense list.
 - With no photo yet, fall back to a theme gradient; never an empty grey box.
+
+## Restraint
+- Premium is mostly what is left out: one focal point per screen, one accent, few borders, few type sizes, no decorative icons. When two elements compete for attention, remove one or shrink it.
+- Space is the main tool: group related things tightly and separate groups generously, the same gap between like things everywhere.
+
+## States
+- Every list or data screen has an empty state (EmptyState with a short, friendly line and the action that fills it), a loading state (Skeleton blocks shaped like the content, never a lone spinner) and a way back from an error (a message in plain words and a retry).
+- A press, a toggle and a save all acknowledge themselves at once: a pressed state, the new value, or a brief confirmation.
+
+## Platform
+- The kit and the tab bar already follow each platform (iOS large titles and a floating tab bar, Android Material headers and a bottom navigation bar). Build with them and do not hand-draw a header, tab bar or back button, or write copy that only fits one platform ("swipe from the edge", "tap Settings").
+- Touch targets are at least 44pt (iOS) / 48dp (Android); text wraps rather than clips at the largest text size.
 
 ## Rhythm
 - Group content under Section headings, with a "See all" action where it leads somewhere.

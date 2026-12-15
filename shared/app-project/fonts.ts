@@ -57,6 +57,19 @@ const byWeight = (f: Family) => `{ ${FONT_WEIGHTS.map((w) => `"${w}": "${fontFac
 export const previewFontCss = (baseUrl: string) =>
   FONT_FAMILIES.flatMap((f) => FONT_WEIGHTS.map((w) => `@font-face{font-family:${fontFaceName(f, w)};src:url(${baseUrl}/${fontFaceName(f, w)}.ttf) format("truetype");font-display:swap}`)).join("")
 
+/**
+ * The preview's stand-ins for each platform's system font, as weight-keyed families so a 600 picks a real semibold:
+ * "PV Inter" for iOS (San Francisco is not free to ship) and "PV Roboto" for Android (its system font has every weight
+ * since Android 12). Served from the same folder as previewFontCss.
+ */
+export const previewSystemFontCss = (baseUrl: string) =>
+  [
+    ...FONT_WEIGHTS.map((w) => ["PV Inter", w, `Inter_${WEIGHT_DIR[w]}`] as const),
+    ...FONT_WEIGHTS.map((w) => ["PV Roboto", w, `Roboto_${WEIGHT_DIR[w]}`] as const),
+  ]
+    .map(([family, w, file]) => `@font-face{font-family:"${family}";font-weight:${w};src:url(${baseUrl}/${file}.ttf) format("truetype");font-display:swap}`)
+    .join("")
+
 export const FONTS_PATH = "fonts/index.ts"
 
 /**

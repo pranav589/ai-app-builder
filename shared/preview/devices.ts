@@ -2,6 +2,7 @@
 // frame's shims (insets, Platform, StatusBar, PixelRatio) read the same numbers, so a layout
 // that overflows or hides under a bar here does on that phone too.
 
+import type { PhoneInfo } from "./device-info"
 import type { DeviceMetrics } from "./protocol"
 
 export type DeviceProfile = {
@@ -13,6 +14,25 @@ export type DeviceProfile = {
   insets: { top: number; bottom: number }
   /** Whether the phone draws a home indicator over the app (not on a home-button iPhone or 3-button Android). */
   homeIndicator: boolean
+  /** A real phone's own text size; the stock profiles leave it out and follow the large-text toggle. */
+  fontScale?: number
+}
+
+export const PHONE_DEVICE_ID = "my-phone"
+
+/** The phone that is connected to the project, as a profile the preview can pretend to be. */
+export function profileFromPhone(p: PhoneInfo): DeviceProfile {
+  return {
+    id: PHONE_DEVICE_ID,
+    label: p.model ?? "Your phone",
+    platform: p.platform,
+    width: p.width,
+    height: p.height,
+    insets: p.insets,
+    // iOS draws the indicator whenever there is a bottom inset; an Android navigation bar of 3 buttons is about 48dp, gestures about 24.
+    homeIndicator: p.platform === "ios" ? p.insets.bottom > 0 : p.insets.bottom <= 32,
+    fontScale: p.fontScale,
+  }
 }
 
 // Sizes are the CSS viewport in points/dp; insets are the typical status bar and home indicator or navigation bar heights.
@@ -41,5 +61,5 @@ export const deviceMetrics = (d: DeviceProfile, largeText = false): DeviceMetric
   width: d.width,
   height: d.height,
   insets: d.insets,
-  fontScale: largeText ? LARGE_TEXT_SCALE : 1,
+  fontScale: largeText ? LARGE_TEXT_SCALE : (d.fontScale ?? 1),
 })

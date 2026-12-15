@@ -52,6 +52,13 @@ export const Linking = {
   createURL: (path: string) => `${config.appName.toLowerCase().replace(/\W+/g, "")}://${path.replace(/^\//, "")}`,
   addEventListener: () => ({ remove() {} }),
   getInitialURL: async () => null,
+  getLinkingURL: () => null,
+  useURL: () => null,
+  useLinkingURL: () => null,
+  parse: (url: string) => {
+    const u = new URL(url, "app://preview/")
+    return { scheme: u.protocol.replace(":", ""), hostname: u.hostname || null, path: u.pathname.replace(/^\//, "") || null, queryParams: Object.fromEntries(u.searchParams) }
+  },
 }
 
 export const Vibration = {
@@ -64,7 +71,8 @@ export const Platform = {
   OS: config.platform,
   isPad: false,
   isTV: false,
-  Version: config.platform === "ios" ? "18.0" : 34,
+  // iOS 26 because the preview draws Liquid Glass; Android 14.
+  Version: config.platform === "ios" ? "26.0" : 34,
   select: <T,>(o: Record<string, T>) => (config.platform in o ? o[config.platform] : "native" in o ? o.native : o.default),
 }
 
@@ -74,6 +82,8 @@ export const Haptics = {
   impactAsync: async (style?: string) => void rpc("native", { kind: "haptic", arg: style === "heavy" ? "heavy" : "light" }),
   notificationAsync: async () => void rpc("native", { kind: "haptic" }),
   selectionAsync: async () => void rpc("native", { kind: "haptic" }),
+  performAndroidHapticsAsync: async () => void rpc("native", { kind: "haptic" }),
+  AndroidHaptics: { Confirm: "confirm", Reject: "reject", Gesture_Start: "gesture-start", Gesture_End: "gesture-end", Keyboard_Tap: "keyboard-tap", Clock_Tick: "clock-tick", Context_Click: "context-click", Drag_Start: "drag-start", Long_Press: "long-press", Segment_Tick: "segment-tick", Segment_Frequent_Tick: "segment-frequent-tick", Toggle_On: "toggle-on", Toggle_Off: "toggle-off", Virtual_Key: "virtual-key", Virtual_Key_Release: "virtual-key-release", No_Haptics: "no-haptics" },
   ImpactFeedbackStyle: { Light: "light", Medium: "medium", Heavy: "heavy", Soft: "soft", Rigid: "rigid" },
   NotificationFeedbackType: { Success: "success", Warning: "warning", Error: "error" },
 }
@@ -153,6 +163,13 @@ export const Location = {
   getLastKnownPositionAsync: async () => (lastLocation ? { coords: { latitude: lastLocation.latitude, longitude: lastLocation.longitude, accuracy: 12 }, timestamp: Date.now() } : null),
   reverseGeocodeAsync: async () => [{ name: lastLocation?.label ?? "Current location", city: lastLocation?.label ?? "Current location", region: "", country: "", street: null, postalCode: null, isoCountryCode: null }],
   watchPositionAsync: async () => ({ remove() {} }),
+  hasServicesEnabledAsync: async () => true,
+  getBackgroundPermissionsAsync: async () => granted,
+  requestBackgroundPermissionsAsync: async () => granted,
+  geocodeAsync: async () => [{ latitude: lastLocation?.latitude ?? 37.7749, longitude: lastLocation?.longitude ?? -122.4194, accuracy: 12 }],
+  useForegroundPermissions: () => [granted, async () => granted, async () => granted] as const,
+  PermissionStatus: { GRANTED: "granted", DENIED: "denied", UNDETERMINED: "undetermined" },
+  LocationAccuracy: { Lowest: 1, Low: 2, Balanced: 3, High: 4, Highest: 5, BestForNavigation: 6 },
   Accuracy: { Lowest: 1, Low: 2, Balanced: 3, High: 4, Highest: 5, BestForNavigation: 6 },
 }
 
@@ -195,6 +212,21 @@ export const Notifications = {
   addNotificationReceivedListener: () => ({ remove() {} }),
   addNotificationResponseReceivedListener: () => ({ remove() {} }),
   removeNotificationSubscription: () => {},
+  getBadgeCountAsync: async () => 0,
+  setBadgeCountAsync: async () => true,
+  getNotificationChannelsAsync: async () => [],
+  getNotificationChannelAsync: async () => null,
+  deleteNotificationChannelAsync: async () => {},
+  getPresentedNotificationsAsync: async () => [],
+  dismissNotificationAsync: async () => {},
+  dismissAllNotificationsAsync: async () => {},
+  getLastNotificationResponseAsync: async () => null,
+  useLastNotificationResponse: () => null,
+  getDevicePushTokenAsync: async () => ({ type: config.platform === "ios" ? "ios" : "android", data: "preview-device-token" }),
+  addPushTokenListener: () => ({ remove() {} }),
+  PermissionStatus: { GRANTED: "granted", DENIED: "denied", UNDETERMINED: "undetermined" },
+  AndroidNotificationPriority: { MIN: "min", LOW: "low", DEFAULT: "default", HIGH: "high", MAX: "max" },
+  DEFAULT_ACTION_IDENTIFIER: "expo.modules.notifications.actions.DEFAULT",
   getExpoPushTokenAsync: async () => ({ data: "ExponentPushToken[preview]" }),
   AndroidImportance: { DEFAULT: 3, HIGH: 4, MAX: 5 },
   SchedulableTriggerInputTypes: { DATE: "date", TIME_INTERVAL: "timeInterval", DAILY: "daily", WEEKLY: "weekly", CALENDAR: "calendar" },
@@ -209,16 +241,32 @@ export const Clipboard = {
   },
   getStringAsync: async () => "",
   hasStringAsync: async () => false,
+  getUrlAsync: async () => "",
+  setUrlAsync: async () => {},
+  hasUrlAsync: async () => false,
+  getImageAsync: async () => null,
+  setImageAsync: async () => {},
+  hasImageAsync: async () => false,
+  addClipboardListener: () => ({ remove() {} }),
+  removeClipboardListener: () => {},
+  isPasteButtonAvailable: false,
 }
 
 export const Sharing = {
   isAvailableAsync: async () => true,
   shareAsync: async (url: string) => void (await rpc("native", { kind: "share", text: url })),
+  useIncomingShare: () => ({ resolvedSharedPayloads: [], sharedPayloads: [], clearSharedPayloads() {}, isResolving: false, error: null, refresh() {} }),
+  getSharedPayloads: () => [],
+  getResolvedSharedPayloadsAsync: async () => [],
+  clearSharedPayloads: () => {},
 }
 
 export const Constants = {
   expoConfig: { name: config.appName, slug: config.appName.toLowerCase().replace(/\W+/g, "-"), version: "1.0.0" },
   appOwnership: "expo",
+  AppOwnership: { Expo: "expo" },
+  ExecutionEnvironment: { Bare: "bare", Standalone: "standalone", StoreClient: "storeClient" },
+  UserInterfaceIdiom: { Handset: "handset", Tablet: "tablet", Desktop: "desktop", TV: "tv" },
   platform: { ios: config.platform === "ios" ? {} : undefined, android: config.platform === "android" ? {} : undefined },
   statusBarHeight: config.device.insets.top,
 }
@@ -243,6 +291,10 @@ export const Font = {
   },
   loadAsync: loadFaces,
   isLoaded: faceReady,
+  isLoading: () => false,
+  getLoadedFonts: () => [] as string[],
+  unloadAsync: async () => {},
+  unloadAllAsync: async () => {},
 }
 
 export const SplashScreen = {
@@ -271,5 +323,5 @@ export function makeAsyncStorage(getSettings: () => Record<string, unknown>) {
     multiRemove: async (keys: string[]) => void (await Promise.all(keys.map((k) => api.removeItem(k)))),
     clear: async () => void (await Promise.all((await api.getAllKeys()).map((k) => api.removeItem(k)))),
   }
-  return api
+  return { ...api, useAsyncStorage: (k: string) => ({ getItem: () => api.getItem(k), setItem: (v: string) => api.setItem(k, v), removeItem: () => api.removeItem(k), mergeItem: (v: string) => api.mergeItem(k, v) }) }
 }

@@ -1,13 +1,25 @@
 import { describe, expect, it } from "vitest"
 import { KIT_PATH, KIT_SOURCE } from "@/lib/app-project/kit"
+import { MEDIA_SOURCE } from "@/lib/app-project/kit-media"
+import { TOKENS_SOURCE } from "@/lib/app-project/kit-tokens"
 import { KIT_EXPORTS, KIT_PROPS_REFERENCE, PLATFORM_KIT_FILES, platformKitUpdates } from "@/lib/app-project/platform-kits"
 import { fontsSource } from "@app/shared/app-project/fonts"
 import { fallbackThemes } from "@app/shared/app-runtime/theme"
 import { platformFiles } from "@/lib/app-project/templates"
 import { baseWorkspace, data, plan } from "./test-workspace"
+import { reanimatedDiagnostics, stripComments } from "@/lib/verify/gates/policy"
 import { typecheckGate } from "@/lib/verify/gates/typecheck"
 import { describeScreenLayout, renderGate } from "@/lib/verify/gates/render"
 import type { Workspace } from "@app/shared/verify/types"
+
+describe("the kits' own Reanimated hooks", () => {
+  // The preview compiles without the worklets plugin, so a reactive hook with no dependency array never updates there
+  // (the keyboard lift once sat still in the preview for this reason) while working fine on a phone.
+  it("all pass the dependency-array rule generated apps are held to", () => {
+    const found = Object.entries(PLATFORM_KIT_FILES).flatMap(([path, source]) => reanimatedDiagnostics(path, stripComments(source)))
+    expect(found.filter((d) => d.code === "reanimated_deps")).toEqual([])
+  })
+})
 
 describe("KIT_SOURCE", () => {
   it("defines the full component set", () => {
@@ -24,7 +36,17 @@ describe("KIT_SOURCE", () => {
   it("offsets the floating action, the dock and the list end by the tab-aware clearance, never the raw bottom inset", () => {
     // The raw inset is the Android navigation bar, which the native tab bar already sits above: using it lifts the button a bar too high.
     expect(KIT_SOURCE).not.toMatch(/bottom[^\n]*insets\.bottom/)
-    expect(KIT_SOURCE).toMatch(/const clearance = Math\.max\(0, insets\.bottom - below\)/)
+    expect(KIT_SOURCE).toMatch(/const clearance = keyboardOpen \? 0 : Math\.max\(0, insets\.bottom - below\)/)
+  })
+
+  it("reads measureInWindow the way Android reports it: from below the status bar", () => {
+    expect(TOKENS_SOURCE).toMatch(/Platform\.OS === "android" \? top : 0/)
+    expect(KIT_SOURCE).toMatch(/Dimensions\.get\("screen"\)\.height - windowTop - navInset - open\.height/)
+    expect(MEDIA_SOURCE).toMatch(/const y = measured \+ windowTop/)
+  })
+
+  it("drops the bottom clearance while the keyboard is up, as the keyboard covers the home indicator or navigation bar", () => {
+    expect(KIT_SOURCE).toMatch(/<KeyboardLift floor=\{keyboardFloor\} navInset=\{navInset\} onOpen=\{setKeyboardOpen\}>/)
   })
 
   it("lifts a screen with the keyboard events, never useAnimatedKeyboard, measuring the clearance on a view the keyboard never resizes", () => {
@@ -75,6 +97,7 @@ export default function Home() {
           <EmptyState title="Nothing yet" icon="star-outline" action={{ label: "Add", onPress: () => {} }} />
           <Row gap="sm">
             <Button label="Save" onPress={() => {}} icon="checkmark" />
+            <Button label="Saving" onPress={() => {}} loading />
             <IconButton icon="trash" label="Delete" onPress={() => {}} tone="danger" />
           </Row>
         </Stack>

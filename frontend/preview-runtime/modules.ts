@@ -15,17 +15,31 @@ import * as ReactQuery from "@tanstack/react-query"
 import Axios from "axios"
 
 import { isPlatformOwned } from "@app/shared/verify/ownership"
-import { config, dataStore, moduleStore } from "./bridge"
+import { config, dataStore, moduleStore, rpc } from "./bridge"
 import * as api from "./shims/api"
 import * as backend from "./shims/backend"
 import { LottieView } from "./shims/lottie"
 import * as native from "./shims/native"
 import * as theme from "./shims/theme"
+import * as controls from "./shims/controls"
+import * as keyboard from "./shims/keyboard"
 import * as ui from "./shims/ui"
 // Filled in by the router module (it needs the loader, so it registers itself).
 export const lateModules: Record<string, unknown> = {}
 
 const PIXEL_RATIO = 3
+
+// React Native on Android measures from below the status bar and its window leaves out both bars, whatever the browser
+// calls its window or screen: the kit's measurements (a bottom clearance, a hero under the status bar, the keyboard lift)
+// are written for that, so the preview reports the same. iOS measures from the screen's top.
+const { width: SCREEN_W, height: SCREEN_H, insets: BARS, fontScale: FONT_SCALE } = config.device
+const ANDROID = config.platform === "android"
+const dimensions = (kind: "window" | "screen") => ({ width: SCREEN_W, height: kind === "window" && ANDROID ? SCREEN_H - BARS.top - BARS.bottom : SCREEN_H, scale: PIXEL_RATIO, fontScale: FONT_SCALE })
+if (ANDROID) {
+  const manager = RNW.UIManager as { measureInWindow: (node: unknown, callback: (x: number, y: number, w: number, h: number) => void) => void }
+  const measure = manager.measureInWindow
+  manager.measureInWindow = (node, callback) => measure(node, (x, y, w, h) => callback(x, y - BARS.top, w, h))
+}
 
 const reactNative = {
   ...RNW,
@@ -40,8 +54,31 @@ const reactNative = {
   // Phones are 3x; the font scale is the preview's large-text setting. A hairline is one physical pixel, as on a phone.
   PixelRatio: { ...RNW.PixelRatio, get: () => PIXEL_RATIO, getFontScale: () => config.device.fontScale, roundToNearestPixel: (n: number) => Math.round(n * PIXEL_RATIO) / PIXEL_RATIO },
   StyleSheet: { ...RNW.StyleSheet, hairlineWidth: 1 / PIXEL_RATIO },
+  Dimensions: { ...RNW.Dimensions, get: dimensions },
+  useWindowDimensions: () => dimensions("window"),
+  Keyboard: keyboard.Keyboard,
   Text: ui.ScaledText,
+  TextInput: ui.ScaledTextInput,
+  Switch: controls.Switch,
+  ActivityIndicator: controls.ActivityIndicator,
+  RefreshControl: controls.RefreshControl,
+  ScrollView: controls.withPullToRefresh(RNW.ScrollView),
+  FlatList: controls.withPullToRefresh(RNW.FlatList),
+  SectionList: controls.withPullToRefresh(RNW.SectionList),
   SafeAreaView: ui.SafeAreaView,
+  // Colour lookups have no web equivalent: a platform colour resolves to its fallback and a dynamic one to its light value.
+  PlatformColor: (...names: string[]) => names[names.length - 1],
+  DynamicColorIOS: (c: { light: string; dark: string }) => c.light,
+  PermissionsAndroid: {
+    PERMISSIONS: new Proxy({}, { get: (_t, name) => String(name) }),
+    RESULTS: { GRANTED: "granted", DENIED: "denied", NEVER_ASK_AGAIN: "never_ask_again" },
+    check: async () => true,
+    request: async () => "granted",
+    requestMultiple: async (names: string[]) => Object.fromEntries(names.map((n) => [n, "granted"])),
+  },
+  ToastAndroid: { SHORT: 2000, LONG: 3500, TOP: 49, BOTTOM: 81, CENTER: 17, show: (text: string) => void rpc("ui.toast", { text }), showWithGravity: (text: string) => void rpc("ui.toast", { text }), showWithGravityAndOffset: (text: string) => void rpc("ui.toast", { text }) },
+  useAnimatedValue: (initial: number) => React.useRef(new RNW.Animated.Value(initial)).current,
+  InputAccessoryView: ({ children }: { children?: React.ReactNode }) => children ?? null,
   StatusBar: Object.assign(() => null, { setBarStyle() {}, setBackgroundColor() {}, setHidden() {}, currentHeight: config.platform === "android" ? config.device.insets.top : 0 }),
 }
 
@@ -57,7 +94,7 @@ const PACKAGES: Record<string, () => unknown> = {
   "expo-router/unstable-native-tabs": () => lateModules["expo-router/unstable-native-tabs"],
   "expo-symbols": () => withDefault({ SymbolView: ui.SymbolView }),
   "expo-glass-effect": () => withDefault({ GlassView: ui.GlassView, GlassContainer: ui.GlassContainer, isLiquidGlassAvailable: () => config.platform === "ios", isGlassEffectAPIAvailable: () => config.platform === "ios" }),
-  "expo-status-bar": () => withDefault({ StatusBar: ui.StatusBar, setStatusBarStyle: ui.setStatusBarStyle, setStatusBarHidden() {} }),
+  "expo-status-bar": () => withDefault({ StatusBar: ui.StatusBar, setStatusBarStyle: ui.setStatusBarStyle, setStatusBarHidden() {}, useVerticalBarEdgeIOS: () => "top" }),
   "react-native-safe-area-context": () => withDefault(ui.safeArea),
   "@expo/vector-icons": () => withDefault(ui.icons),
   "@expo/vector-icons/Ionicons": () => withDefault({}, ui.icons.Ionicons),
@@ -65,8 +102,8 @@ const PACKAGES: Record<string, () => unknown> = {
   "@expo/vector-icons/MaterialCommunityIcons": () => withDefault({}, ui.icons.MaterialCommunityIcons),
   "@expo/vector-icons/Feather": () => withDefault({}, ui.icons.Feather),
   "expo-linear-gradient": () => withDefault({ LinearGradient: ui.LinearGradient }),
-  "expo-blur": () => withDefault({ BlurView: ui.BlurView }),
-  "expo-image": () => withDefault({ Image: ui.ExpoImage }, ui.ExpoImage),
+  "expo-blur": () => withDefault({ BlurView: ui.BlurView, BlurTargetView: ui.BlurTargetView }),
+  "expo-image": () => withDefault({ Image: ui.ExpoImage, ImageBackground: ui.ImageBackground, useImage: ui.useImage }, ui.ExpoImage),
   "expo-haptics": () => withDefault(native.Haptics),
   "expo-image-picker": () => withDefault(native.ImagePicker),
   "expo-location": () => withDefault(native.Location),

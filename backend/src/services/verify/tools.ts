@@ -173,7 +173,7 @@ export function describeToolCalls(log: ToolCallLog): string {
 
 export const classifyParams = z.object({
   route: z.enum(ROUTES),
-  targets: z.array(z.string()).optional().describe("Screen ids the message is about, for route \"edit\"."),
+  targets: z.array(z.string()).optional().describe("Screen ids the message is about, for route \"edit\". Leave empty for \"design_system\": it changes the whole app."),
   answer: z.string().optional().describe("Required for \"question\", \"integration\" or \"unsupported\"; omitted otherwise."),
   theme: z
     .object({

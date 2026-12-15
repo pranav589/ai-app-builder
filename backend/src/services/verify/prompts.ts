@@ -136,8 +136,17 @@ The data collections (listed with the request) live in the same manifest, under 
 - Update imports with their own hunk, or in the file's full content, when you add something new.
 - Never call ask_question in the same turn as a file tool.
 - Call every tool the change needs in one turn (e.g. patch_manifest and write_file together for a new screen) rather than stopping after one.
-- When something on screen is drawn by a kit component and its props can't change it (the layout shows a kit/ file), don't fiddle with the rows around it: write your own version of that part in components/ and use it in the screen instead. kit/ files themselves are read-only.
+- When something on screen is drawn by a kit component and its props can't change it (the layout shows a kit/ file), don't fiddle with the rows around it: write your own version of that part in components/ and use it in the screen instead. kit/ files themselves are read-only, except kit/style.ts (see "This app's style" when it is given).
 - Also call report_change in that same turn, once, with one plain sentence for the person saying what they will now see or be able to do differently ("Moved the Ingredients and Method headings in line with the rest of the page."). Say what changed on screen, never file, component or code names. It is shown to them as your reply.`
+
+/** The app's own look: the one kit file an edit may write, which restyles every screen at once. */
+const styleBlock = (files: { path: string }[]) =>
+  files.some((f) => f.path === "kit/style.ts")
+    ? `
+# This app's style
+This change is to the whole app's look, which lives in kit/style.ts (given below). Write the whole file with the same shape, changing only the values (it is checked against the type AppStyle; its radii are the theme's names or a number, its heights stay at least 44). Every screen follows at once, so do not edit screens for it. Keep it coherent: a bigger title scale keeps a clear step between variants and line heights about 1.2x the size; a pill button goes with pill chips and fields of one family, not a mix. The rest of kit/ stays read-only.
+`
+    : ""
 
 /** What the screen shows now (render-core.ts outline), so a vague "move that" or "it looks off" can be matched to a real item and its real spacing. */
 const layoutBlock = (layout?: string, kitParts?: string) =>
@@ -187,7 +196,7 @@ Data collections:
 ${describeDataModel(ctx.data)}
 ${hooksBlock(ctx.hooks)}${storesBlock(ctx.stores)}
 ${designDocBlock(ctx.designDoc)}
-${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${layoutBlock(ctx.layout, ctx.kitParts)}
+${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${layoutBlock(ctx.layout, ctx.kitParts)}${styleBlock(files)}
 Current files to change:
 ${files.map((f) => `<current path="${f.path}">\n${f.code.trimEnd()}\n</current>`).join("\n\n")}
 

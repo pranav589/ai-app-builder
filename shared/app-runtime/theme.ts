@@ -137,7 +137,9 @@ export function mix(a: string, b: string, t: number) {
  * Label color on a filled brand color. White whenever it reaches 3:1 (the floor for bold labels): people expect white on a
  * coral, red or teal button even where near-black scores a higher ratio. Near-black only on light fills like yellow.
  */
-const onBrand = (bg: string) => (contrast(bg, "#ffffff") >= 3 ? "#ffffff" : "#111111")
+// White on a fill down to 2.5:1: bold, 17pt labels on a bright orange (#F97316 is 2.8:1) read better in white than in near-black, which is what a stricter 3:1 picked. Amber (about 2.1:1) still gets near-black.
+const ON_FILL_MIN = 2.5
+const onBrand = (bg: string) => (contrast(bg, "#ffffff") >= ON_FILL_MIN ? "#ffffff" : "#111111")
 
 const readableOn = (bg: string) => (contrast(bg, "#ffffff") >= contrast(bg, "#111111") ? "#ffffff" : "#111111")
 
@@ -206,8 +208,8 @@ export function completeColors(seed: Seed, mode: "light" | "dark"): ThemeColors 
     warning: pick(seed.warning, dark ? "#fbbf24" : "#d97706"),
     danger: pick(seed.danger, dark ? "#f87171" : "#dc2626"),
   }
-  if (contrast(c.onPrimary, c.primary) < 3) c.onPrimary = onBrand(c.primary)
-  if (contrast(c.onAccent, c.accent) < 3) c.onAccent = onBrand(c.accent)
+  if (contrast(c.onPrimary, c.primary) < ON_FILL_MIN) c.onPrimary = onBrand(c.primary)
+  if (contrast(c.onAccent, c.accent) < ON_FILL_MIN) c.onAccent = onBrand(c.accent)
   if (contrast(c.textMuted, c.background) < 3.2) c.textMuted = mix(c.text, c.background, 0.3)
   return c
 }

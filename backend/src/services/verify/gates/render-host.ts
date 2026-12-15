@@ -7,6 +7,7 @@ import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import { restToOp } from "@app/shared/app-runtime/rest-ops"
 import type { AppTheme } from "@app/shared/app-runtime/theme"
 import type { Workspace } from "@app/shared/verify/types"
+import { changesEveryScreen } from "@app/shared/verify/ownership"
 import { runAppOp } from "../../app-backend/app-ops"
 import { memoryServices } from "../../app-backend/memory"
 
@@ -155,6 +156,8 @@ export function pathnameOf(screenPath: string): string {
 export function screensToCheck(ws: Workspace, changed?: string[]): string[] {
   const screens = Object.keys(ws.files).filter((p) => SCREEN_PATH.test(p) && !isLayoutOrEntry(p))
   if (!changed) return screens
+  // A change to the app's style or a kit component it replaced can move every screen.
+  if (changed.some(changesEveryScreen)) return screens
   const changedSet = new Set(changed)
   return screens.filter((p) => {
     if (changedSet.has(p)) return true

@@ -14,7 +14,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Ionicons } from "@expo/vector-icons"
 import { useTheme } from "@/theme"
 import { ParallaxHeaderContext, PressableScale } from "@/motion"
-import { MAX_CONTENT_WIDTH, ScreenMarginContext, ScreenTopContext, TYPE, fontScaleCap, useLayout, useTokens, weight } from "./tokens"
+import { STYLE } from "./style"
+import { MAX_CONTENT_WIDTH, ScreenMarginContext, ScreenTopContext, TYPE, cornerOf, fontScaleCap, useLayout, useTokens, useWindowTop, weight } from "./tokens"
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"]
 
@@ -113,11 +114,13 @@ export function Hero({ title, subtitle, image, height, rounded = true, onPress, 
   const hasBack = Boolean(onBack)
   React.useEffect(() => (parallax && hasBack ? parallax.pinBack(() => backRef.current?.()) : undefined), [parallax, hasBack])
   const insets = useSafeAreaInsets()
+  const windowTop = useWindowTop()
   const topRef = React.useRef<React.ComponentRef<typeof View>>(null)
   const [lift, setLift] = React.useState(0)
   const [underBar, setUnderBar] = React.useState(0)
   const measureTop = () =>
-    topRef.current?.measureInWindow((_x, y) => {
+    topRef.current?.measureInWindow((_x, measured) => {
+      const y = measured + windowTop
       const lifted = !rounded && padTop > 0 && Math.abs(y + lift - padTop) <= 2
       setLift(lifted ? padTop : 0)
       // The box's top once lifted is the top of the phone; the sentinel does not move, so it will not report that again.
@@ -243,7 +246,7 @@ export function Chip({ label, selected = false, icon, onPress, ...rest }: ChipPr
       haptic={false}
       onPress={onPress}
       accessibilityLabel={label}
-      style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.xs, paddingHorizontal: t.spacing.md, minHeight: 40, borderRadius: t.radius.pill, backgroundColor: selected ? t.colors.primary : t.colors.surface, borderWidth: 1, borderColor: selected ? t.colors.primary : t.colors.border }}
+      style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.xs, paddingHorizontal: t.spacing.md, minHeight: STYLE.height.chip, borderRadius: cornerOf(t, STYLE.radius.chip), backgroundColor: selected ? t.colors.primary : t.colors.surface, borderWidth: 1, borderColor: selected ? t.colors.primary : t.colors.border }}
     >
       {icon ? <Ionicons name={icon} size={16} color={fg} /> : null}
       <RNText style={[TYPE.callout, { color: fg, ...weight("body", "500") }]}>{label}</RNText>
