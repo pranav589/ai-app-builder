@@ -926,6 +926,11 @@ Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/l
 
 **Response**: `204` stored. `400` not an error report (no message). `404` unknown project, or more than 60 reports a minute for it (in memory, per server process). Reports of the same error (same message and same function, not the line, so an edit doesn't make a new one) add to one row's `count`; at most 50 distinct errors are kept per project, the least recently seen going first. The phone sends each distinct error once and at most 20 a session.
 
+### `GET /api/projects/[projectId]/device-phone`
+**Auth**: required; owner only. The phone that has the project open in Expo Go right now (it describes itself when its live socket opens; kept in memory while it stays connected, the most recent one if several), so the preview can offer its size.
+
+**Response 200**: `{ "phone": { "platform": "android", "width": 411, "height": 914, "insets": { "top": 36, "bottom": 24 }, "fontScale": 1.15, "osVersion": "14", "model": "Pixel 8" } | null }`
+
 ### `GET /api/projects/[projectId]/device-errors`
 **Auth**: required; owner only. The project's errors, most recently seen first. An error a fix has changed code for (`fixed_at`) is left out until the phone reports it again, which also keeps its `fixAttempts`.
 

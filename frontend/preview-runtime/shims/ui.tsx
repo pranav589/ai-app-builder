@@ -12,13 +12,32 @@ const FRAME = { x: 0, y: 0, width: config.device.width, height: config.device.he
 
 // ---------------------------------------------------------------- text
 
-/** react-native-web does not follow the phone's font size setting, so the preview's large-text mode scales the text itself, up to the cap a Text names with maxFontSizeMultiplier, as a phone does. */
-export const ScaledText = React.forwardRef<unknown, React.ComponentProps<typeof RN.Text>>(function ScaledText({ style, maxFontSizeMultiplier, allowFontScaling = true, ...rest }, ref) {
+/**
+ * The phone's own font, so the preview doesn't show the viewer's: San Francisco on an Apple computer and Inter (the
+ * closest free face) elsewhere for iOS, Roboto for Android. The faces are @font-face rules in the frame
+ * (previewSystemFontCss), weight by weight, so a 600 picks a real semibold like the phone does.
+ */
+const SYSTEM_FONT = config.platform === "ios" ? '-apple-system, "SF Pro Text", "PV Inter", system-ui, sans-serif' : '"PV Roboto", Roboto, sans-serif'
+
+type TextScaling = { maxFontSizeMultiplier?: number | null; allowFontScaling?: boolean }
+
+/** react-native-web does not follow the phone's font size setting, so the preview's large-text mode scales the text itself, up to the cap maxFontSizeMultiplier names, as a phone does. */
+function scaledStyle(style: unknown, { maxFontSizeMultiplier, allowFontScaling = true }: TextScaling) {
   const scale = config.device.fontScale
-  const flat = RN.StyleSheet.flatten(style) as { fontSize?: number; lineHeight?: number } | undefined
-  if (scale === 1 || !allowFontScaling || !flat?.fontSize) return <RN.Text {...rest} ref={ref as never} style={style} />
+  const flat = RN.StyleSheet.flatten(style as never) as { fontSize?: number; lineHeight?: number } | undefined
+  const base = { fontFamily: SYSTEM_FONT }
+  if (scale === 1 || !allowFontScaling || !flat?.fontSize) return [base, style]
   const by = Math.min(scale, maxFontSizeMultiplier || scale)
-  return <RN.Text {...rest} ref={ref as never} style={[style, { fontSize: flat.fontSize * by, ...(flat.lineHeight ? { lineHeight: flat.lineHeight * by } : {}) }]} />
+  return [base, style, { fontSize: flat.fontSize * by, ...(flat.lineHeight ? { lineHeight: flat.lineHeight * by } : {}) }]
+}
+
+export const ScaledText = React.forwardRef<unknown, React.ComponentProps<typeof RN.Text>>(function ScaledText({ style, maxFontSizeMultiplier, allowFontScaling, ...rest }, ref) {
+  return <RN.Text {...rest} ref={ref as never} style={scaledStyle(style, { maxFontSizeMultiplier, allowFontScaling }) as never} />
+})
+
+/** Typed text follows the font and the text size like any other text, and has no focus ring: a phone draws none. */
+export const ScaledTextInput = React.forwardRef<unknown, React.ComponentProps<typeof RN.TextInput>>(function ScaledTextInput({ style, maxFontSizeMultiplier, allowFontScaling, ...rest }, ref) {
+  return <RN.TextInput {...rest} ref={ref as never} style={[scaledStyle(style, { maxFontSizeMultiplier, allowFontScaling }), { outlineStyle: "none" }] as never} />
 })
 
 // ---------------------------------------------------------------- safe area
@@ -43,6 +62,14 @@ export const useSafeAreaInsets = () => React.useContext(InsetsContext)
 export const useSafeAreaFrame = () => FRAME
 export const SafeAreaInsetsContext = InsetsContext
 export const initialWindowMetrics = { insets: INSETS, frame: FRAME }
+export const initialWindowSafeAreaInsets = INSETS
+export const useSafeArea = useSafeAreaInsets
+export const SafeAreaConsumer = InsetsContext.Consumer
+export const SafeAreaContext = InsetsContext
+export const withSafeAreaInsets = <P extends object>(Wrapped: React.ComponentType<P & { insets: typeof INSETS }>) =>
+  function WithInsets(props: P) {
+    return <Wrapped {...props} insets={React.useContext(InsetsContext)} />
+  }
 export const SafeAreaFrameContext = React.createContext(FRAME)
 
 export const safeArea = {
@@ -53,6 +80,11 @@ export const safeArea = {
   SafeAreaInsetsContext,
   SafeAreaFrameContext,
   initialWindowMetrics,
+  initialWindowSafeAreaInsets,
+  useSafeArea,
+  SafeAreaConsumer,
+  SafeAreaContext,
+  withSafeAreaInsets,
 }
 
 // ---------------------------------------------------------------- icons
@@ -160,6 +192,9 @@ export function LinearGradient({
   )
 }
 
+/** expo-blur's Android blur target: the preview draws no blur there, so it only holds its children. */
+export const BlurTargetView = RN.View
+
 export function BlurView({ tint, intensity = 50, style, children, ...rest }: { tint?: string; intensity?: number; style?: unknown; children?: React.ReactNode; [k: string]: unknown }) {
   const dark = tint === "dark" || tint === "systemMaterialDark" || tint === "systemChromeMaterialDark"
   const a = Math.min(0.85, 0.35 + intensity / 200)
@@ -262,6 +297,29 @@ export function StatusBar({ style = "auto" }: { style?: string }) {
 ;(StatusBar as unknown as { setBarStyle: (style: string) => void }).setBarStyle = (style) => setStatusBarStyle(style === "light-content" ? "light" : style === "dark-content" ? "dark" : "auto")
 
 const FIT: Record<string, string> = { cover: "cover", contain: "contain", fill: "stretch", none: "center", "scale-down": "contain" }
+
+/** expo-image's ImageBackground: the image fills the box and the children sit on it. */
+export function ImageBackground({ source, contentFit, style, imageStyle, children, ...rest }: { source?: unknown; contentFit?: string; style?: unknown; imageStyle?: unknown; children?: React.ReactNode; [k: string]: unknown }) {
+  return (
+    <RN.View style={style as never}>
+      <ExpoImage {...rest} source={source} contentFit={contentFit} style={[{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }, imageStyle]} />
+      {children}
+    </RN.View>
+  )
+}
+
+/** expo-image's useImage: the preview has no decoded image object, so it hands back the source with the size once known. */
+export function useImage(source: unknown) {
+  const [size, setSize] = React.useState<{ width: number; height: number } | null>(null)
+  const uri = typeof source === "string" ? source : (source as { uri?: string } | null)?.uri
+  React.useEffect(() => {
+    if (!uri) return
+    const img = new window.Image()
+    img.onload = () => setSize({ width: img.naturalWidth, height: img.naturalHeight })
+    img.src = uri
+  }, [uri])
+  return size && uri ? { ...size, uri } : null
+}
 
 /** expo-image's Image on top of React Native's. */
 export function ExpoImage({ source, contentFit, placeholder, transition, style, onLoad, ...rest }: { source?: unknown; contentFit?: string; placeholder?: unknown; transition?: unknown; style?: unknown; onLoad?: (e: unknown) => void; [k: string]: unknown }) {

@@ -8,7 +8,7 @@ import { z } from "zod"
 import type { AppManifest } from "@app/shared/manifest/schema"
 import type { AppTheme, ThemeChange } from "@app/shared/app-runtime/theme"
 
-export const ROUTES = ["question", "edit", "theme", "add_screen", "structure", "integration", "unsupported"] as const
+export const ROUTES = ["question", "edit", "theme", "design_system", "add_screen", "structure", "integration", "unsupported"] as const
 export type Route = (typeof ROUTES)[number]
 
 export type RouterReply = { route: Route; targets: string[]; answer?: string; theme?: ThemeChange }
@@ -19,6 +19,7 @@ Routes:
 - question: the user is asking about the app, not asking to change it ("what screens does this have?", "where is the delete button?"). Answer it yourself in "answer" from the structure given. No files change.
 - edit: a small, concrete change to one or more screens or components that already exist (text, layout, styling, a bug fix, a new field on an existing screen). List the screen ids it's about in "targets".
 - theme: a change to the whole app's look that the theme tokens control: its colors (primary, accent, background, text...) or how rounded corners are across the app (buttons, cards, inputs). Put the change in "theme": only the colors that change, as hex values picked to match the request (e.g. "deep teal" -> "#0f766e"), and/or "radius" ("sharp" | "soft" | "round"; "round" for pill-like buttons). People say "accent color", "brand color", "main color" or "theme color" for the color of the buttons and highlights, which is "primary" (with "primarySoft" and "onPrimary" following it); change "accent" only when they clearly mean the secondary highlight color. Use "edit" instead when the change is to one screen's own layout or content.
+- design_system: a change to how the whole app is drawn that colors and the global corner style don't cover: the shape or size of one kind of control everywhere (pill-shaped or square buttons, taller fields, a squarer card, rounder chips), or the type scale (bigger, smaller, lighter or bolder titles and body text everywhere), or a general "make the whole app feel more premium/refined/bolder" when it means those. Every screen follows at once. A request about one screen or one element is "edit", never this.
 - add_screen: the user wants a new screen, tab or page added.
 - structure: a change to navigation, the data model, or several screens at once that is not a simple edit (renaming or reordering tabs, a field used across many screens, a broad redesign).
 - integration: the request needs a capability this app builder can't do yet (a live map, push notifications, camera, payments, a live network integration other than calling a public HTTP API the user named, a package outside the allowed list). Explain in "answer" what's missing, and suggest the closest smaller version if there is one.

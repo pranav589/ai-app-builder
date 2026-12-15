@@ -11,6 +11,13 @@ export type DeviceInfo = {
   model: string | null
 }
 
+/** What a connected phone reports about itself: enough to draw the preview as that phone. */
+export type PhoneInfo = DeviceInfo & {
+  platform: "ios" | "android"
+  /** The status bar and the home indicator or navigation bar, in points. */
+  insets: { top: number; bottom: number }
+}
+
 /** "360×800 Android 14, large text": what to show next to an error and what to tell the repair model. */
 export function describeDevice(platform: "ios" | "android" | null, d: DeviceInfo): string {
   const os = platform === "ios" ? "iOS" : platform === "android" ? "Android" : "phone"

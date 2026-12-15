@@ -1,7 +1,7 @@
 import type { Server } from "node:http"
 import { WebSocketServer } from "ws"
 
-import { subscribe, type PhoneMessage } from "./phones"
+import { parsePhoneInfo, subscribe, type PhoneMessage } from "./phones"
 import { proxyHmr } from "./hmr-proxy"
 import { catchUpMessage, liveMetroPort } from "./device.service"
 import { logTiming } from "@/lib/timing"
@@ -33,7 +33,14 @@ export function attachLiveSockets(server: Server) {
     wss.handleUpgrade(req, socket, head, (ws) => {
       const dev = url.searchParams.has("dev")
       const send = (message: PhoneMessage) => ws.send(JSON.stringify(message))
-      const unsubscribe = subscribe(projectId, { send, devHost: dev ? req.headers.host : undefined })
+      const phone: Parameters<typeof subscribe>[1] = { send, devHost: dev ? req.headers.host : undefined }
+      const unsubscribe = subscribe(projectId, phone)
+      ws.on("message", (data) => {
+        try {
+          const msg = JSON.parse(String(data))
+          if (msg?.type === "device") phone.info = parsePhoneInfo(msg) ?? undefined
+        } catch {}
+      })
       // Absent from apps built before this check existed, which would announce every answer as an update.
       const have = url.searchParams.get("have")
       if (have !== null) {

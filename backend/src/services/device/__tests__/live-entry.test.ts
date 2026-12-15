@@ -21,7 +21,7 @@ function load(extra: unknown = { deviceErrors: { url: "https://api.test/api/devi
 }
 
 describe("the phone's entry, when a new build lands", () => {
-  type FakeSocket = { url: string; onopen: () => void; onclose: () => void; onmessage: (e: { data: string }) => void; close: () => void }
+  type FakeSocket = { url: string; onopen: () => void; onclose: () => void; onmessage: (e: { data: string }) => void; close: () => void; send: (data: string) => void }
   function loadEntry(dev: boolean, deviceLive: object = { url: "ws://x/live", build: "b1" }) {
     const sockets: FakeSocket[] = []
     const alert = vi.fn()
@@ -30,10 +30,24 @@ describe("the phone's entry, when a new build lands", () => {
     const Socket = function (this: FakeSocket, url: string) {
       this.url = url
       this.close = vi.fn()
+      this.send = vi.fn()
       sockets.push(this)
     }
     const AppState = { addEventListener: (_: string, listener: typeof appState) => void (appState = listener) }
-    new Function("Constants", "Alert", "AppState", "DevSettings", "WebSocket", "__DEV__", body)({ expoConfig: { extra: { deviceLive } } }, { alert }, AppState, { reload: vi.fn() }, Socket, dev)
+    const Dimensions = { get: () => ({ width: 411.4, height: 914 }) }
+    const initialWindowMetrics = { insets: { top: 35.6, bottom: 24 } }
+    new Function("Constants", "Alert", "AppState", "DevSettings", "Dimensions", "PixelRatio", "Platform", "initialWindowMetrics", "WebSocket", "__DEV__", body)(
+      { expoConfig: { extra: { deviceLive } }, deviceName: "Pixel 8" },
+      { alert },
+      AppState,
+      { reload: vi.fn() },
+      Dimensions,
+      { getFontScale: () => 1.15 },
+      { OS: "android", Version: 34 },
+      initialWindowMetrics,
+      Socket,
+      dev
+    )
     const build = (id: string, live = false) => sockets.at(-1)!.onmessage({ data: JSON.stringify({ type: "build", id, live }) })
     return { alert, build, sockets, appState: (s: string) => appState(s) }
   }
@@ -59,6 +73,12 @@ describe("the phone's entry, when a new build lands", () => {
     expect(alert).toHaveBeenCalledTimes(1)
     build("b4")
     expect(alert).toHaveBeenCalledTimes(2)
+  })
+
+  it("tells the platform which phone it is as soon as the socket opens", () => {
+    const { sockets } = loadEntry(true)
+    sockets[0].onopen()
+    expect(JSON.parse(vi.mocked(sockets[0].send).mock.calls[0][0])).toEqual({ type: "device", platform: "android", width: 411, height: 914, insets: { top: 36, bottom: 24 }, fontScale: 1.15, osVersion: "34", model: "Pixel 8" })
   })
 
   it("coming back from the background reconnects, saying which build it knows", () => {

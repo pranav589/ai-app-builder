@@ -9,7 +9,7 @@ import { policyGate } from "@/lib/verify/gates/policy"
 
 const fixture = readFileSync(join(__dirname, "../fixtures/parity-home.tsx.txt"), "utf8")
 // The kit's components: the exports that are neither a type nor a constant. ListScreen draws rows, not looks, so it has no tile here.
-const NOT_COMPONENTS = /Props$|^(IconName|Tone|Space|Tokens|Layout|TypeStyle|Gradient|ListScreen)$|^[A-Z_]+$|Context$/
+const NOT_COMPONENTS = /Props$|^(IconName|Tone|Space|Tokens|Layout|TypeStyle|TypeSpec|AppStyle|Radius|Gradient|ListScreen)$|^[A-Z_]+$|Context$/
 const COMPONENTS = KIT_EXPORTS.filter((n) => /^[A-Z]/.test(n) && !NOT_COMPONENTS.test(n))
 
 describe("parity fixture", () => {

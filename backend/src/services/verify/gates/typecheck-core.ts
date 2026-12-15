@@ -15,6 +15,7 @@ import path from "node:path"
 import ts from "typescript"
 
 import type { Diagnostic, GateName, GateResult, Workspace } from "@app/shared/verify/types"
+import { changesEveryScreen } from "@app/shared/verify/ownership"
 import { BACKEND_ROOT } from "./backend-root"
 
 const slash = (p: string) => p.replace(/\\/g, "/")
@@ -173,7 +174,8 @@ function createService() {
     for (const k of [...vfs.keys()]) if (!wanted.has(k)) vfs.delete(k)
     scriptNames = names
 
-    const scope = changed ? new Set(changed.map((p) => key(`${VFS}/${p}`))) : null
+    // A style or kit-override change can break any screen that uses the kit, so none is left out.
+    const scope = changed && !changed.some(changesEveryScreen) ? new Set(changed.map((p) => key(`${VFS}/${p}`))) : null
     const diagnostics: Diagnostic[] = []
     for (const name of scriptNames) {
       if (scope && !scope.has(key(name))) continue

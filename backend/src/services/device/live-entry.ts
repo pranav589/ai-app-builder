@@ -19,7 +19,8 @@ export const DEVICE_ERRORS = "device-errors.js"
 // `extra.deviceLive` ({url, build}) comes from the manifest (manifest.ts). Without it (a Metro lane,
 // or a manifest from before this existed) the entry is just the app's normal entry.
 export const liveEntrySource = `import Constants from "expo-constants"
-import { Alert, AppState, DevSettings } from "react-native"
+import { Alert, AppState, DevSettings, Dimensions, PixelRatio, Platform } from "react-native"
+import { initialWindowMetrics } from "react-native-safe-area-context"
 // First, so the handlers are in place before the app's own code runs.
 import "./${DEVICE_ERRORS}"
 import "expo-router/entry"
@@ -46,6 +47,17 @@ function onBuild(msg) {
   Alert.alert("Update ready", "Your latest changes are ready. Close this app and open it again from Expo Go to see them.", [{ text: "OK", onPress: done }], { cancelable: true, onDismiss: done })
 }
 
+// Tells the platform which phone this is, so the workspace can offer to preview as it.
+function phoneInfo() {
+  try {
+    const { width, height } = Dimensions.get("window")
+    const insets = initialWindowMetrics?.insets
+    return { type: "device", platform: Platform.OS, width: Math.round(width), height: Math.round(height), insets: { top: Math.round(insets?.top ?? 0), bottom: Math.round(insets?.bottom ?? 0) }, fontScale: PixelRatio.getFontScale(), osVersion: String(Platform.Version), model: Constants.deviceName ?? null }
+  } catch {
+    return null
+  }
+}
+
 function connect(attempt) {
   clearTimeout(retry)
   const query = "have=" + encodeURIComponent(have) + (connectedBefore ? "&again=1" : "")
@@ -55,6 +67,8 @@ function connect(attempt) {
   socket.onopen = () => {
     opened = true
     connectedBefore = true
+    const info = phoneInfo()
+    if (info) socket.send(JSON.stringify(info))
   }
   socket.onmessage = (e) => {
     try {

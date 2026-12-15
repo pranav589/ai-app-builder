@@ -56,6 +56,19 @@ describe("compileManifest", () => {
     expect(code).toContain('sf={{ default: "house"')
   })
 
+  it("app/(tabs)/_layout.tsx turns off iOS automatic content insets only, since the kit pads for the safe areas and Android needs its own", () => {
+    const code = out["app/(tabs)/_layout.tsx"]
+    expect(code).toContain('const IOS = Platform.OS === "ios"')
+    expect(code.match(/disableAutomaticContentInsets=\{IOS\}/g)).toHaveLength(2)
+  })
+
+  it("app/(tabs)/_layout.tsx hides the tab bar while the Android keyboard is open", () => {
+    const code = out["app/(tabs)/_layout.tsx"]
+    expect(code).toContain("<NativeTabs hidden={keyboardOpen}")
+    expect(code).toContain('Keyboard.addListener("keyboardDidShow"')
+    expect(code).toContain("if (IOS) return")
+  })
+
   it("app/index.tsx redirects to the initial screen", () => {
     expect(out["app/index.tsx"]).toContain('href="/home"')
   })

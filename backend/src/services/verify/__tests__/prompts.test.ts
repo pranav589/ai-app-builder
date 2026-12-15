@@ -9,6 +9,15 @@ const manifest: AppManifest = { schemaVersion: 1, app: { name: "A", slug: "a" },
 const data = emptyDataModel()
 const HOOKS = '- import { usePosts, usePost } from "@/hooks/usePosts": usePosts() -> { items }'
 
+describe("the app's style in an edit's prompt", () => {
+  it("gives the rule for writing it only when kit/style.ts is what is being changed", () => {
+    const edit = verifiedEditPrompt("make the buttons pill-shaped", [{ path: "kit/style.ts", code: "export const STYLE = {}" }], { manifest, components: "", data })
+    expect(edit).toContain("This app's style")
+    expect(edit).toContain('<current path="kit/style.ts">')
+    expect(verifiedEditPrompt("x", [{ path: "app/home.tsx", code: "" }], { manifest, components: "", data })).not.toContain("This app's style")
+  })
+})
+
 describe("the data hooks in the coder's prompts", () => {
   it("lists the app's hooks in an edit and in a new screen, and says nothing for an app with none", () => {
     const edit = verifiedEditPrompt("x", [], { manifest, components: "", data, hooks: HOOKS })

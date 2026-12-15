@@ -63,7 +63,7 @@ function callArgs(code: string, open: number): string[] {
   return args.map((a) => a.trim()).filter(Boolean)
 }
 
-function reanimatedDiagnostics(file: string, body: string): Diagnostic[] {
+export function reanimatedDiagnostics(file: string, body: string): Diagnostic[] {
   const out: Diagnostic[] = []
   for (const m of body.matchAll(new RegExp(`\\b(${Object.keys(REACTIVE_HOOKS).join("|")})\\s*(?:<[^>()]*>)?\\s*\\(`, "g"))) {
     const hook = m[1]

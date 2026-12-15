@@ -8,9 +8,10 @@ import * as RN from "react-native-web"
 
 import { config, createStore, handlers, moduleStore, post } from "./bridge"
 import { PreviewModuleError, lateModules, requireModule } from "./modules"
+import { SimulatedKeyboard } from "./shims/keyboard"
 import * as native from "./shims/native"
 import { useTheme, type Theme } from "./shims/theme"
-import { INSETS, InsetsContext, icons } from "./shims/ui"
+import { INSETS, InsetsContext, ScaledText, icons } from "./shims/ui"
 import { previewIcon } from "@app/shared/app-project/icons"
 
 const Icon = icons.Ionicons
@@ -339,15 +340,17 @@ function Header({ opts, name, canGoBack, tabs }: { opts: ScreenOptions; name: st
   const tint = (opts.headerTintColor as string) ?? t.colors.primary
   const transparent = !!opts.headerTransparent
   const title = (opts.headerTitle ?? opts.title ?? pretty(name)) as unknown
-  const large = !!opts.headerLargeTitle
+  const android = config.platform === "android"
+  // Large titles are an iOS idea.
+  const large = !!opts.headerLargeTitle && !android
   const left =
     opts.headerLeft !== undefined
       ? textOf(opts.headerLeft, { tintColor: tint, canGoBack })
       : canGoBack && !tabs && opts.headerBackVisible !== false
         ? (
-            <RN.Pressable onPress={() => router.back()} hitSlop={10} style={{ flexDirection: "row", alignItems: "center", marginLeft: -6 }}>
-              <Icon name="chevron-back" size={28} color={tint} />
-              {config.platform === "ios" && <RN.Text style={{ color: tint, fontSize: 17 }}>{(opts.headerBackTitle as string) ?? "Back"}</RN.Text>}
+            <RN.Pressable onPress={() => router.back()} hitSlop={10} style={android ? { width: 48, height: 48, alignItems: "center", justifyContent: "center" } : { flexDirection: "row", alignItems: "center", marginLeft: -6 }}>
+              <Icon name={android ? "arrow-back" : "chevron-back"} size={android ? 24 : 28} color={tint} />
+              {!android && <ScaledText style={{ color: tint, fontSize: 17 }}>{(opts.headerBackTitle as string) ?? "Back"}</ScaledText>}
             </RN.Pressable>
           )
         : null
@@ -356,9 +359,9 @@ function Header({ opts, name, canGoBack, tabs }: { opts: ScreenOptions; name: st
     typeof title === "function" ? (
       textOf(title, { children: String(opts.title ?? pretty(name)), tintColor: tint })
     ) : (
-      <RN.Text numberOfLines={1} style={[{ fontSize: 17, fontWeight: "600", color: (opts.headerTitleStyle as { color?: string })?.color ?? t.colors.text }, opts.headerTitleStyle as object]}>
+      <ScaledText numberOfLines={1} style={[{ fontSize: android ? 20 : 17, fontWeight: android ? "500" : "600", color: (opts.headerTitleStyle as { color?: string })?.color ?? t.colors.text }, opts.headerTitleStyle as object]}>
         {String(title)}
-      </RN.Text>
+      </ScaledText>
     )
   return (
     <RN.View
@@ -368,13 +371,14 @@ function Header({ opts, name, canGoBack, tabs }: { opts: ScreenOptions; name: st
         transparent ? { position: "absolute", top: 0, left: 0, right: 0 } : null,
       ]}
     >
-      <RN.View style={{ height: 44, flexDirection: "row", alignItems: "center", paddingHorizontal: 16 }}>
-        <RN.View style={{ flex: 1, alignItems: "flex-start" }}>{left}</RN.View>
-        {!large && <RN.View style={{ flex: 2, alignItems: config.platform === "ios" || opts.headerTitleAlign === "center" ? "center" : "flex-start" }}>{titleNode}</RN.View>}
-        <RN.View style={{ flex: 1, alignItems: "flex-end" }}>{right}</RN.View>
+      {/* iOS centres the title between a back button and an action; Android (Material) puts the title at the left, after the back arrow, in a 56dp bar. */}
+      <RN.View style={{ height: android ? 56 : 44, flexDirection: "row", alignItems: "center", paddingHorizontal: android ? 4 : 16 }}>
+        <RN.View style={android ? undefined : { flex: 1, alignItems: "flex-start" }}>{left}</RN.View>
+        {!large && <RN.View style={android ? { flex: 1, paddingHorizontal: 12, alignItems: opts.headerTitleAlign === "center" ? "center" : "flex-start" } : { flex: 2, alignItems: "center" }}>{titleNode}</RN.View>}
+        <RN.View style={android ? undefined : { flex: 1, alignItems: "flex-end" }}>{right}</RN.View>
       </RN.View>
       {large && (
-        <RN.Text style={{ fontSize: 34, fontWeight: "700", letterSpacing: -0.5, color: t.colors.text, paddingHorizontal: 16, paddingBottom: 8 }}>{String(opts.title ?? pretty(name))}</RN.Text>
+        <ScaledText style={{ fontSize: 34, fontWeight: "700", letterSpacing: -0.5, color: t.colors.text, paddingHorizontal: 16, paddingBottom: 8 }}>{String(opts.title ?? pretty(name))}</ScaledText>
       )}
     </RN.View>
   )
@@ -391,20 +395,26 @@ function StackLayer({ entry, index, isTop, level, screenOptions, childOptions, t
   const deeper = !!m && m.route.layouts.length > level + 1
   // Groups (like tabs) bring their own chrome unless asked otherwise.
   const showHeader = m ? (deeper ? opts.headerShown === true : opts.headerShown !== false) : false
-  const modal = MODAL.has(String(opts.presentation))
-  // iOS page sheet: below the status bar, rounded top, the screen behind dimmed.
-  const sheet = modal && !["fullScreenModal", "transparentModal", "containedTransparentModal"].includes(String(opts.presentation))
+  const android = config.platform === "android"
+  const presentation = String(opts.presentation)
+  // On Android only a form sheet (a Material bottom sheet) and a transparent modal differ from a push: modal, page sheet and full-screen modal are all an ordinary full-screen screen there.
+  const modal = MODAL.has(presentation) && (!android || presentation === "formSheet" || presentation.endsWith("ransparentModal"))
+  // A sheet: below the status bar, rounded top, the screen behind dimmed (an iOS page sheet, an Android form sheet).
+  const sheet = modal && !["fullScreenModal", "transparentModal", "containedTransparentModal"].includes(presentation)
+  const push = android ? "pv-md-push" : "pv-push"
   const cls = entry.leaving
     ? modal
       ? "pv-layer pv-modal-out"
-      : "pv-layer pv-out"
+      : android
+        ? "pv-layer pv-md-out"
+        : "pv-layer pv-out"
     : index === 0 || entry.anim === "none"
       ? "pv-layer"
-      : entry.anim === "fade" || opts.animation === "fade"
+      : entry.anim === "fade" || opts.animation === "fade" || (android && modal && !sheet)
         ? "pv-layer pv-fade"
         : modal || opts.animation === "slide_from_bottom"
           ? "pv-layer pv-modal"
-          : "pv-layer pv-push"
+          : `pv-layer ${push}`
   const bg = opts.presentation === "transparentModal" ? "transparent" : ((opts.contentStyle as { backgroundColor?: string })?.backgroundColor ?? theme.colors.background)
 
   const content = (
@@ -421,7 +431,7 @@ function StackLayer({ entry, index, isTop, level, screenOptions, childOptions, t
   )
   return React.createElement(
     "div",
-    { className: sheet ? `${cls} pv-sheet` : cls, style: { zIndex: index + 1, background: bg }, "aria-hidden": !isTop || undefined },
+    { className: sheet ? `${cls} pv-sheet${android ? " pv-md-sheet" : ""}` : cls, style: { zIndex: index + 1, background: bg }, "aria-hidden": !isTop || undefined },
     content
   )
 }
@@ -607,8 +617,10 @@ export function NativeTabs({
   labelStyle,
   badgeBackgroundColor,
   labelVisibilityMode,
+  hidden,
 }: {
   children?: React.ReactNode
+  hidden?: boolean
   tintColor?: string
   backgroundColor?: string
   iconColor?: string | { default?: string; selected?: string }
@@ -643,7 +655,7 @@ export function NativeTabs({
       style={
         ios
           ? { flexDirection: "row", marginHorizontal: 20, height: 62, borderRadius: 31, paddingHorizontal: 6, alignItems: "center", overflow: "hidden" }
-          : { flexDirection: "row", height: 80, alignItems: "center", backgroundColor: backgroundColor ?? t.colors.surface }
+          : { flexDirection: "row", height: 80, alignItems: "center", justifyContent: "center", backgroundColor: backgroundColor ?? t.colors.surface }
       }
     >
       {ios &&
@@ -671,7 +683,8 @@ export function NativeTabs({
               void native.Haptics.selectionAsync()
               router.push(route!.pathname)
             }}
-            style={{ flex: 1, height: ios ? 52 : 64, alignItems: "center", justifyContent: "center", gap: ios ? 2 : 4, borderRadius: 26 }}
+            // The Material bar caps an item at 168dp and centres the lot, so two tabs on a wide phone sit closer than halves.
+            style={{ flex: 1, maxWidth: ios ? undefined : 168, height: ios ? 52 : 64, alignItems: "center", justifyContent: "center", gap: ios ? 2 : 4, borderRadius: 26 }}
           >
             <RN.View
               style={
@@ -683,7 +696,7 @@ export function NativeTabs({
                     : { paddingHorizontal: 18, paddingVertical: 2 }
               }
             >
-              <Icon name={nativeIconName(spec.icon, focused)} size={ios ? 24 : 24} color={color} />
+              <Icon name={nativeIconName(spec.icon, ios && focused)} size={24} color={color} />
               {spec.badge && (
                 <RN.View style={{ position: "absolute", top: -2, right: 8, minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 4, backgroundColor: badgeBackgroundColor ?? t.colors.danger, alignItems: "center", justifyContent: "center" }}>
                   <RN.Text style={{ color: "#fff", fontSize: 10, fontWeight: "700" }}>{spec.badge.trim()}</RN.Text>
@@ -699,16 +712,19 @@ export function NativeTabs({
     </RN.View>
   )
 
+  // iOS 26: the glass bar floats over the screen, so the content runs under it and the screen's bottom safe area is the whole bar (the kit pads for it). Android's bar sits below the content, which already ends above it.
+  const iosBarHeight = 6 + 62 + Math.max(0, INSETS.bottom - 8)
+  const contentInsets = ios ? { ...bodyInsets, bottom: iosBarHeight } : bodyInsets
   return (
     <RN.View style={{ flex: 1 }}>
       <RN.View style={{ flex: 1 }} testID="pv-screen-body">
-        <InsetsContext.Provider value={bodyInsets}>
+        <InsetsContext.Provider value={contentInsets}>
           <ErrorBoundary resetKey={`${ctx.entry.pathname}:${moduleStore.get().version}`} file={m.route.file}>
             {renderBelow(m.route, level + 1, ctx.entry)}
           </ErrorBoundary>
         </InsetsContext.Provider>
       </RN.View>
-      <RN.View style={{ paddingBottom: ios ? Math.max(0, INSETS.bottom - 8) : INSETS.bottom, paddingTop: ios ? 6 : 0, backgroundColor: ios ? "transparent" : (backgroundColor ?? t.colors.surface) }}>{bar}</RN.View>
+      {!hidden && <RN.View style={ios ? { position: "absolute", left: 0, right: 0, bottom: 0, paddingBottom: Math.max(0, INSETS.bottom - 8), paddingTop: 6 } : { paddingBottom: INSETS.bottom, backgroundColor: backgroundColor ?? t.colors.surface }}>{bar}</RN.View>}
     </RN.View>
   )
 }
@@ -816,6 +832,7 @@ export function RouterRoot() {
           <Layout />
         </LevelContext.Provider>
       </RN.View>
+      <SimulatedKeyboard />
     </ErrorBoundary>
   )
 }

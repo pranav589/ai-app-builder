@@ -11,6 +11,7 @@ import { applyHunks } from "@/lib/app-project/patch"
 import { ICONS } from "@app/shared/app-project/icons"
 import { platformFiles } from "@/lib/app-project/templates"
 import { describeExistingDataLayer, missingDataLayer } from "@/lib/app-project/data-layer"
+import { designStyleSource, STYLE_PATH } from "@/lib/app-project/design-style"
 import { PLATFORM_KIT_FILES } from "@/lib/app-project/platform-kits"
 import { withApiClientDeps } from "@/lib/app-project/api-client"
 import { compileManifest } from "@app/shared/manifest/compile"
@@ -495,7 +496,8 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // the moment any edit (not just a connect/disconnect) rebuilds this file,
   // even though the connected screens still import @/lib/api and need them.
   const platformFor = (t: ThemePackage) => {
-    const out = { ...platformFiles(plan, t, data), ...PLATFORM_KIT_FILES }
+    // The app's look comes from its design (a preset or the creator's design.md); a rebuild keeps what an edit already changed (sideFiles).
+    const out: Record<string, string> = { ...platformFiles(plan, t, data), ...PLATFORM_KIT_FILES, [STYLE_PATH]: designStyleSource(project.designDoc) }
     if (doc.backend.provider !== "local" && out["package.json"]) out["package.json"] = withApiClientDeps(out["package.json"])
     return out
   }

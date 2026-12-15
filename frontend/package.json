@@ -16,6 +16,7 @@
   "dependencies": {
     "@app/shared": "*",
     "@base-ui/react": "^1.7.0",
+    "@expo-google-fonts/roboto": "^0.4.3",
     "@shadcn/react": "^0.3.1",
     "@tanstack/react-query": "^5.108.0",
     "axios": "^1.21.1",

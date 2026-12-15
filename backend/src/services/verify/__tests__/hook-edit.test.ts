@@ -6,6 +6,7 @@ import { fallbackThemes } from "@app/shared/app-runtime/theme"
 import { compileManifest } from "@app/shared/manifest/compile"
 import { syncManifest } from "@app/shared/manifest/migrate"
 import { dataLayerFiles } from "@/lib/app-project/data-layer"
+import { PLATFORM_KIT_FILES } from "@/lib/app-project/platform-kits"
 import { platformFiles } from "@/lib/app-project/templates"
 import { runChange, type ModelAdapter } from "@/lib/verify/run"
 import type { ToolCallLog } from "@/lib/verify/tools"
@@ -71,7 +72,7 @@ function appDoc(): AppDoc {
   return readAppDoc({
     ...base,
     manifest,
-    files: { ...platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, data), ...compileManifest(manifest, { connected: false }), ...dataLayerFiles(data, "local", "p1") },
+    files: { ...platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, data), ...PLATFORM_KIT_FILES, ...compileManifest(manifest, { connected: false }), ...dataLayerFiles(data, "local", "p1") },
   })
 }
 

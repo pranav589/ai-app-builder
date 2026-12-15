@@ -14,6 +14,7 @@ import { FONTS_PATH, fontsSource } from "@app/shared/app-project/fonts"
 import { screenHref, type ProjectFiles } from "@app/shared/app-project/project"
 
 import { slug } from "@app/shared/app-project/scaffold"
+import { STYLE_PATH, STYLE_SOURCE } from "./kit-style"
 import { MOTION_LEVEL_PATH, motionLevelSource } from "./motion"
 
 export { slug }
@@ -152,12 +153,17 @@ const Ctx = React.createContext<{ theme: Theme; setTheme: (id: string) => void }
 
 export function ThemeProvider({ children }: { children?: React.ReactNode }) {
   // Only a theme picked inside the app is state. The app's default is read on every render, so changing it updates a running preview.
-  const [picked, setPicked] = React.useState<string | null>(null)
+  // A pick remembers the default it was made against: once the builder switches the default, the old pick no longer wins,
+  // or a phone that ever used a dark-mode switch would never show a theme chosen on the canvas.
+  const [picked, setPicked] = React.useState<{ id: string; base: string } | null>(null)
   React.useEffect(() => {
-    AsyncStorage.getItem(KEY).then((v) => v && setPicked(v))
+    AsyncStorage.getItem(KEY).then((v) => {
+      try { const p = v && JSON.parse(v); if (p && typeof p.id === "string") setPicked(p) } catch {}
+    })
   }, [])
-  const theme = themes.find((t) => t.id === picked) ?? themes.find((t) => t.id === pkg.activeId) ?? themes[0]
-  const value = React.useMemo(() => ({ theme, setTheme: (next: string) => { setPicked(next); AsyncStorage.setItem(KEY, next) } }), [theme])
+  const current = picked && picked.base === pkg.activeId ? picked.id : null
+  const theme = themes.find((t) => t.id === current) ?? themes.find((t) => t.id === pkg.activeId) ?? themes[0]
+  const value = React.useMemo(() => ({ theme, setTheme: (next: string) => { const p = { id: next, base: pkg.activeId }; setPicked(p); AsyncStorage.setItem(KEY, JSON.stringify(p)) } }), [theme])
   return React.createElement(Ctx.Provider, { value }, children)
 }
 
@@ -205,6 +211,7 @@ export function platformFiles(plan: AppPlan, themes: ThemePackage, data: DataMod
     "theme/themes.json": json({ activeId: themes.activeId, themes: themes.themes }),
     "theme/index.tsx": themeDevice(appSlug),
     [MOTION_LEVEL_PATH]: motionLevelSource(themes.motion ?? "subtle"),
+    [STYLE_PATH]: STYLE_SOURCE,
     [FONTS_PATH]: fontsSource(plan.design.fontPairing),
     ...dataFiles(data),
     "data/types.ts": generateDataTypes(data),

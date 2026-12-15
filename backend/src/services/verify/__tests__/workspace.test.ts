@@ -25,6 +25,12 @@ describe("workspaceFromDoc", () => {
 describe("applyChangeSet", () => {
   const base = { files: { "app/home.tsx": "export default function Home() {\n  return null\n}\n" } }
 
+  it("keeps a connected app connected, so a second change set (a repair round) compiles the same layout", () => {
+    const r = applyChangeSet({ ...base, connected: true }, cs({ files: [{ path: "components/Card.tsx", op: "write", content: "export const Card = () => null\n" }] }))
+    expect(r.ws?.connected).toBe(true)
+    expect(applyChangeSet({ files: base.files }, cs({})).ws?.connected).toBeUndefined()
+  })
+
   it("writes a new file", () => {
     const r = applyChangeSet(base, cs({ files: [{ path: "components/Card.tsx", op: "write", content: "export const Card = () => null\n" }] }))
     expect(r.diagnostics).toEqual([])

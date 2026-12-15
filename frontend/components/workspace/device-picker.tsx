@@ -10,11 +10,14 @@ import { devicesFor, type DeviceProfile } from "@app/shared/preview/devices"
 /** Which phone the preview pretends to be, and whether it shows the phone's large-text setting. */
 export function DevicePicker({
   device,
+  phone,
   largeText,
   onDevice,
   onLargeText,
 }: {
   device: DeviceProfile
+  /** The phone connected to the project, when it is on the same platform as the preview. */
+  phone: DeviceProfile | null
   largeText: boolean
   onDevice: (id: string) => void
   onLargeText: (on: boolean) => void
@@ -35,7 +38,7 @@ export function DevicePicker({
         <DropdownMenuContent align="end" className="w-60">
           <DropdownMenuGroup>
             <DropdownMenuLabel>Preview on</DropdownMenuLabel>
-            {devicesFor(device.platform).map((d) => (
+            {[...(phone ? [phone] : []), ...devicesFor(device.platform)].map((d) => (
               <DropdownMenuItem key={d.id} onClick={() => onDevice(d.id)}>
                 <Check className={cn("size-3.5", d.id !== device.id && "opacity-0")} />
                 {d.label}

@@ -8,7 +8,7 @@ const catchUp = vi.hoisted(() => vi.fn())
 vi.mock("../device.service", () => ({ liveMetroPort: metroPort, catchUpMessage: catchUp }))
 
 import { attachLiveSockets } from "../live-socket"
-import { notifyPhones } from "../phones"
+import { connectedPhone, notifyPhones } from "../phones"
 
 const servers: { close: () => void }[] = []
 afterEach(() => {
@@ -60,6 +60,21 @@ describe("live socket", () => {
     expect(otherGot).not.toHaveBeenCalled()
     mine.close()
     other.close()
+  })
+
+  it("remembers what a phone says about itself while it stays connected, and drops nonsense", async () => {
+    const port = await listen()
+    const phone = new WebSocket(`ws://127.0.0.1:${port}/api/device/proj3/live`)
+    await new Promise((r) => phone.once("open", r))
+    const info = { type: "device", platform: "android", width: 411.4, height: 914, insets: { top: 35.6, bottom: 24 }, fontScale: 1.15, osVersion: "14", model: "Pixel 8" }
+    phone.send(JSON.stringify(info))
+    await until(() => connectedPhone("proj3") !== null)
+    expect(connectedPhone("proj3")).toEqual({ platform: "android", width: 411, height: 914, insets: { top: 36, bottom: 24 }, fontScale: 1.15, osVersion: "14", model: "Pixel 8" })
+    phone.send(JSON.stringify({ ...info, platform: "windows" }))
+    await until(() => connectedPhone("proj3") === null)
+    expect(connectedPhone("proj3")).toBeNull()
+    phone.close()
+    await until(() => connectedPhone("proj3") === null)
   })
 
   it("tells a phone that says which build it has about a newer one, and asks nothing of an older app", async () => {

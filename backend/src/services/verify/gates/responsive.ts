@@ -11,9 +11,9 @@
 
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
-import { chromium, type Browser, type Page } from "playwright-core"
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core"
 
-import { DEVICES, deviceMetrics } from "@app/shared/preview/devices"
+import { DEVICES, deviceMetrics, type DeviceProfile } from "@app/shared/preview/devices"
 import { BRIDGE_TAG, type FrameMessage, type HostMessage } from "@app/shared/preview/protocol"
 import type { Diagnostic, GateResult, Workspace } from "@app/shared/verify/types"
 import { activeTheme, compileWorkspace, gateModel, handleHttp, handleRpc, makeSnapshot, pathnameOf, readsParams, sampleIds, screensToCheck, type Snapshot } from "./render-host"
@@ -61,7 +61,7 @@ async function launch(): Promise<Browser | null> {
   return null
 }
 
-function getBrowser(): Promise<Browser | null> {
+export function getBrowser(): Promise<Browser | null> {
   if (Date.now() < retryAfter) return Promise.resolve(null)
   browserPromise ??= launch().then((b) => {
     if (!b) {
@@ -86,62 +86,74 @@ async function post(page: Page, msg: HostMessage) {
   await page.evaluate(`window.dispatchEvent(new MessageEvent("message", { data: ${JSON.stringify({ ...msg, __app: BRIDGE_TAG })}, source: window }))`).catch(() => {})
 }
 
-async function audit(browser: Browser, ws: Workspace, changed: string[] | undefined, deadline: number): Promise<{ issues: Issue[]; skipped: boolean }> {
-  const screens = screensToCheck(ws, changed).sort()
-  const issues: Issue[] = []
-  if (!screens.length) return { issues, skipped: false }
-  runtimeJs ??= readFileSync(RUNTIME_JS_PATH, "utf8")
+export type Phone = { page: Page; context: BrowserContext; snap: Snapshot; seed: Snapshot; reset: (route: string) => Promise<void> }
 
+/** The preview bundle running the workspace's app in a fresh Chromium context sized like `profile`, ready for a route. Close `context` when done. */
+export async function openPhone(browser: Browser, ws: Workspace, profile: DeviceProfile, largeText: boolean): Promise<Phone> {
+  runtimeJs ??= readFileSync(RUNTIME_JS_PATH, "utf8")
   const modules = compileWorkspace(ws)
   const theme = activeTheme(ws)
   const seed = makeSnapshot(ws)
   const model = gateModel(ws)
+  const context = await browser.newContext({ viewport: { width: profile.width, height: profile.height }, serviceWorkers: "block" })
+  try {
+    // Nothing leaves the page: a screen's remote photos simply stay empty, as in the render gate. The page itself is
+    // served from a made-up address, since an init script only runs on a real navigation.
+    await context.route("**/*", (r) => (r.request().url() === PAGE_URL ? r.fulfill({ contentType: "text/html", body: PAGE_HTML }) : r.abort()))
+    const page = await context.newPage()
+    const snap: Snapshot = { collections: structuredClone(seed.collections), settings: { ...seed.settings }, user: seed.user }
+    const pushData = () => post(page, { kind: "data", data: { collections: snap.collections, settings: snap.settings, user: snap.user, signedIn: !!snap.user } })
+
+    let ready!: () => void
+    const readyP = new Promise<void>((r) => (ready = r))
+    await page.exposeFunction("__toHost", (m: FrameMessage) => {
+      if (m.kind === "ready") return ready()
+      if (m.kind !== "rpc") return
+      const run = m.method === "http" ? handleHttp(snap, model, m.args) : Promise.resolve().then(() => handleRpc(snap, m.method, m.args))
+      run.then(
+        (result) => {
+          void post(page, { kind: "rpc-result", id: m.id, result: result ?? null })
+          if (/^(db\.|kv\.)/.test(m.method)) void pushData()
+        },
+        (e) => void post(page, { kind: "rpc-result", id: m.id, result: null, error: e instanceof Error ? e.message : String(e) })
+      )
+    })
+    const cfg = { mode: "interactive", route: "/", platform: profile.platform, appName: "Verify", device: deviceMetrics(profile, largeText) }
+    await page.addInitScript(
+      `window.__PREVIEW_CFG__ = ${JSON.stringify(cfg)}; window.addEventListener("message", (e) => { const m = e.data; if (m && m.__app === ${JSON.stringify(BRIDGE_TAG)} && (m.kind === "rpc" || m.kind === "ready")) window.__toHost(m) })`
+    )
+    await page.goto(PAGE_URL)
+    await page.addScriptTag({ content: runtimeJs })
+    await Promise.race([readyP, new Promise((_, reject) => setTimeout(() => reject(new Error("The preview bundle never reported ready.")), READY_TIMEOUT_MS))])
+
+    await post(page, { kind: "modules", modules, planned: [] })
+    await post(page, { kind: "theme", theme, themes: [theme] })
+    await pushData()
+    return { page, context, snap, seed, reset: async (route) => { await post(page, { kind: "reset", route }); await page.waitForSelector('[data-testid="pv-screen-body"]', { timeout: MOUNT_TIMEOUT_MS }).catch(() => {}) } }
+  } catch (e) {
+    await context.close().catch(() => {})
+    throw e
+  }
+}
+
+async function audit(browser: Browser, ws: Workspace, changed: string[] | undefined, deadline: number): Promise<{ issues: Issue[]; skipped: boolean }> {
+  const screens = screensToCheck(ws, changed).sort()
+  const issues: Issue[] = []
+  if (!screens.length) return { issues, skipped: false }
 
   for (const { profile, largeText } of PROFILES) {
     if (Date.now() > deadline) return { issues, skipped: true }
-    const context = await browser.newContext({ viewport: { width: profile.width, height: profile.height }, serviceWorkers: "block" })
+    let phone: Phone | undefined
     try {
-      // Nothing leaves the page: a screen's remote photos simply stay empty, as in the render gate. The page itself is
-      // served from a made-up address, since an init script only runs on a real navigation.
-      await context.route("**/*", (r) => (r.request().url() === PAGE_URL ? r.fulfill({ contentType: "text/html", body: PAGE_HTML }) : r.abort()))
-      const page = await context.newPage()
-      const snap: Snapshot = { collections: structuredClone(seed.collections), settings: { ...seed.settings }, user: seed.user }
-      const pushData = () => post(page, { kind: "data", data: { collections: snap.collections, settings: snap.settings, user: snap.user, signedIn: !!snap.user } })
-
-      let ready!: () => void
-      const readyP = new Promise<void>((r) => (ready = r))
-      await page.exposeFunction("__toHost", (m: FrameMessage) => {
-        if (m.kind === "ready") return ready()
-        if (m.kind !== "rpc") return
-        const run = m.method === "http" ? handleHttp(snap, model, m.args) : Promise.resolve().then(() => handleRpc(snap, m.method, m.args))
-        run.then(
-          (result) => {
-            void post(page, { kind: "rpc-result", id: m.id, result: result ?? null })
-            if (/^(db\.|kv\.)/.test(m.method)) void pushData()
-          },
-          (e) => void post(page, { kind: "rpc-result", id: m.id, result: null, error: e instanceof Error ? e.message : String(e) })
-        )
-      })
-      const cfg = { mode: "interactive", route: "/", platform: profile.platform, appName: "Verify", device: deviceMetrics(profile, largeText) }
-      await page.addInitScript(
-        `window.__PREVIEW_CFG__ = ${JSON.stringify(cfg)}; window.addEventListener("message", (e) => { const m = e.data; if (m && m.__app === ${JSON.stringify(BRIDGE_TAG)} && (m.kind === "rpc" || m.kind === "ready")) window.__toHost(m) })`
-      )
-      await page.goto(PAGE_URL)
-      await page.addScriptTag({ content: runtimeJs })
-      await Promise.race([readyP, new Promise((_, reject) => setTimeout(() => reject(new Error("The preview bundle never reported ready.")), READY_TIMEOUT_MS))])
-
-      await post(page, { kind: "modules", modules, planned: [] })
-      await post(page, { kind: "theme", theme, themes: [theme] })
-      await pushData()
-
+      phone = await openPhone(browser, ws, profile, largeText)
+      const { page, seed } = phone
       const name = `${profile.width}pt-wide ${profile.platform === "ios" ? "iPhone" : "Android phone"}${largeText ? " at a large text size" : ""}`
       for (const screen of screens) {
         if (Date.now() > deadline) return { issues, skipped: true }
         const code = ws.files[screen] ?? ""
         const id = readsParams(code) ? sampleIds(seed.collections, code)[0] : undefined
-        await post(page, { kind: "reset", route: pathnameOf(screen) + (id ? `?id=${encodeURIComponent(id)}` : "") })
         // The first mount compiles and evaluates the whole app; a screen that renders nothing is the render gate's to report.
-        await page.waitForSelector('[data-testid="pv-screen-body"]', { timeout: MOUNT_TIMEOUT_MS }).catch(() => {})
+        await phone.reset(pathnameOf(screen) + (id ? `?id=${encodeURIComponent(id)}` : ""))
         await page.waitForTimeout(SETTLE_MS)
         const found = (await page.evaluate(`(${MEASURE_SCRIPT})(${JSON.stringify({ width: profile.width, height: profile.height, top: profile.insets.top, bottom: profile.insets.bottom })})`)) as { issues: Omit<Issue, "profile" | "screen">[] }
         for (const i of found.issues) issues.push({ ...i, profile: name, screen })
@@ -149,7 +161,7 @@ async function audit(browser: Browser, ws: Workspace, changed: string[] | undefi
     } catch {
       // A phone that can't be audited (the bundle failed to load, the page crashed) is skipped; the render gate reports broken screens.
     } finally {
-      await context.close().catch(() => {})
+      await phone?.context.close().catch(() => {})
     }
   }
   return { issues, skipped: false }

@@ -10,6 +10,7 @@ import {
   stopMetroLane,
   triggerDeviceBuild,
 } from "../services/device/device.service"
+import { connectedPhone } from "../services/device/phones"
 import { clearDeviceErrors, listDeviceErrors, parseReport, recordDeviceError } from "../services/device/errors"
 import { logTiming } from "@/lib/timing"
 import { isPhoneMetroPath, proxyToMetro } from "../services/device/metro-proxy"
@@ -138,6 +139,11 @@ export async function postDeviceError(req: Request, res: Response, next: NextFun
   } catch (err) {
     next(err)
   }
+}
+
+/** The phone that has the project open right now, or null: the preview offers its size. */
+export function getDevicePhone(req: Request, res: Response) {
+  res.json({ phone: connectedPhone(req.project!.id) })
 }
 
 export async function getDeviceErrors(req: Request, res: Response, next: NextFunction) {

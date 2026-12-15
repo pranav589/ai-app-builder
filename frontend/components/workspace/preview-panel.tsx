@@ -40,7 +40,8 @@ import { ExpoQrDialog } from "./expo-qr"
 import { AppPreview, useResetAppData } from "./app-preview"
 import { HOME_BUTTON_BEZEL, NOTCH_BEZEL, PhoneFrame, type DevicePlatform } from "./screen-mock"
 import { DevicePicker } from "./device-picker"
-import { defaultDevice, devicesFor, type DeviceProfile } from "@app/shared/preview/devices"
+import { defaultDevice, devicesFor, profileFromPhone, type DeviceProfile } from "@app/shared/preview/devices"
+import { useConnectedPhone } from "@/hooks/use-connected-phone"
 import type { FileNode, ScreenNode } from "./types"
 
 // Scales the fixed-size device to whatever room the panel has.
@@ -194,7 +195,9 @@ export function PreviewPanel({
   const [deviceId, setDeviceId] = React.useState<string | null>(null)
   const [largeText, setLargeText] = React.useState(false)
   // Switching between iPhone and Android falls back to that platform's usual phone.
-  const device = devicesFor(platform).find((d) => d.id === deviceId) ?? defaultDevice(platform)
+  const connected = useConnectedPhone(projectId)
+  const phone = connected && connected.platform === platform ? profileFromPhone(connected) : null
+  const device = [...(phone ? [phone] : []), ...devicesFor(platform)].find((d) => d.id === deviceId) ?? defaultDevice(platform)
   const [reloadKey, setReloadKey] = React.useState(0)
   const [qrOpen, setQrOpen] = React.useState(false)
   const { errors: phoneErrors } = useDeviceErrors(projectId)
@@ -341,7 +344,7 @@ export function PreviewPanel({
                   </button>
                 ))}
               </div>
-              <DevicePicker device={device} largeText={largeText} onDevice={setDeviceId} onLargeText={setLargeText} />
+              <DevicePicker device={device} phone={phone} largeText={largeText} onDevice={setDeviceId} onLargeText={setLargeText} />
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={

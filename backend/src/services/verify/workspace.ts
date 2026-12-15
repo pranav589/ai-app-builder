@@ -192,5 +192,6 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
     if (diagnostics.length) return { changed: [...changed], diagnostics }
   }
 
-  return { ws: { manifest, files }, changed: [...changed].sort(), diagnostics: [] }
+  // Kept: a second change set on this result (a repair round) must still compile the connected layout.
+  return { ws: { manifest, files, connected: base.connected }, changed: [...changed].sort(), diagnostics: [] }
 }
