@@ -22,12 +22,22 @@ export type RuntimeSnapshot = {
 /** Planned screens, so the app can say "still being built" instead of "missing". */
 export type PlannedRoute = { pathname: string; name: string; state: "pending" | "generating" | "ready" | "error" }
 
+/** The phone a frame pretends to be: what the app reads as its window, insets, status bar and font size. */
+export type DeviceMetrics = {
+  width: number
+  height: number
+  insets: { top: number; bottom: number }
+  /** 1 normally; above 1 when the preview is showing the phone's large-text setting. */
+  fontScale: number
+}
+
 export type FrameConfig = {
   mode: PreviewMode
   /** Pathname the app opens on, e.g. "/home". */
   route: string
   platform: "ios" | "android"
   appName: string
+  device: DeviceMetrics
 }
 
 /** What the inline editor learns about a picked element. */

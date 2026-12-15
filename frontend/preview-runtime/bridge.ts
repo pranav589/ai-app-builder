@@ -2,6 +2,7 @@
 // shims read from (theme, data, compiled modules).
 
 import { BRIDGE_TAG, type FrameConfig, type FrameMessage, type HostMessage, type PlannedRoute, type RuntimeSnapshot } from "@app/shared/preview/protocol"
+import { defaultDevice, deviceMetrics } from "@app/shared/preview/devices"
 import type { AppTheme } from "@app/shared/app-runtime/theme"
 
 declare global {
@@ -10,7 +11,9 @@ declare global {
   }
 }
 
-export const config: FrameConfig = window.__PREVIEW_CFG__ ?? { mode: "interactive", route: "/", platform: "ios", appName: "App" }
+const given: Partial<FrameConfig> = window.__PREVIEW_CFG__ ?? {}
+// The backend's render gate builds its own config, without a device: it gets the platform's usual phone.
+export const config: FrameConfig = { mode: "interactive", route: "/", platform: "ios", appName: "App", ...given, device: given.device ?? deviceMetrics(defaultDevice(given.platform ?? "ios")) }
 
 export function post(msg: FrameMessage) {
   try {

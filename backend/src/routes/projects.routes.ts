@@ -64,6 +64,7 @@ projectsRouter.get("/:projectId/device-build", requireUser, deviceController.get
 projectsRouter.get("/:projectId/device-errors", requireUser, requireProjectOwner, deviceController.getDeviceErrors)
 projectsRouter.delete("/:projectId/device-errors", requireUser, requireTrustedOrigin, requireProjectOwner, deviceController.deleteDeviceErrors)
 projectsRouter.post("/:projectId/device-build", requireUser, requireTrustedOrigin, deviceController.postDeviceBuild)
+projectsRouter.post("/:projectId/device-build/live", requireUser, requireTrustedOrigin, deviceController.postLivePreview)
 projectsRouter.delete("/:projectId/device-build", requireUser, requireTrustedOrigin, deviceController.deleteDeviceBuild)
 
 // Build / deploy status push (SSE)

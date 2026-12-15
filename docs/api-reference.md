@@ -874,6 +874,15 @@ Current build status for this project (auth required, owner only).
 `status` is `"ready"` **or** the project's live preview Metro has already built its first bundle (`live: true`), in which case it is set even while `status` is `"building"` or `"none"` (with `"none"` and a warm preview the body is `{ "status": "none", "live": true, "manifestUrl": "..." }`), because a scan opens the live preview first; its host is the request's `Host` header in production and the machine's LAN IPv4 address (`<lan-ip>:4000`) in development, so a phone on the same network can reach a local backend. `stale` is true once `projects.current_version` has moved past the
 version this build was made from **and** the project has no live preview Metro running (a phone on the live preview already has every edit; a "Rebuild" prompt in the dialog, not an error). Asking for this status also starts the project's live preview Metro (even before any build row exists) and has it build the development bundle in the background, so a scan right after doesn't wait for either. `live` is whether the project's live preview Metro is running right now: a phone on it shows edits by itself, otherwise it runs the last production build and must be reopened to pick up a rebuild (the dialog's hint depends on it; it can still read `false` on the first reply, while Metro is starting). A row stuck at `building` after a server restart is reported as `failed` with `"The build was interrupted because the server restarted. Build again."`.
 
+When every live preview slot is taken, the project waits in line and the body also has `queuePosition` (1 = next). Asking for this status is what joins the line and keeps the place: repeat it at least every 90 s (the dialog does every 10 s). `released: true` means the project's live preview made way for a waiting one after 3 minutes without use; it is not restarted by this request, only by the `POST .../live` below or the project's next edit while its phone is connected. Both fields are absent otherwise, and can accompany `"status": "none"`.
+
+### `POST /api/projects/[projectId]/device-build/live`
+Asks for the live preview again after it was `released`: starts it, or joins the line. No body.
+
+- **Auth**: required (user must own project)
+
+**Response 200**: the same shape as `GET`. **Errors**: `404` project not found.
+
 ### `DELETE /api/projects/[projectId]/device-build`
 Stops a device build that is still `building`: kills its `expo export` if it runs in this backend process, and marks the row `failed` with `"Stopped by you."` (a build orphaned by a backend restart is released the same way).
 
@@ -902,28 +911,28 @@ needed (a few seconds when cold), and `launchAsset.url` is
 with `extra.expoGo` (`developer`, `debuggerHost`, `packagerOpts.dev`) so Expo Go runs it with Fast
 Refresh. `assets` is empty (assets are fetched from Metro on demand).
 
-If the live preview can't start, it falls back to the last **production** build: presigned S3 URLs
+If the live preview can't start (including when every slot is taken or others are waiting for one), it falls back to the last **production** build: presigned S3 URLs
 for that platform's bundle and assets. A rebuild in progress keeps serving the previous build. In
 that case it 404s (plain text, not a manifest) when the project has no build yet, or the build was
 made for the other platform.
 
-Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/live` URL below, and `extra.deviceErrors.url` is the `POST /api/device/[projectId]/errors` URL.
+Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/live` URL below (with `?dev=1` in the development manifest), and `extra.deviceErrors.url` is the `POST /api/device/[projectId]/errors` URL.
 404 when the project doesn't exist.
 
 ### `POST /api/device/[projectId]/errors`
 **Auth**: none (Expo Go can't send a login; the project id is the address, like the manifest). Where the phone preview reports an uncaught error. Mounted ahead of the global JSON parser with its own 16 KB limit (`413` above it).
 
-**Request**: `{ "message": "x is not a function", "stack"?: string, "source"?: "global" | "react", "fatal"?: boolean, "platform"?: "ios" | "android" }`. The message is cut to 500 characters and the stack to 4000. Anything else is replaced by a safe default.
+**Request**: `{ "message": "x is not a function", "stack"?: string, "source"?: "global" | "react" | "promise", "fatal"?: boolean, "platform"?: "ios" | "android", "device"?: { "width": 360, "height": 800, "fontScale": 1.3, "osVersion"?: "14", "model"?: "Pixel 7" } }`. The message is cut to 500 characters and the stack to 4000. Anything else is replaced by a safe default; a `device` without a usable size or text scale is dropped (the report is still stored). `"promise"` is a rejection nobody handled. The latest `device` of an error is kept (`device_errors.device`).
 
 **Response**: `204` stored. `400` not an error report (no message). `404` unknown project, or more than 60 reports a minute for it (in memory, per server process). Reports of the same error (same message and same function, not the line, so an edit doesn't make a new one) add to one row's `count`; at most 50 distinct errors are kept per project, the least recently seen going first. The phone sends each distinct error once and at most 20 a session.
 
 ### `GET /api/projects/[projectId]/device-errors`
 **Auth**: required; owner only. The project's errors, most recently seen first. An error a fix has changed code for (`fixed_at`) is left out until the phone reports it again, which also keeps its `fixAttempts`.
 
-**Response 200**: `{ "errors": [ { "id": 3, "message": "...", "stack": "..." | null, "source": "global", "fatal": true, "platform": "android", "count": 4, "fixAttempts": 0, "fixNote": null, "firstSeenAt": "2026-12-10T08:00:00.000Z", "lastSeenAt": "2026-12-10T08:05:00.000Z" } ] }`
+**Response 200**: `{ "errors": [ { "id": 3, "message": "...", "stack": "..." | null, "source": "global", "fatal": true, "platform": "android", "device": { "width": 360, "height": 800, "fontScale": 1.3, "osVersion": "14", "model": "Pixel 7" } | null, "count": 4, "fixAttempts": 0, "fixNote": null, "firstSeenAt": "2026-12-10T08:00:00.000Z", "lastSeenAt": "2026-12-10T08:05:00.000Z" } ] }`
 
 ### `POST /api/projects/[projectId]/device-errors/[errorId]/fix`
-**Auth**: required; owner only; origin guard + JSON. "Fix this error": finds the file the error most likely came from (a phone's stack points into the bundle, so it searches the app's source for what the message and stack name), then runs the same repair as `POST /repair` (free, gated by parse/policy/tsc/render). At most 2 tries per error, counted in `fixAttempts`.
+**Auth**: required; owner only; origin guard + JSON. "Fix this error": finds the file the error most likely came from (a phone's stack points into the bundle, so it searches the app's source for what the message and stack name), then runs the same repair as `POST /repair` (free, gated by parse/policy/tsc/render). The repair is told which phone the error came from ("Reported by a phone: 360×800 Android 14, large text."). At most 2 tries per error, counted in `fixAttempts`.
 
 **Response 200**: `{ "fixed": true, "path": "app/error-test.tsx", "code": "...", "screenId"?: "...", "messages": [...] }`, or `{ "fixed": false, "reason": "gave_up" | "not_found" | "stuck" | "no_change", "messages": [...] }`: `gave_up` once 2 tries are used (the model is not called), `not_found` when no file matches (not counted), `stuck` when the agent could not make a change that passes the gates (its explanation is the chat reply), `no_change` when it found nothing to change. `messages` are the two chat messages saved for the outcome (the person's "Fix this error from my phone: …" and the assistant's answer), so they are also there after a reload. `404` unknown error or not the owner's, `409` the agent is busy (not counted), `400` bad id, `500` repair failed.
 
@@ -958,8 +967,11 @@ The server pings every 30 s.
 ### `WS /api/device/[projectId]/live`
 **Public, unauthenticated** WebSocket the phone's device entry connects to. The server sends
 `{"type": "reload"}` when the project's `app.json` or `package.json` changed (a development app
-reloads itself), and `{"type": "build"}` when a newer production build landed (a phone on the
-production fallback shows "Update ready"). Code edits don't go here; they arrive over `/hot`.
+reloads itself), and `{"type": "build", "id": "<build id>", "live": false}` when a newer production build landed (a phone on the
+production fallback shows "Update ready"; so does a development app when `live` is false, meaning its project has no
+live preview running). The app connects with `?have=<newest build id it knows>` (and `&again=1` when it lost an earlier
+connection; `dev=1` marks a development app), and is answered right away with the current build if that is another one, or
+with `reload` if it is a development app that lost Fast Refresh while its project's live preview is running. Code edits don't go here; they arrive over `/hot`.
 
 ---
 

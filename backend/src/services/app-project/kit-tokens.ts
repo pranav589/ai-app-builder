@@ -7,6 +7,7 @@ export const TOKENS_PATH = "kit/tokens.ts"
 
 export const TOKENS_SOURCE = `// Platform module: design tokens derived from the active theme. Import, never rewrite.
 import * as React from "react"
+import { useWindowDimensions } from "react-native"
 import * as Font from "expo-font"
 import { useTheme } from "@/theme"
 import { FONT_FACES, FONT_FAMILY } from "@/fonts"
@@ -22,7 +23,41 @@ export type Tokens = {
   /** The text or icon color for a surface filled with a color that comes from data or your own hex (a category color, a tag swatch, a user's pick): white on a dark or mid-tone fill, near-black on a light one. Never hard-code white or black text on such a fill: style={{ color: t.onColor(item.color) }}. A surface filled with a theme color takes tone="onPrimary" instead. */
   onColor: (background: string) => string
 }
+/** The phone's size, from useLayout() in "@/kit". Size from it, never from a fixed width: width and height are the window's; size is "compact" under 360pt wide, "regular" up to 413, "large" from 414; contentWidth is what a screen's content can fill (the screen margins already taken off, capped at the 480pt a tablet centres its content at); columns(minTile) is how many tiles at least minTile wide fit side by side in contentWidth (at least 1), for a grid you build by hand. */
+export type Layout = { width: number; height: number; size: "compact" | "regular" | "large"; contentWidth: number; columns: (minTile: number, gap?: number) => number }
 // #endregion props
+
+/** The screen margin the enclosing Screen or ListScreen pads its content with: what an edge-to-edge piece (a Hero, a carousel) reaches out past, so the screen itself always stays padded. */
+export const ScreenMarginContext = React.createContext(0)
+
+/** The top padding the enclosing Screen or ListScreen puts above its content (the status-bar inset and the margin): a Hero that is the first thing on the screen reaches up through it, to the top edge of the phone. */
+export const ScreenTopContext = React.createContext(0)
+
+// Wider windows (a tablet) keep their content at phone width, centred.
+export const MAX_CONTENT_WIDTH = 480
+
+/** How many tiles at least minTile wide fit in width with gap between them (at least 1). */
+export function fitColumns(width: number, minTile: number, gap: number) {
+  return Math.max(1, Math.floor((width + gap) / (minTile + gap)))
+}
+
+export function useLayout(): Layout {
+  const { width, height } = useWindowDimensions()
+  const margin = React.useContext(ScreenMarginContext)
+  return React.useMemo(() => {
+    const contentWidth = Math.min(width, MAX_CONTENT_WIDTH) - 2 * margin
+    return {
+      width,
+      height,
+      size: width < 360 ? "compact" : width < 414 ? "regular" : "large",
+      contentWidth,
+      columns: (minTile, gap = 12) => fitColumns(contentWidth, minTile, gap),
+    }
+  }, [width, height, margin])
+}
+
+// Text grows with the phone's font size setting, but a title is capped sooner than body text: a huge setting must not push a heading off its card.
+export const fontScaleCap = (variant: keyof Tokens["type"]) => (variant === "largeTitle" || variant === "title" ? 1.3 : 1.6)
 
 type Role = "heading" | "body"
 type Weight = "400" | "500" | "600" | "700"

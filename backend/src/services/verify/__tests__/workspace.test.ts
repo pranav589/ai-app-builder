@@ -7,6 +7,21 @@ import type { AppManifest } from "@app/shared/manifest/schema"
 
 const cs = (overrides: Partial<ChangeSet>): ChangeSet => ({ intent: "test", manifestPatch: [], files: [], ...overrides })
 
+describe("workspaceFromDoc", () => {
+  const doc = (activeId: string) =>
+    ({ v: 2, screens: [], backend: { provider: "local" }, themes: { activeId, hash: "", themes: [] }, files: { "theme/themes.json": JSON.stringify({ activeId: "day", themes: [{ id: "day" }, { id: "night" }] }) } }) as unknown as AppDoc
+  const active = (d: AppDoc) => JSON.parse(workspaceFromDoc(d).files["theme/themes.json"]).activeId
+
+  it("gives the app the theme picked in the workspace, which is only recorded on the doc", () => {
+    expect(active(doc("night"))).toBe("night")
+    expect(active(doc("day"))).toBe("day")
+  })
+
+  it("leaves the file alone when it doesn't have the picked theme", () => {
+    expect(active(doc("gone"))).toBe("day")
+  })
+})
+
 describe("applyChangeSet", () => {
   const base = { files: { "app/home.tsx": "export default function Home() {\n  return null\n}\n" } }
 

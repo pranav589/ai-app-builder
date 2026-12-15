@@ -664,10 +664,12 @@ export const deviceErrors = pgTable(
     signature: text("signature").notNull(),
     message: text("message").notNull(),
     stack: text("stack"),
-    /** "global" for an uncaught error, "react" for one a React error boundary caught. */
+    /** "global" for an uncaught error, "react" for one a React error boundary caught, "promise" for a rejection nobody handled. */
     source: text("source").notNull(),
     fatal: boolean("fatal").notNull().default(false),
     platform: text("platform"),
+    /** The phone the error was last seen on: window size, text size, system version (shared/preview/device-info.ts). */
+    device: jsonb("device"),
     count: integer("count").notNull().default(1),
     /** How many times "Fix this error" has run for this error; after 2 it stops calling the model. */
     fixAttempts: integer("fix_attempts").notNull().default(0),

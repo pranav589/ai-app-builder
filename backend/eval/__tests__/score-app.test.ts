@@ -39,7 +39,7 @@ describe("scoreApp design", () => {
     d.screens[1].code = `export default () => <View style={{ a: "#ff0000", b: "#00ff00", c: "#0000ff", d: "#fff" }} />`
     const directed = { screens: plan.screens, design: { signature: "tall cards", fontPairing: "inter" } } as unknown as AppPlan
     expect(scoreApp(directed, d, { minCollections: 0, minScreens: 0 }).design).toMatchObject({ kitScreens: 1, imageLedScreens: 1, hardcodedColors: 3, artDirected: true, listScreens: 0 })
-    expect(scoreApp(plan, doc([], 0), { minCollections: 0, minScreens: 0 }).design).toEqual({ kitScreens: 0, imageLedScreens: 0, hardcodedColors: 0, artDirected: false, listScreens: 0, layoutViolations: [] })
+    expect(scoreApp(plan, doc([], 0), { minCollections: 0, minScreens: 0 }).design).toEqual({ kitScreens: 0, imageLedScreens: 0, hardcodedColors: 0, artDirected: false, listScreens: 0, layoutViolations: [], responsiveViolations: {} })
   })
 })
 
@@ -70,5 +70,17 @@ describe("scoreApp gateway errors", () => {
     const d = doc([col("a"), col("b")], 1)
     d.screens[1] = { id: "b", name: "B", state: "error", error: "Didn't pass the verified engine's checks" }
     expect(scoreApp(plan, d, { minCollections: 2, minScreens: 2 }).misses).toEqual(["1 of 2 planned screens did not build"])
+  })
+})
+
+describe("scoreApp responsive violations", () => {
+  it("counts each responsive layout rule per app, apart from the other layout rules", () => {
+    const d = doc([], 2)
+    d.screens[0].code = `import { Screen } from "@/kit"
+export default () => <Screen><View style={{ width: 400 }} /><View style={{ width: 500 }} /></Screen>`
+    d.screens[1].code = `export default () => <View style={{ flex: 1 }} />`
+    const { design } = scoreApp(plan, d, { minCollections: 0, minScreens: 0 })
+    expect(design.responsiveViolations).toEqual({ layout_fixed_width: 2 })
+    expect(design.layoutViolations).toContain(`${d.screens[1].id}: layout_root`)
   })
 })

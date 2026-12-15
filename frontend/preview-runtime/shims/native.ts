@@ -3,6 +3,7 @@
 // prompts, notifications) is drawn by the host around the device, so it
 // looks like the real OS and works the same on every screen.
 
+import * as React from "react"
 import * as RNW from "react-native-web"
 import { config, rpc } from "../bridge"
 
@@ -219,13 +220,29 @@ export const Constants = {
   expoConfig: { name: config.appName, slug: config.appName.toLowerCase().replace(/\W+/g, "-"), version: "1.0.0" },
   appOwnership: "expo",
   platform: { ios: config.platform === "ios" ? {} : undefined, android: config.platform === "android" ? {} : undefined },
-  statusBarHeight: 54,
+  statusBarHeight: config.device.insets.top,
+}
+
+// The app's faces are @font-face rules in the frame (previewFontCss), loaded by the browser on first use. Reporting them
+// as loaded only once they are keeps the preview like the phone, where text is not drawn until its font is in.
+// The backend's render gate runs these shims in jsdom, which has no FontFaceSet: there every face counts as loaded.
+const faceReady = (name: string) => !("fonts" in document) || document.fonts.check(`16px "${name}"`)
+const loadFaces = async (faces: Record<string, unknown>) => {
+  if (!("fonts" in document)) return
+  await Promise.all(Object.keys(faces).map((name) => document.fonts.load(`16px "${name}"`).catch(() => [])))
 }
 
 export const Font = {
-  useFonts: () => [true, null],
-  loadAsync: async () => {},
-  isLoaded: () => true,
+  useFonts: (faces: Record<string, unknown>) => {
+    const [loaded, setLoaded] = React.useState(() => Object.keys(faces).every(faceReady))
+    React.useEffect(() => {
+      void loadFaces(faces).then(() => setLoaded(true))
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- the face set is fixed for an app
+    }, [])
+    return [loaded, null] as const
+  },
+  loadAsync: loadFaces,
+  isLoaded: faceReady,
 }
 
 export const SplashScreen = {

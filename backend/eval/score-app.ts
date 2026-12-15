@@ -33,11 +33,16 @@ export type DesignScore = {
   listScreens: number
   /** Layout gate violations across ready screens (nested lists, hand-placed bottom bars, a root that isn't Screen...). Also a miss. */
   layoutViolations: string[]
+  /** The responsive-layout subset of layoutViolations (fixed widths, literal insets and font sizes...), counted per rule: the before/after number for kit and prompt changes. */
+  responsiveViolations: Record<string, number>
 }
 
 const MEDIA_USE = /\b(?:Hero|MediaCard|StickyCTA)\b/
 
+const RESPONSIVE_CODES = new Set(["layout_fixed_width", "layout_dimensions", "layout_inset_literal", "layout_font_literal", "layout_scrim_top"])
+
 function scoreDesign(plan: AppPlan | null, doc: AppDoc): DesignScore {
+  const violations = doc.screens.filter((s) => s.state === "ready" && s.code).flatMap((s) => layoutViolations(`app/${s.id}.tsx`, s.code!).map((v) => ({ screen: s.id, code: v.code })))
   const codes = doc.screens.filter((s) => s.state === "ready" && s.code).map((s) => stripComments(s.code!))
   return {
     kitScreens: codes.filter((c) => /from\s+["']@\/kit["']/.test(c)).length,
@@ -45,7 +50,8 @@ function scoreDesign(plan: AppPlan | null, doc: AppDoc): DesignScore {
     hardcodedColors: codes.reduce((n, c) => n + literalColors(c).length, 0),
     artDirected: Boolean(plan?.design.signature && plan.design.fontPairing),
     listScreens: codes.filter((c) => /<ListScreen\b/.test(c)).length,
-    layoutViolations: doc.screens.filter((s) => s.state === "ready" && s.code).flatMap((s) => layoutViolations(`app/${s.id}.tsx`, s.code!).map((v) => `${s.id}: ${v.code}`)),
+    layoutViolations: violations.map((v) => `${v.screen}: ${v.code}`),
+    responsiveViolations: violations.filter((v) => RESPONSIVE_CODES.has(v.code)).reduce<Record<string, number>>((n, v) => ({ ...n, [v.code]: (n[v.code] ?? 0) + 1 }), {}),
   }
 }
 

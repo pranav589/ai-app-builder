@@ -5,6 +5,7 @@ import {
   getMetroLaneStatus,
   getPublicDeviceManifest,
   liveMetroPort,
+  resumeLivePreview,
   startMetroLane,
   stopMetroLane,
   triggerDeviceBuild,
@@ -66,6 +67,19 @@ export async function getDeviceBuild(req: Request, res: Response, next: NextFunc
     const projectId = String(req.params.projectId || "")
     const host = req.headers.host
     const status = await getDeviceBuildStatus(req.user!.id, projectId, host)
+    if (!status) {
+      res.status(404).json({ error: "Project not found." })
+      return
+    }
+    res.json(status)
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function postLivePreview(req: Request, res: Response, next: NextFunction) {
+  try {
+    const status = await resumeLivePreview(req.user!.id, String(req.params.projectId || ""), req.headers.host)
     if (!status) {
       res.status(404).json({ error: "Project not found." })
       return

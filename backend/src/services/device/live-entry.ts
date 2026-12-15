@@ -9,57 +9,103 @@
 // A production bundle (served only when the live preview couldn't start) can't reload itself:
 // DevSettings.reload() is empty there, ExpoUpdates.reload() restarts from the cached copy,
 // fetchUpdateAsync() is refused in Expo Go (all tried on a real phone). So once a newer build lands
-// it can only ask the person to reopen the project.
+// it can only ask the person to reopen the project. A development app whose live preview made way for another project
+// asks the same: reloading would fetch its bundle from a Metro that isn't there.
 
 export const DEVICE_ENTRY = "device-entry.js"
 export const DEVICE_ASSET_PLUGIN = "device-assets.js"
 export const DEVICE_ERRORS = "device-errors.js"
 
-// `extra.deviceLive` ({url}) comes from the manifest (manifest.ts). Without it (a Metro lane,
+// `extra.deviceLive` ({url, build}) comes from the manifest (manifest.ts). Without it (a Metro lane,
 // or a manifest from before this existed) the entry is just the app's normal entry.
 export const liveEntrySource = `import Constants from "expo-constants"
-import { Alert, DevSettings } from "react-native"
+import { Alert, AppState, DevSettings } from "react-native"
 // First, so the handlers are in place before the app's own code runs.
 import "./${DEVICE_ERRORS}"
 import "expo-router/entry"
 
 const live = Constants.expoConfig?.extra?.deviceLive
-let told = false
+// The newest build this app contains or has already announced. Sent on every connect, so the server can answer with one
+// that landed while the phone was away.
+let have = live?.build ?? ""
+let telling = false
+let ws
+let retry
+let connectedBefore = false
+
+function onBuild(msg) {
+  if (msg.id === have) return
+  have = msg.id
+  // A development app gets edits by Fast Refresh, unless its project has no live preview any more.
+  if ((__DEV__ && msg.live) || telling) return
+  // One alert at a time, but again for the next build: a dismissed one must not silence later changes.
+  telling = true
+  const done = () => {
+    telling = false
+  }
+  Alert.alert("Update ready", "Your latest changes are ready. Close this app and open it again from Expo Go to see them.", [{ text: "OK", onPress: done }], { cancelable: true, onDismiss: done })
+}
 
 function connect(attempt) {
-  const ws = new WebSocket(live.url)
+  clearTimeout(retry)
+  const query = "have=" + encodeURIComponent(have) + (connectedBefore ? "&again=1" : "")
+  const socket = new WebSocket(live.url + (live.url.includes("?") ? "&" : "?") + query)
+  ws = socket
   let opened = false
-  ws.onopen = () => {
+  socket.onopen = () => {
     opened = true
+    connectedBefore = true
   }
-  ws.onmessage = (e) => {
+  socket.onmessage = (e) => {
     try {
       const msg = JSON.parse(e.data)
       if (__DEV__ && msg.type === "reload") DevSettings.reload()
-      if (!__DEV__ && msg.type === "build" && !told) {
-        told = true
-        Alert.alert("Update ready", "Your latest changes are ready. Close this app and open it again from Expo Go to see them.")
-      }
+      if (msg.type === "build") onBuild(msg)
     } catch {}
   }
   // Backgrounding the app or a Wi-Fi blip drops the socket.
-  ws.onclose = () => setTimeout(() => connect(opened ? 0 : Math.min(attempt + 1, 6)), 400 * 2 ** attempt)
+  socket.onclose = () => {
+    if (socket === ws) retry = setTimeout(() => connect(opened ? 0 : Math.min(attempt + 1, 6)), 400 * 2 ** attempt)
+  }
 }
 
-if (live) connect(0)
+if (live) {
+  connect(0)
+  // A socket that died in the background can still look open here, so coming back always starts a new one.
+  let away = false
+  AppState.addEventListener("change", (state) => {
+    if (state === "background") away = true
+    if (state !== "active" || !away) return
+    away = false
+    const old = ws
+    connect(0)
+    old.close()
+  })
+}
 `
 
 // Reports the app's uncaught errors to the platform (POST /api/device/:projectId/errors, `extra.deviceErrors` from the
 // manifest) so the workspace can list them. Only the phone preview has this file: store builds, ZIP and GitHub exports
 // and the files the AI sees never do. It must never make things worse, so everything is guarded, each distinct error
 // is sent once, at most 20 a session, and the previous handlers still run (the red screen still shows).
-// Not captured: promise rejections nobody handled (turning on Hermes' tracker would replace React Native's own).
+// Each report says which phone it came from (window size, text size, system version), so "only on a small phone" shows.
+// A promise rejection nobody handled is caught through the warning React Native's own tracker prints: turning on
+// Hermes' tracker ourselves would replace React Native's.
 export const errorReporterSource = `import Constants from "expo-constants"
-import { Platform } from "react-native"
+import { Dimensions, PixelRatio, Platform } from "react-native"
 
 const url = Constants.expoConfig?.extra?.deviceErrors?.url
 const seen = new Set()
 let sent = 0
+
+function deviceInfo() {
+  try {
+    const { width, height } = Dimensions.get("window")
+    return { width: Math.round(width), height: Math.round(height), fontScale: PixelRatio.getFontScale(), osVersion: String(Platform.Version), model: Constants.deviceName ?? null }
+  } catch {
+    return null
+  }
+}
 
 function report(error, fatal, source) {
   try {
@@ -71,7 +117,7 @@ function report(error, fatal, source) {
     if (seen.has(key)) return
     seen.add(key)
     sent++
-    fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, stack, fatal, source, platform: Platform.OS }) }).catch(() => {})
+    fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, stack, fatal, source, platform: Platform.OS, device: deviceInfo() }) }).catch(() => {})
   } catch {}
 }
 
@@ -87,6 +133,16 @@ console.error = (...args) => {
   const error = args.find((a) => a instanceof Error)
   if (error) report(error, false, "react")
   logError.apply(console, args)
+}
+
+const PROMISE_WARNING = /^Possible Unhandled Promise Rejection \\(id: \\d+\\):\\n?/i
+const logWarn = console.warn
+console.warn = (...args) => {
+  if (typeof args[0] === "string" && PROMISE_WARNING.test(args[0])) {
+    const body = args[0].replace(PROMISE_WARNING, "")
+    report({ message: body.split("\\n")[0], stack: body }, false, "promise")
+  }
+  logWarn.apply(console, args)
 }
 `
 

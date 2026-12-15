@@ -7,10 +7,12 @@ import { emptyDataModel, type DataModel } from "@app/shared/app-runtime/data-mod
 import type { AppTheme } from "@app/shared/app-runtime/theme"
 import { previewFontCss } from "@app/shared/app-project/fonts"
 import { compileForPreview, projectExports, type ProjectFiles } from "@app/shared/app-project/project"
+import { defaultDevice, deviceMetrics } from "@app/shared/preview/devices"
 import { BackendError, createBackend, type AppBackend } from "@/lib/backend"
 import {
   BRIDGE_TAG,
   type ElementEdit,
+  type DeviceMetrics,
   type FrameConfig,
   type FrameMessage,
   type HostMessage,
@@ -453,6 +455,7 @@ export function RuntimeFrame({
   route,
   mode,
   platform = "ios",
+  device,
   appName,
   handlers,
   inspect = false,
@@ -467,6 +470,8 @@ export function RuntimeFrame({
   route: string
   mode: PreviewMode
   platform?: "ios" | "android"
+  /** The phone the app sees (window, insets, font scale); the platform's default phone when omitted. Fixed for the frame's life: remount to change it. */
+  device?: DeviceMetrics
   appName: string
   handlers?: FrameHandlers
   /** Hover/select elements (for the inline editor). */
@@ -488,7 +493,7 @@ export function RuntimeFrame({
 
   // Built once in the browser (it needs our origin); code, theme and data then arrive as messages.
   const [doc, setDoc] = React.useState<string | null>(null)
-  const initial = React.useRef({ mode, route, platform, appName })
+  const initial = React.useRef<FrameConfig>({ mode, route, platform, appName, device: device ?? deviceMetrics(defaultDevice(platform)) })
   React.useEffect(() => setDoc(frameDocument(initial.current)), [])
 
   React.useEffect(() => {

@@ -170,8 +170,28 @@ export function Skeleton({ width = "100%", height = 16, radius, style, ...rest }
   return <Animated.View {...rest} style={[{ width, height, borderRadius: radius ?? t.radius.sm, backgroundColor: t.colors.surfaceAlt }, style, anim]} />
 }
 
+/** What a Hero in a ParallaxScroll header needs from it: pinBack hands over its back action to the button ParallaxScroll keeps on screen while the header scrolls away (it returns the undo), and overlap is how far the sheet below climbs over the header's bottom, which the Hero keeps its text above. */
+export const ParallaxHeaderContext = React.createContext<{ pinBack: (onBack: () => void) => () => void; overlap: number } | null>(null)
+
 export function ParallaxScroll({ header, headerHeight = 300, title, children, ...rest }: ParallaxScrollProps) {
   const t = useTheme()
+  const backRef = React.useRef<(() => void) | null>(null)
+  const [pinned, setPinned] = React.useState(false)
+  const overlap = t.radius.xl
+  const headerContext = React.useMemo(
+    () => ({
+      pinBack: (onBack: () => void) => {
+        backRef.current = onBack
+        setPinned(true)
+        return () => {
+          backRef.current = null
+          setPinned(false)
+        }
+      },
+      overlap,
+    }),
+    [overlap]
+  )
   const m = useMotion()
   const insets = useSafeAreaInsets()
   const { height } = useWindowDimensions()
@@ -226,6 +246,7 @@ export function ParallaxScroll({ header, headerHeight = 300, title, children, ..
   const fadeAt = h - insets.top - 56
   const barAnim = useAnimatedStyle(() => ({ opacity: interpolate(y.get(), [fadeAt - 48, fadeAt], [0, 1], Extrapolation.CLAMP) }), [y, fadeAt])
   return (
+    <ParallaxHeaderContext.Provider value={headerContext}>
     <View {...rest} style={{ flex: 1, backgroundColor: t.colors.background }}>
       <GestureDetector gesture={pan}>
         <Animated.ScrollView onScroll={onScroll} scrollEventThrottle={16} bounces={false} overScrollMode="never" contentContainerStyle={{ minHeight: minContent, paddingBottom: insets.bottom + t.spacing.xl }}>
@@ -242,7 +263,13 @@ export function ParallaxScroll({ header, headerHeight = 300, title, children, ..
           <RNText numberOfLines={1} style={{ color: t.colors.text, fontSize: 17, fontWeight: "600" }}>{title}</RNText>
         </Animated.View>
       ) : null}
+      {pinned ? (
+        <PressableScale onPress={() => backRef.current?.()} accessibilityLabel="Back" style={{ position: "absolute", top: insets.top + t.spacing.sm, left: t.spacing.md, width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.92)", alignItems: "center", justifyContent: "center" }}>
+          <Ionicons name="chevron-back" size={22} color="#111" />
+        </PressableScale>
+      ) : null}
     </View>
+    </ParallaxHeaderContext.Provider>
   )
 }
 

@@ -24,7 +24,7 @@ const CHECK_TIMEOUT_MS = 90_000
 
 // scripts/build.mjs puts render-worker.js beside the server bundle; from source (dev, tests) the TypeScript file runs through tsx.
 const WORKER_FILE = fileURLToPath(new URL(import.meta.url.endsWith(".js") ? "./render-worker.js" : "./render-worker.ts", import.meta.url))
-const RUNTIME_JS_PATH = process.env.PREVIEW_RUNTIME_JS_PATH || path.join(BACKEND_ROOT, "../frontend/public/preview/runtime.js")
+export const RUNTIME_JS_PATH = process.env.PREVIEW_RUNTIME_JS_PATH || path.join(BACKEND_ROOT, "../frontend/public/preview/runtime.js")
 
 /** Only what the worker needs: none of the API's keys, database URLs or tokens. */
 const workerEnv = (): NodeJS.ProcessEnv => ({ PREVIEW_RUNTIME_JS_PATH: RUNTIME_JS_PATH })

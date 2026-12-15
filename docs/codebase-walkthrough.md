@@ -471,7 +471,11 @@ up on it within about a second, and the app keeps its state:
    `POST /api/device/<id>/errors`, once per distinct error, at most 20 a session, and the red screen still shows.
    Store builds, ZIP and GitHub exports never contain it. They are stored in `device_errors` (`services/device/errors.ts`,
    deduped by message + function) and listed under the QR code in the phone dialog (`phone-errors.tsx`), with a count
-   on the "Open on your phone" button. Not captured: promise rejections nobody handled.
+   on the "Open on your phone" button. A promise rejection nobody handled is caught through the warning React Native's own
+   tracker prints (`console.warn`, `source: "promise"`), so Hermes' tracker is left alone. Every report also says which phone it came
+   from (`device`: window size, font scale, system version, model; `shared/preview/device-info.ts`, stored in
+   `device_errors.device`, latest wins): the list shows "seen on 360×800 Android 14, large text", and "Fix this
+   error" passes the same line to the repair, so a layout bug that only shows on a small phone is repaired for it.
    Each listed error has a **Fix this error** button (`POST /api/projects/:id/device-errors/:errorId/fix`,
    `handleFixDeviceError` in `agent.service.ts`): `locateErrorFile` (`services/device/locate-error.ts`) picks the app
    file the message/stack names, then the same free `repairFile` as a preview crash runs on it. The loop guard is the
@@ -486,7 +490,9 @@ up on it within about a second, and the app keeps its state:
 |---|---|
 | `lib/device/export.ts` | `syncExpoProject` / `exportExpoProject` — writes only the changed files of a project out as a real Expo project under `.device/<id>/`, with the device entry as its `main` and the live preview's asset plugin (`device-assets.js`) beside it |
 | `lib/device/child-env.ts` | `expoChildEnv`: the environment for the Expo/Metro child processes (`build.ts`, `hot.ts`, `lane.ts`). An allowlist (PATH, home/temp dirs, proxy settings, `EXPO_*` except credentials), so the server's database URL, LLM/S3 keys and encryption key are not inherited. `hot.ts` also starts Metro with `--localhost`. Also `METRO_WORKERS` (`DEVICE_METRO_WORKERS`, default 2), passed as `--max-workers` by `build.ts` and `hot.ts`: Metro's default of one worker per core held about 2 GB per process |
-| `lib/device/hot.ts` | Per-project Metro dev server for the live preview (capped, idle-reaped, restarted if its asset base changes), open Fast Refresh sockets, and the device entries to notify. At the cap, or with too little free memory (`memory.ts`), it stops a Metro **no phone is following and nobody used in the last 2 minutes** (one the QR dialog is warming has no phone on it yet); if every one has a phone on it, it throws `LivePreviewBusyError` and the manifest route serves the project's last build instead |
+| `lib/device/hot.ts` | Per-project Metro dev server for the live preview (capped, idle-reaped, restarted if its asset base changes), and open Fast Refresh sockets. At the cap, or with too little free memory (`memory.ts`), it stops a Metro **no phone is following and nobody used in the last 2 minutes** (one the QR dialog is warming has no phone on it yet); for the project next in line it may also stop one **with** a phone that went unused for 3 minutes (marked `released`). Otherwise it throws `LivePreviewBusyError` and the manifest route serves the project's last build instead |
+| `lib/device/queue.ts` | The line for a live preview slot: join (again = "still here"), leave, position, next. `admitWaiting` in `device.service.ts` starts whoever is next when there is room |
+| `lib/device/phones.ts` | The phones connected through the device entry's own socket: `notifyPhones` (reload / new build), and whether one runs the live preview's bundle (`devPhoneHost`), which is how an edit knows to bring a stopped live preview back |
 | `lib/device/memory.ts` | `hasHeadroom`: at least `DEVICE_MIN_FREE_MB` (default 1024) free per `process.availableMemory()` before a Metro or an export starts |
 | `lib/ops/memory-watch.ts` | Once a minute logs `[mem] api rss=… free=… live-previews=… exports=… running, … waiting` (started from `index.ts`), and reports to Sentry (rate-limited) when under 300 MB is free |
 | `lib/device/metro-proxy.ts` | Forwards the phone's bundle/source-map/asset requests to the project's Metro (streamed, gzipped); everything else Metro serves is refused |
@@ -496,9 +502,9 @@ up on it within about a second, and the app keeps its state:
 | `lib/device/device.service.ts` | `refreshDeviceBuild` (debounced: sync into the live Metro, or a full build), starting/warming the live preview, the manifest serving rules (live first, build as fallback) |
 | `lib/device/build.ts` | Runs `expo export` for the one platform picked in the dialog (iPhone/Android, stored in `device_builds.platform`) and uploads its output to S3 in parallel, gzipping the JS bundle — only files whose hash changed since the previous build (`locations.json` maps the rest to where they already are); logs prepare/export/upload timings and how many files were reused; tracks status in the `device_builds` table. `warmDeviceExport` runs one throwaway export after a project's first build so its first QR code isn't a cold export Only `DEVICE_EXPORT_CONCURRENCY` exports (default 1) run at once across all projects (`limiter.ts`); later builds stay "building" until their turn, and Stop on a waiting build just skips it. With too little free memory an export waits up to 2 minutes (then runs anyway); one killed from outside fails with "The server was busy". Metro and exports run at lower CPU priority and, on Linux, `oom_score_adj` 800 (`deprioritize` in `child-env.ts`), so the kernel kills them before the API. |
 | `lib/device/manifest.ts` | Builds the Expo Updates protocol manifests Expo Go opens: the development one for the live preview, and the production one (presigned S3 URLs) for a ready build |
-| `backend/src/routes/projects.routes.ts`, `controllers/device.controller.ts` | Authenticated `GET` / `POST` / `DELETE /api/projects/:id/device-build` (status, start for `android` or `ios`, stop) |
+| `backend/src/routes/projects.routes.ts`, `controllers/device.controller.ts` | Authenticated `GET` / `POST` / `DELETE /api/projects/:id/device-build` (status, start for `android` or `ios`, stop), and `POST .../device-build/live` (resume a live preview that made way) |
 | `backend/src/routes/device.routes.ts`, `controllers/device.controller.ts` | **Public, unauthenticated**: `GET /api/device/:id/manifest` (what Expo Go actually fetches) and `GET /api/device/:id/metro/*` (the live preview's bundle and assets). The WebSockets `/hot` and `/api/device/:id/live` are attached to the HTTP server in `lib/device/live-socket.ts` |
-| `components/workspace/expo-qr.tsx` | The "Test on your phone" dialog: triggers a build, follows its status over SSE (`useProjectStatusStream`), renders the QR as soon as the manifest URL is available: the live preview's first bundle being built (the backend publishes a `device_builds` event on the status stream when that happens, since no build row changes) or the production build being ready. The fallback `expo export` waits (up to 90 s) for a starting live preview to finish its first bundle, and Metro's transform cache lives in `.device/_cache/metro` (`METRO_CACHE_DIR`, via `EXPO_METRO_CACHE_OUTPUT_DIR`) so it survives reboots |
+| `components/workspace/expo-qr.tsx` | The "Test on your phone" dialog: triggers a build, follows its status over SSE (`useProjectStatusStream`), renders the QR as soon as the manifest URL is available: the live preview's first bundle being built (the backend publishes a `device_builds` event on the status stream when that happens, since no build row changes) or the production build being ready. While the project waits in line (polling every 10 s) the QR opens the last production build, and a note gives the position, or a **Resume** button when its live preview made way for another project; that build shows an "Update ready" alert for every newer one. The fallback `expo export` waits (up to 90 s) for a starting live preview to finish its first bundle, and Metro's transform cache lives in `.device/_cache/metro` (`METRO_CACHE_DIR`, via `EXPO_METRO_CACHE_OUTPUT_DIR`) so it survives reboots |
 
 **Still around, not currently reachable from the dialog**: `lib/device/lane.ts` (a local
 Metro/`expo start` child process per project), `scripts/device-preview.ts` (its CLI entry
@@ -971,7 +977,7 @@ flowchart TD
 | `backend/scripts/seed-image-library.ts` | Offline bulk import of photos into ImageKit and `image_library` |
 | `lib/imagekit/index.ts` | ImageKit client: credentials from env, prompt-to-transformation parsing (`parsePromptToTransformations`), URL building, uploads (a simulated URL when no private key is set; `uniqueFileName: false` keeps the exact file name) |
 | `lib/imagekit/generate.ts` | `generateWithCloudflare` (FLUX.1 schnell; `ImageQuotaError` when the daily free allowance is used up) and `generateAiImage` for the canvas editor (Cloudflare when configured, else pollinations.ai) |
-| `lib/app-project/kit-media.ts` | The kit's `Photo`, plus `MediaCard` and `Hero`, draw the theme gradient under every photo and retry a still-being-generated one (new `?r=N` each time, because the CDN caches a 404 for about half a minute) |
+| `lib/app-project/kit-media.ts` | `Hero` (`title` is optional, so a detail screen shows its title once): an edge-to-edge one (`rounded={false}`) that is the first thing on a `Screen`/`ListScreen` lifts itself through the top padding (`ScreenTopContext`, from `kit.ts`) so the photo runs under the status bar to the top of the phone, and its back button measures where the Hero sits and drops by the status-bar inset. In a `ParallaxScroll` header (`motion.ts`) the Hero hands its back action to the button `ParallaxScroll` keeps pinned while the header scrolls away (`ParallaxHeaderContext`), and keeps its text above the sheet that climbs over the header's bottom. The kit's `Photo`, plus `MediaCard` and `Hero`, draw the theme gradient under every photo and retry a still-being-generated one (new `?r=N` each time, because the CDN caches a 404 for about half a minute) |
 | `backend/src/routes/imagekit.routes.ts`, `controllers/imagekit.controller.ts` | `POST /api/imagekit/generate`, `/transform`, `/upload` |
 | `components/workspace/element-editor/image-section.tsx` | The editor UI that calls those three routes and saves the result as an `imageSrc` edit |
 
@@ -1366,10 +1372,25 @@ A fixed rule list, in order:
    scrolling `Screen` or any `ListScreen`: `Hero rounded={false}` and `HScroll` bleed to the
    edges themselves through the kit's screen-margin context, so every section keeps one
    margin) and `layout_keyboard`
-   (`KeyboardAvoidingView`/`SafeAreaView` in a screen, except inside a `Modal`). Like the
+   (`KeyboardAvoidingView`/`SafeAreaView` in a screen, except inside a `Modal`). The
+   responsive rules keep a screen working from 320 to 430pt wide: `layout_fixed_width`
+   (a numeric `width`/`minWidth` over 300 in a style object), `layout_dimensions`
+   (`Dimensions.get` in a screen: use `useLayout()`), `layout_inset_literal`
+   (`paddingTop`/`top`/`bottom`... set to 54, 47, 44 or 34 in a screen),
+   `layout_font_literal` (a numeric `fontSize`: use a `Text` variant) and
+   `layout_scrim_top` (a `LinearGradient` styled with both `top` and `height` as
+   percentages, which paints only a band: pin it with `bottom: 0`). Like the
    other policy rules only an *added* violation blocks a file, and the message names the fix
    so the repair loop can act on it. `eval/score-app.ts` runs the same check over built
    screens (a violation is an eval miss) and counts screens on `ListScreen`.
+11. **Responsive layout** (`gates/responsive.ts`, `responsive-measure.ts`, `responsive_*`) — the
+   same screens opened in Chromium at 360 and 375pt and at 393pt with large text, reporting
+   `responsive_overflow`, `responsive_clipped`, `responsive_under_bar`, `responsive_overlap` (text mostly hidden behind a box that scrolls with it, found by hit-testing the text) and `responsive_broken_word` (a word split across two lines; measured with slightly widened letters because the page has no network and lays text out in a narrower system font) with the phone size and
+   the measured amount, so the repair loop can say "on a 360pt-wide phone 'Brown Butter Squash
+   Pasta' runs 22pt past the edge". Only a problem the edit added blocks (the base workspace is
+   audited too, cached by a hash of the layout files). Shares the in-memory backend with the
+   jsdom render gate through `render-host.ts`. See architecture.md for the sandbox, the budget and
+   when it steps aside.
 
 ### Typecheck gate (`lib/verify/gates/typecheck.ts`)
 Runs in a worker thread (`typecheck-worker.ts`, logic in `typecheck-core.ts`), so a
@@ -1491,6 +1512,10 @@ such as `onPrimary`; the corner style to every theme), regenerates `theme/themes
 `app.json`, and commits one version. The package keeps its hash, so the next build doesn't
 treat it as a design change. Before this route existed such a request went through the
 planner and rebuilt every screen.
+
+Picking another theme in the switcher only changes `themes.activeId` on the stored doc (no version).
+`workspaceFromDoc` puts that choice into the app's `theme/themes.json` whenever the files are read, so the phone
+preview, exports and published apps open with it. A theme the person picked *inside* the running app is saved on that device and wins over it.
 
 ---
 
@@ -1645,6 +1670,16 @@ into every project by `platform-kits.ts`: `kit.ts` (the primitives above),
 `kit-tokens.ts` (`useTokens()`: the type scale, layered `boxShadow` strings and
 gradients derived from the active theme). A screen is four regions, and the kit owns the arithmetic for all of them (safe areas, the tab bar, the keyboard): `Screen` takes a `header` (the fixed top: back button, title, search, chips, which never scrolls), a `footer` (the fixed bottom bar: a `StickyCTA`, a submit `Button`, a composer; it rises with the keyboard), a `fab` for the one floating action (it pads the content so nothing hides under it) and a `dock`. `scroll={false}` with `padded={false}` is a full-bleed body (a `ParallaxScroll`, a map). A list of records is a `ListScreen` instead: the same frame, but the body *is* the FlatList (or SectionList with `sections`), so it is the only thing that scrolls and fills the height under the header; it also owns the empty state (centred), skeleton rows while `loading`, `numColumns` grids, `inverted` chats, pull to refresh and `ListHeaderComponent` for content that should scroll away (a hero). `SearchField` is the shared search box. Both share one frame helper in `kit.ts` (`useFrame`), and a `StickyCTA` inside a `footer` drops its own bar chrome through `FooterContext`. Beyond that, it also takes a `dock` prop for a persistent bar several main screens share (a mini audio player): `Screen` docks it just above the tab bar with the screen margin on both sides and reserves room under the content, so the generic position is owned by the kit and the coder never picks a `bottom` number (CRAFT_RULES says to write such a bar once as a shared component); `Hero` takes `onBack` (a back button on a white circle, visible on any photo); `MediaCard` takes `overlay` (a price chip on the photo) and shows a tinted tile when it has no image. Tokens live in the kit rather than `@/theme`
 so an app built before they existed picks them up with the normal kit resync.
+
+**Responsive by construction.** `useLayout()` (in `kit-tokens.ts`, exported from `@/kit`)
+returns the window's `width`/`height`, a `size` (`compact` under 360pt, `regular` to 413,
+`large` from 414), `contentWidth` (capped at 480 minus the screen margins) and
+`columns(minTile)`. `Screen` and `ListScreen` centre their content at a 480pt maximum, so a
+tablet shows phone width; `ListScreen numColumns="auto"` fits tiles of `minTileWidth`;
+`MediaCard width="70%"` is a share of `contentWidth`; `Hero` defaults to 0.72 of the width
+(220-340) and its title shrinks to fit; `StatHero` sizes the day dots and the number from
+the card width and divides out the system font scale. Kit `Text` caps font growth
+(titles 1.3, body 1.6).
 
 **Fonts.** The planner always picks a `design.fontPairing` from the curated set in
 `shared/app-project/fonts.ts` (`inter`, `jakarta`, `manrope`, `grotesk` = Space Grotesk,

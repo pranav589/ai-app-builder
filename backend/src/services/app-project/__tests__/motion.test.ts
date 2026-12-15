@@ -142,6 +142,11 @@ describe("platformKitUpdates", () => {
     expect(updates[MOTION_LEVEL_PATH]).toBe(motionLevelSource("subtle"))
   })
 
+  it("updates an old theme module but keeps its storage key", () => {
+    const files = { ...workspace().files, "theme/index.tsx": 'const KEY = "app:my-app:theme"\nold' }
+    expect(platformKitUpdates(files)["theme/index.tsx"]).toContain('const KEY = "app:my-app:theme"')
+  })
+
   it("never overwrites the project's own motion level", () => {
     const files = { ...workspace().files, [MOTION_LEVEL_PATH]: motionLevelSource("bold") }
     expect(platformKitUpdates(files)[MOTION_LEVEL_PATH]).toBeUndefined()

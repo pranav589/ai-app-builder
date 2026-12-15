@@ -1,0 +1,86 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { beforeAll, describe, expect, it } from "vitest"
+import { responsiveGate } from "@/lib/verify/gates/responsive"
+import { baseWorkspace } from "../../app-project/__tests__/test-workspace"
+
+// These drive a real Chromium (CHROMIUM_PATH, Playwright's own, or an installed Chrome) and are skipped without one.
+process.env.RESPONSIVE_GATE = "on"
+
+const screen = (row: string) => `import { View } from "react-native"
+import { Screen, Text } from "@/kit"
+
+export default function Home() {
+  return (
+    <Screen>
+      <Text variant="title">Plan</Text>
+      ${row}
+    </Screen>
+  )
+}
+`
+const row = (width: number) => `<View style={{ width: ${width}, height: 40, backgroundColor: "#ddd" }}><Text>Fixed row</Text></View>`
+
+let available = false
+beforeAll(async () => {
+  const r = await responsiveGate(baseWorkspace(screen(row(100))))
+  available = !r.diagnostics.some((d) => d.code === "responsive_skipped")
+}, 60000)
+
+const codes = async (code: string, base?: string) => {
+  const r = await responsiveGate(baseWorkspace(code), ["app/home.tsx"], undefined, base === undefined ? undefined : baseWorkspace(base))
+  return { ok: r.ok, codes: r.diagnostics.map((d) => d.code), messages: r.diagnostics.map((d) => d.message) }
+}
+
+describe("responsive gate", () => {
+  it("flags a row wider than a small phone, at the smallest phone it overflows", async (ctx) => {
+    if (!available) return ctx.skip()
+    const r = await codes(screen(row(380)))
+    expect(r.ok).toBe(false)
+    expect(r.codes).toContain("responsive_overflow")
+    expect(r.messages.join(" ")).toContain("360pt-wide Android phone")
+  }, 60000)
+
+  it("passes a row that fits the narrowest phone", async (ctx) => {
+    if (!available) return ctx.skip()
+    expect((await codes(screen(row(300)))).ok).toBe(true)
+  }, 60000)
+
+  it("lets through an overflow that was already there before the edit", async (ctx) => {
+    if (!available) return ctx.skip()
+    const wide = screen(row(380))
+    expect((await codes(wide.replace("Plan", "Plans"), wide)).ok).toBe(true)
+  }, 60000)
+
+  it("flags text cut off by a box with a fixed height and hidden overflow", async (ctx) => {
+    if (!available) return ctx.skip()
+    const r = await codes(screen(`<View style={{ height: 10, overflow: "hidden" }}><Text variant="heading">Cut off heading</Text></View>`))
+    expect(r.codes).toContain("responsive_clipped")
+  }, 60000)
+
+  it("flags text hidden behind a card pulled up over it, but not a card placed below it", async (ctx) => {
+    if (!available) return ctx.skip()
+    const hidden = `<View style={{ height: 60 }}><Text variant="heading">Covered title</Text></View><View style={{ marginTop: -60, backgroundColor: "#ffffff", padding: 12 }}><Text>Card</Text></View>`
+    const r = await codes(screen(hidden))
+    expect(r.codes).toContain("responsive_overlap")
+    expect(r.messages.join(" ")).toContain("Covered title")
+    const beside = `<View style={{ height: 60 }}><Text variant="heading">Plain title</Text></View><View style={{ backgroundColor: "#ffffff", padding: 12 }}><Text>Card</Text></View>`
+    expect((await codes(screen(beside))).codes).not.toContain("responsive_overlap")
+  }, 60000)
+
+  it("flags a word that breaks across two lines in a narrow box, but not words that wrap between words", async (ctx) => {
+    if (!available) return ctx.skip()
+    const r = await codes(screen(`<View style={{ width: 50 }}><Text>Breakfast</Text></View>`))
+    expect(r.codes).toContain("responsive_broken_word")
+    expect(r.messages.join(" ")).toContain("Breakfast")
+    expect((await codes(screen(`<View style={{ width: 120 }}><Text>Soup and salad with bread</Text></View>`))).codes).not.toContain("responsive_broken_word")
+  }, 60000)
+
+  it("finds nothing wrong with the kit's own components (the parity fixture) at any phone size", async (ctx) => {
+    if (!available) return ctx.skip()
+    const ws = baseWorkspace(`import ParityHome from "@/components/ParityHome"\nexport default function Home() {\n  return <ParityHome />\n}\n`)
+    ws.files["components/ParityHome.tsx"] = readFileSync(join(__dirname, "../../../../eval/fixtures/parity-home.tsx.txt"), "utf8")
+    const r = await responsiveGate(ws, ["app/home.tsx"])
+    expect(r.diagnostics.map((d) => `${d.code}: ${d.message}`)).toEqual([])
+  }, 60000)
+})

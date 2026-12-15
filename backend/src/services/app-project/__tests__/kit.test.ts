@@ -1,40 +1,13 @@
 import { describe, expect, it } from "vitest"
-import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
-import { fallbackThemes } from "@app/shared/app-runtime/theme"
-import { platformFiles } from "@/lib/app-project/templates"
 import { KIT_PATH, KIT_SOURCE } from "@/lib/app-project/kit"
 import { KIT_EXPORTS, KIT_PROPS_REFERENCE, PLATFORM_KIT_FILES, platformKitUpdates } from "@/lib/app-project/platform-kits"
 import { fontsSource } from "@app/shared/app-project/fonts"
+import { fallbackThemes } from "@app/shared/app-runtime/theme"
+import { platformFiles } from "@/lib/app-project/templates"
+import { baseWorkspace, data, plan } from "./test-workspace"
 import { typecheckGate } from "@/lib/verify/gates/typecheck"
 import { describeScreenLayout, renderGate } from "@/lib/verify/gates/render"
-import type { AppPlan } from "@app/shared/agent/types"
 import type { Workspace } from "@app/shared/verify/types"
-
-const plan: AppPlan = {
-  appName: "Test App",
-  summary: "A test app.",
-  targetUsers: "Testers.",
-  coreFeatures: ["Habits"],
-  navigation: "A single tab.",
-  design: {
-    style: "Clean",
-    primaryColor: "#4f46e5",
-    accentColor: "#f59e0b",
-    backgroundColor: "#f6f7f9",
-    surfaceColor: "#ffffff",
-    textColor: "#111111",
-    cornerRadius: "soft",
-    typography: "System",
-  },
-  screens: [{ id: "home", name: "Home", purpose: "Show habits", keyElements: [], navigatesTo: [], presentation: "tab" }],
-}
-
-const data = normalizeDataModel({ collections: [], settings: {}, user: { name: "Alex", email: "alex@example.com" } }, "test-hash")
-
-function baseWorkspace(screenCode: string): Workspace {
-  const files = platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, data)
-  return { files: { ...files, ...PLATFORM_KIT_FILES, "app/home.tsx": screenCode } }
-}
 
 describe("KIT_SOURCE", () => {
   it("defines the full component set", () => {
@@ -158,6 +131,31 @@ export default function Home() {
     const ws = baseWorkspace(code)
     const r = await typecheckGate(ws, undefined, "kit-test-media")
     expect(r.diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
+  }, 20000)
+
+  it("type-checks and mounts the responsive pieces: useLayout, a percentage card width, an auto grid", async () => {
+    const code = `import { ListScreen, MediaCard, HScroll, Text, useLayout } from "@/kit"
+
+type Row = { id: string; name: string }
+
+export default function Home() {
+  const layout = useLayout()
+  const cols: number = layout.columns(140)
+  return (
+    <ListScreen
+      numColumns="auto"
+      minTileWidth={150}
+      data={[{ id: "a", name: "Flour" }, { id: "b", name: "Sugar" }]}
+      keyExtractor={(r: Row) => r.id}
+      ListHeaderComponent={<HScroll><MediaCard title={layout.size + cols} width="70%" /></HScroll>}
+      renderItem={(r: Row) => <Text>{r.name}</Text>}
+    />
+  )
+}
+`
+    const ws = baseWorkspace(code)
+    expect((await typecheckGate(ws, undefined, "kit-test-responsive")).diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
   }, 20000)
 

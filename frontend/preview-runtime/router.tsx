@@ -671,15 +671,16 @@ export function NativeTabs({
               void native.Haptics.selectionAsync()
               router.push(route!.pathname)
             }}
-            style={{ flex: 1, height: ios ? 52 : 64, alignItems: "center", justifyContent: "center", gap: 2, borderRadius: 26 }}
+            style={{ flex: 1, height: ios ? 52 : 64, alignItems: "center", justifyContent: "center", gap: ios ? 2 : 4, borderRadius: 26 }}
           >
             <RN.View
               style={
-                !ios && focused
-                  ? { paddingHorizontal: 18, paddingVertical: 4, borderRadius: 16, backgroundColor: t.colors.primarySoft }
-                  : ios && focused
+                // Material 3 navigation bar: a 64 x 32 indicator pill behind a 24 icon, label 4 below it.
+                !ios
+                  ? { width: 64, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: focused ? t.colors.primarySoft : "transparent" }
+                  : focused
                     ? { paddingHorizontal: 18, paddingVertical: 2, borderRadius: 18, backgroundColor: t.dark ? "rgba(255,255,255,0.10)" : "rgba(0,0,0,0.05)" }
-                    : { paddingHorizontal: 18, paddingVertical: ios ? 2 : 4 }
+                    : { paddingHorizontal: 18, paddingVertical: 2 }
               }
             >
               <Icon name={nativeIconName(spec.icon, focused)} size={ios ? 24 : 24} color={color} />
@@ -707,7 +708,7 @@ export function NativeTabs({
           </ErrorBoundary>
         </InsetsContext.Provider>
       </RN.View>
-      <RN.View style={{ paddingBottom: ios ? INSETS.bottom - 8 : INSETS.bottom - 14, paddingTop: ios ? 6 : 0, backgroundColor: ios ? "transparent" : (backgroundColor ?? t.colors.surface) }}>{bar}</RN.View>
+      <RN.View style={{ paddingBottom: ios ? Math.max(0, INSETS.bottom - 8) : INSETS.bottom, paddingTop: ios ? 6 : 0, backgroundColor: ios ? "transparent" : (backgroundColor ?? t.colors.surface) }}>{bar}</RN.View>
     </RN.View>
   )
 }

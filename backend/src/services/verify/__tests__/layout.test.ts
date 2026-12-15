@@ -52,6 +52,43 @@ describe("layout gate", () => {
     expect(codes(abs, "components/Card.tsx")).not.toContain("layout_absolute")
   })
 
+  describe("responsive rules", () => {
+    const rn = `import { Screen } from "@/kit"\nimport { View, Text } from "react-native"\nimport { LinearGradient } from "expo-linear-gradient"`
+    const view = (style: string) => screen(`<Screen><View style={${style}} /></Screen>`, rn)
+
+    it("flags a fixed width wider than a small phone, not a narrow one or a maxWidth", () => {
+      expect(codes(view(`{ width: 340 }`))).toContain("layout_fixed_width")
+      expect(codes(view(`{ minWidth: 320 }`))).toContain("layout_fixed_width")
+      expect(codes(view(`{ width: 160 }`))).not.toContain("layout_fixed_width")
+      expect(codes(view(`{ maxWidth: 480 }`))).not.toContain("layout_fixed_width")
+    })
+
+    it("flags Dimensions.get in a screen, not in a component", () => {
+      const code = screen(`<Screen><Text>{Dimensions.get("window").width}</Text></Screen>`, `import { Screen } from "@/kit"\nimport { Dimensions, Text } from "react-native"`)
+      expect(codes(code)).toContain("layout_dimensions")
+      expect(codes(code, "components/Card.tsx")).not.toContain("layout_dimensions")
+    })
+
+    it("flags an inset copied from one phone, not an ordinary padding", () => {
+      expect(codes(view(`{ paddingTop: 54 }`))).toContain("layout_inset_literal")
+      expect(codes(view(`{ bottom: 34 }`))).toContain("layout_inset_literal")
+      expect(codes(view(`{ paddingTop: 16 }`))).not.toContain("layout_inset_literal")
+      expect(codes(view(`{ paddingTop: 54 }`), "components/Card.tsx")).not.toContain("layout_inset_literal")
+    })
+
+    it("flags a hand-written fontSize, not a type variant", () => {
+      expect(codes(view(`{ fontSize: 18 }`))).toContain("layout_font_literal")
+      expect(codes(view(`{ fontSize: 18 }`), "components/Card.tsx")).toContain("layout_font_literal")
+      expect(codes(view(`{ flex: 1 }`))).not.toContain("layout_font_literal")
+    })
+
+    it("flags a scrim placed by top and height percentages, not one pinned to the bottom", () => {
+      const grad = (style: string) => screen(`<Screen><LinearGradient colors={["#0000", "#000"]} style={${style}} /></Screen>`, rn)
+      expect(codes(grad(`{ position: "absolute", top: "25%", height: "75%", left: 0, right: 0 }`))).toContain("layout_scrim_top")
+      expect(codes(grad(`{ position: "absolute", bottom: 0, height: "75%", left: 0, right: 0 }`))).not.toContain("layout_scrim_top")
+    })
+  })
+
   it("requires the root to be Screen or ListScreen", () => {
     const v = `import { Screen } from "@/kit"\nimport { View } from "react-native"`
     expect(codes(screen(`<View style={{ flex: 1 }}><Screen><Text>x</Text></Screen></View>`, v))).toContain("layout_root")

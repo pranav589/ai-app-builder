@@ -10,6 +10,7 @@ import { dataBoundaryDiagnostics, dataLayerOf } from "./data-boundary"
 import { layoutDiagnostics } from "./layout"
 import { loadingStateDiagnostics } from "./loading-state"
 import { secretDiagnostics } from "./secrets"
+import { parityDiagnostics } from "./parity"
 
 const MAX_LINES = 300
 
@@ -145,6 +146,7 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
     if (layer) diagnostics.push(...loadingStateDiagnostics(file, code, base?.files[file]))
     diagnostics.push(...layoutDiagnostics(file, code, base?.files[file]))
     diagnostics.push(...secretDiagnostics(file, code))
+    diagnostics.push(...parityDiagnostics(file, code))
 
     if (file.startsWith("app/") && !/export\s+default\b/.test(code))
       diagnostics.push({ gate: "policy", code: "missing_default_export", severity: "error", file, message: "The file must have a default export (the screen component)." })

@@ -151,12 +151,13 @@ const KEY = ${JSON.stringify(`app:${appSlug}:theme`)}
 const Ctx = React.createContext<{ theme: Theme; setTheme: (id: string) => void }>({ theme: themes[0], setTheme: () => {} })
 
 export function ThemeProvider({ children }: { children?: React.ReactNode }) {
-  const [id, setId] = React.useState<string>(pkg.activeId)
+  // Only a theme picked inside the app is state. The app's default is read on every render, so changing it updates a running preview.
+  const [picked, setPicked] = React.useState<string | null>(null)
   React.useEffect(() => {
-    AsyncStorage.getItem(KEY).then((v) => v && setId(v))
+    AsyncStorage.getItem(KEY).then((v) => v && setPicked(v))
   }, [])
-  const theme = themes.find((t) => t.id === id) ?? themes[0]
-  const value = React.useMemo(() => ({ theme, setTheme: (next: string) => { setId(next); AsyncStorage.setItem(KEY, next) } }), [theme])
+  const theme = themes.find((t) => t.id === picked) ?? themes.find((t) => t.id === pkg.activeId) ?? themes[0]
+  const value = React.useMemo(() => ({ theme, setTheme: (next: string) => { setPicked(next); AsyncStorage.setItem(KEY, next) } }), [theme])
   return React.createElement(Ctx.Provider, { value }, children)
 }
 

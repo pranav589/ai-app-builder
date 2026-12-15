@@ -37,7 +37,15 @@ export function QrPattern({ text, className }: { text: string; className?: strin
 }
 
 type BuildStatus = "none" | "building" | "ready" | "failed"
-type Build = { status: BuildStatus; platform?: BuildPlatform; error?: string | null; stale?: boolean; live?: boolean; manifestUrl?: string | null }
+type Build = { status: BuildStatus; platform?: BuildPlatform; error?: string | null; stale?: boolean; live?: boolean; manifestUrl?: string | null; /** Place in line for a live preview (1 = next). */ queuePosition?: number; /** The live preview made way for another project while this one was idle. */ released?: boolean }
+
+/** While waiting in line: keeps the place (the backend drops a project that stops asking) and the position current. */
+const QUEUE_POLL_MS = 10_000
+
+const ordinal = (n: number) => {
+  const teens = n % 100 >= 11 && n % 100 <= 13
+  return `${n}${(!teens && { 1: "st", 2: "nd", 3: "rd" }[n % 10]) || "th"}`
+}
 
 /**
  * Phase 10b's hosted device preview (app/api/projects/[projectId]/device-build): follows
@@ -55,6 +63,9 @@ function useDeviceBuild(projectId: string, active: boolean) {
     queryKey: ["device-build", projectId],
     queryFn: async () => (await apiClient.get<Build>(endpoint)).data,
     enabled: active,
+    refetchInterval: (query) => (query.state.data?.queuePosition ? QUEUE_POLL_MS : false),
+    // People switch tabs while they wait; that mustn't cost them their place.
+    refetchIntervalInBackground: true,
   })
 
   const startMutation = useMutation({
@@ -63,6 +74,12 @@ function useDeviceBuild(projectId: string, active: boolean) {
       if (data) queryClient.setQueryData(["device-build", projectId], data)
     },
     onError: (err) => setCustomError(getApiErrorMessage(err)),
+  })
+
+  const resumeMutation = useMutation({
+    mutationFn: async () => (await apiClient.post<Build>(`${endpoint}/live`)).data,
+    onSuccess: (data) => queryClient.setQueryData(["device-build", projectId], data),
+    onError: (err) => setCustomError(getApiErrorMessage(err, "Couldn't start the live preview.")),
   })
 
   const stopMutation = useMutation({
@@ -80,6 +97,11 @@ function useDeviceBuild(projectId: string, active: boolean) {
     loaded: buildQuery.isSuccess,
     busy: startMutation.isPending,
     stopping: stopMutation.isPending,
+    resuming: resumeMutation.isPending,
+    resume: () => {
+      setCustomError(null)
+      resumeMutation.mutate()
+    },
     stop: () => {
       setCustomError(null)
       stopMutation.mutate()
@@ -104,12 +126,14 @@ export function ExpoQrDialog({
   /** Starts "Fix this error" for one reported error; the outcome is posted in the chat. */
   onFix: (errorId: number, message: string) => void
 }) {
-  const { build, loaded, busy, stopping, stop, error, start } = useDeviceBuild(projectId, open)
+  const { build, loaded, busy, stopping, stop, resuming, resume, error, start } = useDeviceBuild(projectId, open)
   const building = build.status === "building"
   // A build holds one platform only, so a phone of the other kind needs its own build.
   const [platform, setPlatform] = React.useState<BuildPlatform>("android")
   // A live preview serves either platform; a finished build holds only the one it was made for.
   const url = build.manifestUrl && (build.live || (build.status === "ready" && build.platform === platform)) ? build.manifestUrl : null
+  // No live preview for now: the last build is shown instead, so nobody has to wait to see their app.
+  const waiting = !build.live && Boolean(build.queuePosition || build.released)
   const [copied, setCopied] = React.useState(false)
 
   // Opening the dialog is the request for a QR: show the phone's existing build, or start one,
@@ -119,9 +143,10 @@ export function ExpoQrDialog({
     if (!open) checked.current = false
     if (!open || !loaded || checked.current) return
     checked.current = true
+    if (build.released) resume()
     if (build.platform) setPlatform(build.platform)
     if (build.status === "none" || (build.status === "ready" && build.stale)) start(build.platform ?? platform)
-  }, [open, loaded, build, platform, start])
+  }, [open, loaded, build, platform, start, resume])
 
   React.useEffect(() => {
     if (!copied) return
@@ -135,7 +160,9 @@ export function ExpoQrDialog({
         'Open Expo Go, tap "Enter URL manually", and paste the link below.',
         build.live
           ? "Made changes? They show up on your phone by themselves."
-          : "Made changes? If your phone doesn't update by itself, it tells you when they are ready. Then close it and reopen it from Expo Go.",
+          : waiting
+            ? "Made changes? A message on your phone tells you when they're ready. Then close the app and open it again."
+            : "Made changes? If your phone doesn't update by itself, it tells you when they are ready. Then close it and reopen it from Expo Go.",
       ]
     : [
         building
@@ -199,6 +226,21 @@ export function ExpoQrDialog({
             ))}
           </ol>
         </div>
+
+        {waiting && (
+          <div className="flex min-w-0 items-center gap-3 rounded-(--r-md) border border-border bg-muted/50 p-3 text-xs text-muted-foreground" role="status">
+            <p className="min-w-0 flex-1">
+              {build.queuePosition
+                ? `Instant updates are busy right now, and you're ${ordinal(build.queuePosition)} in line. You can use your app meanwhile. Keep this open, and scan again when this message goes away.`
+                : "Instant updates paused because you hadn't made changes for a while and someone else was waiting."}
+            </p>
+            {build.released && (
+              <Button size="sm" variant="outline" className="shrink-0" disabled={resuming} onClick={resume}>
+                {resuming ? <Loader2 className="animate-spin" /> : <Play />} Resume
+              </Button>
+            )}
+          </div>
+        )}
 
         <div className="flex min-w-0 w-full items-center gap-2 rounded-(--r-md) border border-border bg-muted/50 p-1 pl-3">
           <Smartphone className="size-4 shrink-0 text-muted-foreground" />

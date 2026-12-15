@@ -83,8 +83,13 @@ function rootLayoutFile(m: AppManifest, connected: boolean): string {
   // for a frame while a screen is pushed or popped.
   const stackComponent = `function RootStack() {
   const t = useTheme()
+  // Native chrome (tab bar, status bar, dialogs) follows the phone's light/dark setting unless told otherwise; the app's theme should decide, or a cream app on a dark-mode phone gets a dark tab bar and status icons it can't read.
+  useEffect(() => {
+    Appearance.setColorScheme(t.dark ? "dark" : "light")
+  }, [t.dark])
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: t.colors.background }}>
+      <StatusBar style={t.dark ? "light" : "dark"} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.colors.background } }}>
 ${modals.map((id) => `        <Stack.Screen name="${id}" options={{ presentation: "modal" }} />`).join("\n")}
       </Stack>
@@ -96,6 +101,9 @@ ${modals.map((id) => `        <Stack.Screen name="${id}" options={{ presentation
   // time any screen uses React Query (lib/api.ts, written by the
   // backend-conversion step alongside the connected screens themselves).
   return `${GENERATED_HEADER}import { Stack } from "expo-router"
+import { StatusBar } from "expo-status-bar"
+import { useEffect } from "react"
+import { Appearance } from "react-native"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
 import { SafeAreaProvider } from "react-native-safe-area-context"
 import { ThemeProvider, useTheme } from "@/theme"
@@ -120,7 +128,7 @@ import { useTheme } from "@/theme"
 export default function TabsLayout() {
   const t = useTheme()
   return (
-    <NativeTabs tintColor={t.colors.primary}>
+    <NativeTabs tintColor={t.colors.primary} backgroundColor={t.colors.surface} indicatorColor={t.colors.primarySoft} iconColor={{ default: t.colors.textMuted, selected: t.colors.primary }} labelStyle={{ default: { color: t.colors.textMuted }, selected: { color: t.colors.primary } }}>
 ${m.navigation.tabs
   .map((id) => {
     const i = iconOf(m.screens[id])
