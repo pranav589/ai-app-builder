@@ -21,6 +21,22 @@ describe("KIT_SOURCE", () => {
     for (const name of expected) expect(KIT_EXPORTS).toContain(name)
   })
 
+  it("offsets the floating action, the dock and the list end by the tab-aware clearance, never the raw bottom inset", () => {
+    // The raw inset is the Android navigation bar, which the native tab bar already sits above: using it lifts the button a bar too high.
+    expect(KIT_SOURCE).not.toMatch(/bottom[^\n]*insets\.bottom/)
+    expect(KIT_SOURCE).toMatch(/const clearance = Math\.max\(0, insets\.bottom - below\)/)
+  })
+
+  it("lifts a screen with the keyboard events, never useAnimatedKeyboard, measuring the clearance on a view the keyboard never resizes", () => {
+    // Edge-to-edge Android does not resize the window for the keyboard. A one-step padding (KeyboardAvoidingView) makes the footer jump, and measuring below on the lifted view makes the clearance flip while the keyboard opens.
+    // useAnimatedKeyboard rewrites the Android window insets and resets them on unmount, which doubled the native tab bar after a tab change.
+    expect(KIT_SOURCE).not.toMatch(/useAnimatedKeyboard/)
+    expect(KIT_SOURCE).toMatch(/Keyboard\.addListener\(/)
+    expect(KIT_SOURCE).not.toMatch(/KeyboardAvoidingView/)
+    expect(KIT_SOURCE).toMatch(/<View ref=\{rootRef\} onLayout=\{measureBelow\}/)
+    expect(KIT_SOURCE).not.toMatch(/<View ref=\{rootRef\} onLayout=\{measureBelow\} style=\{\{ flex: 1, backgroundColor/)
+  })
+
   it("extracts a non-empty props reference bounded by the region markers", () => {
     expect(KIT_PROPS_REFERENCE).toContain("export type ButtonProps")
     expect(KIT_PROPS_REFERENCE).not.toContain("#region")
