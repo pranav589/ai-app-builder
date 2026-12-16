@@ -26,6 +26,7 @@ import { commitSnapshot } from "@/lib/versions/store"
 import { refreshDeviceBuild } from "../device/device.service"
 import { loadProject } from "./history"
 import type { LiveRun } from "./registry"
+import { waiveRun } from "../usage/context"
 
 const say = (run: LiveRun | null, text: string) => run?.emit({ type: "status", text })
 
@@ -97,6 +98,7 @@ export async function convertBackend(run: LiveRun | null, projectId: string, dir
 
     const result = await runChange(ws, prompt, conversionCoderAdapter, { extraGates: [uiFreezeGate], projectKey: projectId })
     if (result.state === "needs_user") {
+      waiveRun()
       console.warn(`[backend-conversion] ${projectId} (${direction}) didn't verify: ${result.message}`)
       message = `Some screens couldn't be converted automatically (${result.message}). You can ask to fix them from the chat.`
     } else {

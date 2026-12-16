@@ -9,7 +9,7 @@ import { repairPrompt } from "./prompts"
 import { parseReply } from "./protocol"
 import { describeToolCalls, toolCallsToChangeSet, type ToolCallLog } from "./tools"
 import { logTiming } from "../timing"
-import { withUsageContext } from "../usage/context"
+import { currentUsageContext, withUsageContext } from "../usage/context"
 
 export const MAX_REPAIRS = 3
 
@@ -135,6 +135,11 @@ export async function runChange(base: Workspace, userPrompt: string, model: Mode
       out.modelMs + gatesMs,
       `model=${out.modelMs}ms gates=${Math.round(gatesMs)}ms [${verdict.results.map((r) => `${r.gate}=${Math.round(r.ms)}ms${r.ok ? "" : "!"}`).join(" ")}] ${verdict.ok ? "ok" : `failed_at=${verdict.failedAt}`}`
     )
+    // The only record of why a build failed: the person just sees that it did.
+    if (diagnostics) {
+      const { screenId } = currentUsageContext()
+      console.warn(`[verify ${opts.projectKey ?? "-"}]${screenId ? ` screen ${screenId}` : ""} attempt ${n} failed at ${verdict.failedAt}:\n${diagnostics}`)
+    }
     attempts.push({
       n,
       modelMs: out.modelMs,

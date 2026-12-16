@@ -49,7 +49,7 @@ import type { AppPlan, BuildProgress, GeneratedScreen } from "@app/shared/agent/
 import { emitAttempts, verifyDebugFail } from "./verify-glue"
 import { apiSamplesFor } from "../api-probe/sample"
 import { logTiming } from "../timing"
-import { withUsageContext } from "../usage/context"
+import { settleScreen, waiveRun, withUsageContext } from "../usage/context"
 
 // ---------------------------------------------------------------- foundation
 
@@ -674,6 +674,8 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     const outcome = regenOutcome(previous.get(screenId), path, code, error)
     if (outcome.kept) kept.push(spec.name)
     if (outcome.failed) failures++
+    // A kept previous version is still a failed rebuild, so it is free too.
+    settleScreen(screenId, !!code)
     void update(screenId, outcome.patch)
     run.emit({ type: "screen_done", screen: screens.find((s) => s.id === screenId)! })
     if (active.size) run.emit({ type: "status", text: statusText() })
@@ -716,6 +718,8 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     await Promise.all(Array.from({ length: Math.min(SCREEN_CONCURRENCY, again.length) }, redo))
   }
   await Promise.all([saveChain, themesLanded, seedsLanded])
+  // Not one screen came out: the setup calls around them bought nothing either.
+  if (todo.length && failures + kept.length === todo.length) waiveRun()
   logTiming(projectId, "screens (all)", Date.now() - tBuild, `count=${todo.length} concurrency=${SCREEN_CONCURRENCY}`)
 
   // The shell is kept; refresh only in case a later build changes it.

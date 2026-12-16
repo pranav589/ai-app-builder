@@ -23,7 +23,7 @@ import type { LiveRun } from "./registry"
 import { emitAttempts, verifyDebugFail, withCurrentPlatform } from "./verify-glue"
 import { apiSamplesFor } from "../api-probe/sample"
 import { logTiming } from "../timing"
-import { withUsageContext } from "../usage/context"
+import { waiveRun, withUsageContext } from "../usage/context"
 
 /**
  * The edit path: builds a Workspace from the AppDoc, runs the change
@@ -143,6 +143,9 @@ export async function runVerifiedEdit(
     }
   }
   logTiming(projectId, "edit-change", Date.now() - tChange, `attempts=${result.attempts.length} state=${result.state}`)
+
+  // A change that never passed the checks, or changed nothing, is free. A question back to the person is a reply.
+  if (result.state === "needs_user" ? result.reason === "exhausted" : !result.changed.length) waiveRun()
 
   if (result.state === "needs_user") {
     // The person's reply is an answer to this, not a new request: the router resumes the edit from it.
