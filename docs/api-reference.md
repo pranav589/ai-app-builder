@@ -248,7 +248,7 @@ prompt box submits to.
   stored as text on the project, not as an asset; 400 if empty or over 40 KB).
   When no `designDoc` is sent, a fast model call picks the design preset that best
   suits the prompt and its design.md is stored instead (the built-in default if
-  that call fails)
+  that call fails). The response doesn't wait for that pick (about 2 s); the first plan does
 
 **Sample request** (form fields)
 ```
@@ -324,6 +324,7 @@ is the `AgentEvent` union in `shared/agent/types.ts`:
 | `phase` | `phase`: `draft` \| `planning` \| `awaiting_approval` \| `generating` \| `ready` | The project's phase changed |
 | `status` | `text`, `since?` (epoch ms) | A progress label; sent only when the label changes, the client counts elapsed seconds from `since` |
 | `project` | `name` | The project was named (after the first plan) |
+| `design` | `designDoc` (string or null) | The design the first plan follows, when it was picked after the workspace page had loaded; null is the default design |
 | `message_start` / `text` / `message_done` | `id`; `id` + `delta`; `message` (`StoredMessage`) | An assistant chat message streams in, then is stored |
 | `plan_progress` | `screens: string[]` | Screen names the planner has proposed so far |
 | `build_start` | `message`, `screens` | A build began; the chat shows a build card with these pending screens |

@@ -30,6 +30,7 @@
     "@types/libsodium-wrappers": "^0.7.14",
     "@types/multer": "^2.3.0",
     "better-auth": "^1.1.18",
+    "compression": "^1.8.2",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "drizzle-orm": "^0.45.2",
@@ -48,6 +49,7 @@
   },
   "devDependencies": {
     "@tanstack/react-query": "^5.108.0",
+    "@types/compression": "^1.8.1",
     "@types/cookie-parser": "^1.4.8",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",

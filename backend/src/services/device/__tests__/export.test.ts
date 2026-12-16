@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -51,12 +52,41 @@ describe("exportExpoProject", () => {
     expect(fs.readFileSync(path.join(outDir, "node_modules", "marker.txt"), "utf8")).toBe("shared\n")
   })
 
-  it("gives each project its own Metro cache, so a shared node_modules can't serve another project's routes", () => {
-    installSharedDeps()
-    const a = exportExpoProject("proj-a", { "app/home.tsx": "" }, tmp)
-    const b = exportExpoProject("proj-b", { "app/home.tsx": "" }, tmp)
-    expect(fs.readFileSync(path.join(a, "metro.config.js"), "utf8")).toContain(`config.cacheVersion = "proj-a"`)
-    expect(fs.readFileSync(path.join(b, "metro.config.js"), "utf8")).toContain(`config.cacheVersion = "proj-b"`)
+  describe("the Metro cache", () => {
+    type Store = { get: (key: Buffer) => Promise<unknown>; set: (key: Buffer, result: unknown) => void }
+    const key = Buffer.from("same-file")
+    const result = (code: string) => ({ dependencies: [], output: [{ type: "js/module", data: { code, map: [] } }] })
+
+    /** Each project's generated metro.config.js, run on top of one shared store, as the real ones are. */
+    function storesOf(...ids: string[]) {
+      installSharedDeps()
+      const disk = new Map<string, unknown>()
+      const shared = { get: async (k: Buffer) => disk.get(k.toString("hex")) ?? null, set: (k: Buffer, v: unknown) => void disk.set(k.toString("hex"), v), clear: () => disk.clear() }
+      const load = createRequire(import.meta.url)
+      return ids.map((id) => {
+        const source = fs.readFileSync(path.join(exportExpoProject(id, { "app/home.tsx": "" }, tmp), "metro.config.js"), "utf8")
+        const mod = { exports: {} as { cacheVersion: string; cacheStores: Store[] } }
+        const req = (name: string) => (name === "expo/metro-config" ? { getDefaultConfig: () => ({ cacheStores: [shared], transformer: {} }) } : load(name))
+        new Function("require", "module", "__dirname", source)(req, mod, tmp)
+        return { version: mod.exports.cacheVersion, store: mod.exports.cacheStores[0] }
+      })
+    }
+
+    it("shares a compiled library file between projects, so a new project doesn't compile React Native again", async () => {
+      const [a, b] = storesOf("proj-a", "proj-b")
+      expect(a.version).toBe(b.version)
+      a.store.set(key, result("module.exports = 1"))
+      expect(await b.store.get(key)).toEqual(result("module.exports = 1"))
+    })
+
+    it("keeps a result that names its project to itself, so a shared node_modules can't serve another project's routes", async () => {
+      const [a, b] = storesOf("proj-a", "proj-b")
+      a.store.set(key, result('require.context("../../../../proj-a/app")'))
+      expect(await b.store.get(key)).toBeNull()
+      b.store.set(key, result('require.context("../../../../proj-b/app")'))
+      expect(await a.store.get(key)).toEqual(result('require.context("../../../../proj-a/app")'))
+      expect(await b.store.get(key)).toEqual(result('require.context("../../../../proj-b/app")'))
+    })
   })
 
   it("drops a file from a previous export that the current workspace no longer has", () => {

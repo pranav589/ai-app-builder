@@ -47,6 +47,7 @@ export function WorkspaceShell({
     initialMessages,
     initialScreens: project.screens,
     initialName: project.name,
+    initialDesignDoc: project.designDoc,
     initialThemes: project.themes,
     initialData: project.dataModel,
     initialFiles: project.files ?? {},
@@ -385,7 +386,7 @@ export function WorkspaceShell({
         onRefreshBackend={agent.refreshBackend}
         initialIsPublic={project.isPublic}
         initialPublicSlug={project.publicSlug}
-        initialDesignDoc={project.designDoc}
+        initialDesignDoc={agent.designDoc}
         tab={stageTab}
         onTabChange={setStageTab}
         showTabs={isDesktop}

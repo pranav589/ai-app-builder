@@ -11,7 +11,7 @@ import {
   validateDesignDoc,
 } from "@app/shared/project-rules";
 import { deleteObjects, putObject } from "@/lib/storage";
-import { pickDesignPreset } from "@/lib/agent/design-pick";
+import { startDesignPick } from "@/lib/agent/design-pick";
 
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
 
@@ -63,8 +63,6 @@ export async function createProject(
   if (designProblem) return { ok: false, error: designProblem, status: 400 };
 
   const projectId = `proj-${Date.now()}-${hex(3)}`;
-  // An uploaded design.md always wins; otherwise the agent picks the preset that suits the prompt.
-  const designDoc = input.designDoc ?? (await pickDesignPreset(prompt, projectId))?.md;
   const planned = files.map((file) => {
     const id = hex(6);
     return {
@@ -96,7 +94,7 @@ export async function createProject(
         description: prompt.slice(0, 280),
         prompt,
         assets: uploaded,
-        designDoc,
+        designDoc: input.designDoc,
         status: "draft",
         engine: "verified",
       },
@@ -108,6 +106,9 @@ export async function createProject(
         type: "standard",
       }
     );
+
+    // An uploaded design.md always wins; otherwise the agent picks the preset that suits the prompt.
+    if (input.designDoc === undefined) startDesignPick(prompt, projectId);
 
     return { ok: true, projectId };
   } catch (e) {

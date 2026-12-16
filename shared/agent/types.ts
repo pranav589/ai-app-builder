@@ -109,6 +109,8 @@ export type AgentEvent =
   /** `since` (epoch ms) lets the client count elapsed seconds itself; the server only sends a new event when the label changes. */
   | { type: "status"; text: string; since?: number }
   | { type: "project"; name: string }
+  /** The design the first plan follows, picked while the workspace was opening (null: the default design). */
+  | { type: "design"; designDoc: string | null }
   | { type: "message_start"; id: string }
   | { type: "text"; id: string; delta: string }
   | { type: "plan_progress"; screens: string[] }
