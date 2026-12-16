@@ -37,7 +37,10 @@ export function QrPattern({ text, className }: { text: string; className?: strin
 }
 
 type BuildStatus = "none" | "building" | "ready" | "failed"
-type Build = { status: BuildStatus; platform?: BuildPlatform; error?: string | null; stale?: boolean; live?: boolean; manifestUrl?: string | null; /** Place in line for a live preview (1 = next). */ queuePosition?: number; /** The live preview made way for another project while this one was idle. */ released?: boolean }
+type Build = { status: BuildStatus; platform?: BuildPlatform; error?: string | null; stale?: boolean; live?: boolean; manifestUrl?: string | null; /** Place in line for a live preview (1 = next). */ queuePosition?: number; /** The live preview made way for another project while this one was idle. */ released?: boolean; /** Phone types whose app the starting live preview is still compiling. */ preparing?: BuildPlatform[] }
+
+/** While the app compiles: the status stream announces it, this covers a missed event. */
+const PREPARING_POLL_MS = 3_000
 
 /** While waiting in line: keeps the place (the backend drops a project that stops asking) and the position current. */
 const QUEUE_POLL_MS = 10_000
@@ -63,7 +66,7 @@ function useDeviceBuild(projectId: string, active: boolean) {
     queryKey: ["device-build", projectId],
     queryFn: async () => (await apiClient.get<Build>(endpoint)).data,
     enabled: active,
-    refetchInterval: (query) => (query.state.data?.queuePosition ? QUEUE_POLL_MS : false),
+    refetchInterval: (query) => (query.state.data?.preparing ? PREPARING_POLL_MS : query.state.data?.queuePosition ? QUEUE_POLL_MS : false),
     // People switch tabs while they wait; that mustn't cost them their place.
     refetchIntervalInBackground: true,
   })
@@ -131,7 +134,9 @@ export function ExpoQrDialog({
   // A build holds one platform only, so a phone of the other kind needs its own build.
   const [platform, setPlatform] = React.useState<BuildPlatform>("android")
   // A live preview serves either platform; a finished build holds only the one it was made for.
-  const url = build.manifestUrl && (build.live || (build.status === "ready" && build.platform === platform)) ? build.manifestUrl : null
+  // Scanning before the app is compiled leaves the phone on a blank screen, so there is no QR until it is.
+  const preparing = Boolean(build.preparing?.includes(platform))
+  const url = !preparing && build.manifestUrl && (build.live || (build.status === "ready" && build.platform === platform)) ? build.manifestUrl : null
   // No live preview for now: the last build is shown instead, so nobody has to wait to see their app.
   const waiting = !build.live && Boolean(build.queuePosition || build.released)
   const [copied, setCopied] = React.useState(false)
@@ -165,14 +170,16 @@ export function ExpoQrDialog({
             : "Made changes? If your phone doesn't update by itself, it tells you when they are ready. Then close it and reopen it from Expo Go.",
       ]
     : [
-        building
+        preparing
+          ? "Getting your app ready for your phone. The QR code appears here as soon as it is; the first time can take a few minutes."
+          : building
           ? "Your phone build is starting now. The first one takes a little while."
           : "Press \"Build for phone\" to make a QR code. The first build takes a little while.",
         "Install Expo Go from the App Store or Google Play.",
         'Open Expo Go, tap "Enter URL manually", and paste the link once it\'s ready.',
       ]
   const otherPlatformBuilt = build.status === "ready" && build.platform !== platform
-  const overlay = building ? "Building..." : otherPlatformBuilt ? "Not built for this phone" : build.status === "failed" ? "Couldn't build" : "Not built yet"
+  const overlay = preparing ? "Preparing your preview..." : building ? "Building..." : otherPlatformBuilt ? "Not built for this phone" : build.status === "failed" ? "Couldn't build" : "Not built yet"
   const problem = error ?? (build.status === "failed" ? build.error : null)
 
   return (
@@ -254,7 +261,7 @@ export function ExpoQrDialog({
             className="block min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
             title={url ?? undefined}
           >
-            {url ?? "Not built yet"}
+            {url ?? (preparing ? "Preparing your preview..." : "Not built yet")}
           </code>
           <Button
             variant="ghost"
@@ -298,8 +305,8 @@ export function ExpoQrDialog({
               {stopping ? <Loader2 className="animate-spin" /> : <Square />} Stop
             </Button>
           )}
-          <Button size="sm" className="shrink-0" disabled={busy || building} onClick={() => start(platform)}>
-            {busy || building ? <Loader2 className="animate-spin" /> : url ? <RotateCw /> : <Play />}{" "}
+          <Button size="sm" className="shrink-0" disabled={busy || building || preparing} onClick={() => start(platform)}>
+            {busy || building || preparing ? <Loader2 className="animate-spin" /> : url ? <RotateCw /> : <Play />}{" "}
             {url ? "Rebuild" : "Build for phone"}
           </Button>
         </div>

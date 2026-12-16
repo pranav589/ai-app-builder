@@ -106,7 +106,8 @@ export async function getDeviceBuildStatus(userId: string, projectId: string, re
     requestLivePreview({ projectId, reqHost, platform: build?.platform ?? "android" })
   }
   const position = queuePosition(projectId)
-  const waiting = { ...(position && { queuePosition: position }), ...(wasReleased(projectId) && { released: true }) }
+  const preparing = isLive(projectId) ? [...(compiling.get(projectId) ?? [])] : []
+  const waiting = { ...(position && { queuePosition: position }), ...(wasReleased(projectId) && { released: true }), ...(preparing.length && { preparing }) }
   // A warm live preview is what the manifest route serves first, so its QR is good before any build is ready.
   const liveUrl = isWarm(projectId) ? `exp://${host}/api/device/${projectId}/manifest` : null
   if (!build) return liveUrl ? { status: "none" as const, live: true, manifestUrl: liveUrl } : { status: "none" as const, ...waiting }
@@ -225,8 +226,28 @@ export async function liveMetroPort(projectId: string, reqHost?: string): Promis
   return (await livePreviewForPhone(projectId, publicDeviceOrigin(reqHost))).port
 }
 
+/**
+ * The phone types whose bundle a starting live preview is still compiling. A phone that scans meanwhile gets the live
+ * preview's manifest and then sits on a blank screen until the bundle exists (minutes on a busy server), so the dialog
+ * holds its QR back for these.
+ */
+const compiling = new Map<string, Set<DeviceManifestPlatform>>()
+
 /** Starts the project's Metro and has it build the bundle a phone will ask for, so the scan waits for neither. */
 async function warmLivePreview({ projectId, reqHost, platform }: Waiter) {
+  const other = platform === "ios" ? "android" : "ios"
+  const pending = new Set<DeviceManifestPlatform>([platform, other])
+  compiling.set(projectId, pending)
+  try {
+    await buildLiveBundles({ projectId, reqHost, platform }, other, pending)
+  } finally {
+    // A later start of the same project has its own set.
+    if (compiling.get(projectId) === pending) compiling.delete(projectId)
+    publishProjectStatus(projectId, "device_builds")
+  }
+}
+
+async function buildLiveBundles({ projectId, reqHost, platform }: Waiter, other: DeviceManifestPlatform, pending: Set<DeviceManifestPlatform>) {
   const t0 = Date.now()
   const { port, dir } = await startLivePreview(projectId, publicDeviceOrigin(reqHost))
   // Metro keys a build by path and options, not host: the phone's request through the proxy reuses this one.
@@ -236,6 +257,7 @@ async function warmLivePreview({ projectId, reqHost, platform }: Waiter) {
     return res
   }
   const res = await build(platform)
+  pending.delete(platform)
   if (res.ok) {
     markWarm(projectId)
     // No build row changed, so the database sends nothing: tell the open dialog its QR link exists now.
@@ -247,7 +269,6 @@ async function warmLivePreview({ projectId, reqHost, platform }: Waiter) {
   if (!res.ok) return
   // The QR opens on either kind of phone, and nothing says which one will scan it. A failure here only means that
   // phone waits for its own bundle.
-  const other = platform === "ios" ? "android" : "ios"
   const t1 = Date.now()
   await build(other).then(
     (r) => logTiming(projectId, `device-live warm ${other}`, Date.now() - t1, `status=${r.status}`),

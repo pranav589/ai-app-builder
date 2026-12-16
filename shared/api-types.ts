@@ -184,6 +184,8 @@ export interface DeviceBuildRow {
   status: DeviceBuildStatus
   downloadUrl: string | null
   manifestUrl: string | null
+  /** Phone types the starting live preview hasn't compiled yet: no QR for them until it has. */
+  preparing?: ("android" | "ios")[]
   error: string | null
   createdAt: Date | string
   updatedAt: Date | string
