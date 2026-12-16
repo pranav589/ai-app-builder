@@ -725,6 +725,8 @@ so moving to another vendor (or our own system) means a new adapter, not edits a
 | Builder sign-in | `IdentityProvider` (`lib/identity/types.ts`): `signUp`, `signIn`, `getSessionUser`, `signOut` | `lib/identity/index.ts` (`identity`) | Supabase Auth for the password check + our own `user_sessions` (`identity/supabase.ts`, `identity/sessions.ts`) |
 | Creators' app backends | `BackendProvider` (`lib/app-backend/types.ts`): `connect`, `provision`, `syncSchema`, `runtime` → `AppServices`, `readFile`, `selfHost` | `lib/app-backend/registry.ts`, per app via `app_backends.provider` | CloudHike (`app-backend/cloudhike/`), Supabase (`app-backend/supabase/`) |
 
+Every table in the platform database has row level security on with no policies (`backend/db/sql/zz-row-level-security.sql`), so Supabase's public REST API reaches no data; the backend connects as the tables' owner and is unaffected. A new table must be added to that file, which `db/__tests__/rls.test.ts` enforces.
+
 Notes on each:
 
 - **Identity.** Sign-in is email + password only. `users.id` is the identity provider's user id (a

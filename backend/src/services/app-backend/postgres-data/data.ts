@@ -20,6 +20,10 @@ import { compileQuery, derivedColumns, type Columns } from "./query-sql"
 //                        fields working without a migration).
 //   app_settings        key -> jsonb value (useSetting)
 //   app_meta            'version': bumped on every write, polled for live sync
+//
+// Every table has row level security on and no policies. Supabase serves the
+// public schema over its own REST API to anyone holding the anon key; this shuts
+// that door, while this server, the tables' owner, is not restricted by it.
 
 const COLLECTION = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/
 
@@ -32,6 +36,16 @@ const META_DDL = `
 create table if not exists app_settings (key text primary key, value jsonb, updated_at timestamptz not null default now());
 create table if not exists app_meta (key text primary key, value bigint not null default 0);
 insert into app_meta (key, value) values ('version', 0) on conflict (key) do nothing;`
+
+/** Covers the tables already there, including ones the data model no longer names. */
+const RLS_SWEEP_DDL = `
+do $$
+declare t text;
+begin
+  for t in select tablename from pg_tables where schemaname = current_schema() and tableowner = current_user and starts_with(tablename, 'app_') loop
+    execute format('alter table %I enable row level security', t);
+  end loop;
+end $$;`
 
 /** Field type -> the real Postgres column type it's given. */
 const PG_TYPE: Record<FieldType, string> = {
@@ -81,7 +95,8 @@ create table if not exists ${table} (
   owner_id text,
   extra jsonb not null default '{}'::jsonb
 );
-create index if not exists ${table}_created_idx on ${table} (created_at desc);`
+create index if not exists ${table}_created_idx on ${table} (created_at desc);
+alter table ${table} enable row level security;`
 
 /** Tables created before access rules existed have no owner column: add it (and its index) in place. */
 const ownerDdl = (table: string) => `
@@ -189,6 +204,7 @@ function parentsFirst(collections: DataCollection[]): DataCollection[] {
 export async function syncSchema(env: AppEnv, model: DataModel) {
   await withDirect(env, async (sql) => {
     await sql.unsafe(META_DDL)
+    await sql.unsafe(RLS_SWEEP_DDL)
     for (const c of parentsFirst(model.collections)) {
       const table = tableName(c.name)
       const fields = effectiveFields(c.fields)
