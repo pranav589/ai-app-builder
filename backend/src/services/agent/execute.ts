@@ -15,7 +15,7 @@ import type { LiveRun } from "./registry"
 import { checkRequestedApis } from "./api-gate"
 import { logTiming } from "../timing"
 import { reportError } from "../ops/monitoring"
-import { withUsageContext } from "../usage/context"
+import { nothingWaived, withUsageContext } from "../usage/context"
 import { refreshDeviceBuild } from "../device/device.service"
 import { chargeRun, freeRepairCount } from "../credits/credits.service"
 
@@ -48,10 +48,12 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
   let ok = true
   let failure: string | undefined
   const t0 = Date.now()
+  // Filled by whatever fails along the way (usage/context.ts).
+  const waived = nothingWaived()
   const step = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
     const s = Date.now()
     try {
-      return await withUsageContext({ runId, projectId, step: name }, fn)
+      return await withUsageContext({ runId, projectId, step: name, waived }, fn)
     } finally {
       logTiming(projectId, name, Date.now() - s)
     }
@@ -117,11 +119,12 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
     release()
     // Free the project before "done" reaches the browser, so its next message is accepted.
     await finishRun(runId, ok ? "succeeded" : "failed", failure).catch((e) => console.error("finishing agent run failed", runId, e))
-    // Charged before "done" so the browser's balance refresh sees the charge. Only a run that worked is billed.
-    const used = ok ? await chargeRun(runId, projectId).catch((e) => (console.error("charging credits failed", runId, e), reportError(e), 0)) : 0
+    // Charged before "done" so the browser's balance refresh sees the charge. Only work that succeeded is billed.
+    const used = ok ? await chargeRun(runId, projectId, waived).catch((e) => (console.error("charging credits failed", runId, e), reportError(e), 0)) : 0
     // Shown so the user sees what the "repairs are free" promise saved them.
     const freeRepairs = ok ? await freeRepairCount(runId).catch(() => 0) : 0
-    if (used || freeRepairs) run.emit({ type: "credits", used, freeRepairs })
+    const failedWork = ok && (waived.all || waived.screens.size > 0)
+    if (used || freeRepairs || failedWork) run.emit({ type: "credits", used, freeRepairs, ...(failedWork && { failedWork }) })
     run.emit({ type: "done" })
     await run.close()
     logTiming(projectId, `run total (task=${input.task} action=${input.action})`, Date.now() - t0, ok ? "ok" : "failed")

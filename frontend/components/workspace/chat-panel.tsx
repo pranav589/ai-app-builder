@@ -430,7 +430,7 @@ export function ChatPanel({
   phase: AgentPhase
   busy: boolean
   error: AgentError | null
-  credits: { used: number; freeRepairs: number } | null
+  credits: { used: number; freeRepairs: number; failedWork?: boolean } | null
   onSend: (text: string) => void
   onApprove: () => void
   onRetry: () => void
@@ -544,7 +544,8 @@ export function ChatPanel({
           {credits !== null && !busy && (
             <p className="text-xs text-muted-foreground">
               {[
-                `Used ${credits.used} ${credits.used === 1 ? "credit" : "credits"}`,
+                credits.used ? `Used ${credits.used} ${credits.used === 1 ? "credit" : "credits"}` : "No credits were used",
+                credits.used > 0 && credits.failedWork && "what failed to build was free",
                 credits.freeRepairs > 0 && `${credits.freeRepairs} ${credits.freeRepairs === 1 ? "repair attempt was" : "repair attempts were"} free`,
               ]
                 .filter(Boolean)
