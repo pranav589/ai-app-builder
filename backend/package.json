@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node --watch --import tsx src/server.ts",
     "typecheck": "tsc --noEmit",
-    "build": "npm run typecheck && node scripts/build.mjs",
+    "build": "npm run typecheck && node scripts/build.mjs && node ../frontend/scripts/build-preview.mjs",
     "start": "node dist/index.js",
     "lint": "eslint --config ../eslint.config.mjs .",
     "test": "vitest run",

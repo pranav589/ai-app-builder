@@ -877,6 +877,8 @@ version this build was made from **and** the project has no live preview Metro r
 
 When every live preview slot is taken, the project waits in line and the body also has `queuePosition` (1 = next). Asking for this status is what joins the line and keeps the place: repeat it at least every 90 s (the dialog does every 10 s). `released: true` means the project's live preview made way for a waiting one after 3 minutes without use; it is not restarted by this request, only by the `POST .../live` below or the project's next edit while its phone is connected. Both fields are absent otherwise, and can accompany `"status": "none"`.
 
+`preparing` (`["android", "ios"]`, or the one left) lists the phone types a starting live preview hasn't compiled the app for yet; the dialog shows no QR for them, even when `manifestUrl` is set, and polls every 3 s. Absent otherwise.
+
 ### `POST /api/projects/[projectId]/device-build/live`
 Asks for the live preview again after it was `released`: starts it, or joins the line. No body.
 

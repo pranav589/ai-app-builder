@@ -242,6 +242,8 @@ Key properties of this flow:
     another's routes. The config must therefore not differ per project in anything Metro hashes into its cache keys.
   - **Both phone types are warmed**: once the first platform's bundle is built (and the QR shown), the other one's is
     built too, since nothing says which phone will scan.
+    Until a phone type's bundle exists, the status lists it in `preparing` and the dialog shows no QR for it: a
+    scan would otherwise leave the phone waiting on a blank screen.
   - **Packager check**: before loading, React Native requires `GET <origin>/status` to say
     `packager-status:running`; the backend answers that at its root for every project.
   - **Fast Refresh socket**: React Native always opens HMR at `<origin>/hot`, which says nothing about the
