@@ -395,6 +395,8 @@ export function useAgent({
       // The saved messages replace the placeholder question, so a reload shows the same chat.
       setMessages((prev) => [...prev.filter((m) => m.id !== asked.id), ...(data.messages ?? [])])
       if (data.fixed) applyRepair(data)
+      // This path never charges, and it isn't a run, so no credits event says so.
+      setCredits({ used: 0, freeRepairs: 0 })
     },
     onError: (err, { asked }) => {
       setMessages((prev) => prev.filter((m) => m.id !== asked.id))
@@ -442,6 +444,8 @@ export function useAgent({
       const asked: ChatMessage = { id: `fix-pending-${errorId}`, sender: "user", kind: "standard", text: `Fix this error from my phone: ${message}`, createdAt: new Date().toISOString() }
       setMessages((prev) => [...prev, asked])
       setError(null)
+      // The last run's line would otherwise reappear under this fix as if it were its cost.
+      setCredits(null)
       setBusy(true)
       setStatus("Fixing the error from your phone")
       setStatusSince(Date.now())

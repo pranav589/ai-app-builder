@@ -34,29 +34,29 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { ChangesView } from "./changes-view"
 import { CodeView } from "./code-view"
-import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./dummy-data"
+import { PREVIEW_MAX_SCALE, PREVIEW_PAD, previewFrameHeight, SCREEN_WIDTH } from "./dummy-data"
 import { useDeviceErrors } from "@/hooks/use-device-errors"
 import { ExpoQrDialog } from "./expo-qr"
 import { AppPreview, useResetAppData } from "./app-preview"
-import { HOME_BUTTON_BEZEL, NOTCH_BEZEL, PhoneFrame, type DevicePlatform } from "./screen-mock"
+import { PhoneFrame, type DevicePlatform } from "./screen-mock"
 import { DevicePicker } from "./device-picker"
 import { defaultDevice, devicesFor, profileFromPhone, type DeviceProfile } from "@app/shared/preview/devices"
 import { useConnectedPhone } from "@/hooks/use-connected-phone"
 import type { FileNode, ScreenNode } from "./types"
 
 // Scales the fixed-size device to whatever room the panel has.
-function useFitScale(ref: React.RefObject<HTMLDivElement | null>, w: number, h: number, pad = 24) {
+function useFitScale(ref: React.RefObject<HTMLDivElement | null>, w: number, h: number) {
   const [scale, setScale] = React.useState(1)
   React.useEffect(() => {
     const el = ref.current
     if (!el) return
     const ro = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect
-      setScale(Math.max(0.3, Math.min(1.2, (width - pad * 2) / w, (height - pad * 2) / h)))
+      setScale(Math.max(0.3, Math.min(PREVIEW_MAX_SCALE, (width - PREVIEW_PAD * 2) / w, (height - PREVIEW_PAD * 2) / h)))
     })
     ro.observe(el)
     return () => ro.disconnect()
-  }, [ref, w, h, pad])
+  }, [ref, w, h])
   return scale
 }
 
@@ -80,9 +80,8 @@ function DevicePreview({
   appName: string
 }) {
   const stageRef = React.useRef<HTMLDivElement>(null)
-  // The frame keeps its width and takes the phone's proportions (the 266 is the screen inside the 7px bezels).
   const homeButton = device.platform === "ios" && !device.homeIndicator
-  const frameHeight = Math.round((266 * device.height) / device.width) + (homeButton ? HOME_BUTTON_BEZEL : NOTCH_BEZEL)
+  const frameHeight = previewFrameHeight(device, homeButton)
   const scale = useFitScale(stageRef, SCREEN_WIDTH, frameHeight)
   const index = Math.max(0, screens.findIndex((s) => s.id === activeId))
   const screen = screens[index]
