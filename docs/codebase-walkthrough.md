@@ -835,7 +835,7 @@ shared helper function"]
 | File | Role |
 |---|---|
 | `frontend/components/auth/auth-dialog.tsx` | Sign-in modal UI: only "Continue with Google" and "Continue with GitHub" (the email + password form and the forgot-password and `/auth/reset` screens were removed from the UI on 2026-12-09; the backend routes still exist) |
-| `frontend/components/auth/auth-provider.tsx` | React context exposing the current user |
+| `frontend/components/auth/auth-provider.tsx` | React context exposing the current user. Signing out loads the landing page; so does an ended session, detected after any 401 or when the tab regains focus |
 | `backend/src/routes/auth.routes.ts`, `controllers/auth.controller.ts` | `/api/auth/{session,sign-in,sign-up,sign-out}` |
 | `backend/src/services/identity/index.ts`, `types.ts` | `identity`: the builder's sign-in provider behind the `IdentityProvider` interface |
 | `backend/src/services/identity/supabase.ts` | The Supabase Auth implementation: password check on sign-up/in, the Google and GitHub OAuth URL and the token check for the return (`oauthUrl`, `signInWithToken`), then hands off to `sessions.ts` |
