@@ -179,9 +179,6 @@ export function ScreenView({
 }
 
 /** A device bezel. Size it from outside with width/height. */
-export const HOME_BUTTON_BEZEL = 52
-export const NOTCH_BEZEL = 14
-
 export function PhoneFrame({
   className,
   platform = "ios",
