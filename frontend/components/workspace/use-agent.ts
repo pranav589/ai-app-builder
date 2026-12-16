@@ -40,6 +40,7 @@ export function useAgent({
   initialMessages,
   initialScreens,
   initialName,
+  initialDesignDoc,
   initialThemes,
   initialData,
   initialFiles,
@@ -55,6 +56,7 @@ export function useAgent({
   initialMessages: ChatMessage[]
   initialScreens: GeneratedScreen[]
   initialName: string
+  initialDesignDoc: string | null
   /** Which backend providers the creator has linked. Can go stale (a disconnect in another tab, another project); refreshed on a failed backend action. */
   initialProviders: BackendProviderStatus[]
 }) {
@@ -68,6 +70,7 @@ export function useAgent({
   const [screens, setScreens] = React.useState<GeneratedScreen[]>(initialScreens)
   const [activeScreenId, setActiveScreenId] = React.useState<string | null>(null)
   const [name, setName] = React.useState(initialName)
+  const [designDoc, setDesignDoc] = React.useState(initialDesignDoc)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<AgentError | null>(null)
   const [credits, setCredits] = React.useState<{ used: number; freeRepairs: number } | null>(null)
@@ -137,6 +140,9 @@ export function useAgent({
           break
         case "project":
           setName(e.name)
+          break
+        case "design":
+          setDesignDoc(e.designDoc)
           break
         case "message_start":
           setStreaming({ id: e.id, text: "" })
@@ -556,6 +562,7 @@ export function useAgent({
     screens,
     activeScreenId,
     name,
+    designDoc,
     rename: renameMutation.mutate,
     busy,
     error,

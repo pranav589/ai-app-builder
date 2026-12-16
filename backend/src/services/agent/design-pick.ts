@@ -1,3 +1,6 @@
+import { and, eq, isNull } from "drizzle-orm"
+
+import { db, projects } from "@/db"
 import { getAgents, runWithTools } from "./agents"
 import { designPickPrompt } from "./prompts"
 import { toolCallsToDesignPreset } from "./tools"
@@ -19,3 +22,23 @@ export async function pickDesignPreset(prompt: string, projectId: string) {
     return null
   }
 }
+
+const picking = new Map<string, Promise<void>>()
+
+/**
+ * Picks and stores the design of a project that was just created, without making the person wait for it: the pick takes
+ * about 2 s, which the workspace page spends loading. The first plan needs it, so the planner waits for designPicked.
+ * A design chosen in the meantime is kept.
+ */
+export function startDesignPick(prompt: string, projectId: string) {
+  const pick = pickDesignPreset(prompt, projectId)
+    .then(async (preset) => {
+      if (preset) await db.update(projects).set({ designDoc: preset.md }).where(and(eq(projects.id, projectId), isNull(projects.designDoc)))
+    })
+    .catch((e) => console.error("storing the picked design failed, using the default design", projectId, e))
+    .finally(() => picking.delete(projectId))
+  picking.set(projectId, pick)
+}
+
+/** Resolves once the project's design pick, if one is running, is stored. */
+export const designPicked = (projectId: string) => picking.get(projectId)

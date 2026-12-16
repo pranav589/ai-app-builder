@@ -62,6 +62,7 @@ flowchart TD
 | `lib/storage.ts` | S3-compatible upload helper for attached assets |
 | `db/schema.ts` | `projects`, `messages` table shapes |
 | `app/workspace/[projectId]/page.tsx` | Server component the browser lands on next: loads the project + message history + backend status, renders `WorkspaceShell` |
+| `app/workspace/[projectId]/loading.tsx` | The workspace's outline, shown as soon as a project is opened while the server loads it. `frontend/vercel.json` runs that server rendering in Mumbai (`bom1`), next to the VPS and the database |
 
 **How to explain it to someone technical**: "Submitting the homepage prompt is just
 an insert, not an agent run — it creates the project row and a 'user' message, then
@@ -132,7 +133,7 @@ flowchart TD
 | `lib/agent/tool-call-stream.ts` | `ToolCallStreamAccumulator`: rebuilds a streamed reply's tool calls from the raw chunks, because the gateway resends a tool's full name on every chunk and that corrupts the SDK's own accumulator |
 | `lib/agent/planning.ts`, `generation.ts`, `verified-edit.ts`, `repair.ts`, `theme-edit.ts` | The orchestrator's parts: the planner turn (D2), the build (D3), a verified edit and a crash repair (D4), and a theme-only edit (D7) |
 | `shared/agent/change-summary.ts`, `ChangeCard` in `frontend/components/workspace/chat-panel.tsx`, `hooks/use-restore-version.ts` | The "Changed / Not touched" card under each edit's reply: files and screens changed, a warning when another screen changed than the one asked about (shared components are not flagged), and "Undo this change" (`POST /api/projects/:id/messages/:messageId/undo`: restores the version before it, only while that edit is still the current version and only once; the workspace re-reads the project, no page reload). Stored on the reply message (`pipelineData.change`) |
-| `lib/agent/design-pick.ts` | `pickDesignPreset`: the one-shot design picker agent, called by `createProject` (§1), not by a run |
+| `lib/agent/design-pick.ts` | `pickDesignPreset`: the one-shot design picker agent. `startDesignPick` runs it in the background from `createProject` (§1), not from a run; the first plan waits for it with `designPicked` |
 | `lib/verify/router.ts` | Fast classifier run *before* full planning — if a message is a small edit ("make the button blue"), skips straight to a targeted change instead of a full plan. Also `pendingEditOf`/`resumedInstruction`: an answer to a question an edit stopped on resumes that edit (`agent/router.ts`) |
 | `lib/agent/recent-chat.ts` | The last few chat turns before the current message (what was said, what was answered, and for an edit the resolved instruction and files it touched). Given to the router and to the coder's edit prompt so follow-ups ("more", "it", "still the same") resolve; also supplies the last edit's files, which an "Edit with AI" follow-up adds to its targets |
 | `lib/verify/context.ts` | What an edit sees: `selectFiles` (targets plus the components, hooks and stores they import) and `describeStores` (every store in the app, one line each) |
@@ -497,7 +498,7 @@ up on it within about a second, and the app keeps its state:
 
 | File | Role |
 |---|---|
-| `lib/device/export.ts` | `syncExpoProject` / `exportExpoProject` — writes only the changed files of a project out as a real Expo project under `.device/<id>/`, with the device entry as its `main` and the live preview's asset plugin (`device-assets.js`) beside it |
+| `lib/device/export.ts` | `syncExpoProject` / `exportExpoProject` — writes only the changed files of a project out as a real Expo project under `.device/<id>/`, with the device entry as its `main`. The live preview's asset plugin (`device-assets.js`) is written once, to `.device/_deps/`, because its path is part of the Metro cache keys projects share |
 | `lib/device/child-env.ts` | `expoChildEnv`: the environment for the Expo/Metro child processes (`build.ts`, `hot.ts`, `lane.ts`). An allowlist (PATH, home/temp dirs, proxy settings, `EXPO_*` except credentials), so the server's database URL, LLM/S3 keys and encryption key are not inherited. `hot.ts` also starts Metro with `--localhost`. Also `METRO_WORKERS` (`DEVICE_METRO_WORKERS`, default 2), passed as `--max-workers` by `build.ts` and `hot.ts`: Metro's default of one worker per core held about 2 GB per process |
 | `lib/device/hot.ts` | Per-project Metro dev server for the live preview (capped, idle-reaped, stopped 15 s after the project's page is closed everywhere, restarted if its asset base changes), and open Fast Refresh sockets. At the cap, or with too little free memory (`memory.ts`), it stops a Metro **no phone is following and nobody used in the last 2 minutes** (one the QR dialog is warming has no phone on it yet); for the project next in line it may also stop one **with** a phone that went unused for 3 minutes (marked `released`). Otherwise it throws `LivePreviewUnavailableError` and the manifest route serves the project's last build instead |
 | `lib/device/queue.ts` | The line for a live preview slot: join (again = "still here"), leave, position, next. `admitWaiting` in `device.service.ts` starts whoever is next when there is room |
@@ -1864,7 +1865,7 @@ React Native documents: the YAML tokens and every rule are intact, the component
 `View`/`Text`/`Pressable` with `BlurView`, `LinearGradient` and `boxShadow`, and icons are
 Ionicons (outline default, filled active). A preset's `md` is meant to be stored in
 `projects.design_doc` like an uploaded file, so nothing downstream changes. At project creation,
-`createProject` (unless a design.md was uploaded) calls `pickDesignPreset` in
+`createProject` (unless a design.md was uploaded) starts `pickDesignPreset` in the background from
 `services/agent/design-pick.ts`: the `designPicker` agent (fast model, `DESIGN_PICKER_INSTRUCTIONS`
 listing each preset's `bestFor`) answers with one `pick_design` call, and a failure or unknown id
 falls back to the default design. The creator can also choose one: the prompt box's Design button opens a popover with `components/design/preset-list.tsx` (swatches, name, `bestFor`), an upload option and "Let Tendril pick"; a chosen preset is sent as the `designDoc` file, so the backend skips its own pick. The workspace design dialog shows the same list and saves a choice through `PUT /api/projects/:id/design`. `hooks/use-design-presets.ts` loads the presets with a dynamic import, which keeps their ~340KB of markdown out of the home page bundle; nothing in `frontend/` may import `@app/shared/agent/design-presets` statically. Each file is 30-38KB,

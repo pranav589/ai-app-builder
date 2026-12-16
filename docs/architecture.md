@@ -234,8 +234,14 @@ Key properties of this flow:
   - **Assets need absolute URLs.** In development, React Native/expo-asset builds an asset URL from the
     bundle's *origin root*, which would lose the `/api/device/:id/metro` prefix. The device-only Metro config
     (`metroConfigForDevice` in `shared/app-project/scaffold.ts`) loads an asset plugin (`device-assets.js`,
-    written by `export.ts`) that prefixes `httpServerLocation` with `DEVICE_ASSET_BASE` when `hot.ts` sets it;
+    written once by `export.ts` to `.device/_deps/`) that prefixes `httpServerLocation` with `DEVICE_ASSET_BASE` when `hot.ts` sets it;
     expo-asset uses an absolute location as-is. A different base (e.g. the LAN address changed) restarts Metro.
+  - **Projects share Metro's transform cache.** They all bundle the same ~1,500 React Native and Expo files, so a
+    new project's first bundle only compiles its own code. A compiled result that names its project (expo-router's
+    route context, asset modules) is stored under a key of that project's own, so one project can't be served
+    another's routes. The config must therefore not differ per project in anything Metro hashes into its cache keys.
+  - **Both phone types are warmed**: once the first platform's bundle is built (and the QR shown), the other one's is
+    built too, since nothing says which phone will scan.
   - **Packager check**: before loading, React Native requires `GET <origin>/status` to say
     `packager-status:running`; the backend answers that at its root for every project.
   - **Fast Refresh socket**: React Native always opens HMR at `<origin>/hot`, which says nothing about the
@@ -1091,7 +1097,8 @@ key, uploads return a simulated URL and generation returns the pollinations URL 
   built-in `DEFAULT_DESIGN_MD`, one of the ten presets in `shared/agent/design-presets/`, or the
   creator's uploaded `design.md` (`projects.design_doc`). At project creation an upload wins;
   otherwise `services/agent/design-pick.ts` makes one fast `pick_design` call and stores the
-  chosen preset's markdown, falling back to the default if the call fails.
+  chosen preset's markdown, falling back to the default if the call fails. The call runs after the create
+  request has answered, while the workspace loads; the planner waits for it and sends the page the result.
   It is injected per call into the planner, theme, shell, screen and edit prompts via
   `designDocBlock()`, never baked into the shared instructions, so the instruction prefix
   stays cacheable and one project's design can't leak into another's.

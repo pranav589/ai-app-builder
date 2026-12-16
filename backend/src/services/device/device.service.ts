@@ -230,8 +230,12 @@ async function warmLivePreview({ projectId, reqHost, platform }: Waiter) {
   const t0 = Date.now()
   const { port, dir } = await startLivePreview(projectId, publicDeviceOrigin(reqHost))
   // Metro keys a build by path and options, not host: the phone's request through the proxy reuses this one.
-  const res = await fetch(devBundleUrl(`http://127.0.0.1:${port}`, platform, usesReactCompiler(dir)))
-  await res.arrayBuffer()
+  const build = async (p: DeviceManifestPlatform) => {
+    const res = await fetch(devBundleUrl(`http://127.0.0.1:${port}`, p, usesReactCompiler(dir)))
+    await res.arrayBuffer()
+    return res
+  }
+  const res = await build(platform)
   if (res.ok) {
     markWarm(projectId)
     // No build row changed, so the database sends nothing: tell the open dialog its QR link exists now.
@@ -240,6 +244,15 @@ async function warmLivePreview({ projectId, reqHost, platform }: Waiter) {
     if (!isFollowed(projectId)) notifyPhones(projectId, { type: "reload" })
   }
   logTiming(projectId, `device-live warm ${platform}`, Date.now() - t0, `status=${res.status}`)
+  if (!res.ok) return
+  // The QR opens on either kind of phone, and nothing says which one will scan it. A failure here only means that
+  // phone waits for its own bundle.
+  const other = platform === "ios" ? "android" : "ios"
+  const t1 = Date.now()
+  await build(other).then(
+    (r) => logTiming(projectId, `device-live warm ${other}`, Date.now() - t1, `status=${r.status}`),
+    (e) => console.warn("warming the other platform's bundle failed", projectId, e)
+  )
 }
 
 type Coalesced = { again: boolean; done: Promise<void> }

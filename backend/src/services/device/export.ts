@@ -80,7 +80,7 @@ function listProjectFiles(dir: string, rel = ""): string[] {
   })
 }
 
-/** The device build's entry (loads the live-reload client, then the app's own router entry) and the live preview's asset plugin. */
+/** The device build's entry (loads the live-reload client, then the app's own router entry). */
 function withDeviceEntry(files: FileMap): FileMap {
   const pkg = files["package.json"]
   if (!pkg) return files
@@ -89,7 +89,6 @@ function withDeviceEntry(files: FileMap): FileMap {
     "package.json": JSON.stringify({ ...JSON.parse(pkg), main: DEVICE_ENTRY }, null, 2) + "\n",
     [DEVICE_ENTRY]: liveEntrySource,
     [DEVICE_ERRORS]: errorReporterSource,
-    [DEVICE_ASSET_PLUGIN]: assetPluginSource,
   }
 }
 
@@ -108,6 +107,10 @@ export function syncExpoProject(projectId: string, files: FileMap, deviceRoot = 
   // crashes the app on launch, after the export itself succeeded.
   const installed = fs.existsSync(path.join(sdkDepsDir, "package.json")) ? fs.readFileSync(path.join(sdkDepsDir, "package.json"), "utf8") : ""
   if (installed !== sharedDepsPackageJson()) throw new DeviceDepsMissingError(true)
+
+  // One copy for all projects: its path is part of Metro's cache keys (metroConfigForDevice).
+  const assetPlugin = path.join(deviceRoot, "_deps", DEVICE_ASSET_PLUGIN)
+  if (!fs.existsSync(assetPlugin) || fs.readFileSync(assetPlugin, "utf8") !== assetPluginSource) writeFile(assetPlugin, assetPluginSource)
 
   // This writes a local dev export, never deployed output; turbopackIgnore
   // stops the build from tracing (and bundling) the whole project just

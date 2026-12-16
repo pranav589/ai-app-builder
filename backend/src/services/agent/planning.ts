@@ -5,6 +5,7 @@ import { db, messages, projects } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { describeToolCalls, type ToolCallLog } from "@/lib/verify/tools"
 import { getAgents, heartbeat, runWithTools, streamTextWithTools } from "./agents"
+import { designPicked } from "./design-pick"
 import { historyToInput } from "./history-to-input"
 import { isApiQuestion } from "./api-gate"
 import { id, latestPlan, loadProject, saveMessage, setPhase } from "./history"
@@ -90,7 +91,11 @@ export function onlyAddsScreens(prev: AppPlan, next: AppPlan) {
 
 export async function runPlanning(run: LiveRun, projectId: string, opts: { first: boolean; nudge?: string; apiSamples?: string }) {
   const { planner, planFixer } = getAgents()
+  const picked = designPicked(projectId)
+  await picked
   const project = await loadProject(projectId)
+  // The page loaded before the pick was stored.
+  if (picked) run.emit({ type: "design", designDoc: project.designDoc })
   const history = await db
     .select()
     .from(messages)

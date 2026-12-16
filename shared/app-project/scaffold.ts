@@ -11,16 +11,29 @@ module.exports = getDefaultConfig(__dirname)
 `
 
 // DEVICE_ASSET_BASE is set only for the live preview's Metro (backend services/device/hot.ts): the phone
-// reaches that Metro through a path on the backend, and the plugin (device-assets.js, written next to this
-// file by the device export) makes asset URLs absolute so they keep that path. It's part of the cache key
-// because the URLs end up inside cached asset modules.
-export const metroConfigForDevice = (projectId: string) => `const { getDefaultConfig } = require("expo/metro-config")
+// reaches that Metro through a path on the backend, and the plugin (device-assets.js, written next to the shared
+// install by the device export) makes asset URLs absolute so they keep that path.
+//
+// Every project bundles the same ~1,500 React Native and Expo files, so their compiled results are shared: a new
+// project's first bundle then only compiles its own code (7 s instead of 31 s, measured 2026-12-16). A few results
+// belong to one project, because they contain its path or URL: expo-router's route context (sharing it once served
+// another project's screens), the asset modules, worklets. Those always name the project id, so they are kept under a
+// key of its own. Nothing in the config may differ per project (the plugin's path included): it is part of every key.
+export const metroConfigForDevice = (projectId: string) => `const crypto = require("crypto")
+const { getDefaultConfig } = require("expo/metro-config")
+const projectId = ${JSON.stringify(projectId)}
+const assetBase = process.env.DEVICE_ASSET_BASE ?? ""
 const config = getDefaultConfig(__dirname)
-config.cacheVersion = ${JSON.stringify(projectId)}
-if (process.env.DEVICE_ASSET_BASE) {
-  config.cacheVersion += "|" + process.env.DEVICE_ASSET_BASE
-  config.transformer.assetPlugins = [...(config.transformer.assetPlugins ?? []), require.resolve("./device-assets.js")]
-}
+config.cacheVersion = assetBase ? "device-live" : "device-export"
+const ownKey = (key) => crypto.createHash("sha1").update(projectId + "|" + assetBase + "|").update(key).digest()
+const withoutMaps = (name, value) => (name === "map" || name === "functionMap" ? undefined : value)
+const isOwn = (result) => JSON.stringify(result, withoutMaps).includes(projectId)
+config.cacheStores = config.cacheStores.map((store) => ({
+  get: async (key) => (await store.get(ownKey(key))) ?? store.get(key),
+  set: (key, result) => store.set(isOwn(result) ? ownKey(key) : key, result),
+  clear: () => store.clear(),
+}))
+if (assetBase) config.transformer.assetPlugins = [...(config.transformer.assetPlugins ?? []), require.resolve("../_deps/device-assets.js")]
 module.exports = config
 `
 
