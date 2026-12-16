@@ -138,7 +138,8 @@ function validDerived(cols: DataCollection[], owner: string, d: unknown): d is D
 /** A short stable hash of the parts of a model that decide a backend's tables (fields, relations, unique sets), so a change to any of them, and nothing else, triggers a schema sync. */
 export function modelSchemaHash(m: DataModel): string {
   const structure = m.collections.map((c) => [c.name, c.fields.map((f) => [f.name, f.type, f.to ?? "", f.onDelete ?? ""]), c.unique ?? []])
-  const text = JSON.stringify(structure)
+  // The marker changes when the tables themselves must change for an unchanged model, so connected apps sync once more.
+  const text = JSON.stringify(["rls", structure])
   let h = 0x811c9dc5
   for (let i = 0; i < text.length; i++) {
     h ^= text.charCodeAt(i)
