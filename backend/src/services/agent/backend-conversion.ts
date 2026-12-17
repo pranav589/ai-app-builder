@@ -15,6 +15,7 @@ import type { AppManifest } from "@app/shared/manifest/schema"
 import type { Workspace } from "@app/shared/verify/types"
 import { withDependencies } from "@/lib/app-project/api-client"
 import { platformVersions, swapDataLayer } from "@/lib/app-project/data-layer"
+import { platformKitUpdates } from "@/lib/app-project/platform-kits"
 import type { AppClient } from "@/lib/app-backend/app-client"
 import { clientConfig } from "@/lib/app-backend/client-config"
 import { appClientFor } from "@/lib/app-backend/clients"
@@ -78,6 +79,9 @@ export async function convertBackend(run: LiveRun | null, projectId: string, pre
     files = { ...files, ...to.files({ appSlug: projectId, config: await clientConfig(projectId, doc.backend) }) }
     if (files["package.json"]) files["package.json"] = withDependencies(files["package.json"], to.dependencies)
   }
+
+  // The hooks and the layout below import platform modules an older app may not have yet.
+  Object.assign(files, platformKitUpdates(files))
 
   // Recompiled BEFORE verification, not after: a converted screen's
   // useQuery/useMutation reads its QueryClient from context (no client

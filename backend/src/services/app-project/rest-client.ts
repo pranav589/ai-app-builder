@@ -3,18 +3,20 @@
 // goes once none are left.
 
 import { USER_TYPE, SIGN_UP } from "./auth-layer"
+import { hookMessages, rollback } from "./hook-messages"
 import { API_CLIENT_DEPENDENCIES, API_CONFIG_PATH, API_PATH, apiClientFiles } from "./api-client"
 import type { AppClient, HookShape } from "../app-backend/app-client"
 import { REST_GUIDE } from "./rest-guide"
 
-function collectionHook({ collection: c, hook, one, type, input, patch, expand, toggle, refetch }: HookShape): string {
+function collectionHook({ collection: c, hook, one, type, input, patch, expand, toggle, refetch, messages }: HookShape): string {
+  const { success, failure } = hookMessages(messages)
   const n = { hook, one, type, input, patch }
   const route = `/collections/${c.name}`
   const body = `limit: 30${expand.length ? `, expand: ${JSON.stringify(expand)}` : ""}`
   return `import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query"
 import { api } from "@/lib/api"
 import type { ${n.type}, ${n.input}, ${n.patch} } from "@/data/types"
-
+${messages ? `import { toast } from "@/toast"\n` : ""}
 type Page = { items: ${n.type}[]; nextCursor?: string }
 type Pages = InfiniteData<Page>
 
@@ -38,7 +40,7 @@ export function ${n.hook}() {
   })
 
   const create = useMutation({
-    mutationFn: (values: ${n.input}) => api.post<${n.type}>("${route}", values).then((r) => r.data),
+    mutationFn: (values: ${n.input}) => api.post<${n.type}>("${route}", values).then((r) => r.data),${success(messages?.created)}${failure}
     onSettled: refetch,
   })
   const update = useMutation({
@@ -48,8 +50,8 @@ export function ${n.hook}() {
       const previous = qc.getQueryData<Pages>(KEY)
       edit((items) => items.map((x) => (x.id === v.id ? ({ ...x, ...v.patch } as ${n.type}) : x)))
       return { previous }
-    },
-    onError: (_e, _v, ctx) => ctx?.previous && qc.setQueryData(KEY, ctx.previous),
+    },${success(messages?.updated)}
+${rollback(messages, "_v")}
     onSettled: refetch,
   })
   const remove = useMutation({
@@ -59,8 +61,8 @@ export function ${n.hook}() {
       const previous = qc.getQueryData<Pages>(KEY)
       edit((items) => items.filter((x) => x.id !== id))
       return { previous }
-    },
-    onError: (_e, _id, ctx) => ctx?.previous && qc.setQueryData(KEY, ctx.previous),
+    },${success(messages?.removed)}
+${rollback(messages, "_id")}
     onSettled: refetch,
   })${
     toggle
@@ -70,7 +72,7 @@ export function ${n.hook}() {
       const mine = await api.post<Page>("${route}/query", { where: { ${toggle}, ownerId: "$me" }, limit: 1 })
       if (mine.data.items[0]) await api.delete(\`${route}/\${mine.data.items[0].id}\`)
       else await api.post("${route}", { ${toggle} })
-    },
+    },${failure}
     onSettled: refetch,
   })`
       : ""

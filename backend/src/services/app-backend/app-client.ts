@@ -21,6 +21,8 @@ export type HookShape = {
   toggle: string | null
   /** Query keys to refetch after a write: this collection and those that show it. */
   refetch: string[]
+  /** What to say after a write (a junction's toggling says nothing). Null writes the hook as it was before apps said anything, to recognise one. */
+  messages: { created?: string; updated?: string; removed?: string } | null
 }
 
 export type AppClient = {

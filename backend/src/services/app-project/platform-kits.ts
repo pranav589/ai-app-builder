@@ -12,6 +12,7 @@ import { STYLE_PATH, STYLE_SOURCE } from "./kit-style"
 import { TOKENS_PATH, TOKENS_SOURCE } from "./kit-tokens"
 import { MOTION_LEVEL_PATH, MOTION_PATH, MOTION_SOURCE, motionLevelSource } from "./motion"
 import { themeDevice } from "./templates"
+import { TOAST_PATH, TOAST_SOURCE } from "./toast"
 
 /** The kits' constant source files (the component kit is split across kit/index, kit/media and kit/tokens), by project path. */
 export const PLATFORM_KIT_FILES: Record<string, string> = {
@@ -20,6 +21,7 @@ export const PLATFORM_KIT_FILES: Record<string, string> = {
   [TOKENS_PATH]: TOKENS_SOURCE,
   [MOTION_PATH]: MOTION_SOURCE,
   [ANIMATION_PATH]: ANIMATION_SOURCE,
+  [TOAST_PATH]: TOAST_SOURCE,
 }
 
 const THEME_PATH = "theme/index.tsx"

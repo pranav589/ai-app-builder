@@ -3,6 +3,7 @@
 
 import type { DataCollection } from "@app/shared/app-runtime/data-model-types"
 import { SIGN_UP, USER_TYPE } from "../../../app-project/auth-layer"
+import { hookMessages, rollback } from "../../../app-project/hook-messages"
 import { effectiveFields } from "../../postgres-data/data"
 import type { HookShape } from "../../app-client"
 import { directTableName } from "../schema-sql"
@@ -24,7 +25,8 @@ function selectList({ collection, model, expand }: HookShape, prefix: string): s
 }
 
 export function collectionHook(shape: HookShape, prefix: string): string {
-  const { collection: c, hook, one, type, input, patch, toggle, refetch } = shape
+  const { collection: c, hook, one, type, input, patch, toggle, refetch, messages } = shape
+  const { success, failure } = hookMessages(messages)
   const fields = effectiveFields(c.fields)
   const columns = Object.fromEntries(fields.map((f) => [f.name, f.column]))
   const relations = fields.filter((f) => f.type === "relation").map((f) => f.name)
@@ -32,7 +34,7 @@ export function collectionHook(shape: HookShape, prefix: string): string {
   return `import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query"
 import { check, ${toggle ? "currentUserId, " : ""}supabase, withUploads } from "@/lib/supabase"
 import type { ${type}, ${input}, ${patch} } from "@/data/types"
-
+${messages ? `import { toast } from "@/toast"\n` : ""}
 type Pages = InfiniteData<${type}[], number>
 
 const TABLE = ${JSON.stringify(directTableName(c.name, prefix))}
@@ -73,7 +75,7 @@ export function ${hook}() {
   const create = useMutation({
     mutationFn: async (values: ${input}) => {
       check(await supabase.from(TABLE).insert(await toRow(values)))
-    },
+    },${success(messages?.created)}${failure}
     onSettled: refetch,
   })
   const update = useMutation({
@@ -85,8 +87,8 @@ export function ${hook}() {
       const previous = qc.getQueryData<Pages>(KEY)
       edit((items) => items.map((x) => (x.id === v.id ? ({ ...x, ...v.patch } as ${type}) : x)))
       return { previous }
-    },
-    onError: (_e, _v, ctx) => ctx?.previous && qc.setQueryData(KEY, ctx.previous),
+    },${success(messages?.updated)}
+${rollback(messages, "_v")}
     onSettled: refetch,
   })
   const remove = useMutation({
@@ -98,8 +100,8 @@ export function ${hook}() {
       const previous = qc.getQueryData<Pages>(KEY)
       edit((items) => items.filter((x) => x.id !== id))
       return { previous }
-    },
-    onError: (_e, _id, ctx) => ctx?.previous && qc.setQueryData(KEY, ctx.previous),
+    },${success(messages?.removed)}
+${rollback(messages, "_id")}
     onSettled: refetch,
   })${
     toggle
@@ -111,7 +113,7 @@ export function ${hook}() {
       const mine = check(await supabase.from(TABLE).select("id").eq(${JSON.stringify(column(toggle))}, ${toggle}).eq("owner_id", me).limit(1)) as unknown as { id: string }[]
       if (mine[0]) check(await supabase.from(TABLE).delete().eq("id", mine[0].id))
       else check(await supabase.from(TABLE).insert({ ${JSON.stringify(column(toggle))}: ${toggle} }))
-    },
+    },${failure}
     onSettled: refetch,
   })`
       : ""

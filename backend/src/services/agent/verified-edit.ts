@@ -5,7 +5,7 @@ import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { projectExports } from "@app/shared/app-project/project"
 import { ensureManifest } from "@app/shared/manifest/migrate"
 import { appClientFor } from "@/lib/app-backend/clients"
-import { describeExistingDataLayer, missingAuthLayer } from "@/lib/app-project/data-layer"
+import { describeExistingDataLayer, missingAuthLayer, upgradedHooks } from "@/lib/app-project/data-layer"
 import { coderAdapter } from "@/lib/verify/coder"
 import { asksAboutLook, changeEvidence, describeStores, kitPartsBehind, sameLayout, selectFiles } from "@/lib/verify/context"
 import { groundReply } from "@/lib/verify/reply-check"
@@ -53,7 +53,8 @@ export async function runVerifiedEdit(
   if (!manifest) return { needsPlan: true }
   const current = withCurrentPlatform(workspaceFromDoc({ ...doc, manifest }))
   const mode = appClientFor(doc.backend) ?? "local"
-  const ws = { ...current, files: { ...missingAuthLayer(current.files, doc.data ?? emptyDataModel(), mode, projectId), ...current.files } }
+  const data = doc.data ?? emptyDataModel()
+  const ws = { ...current, files: { ...missingAuthLayer(current.files, data, mode, projectId), ...current.files, ...upgradedHooks(current.files, data, mode, projectId) } }
 
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "")
   const targetPaths = new Set<string>()
