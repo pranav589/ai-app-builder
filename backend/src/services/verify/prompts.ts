@@ -144,7 +144,7 @@ const styleBlock = (files: { path: string }[]) =>
   files.some((f) => f.path === "kit/style.ts")
     ? `
 # This app's style
-This change is to the whole app's look, which lives in kit/style.ts (given below). Write the whole file with the same shape, changing only the values (it is checked against the type AppStyle; its radii are the theme's names or a number, its heights stay at least 44). Every screen follows at once, so do not edit screens for it. Keep it coherent: a bigger title scale keeps a clear step between variants and line heights about 1.2x the size; a pill button goes with pill chips and fields of one family, not a mix. The rest of kit/ stays read-only.
+This change is to the whole app's look, which lives in kit/style.ts (given below). Write the whole file with the same shape, changing only the values (it is checked against the type AppStyle; its radii are the theme's names or a number, its heights stay at least 44). Every screen follows at once, so do not edit screens for it. Keep it coherent: a bigger title scale keeps a clear step between variants and line heights about 1.2x the size; a pill button goes with pill chips and fields of one family, not a mix. The toast (the message after saving or deleting) is set by toast: { position: "top" | "bottom", variant: "card" | "pill" | "solid", icon: true | false }; add that line if the file has none, and nothing else about the toast can change. The rest of kit/ stays read-only.
 `
     : ""
 

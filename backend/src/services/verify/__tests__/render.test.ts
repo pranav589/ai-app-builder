@@ -13,7 +13,7 @@ import { fallbackThemes } from "@app/shared/app-runtime/theme"
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import type { AppPlan } from "@app/shared/agent/types"
 import { dataLayerFiles } from "@/lib/app-project/data-layer"
-import { TOAST_PATH, TOAST_SOURCE } from "@/lib/app-project/toast"
+import { platformKitUpdates } from "@/lib/app-project/platform-kits"
 import { compileManifest } from "@app/shared/manifest/compile"
 import type { AppManifest } from "@app/shared/manifest/schema"
 
@@ -402,7 +402,7 @@ export default function Home() {
   const withHooks = (mode: "local" | "connected", screenCode: string): Workspace => {
     const ws = mode === "connected" ? connectedFiles(screenCode) : baseWorkspace(screenCode)
     const base = mode === "connected" ? ws.files : { ...platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, social), "app/home.tsx": screenCode }
-    return { files: { ...base, [TOAST_PATH]: TOAST_SOURCE, ...dataLayerFiles(social, mode === "local" ? "local" : restClient, "p1") } }
+    return { files: { ...base, ...platformKitUpdates(base), ...dataLayerFiles(social, mode === "local" ? "local" : restClient, "p1") } }
   }
   // Reports what it ends up showing by throwing, so the gate's diagnostic carries the final state: "final:<likeCount>" once the like was toggled.
   const hookScreen = `import { useEffect, useState } from "react"
@@ -515,7 +515,7 @@ export default function Home() {
 }
 `)
     const layout = files["app/_layout.tsx"].replace('"@/lib/api"', JSON.stringify(client.queryClientModule))
-    const r = await renderGate({ files: { ...files, "app/_layout.tsx": layout, ...client.files({ appSlug: "p1", config }), [TOAST_PATH]: TOAST_SOURCE, ...dataLayerFiles(withAccounts, client, "p1") } }, ["app/home.tsx"])
+    const r = await renderGate({ files: { ...files, "app/_layout.tsx": layout, ...client.files({ appSlug: "p1", config }), ...platformKitUpdates(files), ...dataLayerFiles(withAccounts, client, "p1") } }, ["app/home.tsx"])
     expect(r.diagnostics.map((d) => d.message)).toEqual([])
     expect(r.ok).toBe(true)
   }, 60000)

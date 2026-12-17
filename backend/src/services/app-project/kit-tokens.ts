@@ -30,11 +30,12 @@ export type Layout = { width: number; height: number; size: "compact" | "regular
 /** A corner radius: one of the theme's (sm, md, lg, xl, pill) or a number of points. */
 export type Radius = keyof Theme["radius"] | number
 export type TypeSpec = { size: number; lineHeight: number; weight: "400" | "500" | "600" | "700"; letterSpacing?: number }
-/** The app's look, in "kit/style.ts". type: the scale useTokens().type and <Text variant> read. radius: the corner of each control and surface. height: the minimum height of each control (at least 44). */
+/** The app's look, in "kit/style.ts". type: the scale useTokens().type and <Text variant> read. radius: the corner of each control and surface. height: the minimum height of each control (at least 44). toast: the message shown after saving, changing or deleting; optional, as older apps' files have none. */
 export type AppStyle = {
   type: Record<"largeTitle" | "title" | "heading" | "body" | "callout" | "caption" | "label", TypeSpec>
   radius: Record<"button" | "card" | "field" | "chip" | "search", Radius>
   height: Record<"button" | "field" | "chip" | "search", number>
+  toast?: { position?: "top" | "bottom"; variant?: "card" | "pill" | "solid"; icon?: boolean }
 }
 // #endregion props
 
