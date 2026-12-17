@@ -188,3 +188,12 @@ describe("compileManifest determinism", () => {
     expect(compileManifest(reordered)).toEqual(compileManifest(manifest))
   })
 })
+
+describe("compileManifest messages", () => {
+  it("mounts the toaster only in an app that has the module", () => {
+    const layout = compileManifest(manifest, { files: { "toast/index.tsx": "" } })["app/_layout.tsx"]
+    expect(layout).toContain('import { Toaster } from "@/toast"')
+    expect(layout).toContain("<Toaster />")
+    expect(compileManifest(manifest)["app/_layout.tsx"]).not.toContain("Toaster")
+  })
+})

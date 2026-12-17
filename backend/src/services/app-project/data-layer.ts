@@ -56,7 +56,7 @@ const dependents = (c: DataCollection, data: DataModel) =>
   )
 
 /** Everything a client needs to write one collection's hook. */
-function hookShape(c: DataCollection, data: DataModel): HookShape {
+function hookShape(c: DataCollection, data: DataModel, toasts: boolean): HookShape {
   const n = names(c)
   return {
     collection: c,
@@ -69,7 +69,15 @@ function hookShape(c: DataCollection, data: DataModel): HookShape {
     expand: expandFields(c, data).map((f) => f.name),
     toggle: toggleField(c),
     refetch: [c.name, ...dependents(c, data).map((d) => d.name)],
+    messages: toasts ? messages(c) : null,
   }
+}
+
+/** "MealPlan" -> "Meal plan added". A like or a bookmark is its own feedback, so a junction only reports errors. */
+function messages(c: DataCollection): NonNullable<HookShape["messages"]> {
+  if (toggleField(c)) return {}
+  const label = names(c).type.replace(/([a-z0-9])([A-Z])/g, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`)
+  return { created: `${label} added`, updated: `${label} updated`, removed: `${label} deleted` }
 }
 
 // ---------------------------------------------------------------- local
@@ -117,8 +125,10 @@ function joins(c: DataCollection, data: DataModel): DataCollection[] {
   return data.collections.filter((x) => wanted.has(x.name))
 }
 
-function localHook(c: DataCollection, data: DataModel): string {
+function localHook(c: DataCollection, data: DataModel, toasts: boolean): string {
   const n = names(c)
+  const said = toasts ? messages(c) : {}
+  const write = (name: "create" | "update" | "remove", text: string | undefined) => (text ? `${name}: announce(${JSON.stringify(text)}, ${name}),` : `${name},`)
   const others = joins(c, data)
   const rowsOf = (name: string) => (name === c.name ? "rows" : names(data.collections.find((x) => x.name === name)!).rows)
   const props: string[] = []
@@ -137,6 +147,7 @@ function localHook(c: DataCollection, data: DataModel): string {
     `import { ${n.store} } from "@/stores/${n.store}"`,
     ...others.map((o) => `import { ${names(o).store} } from "@/stores/${names(o).store}"`),
     `import type { ${n.type} } from "@/data/types"`,
+    ...(said.created ? [`import { announce } from "@/toast"`] : []),
   ]
   const read = props.length
     ? `function ${n.hook}Rows(): ${n.type}[] {
@@ -168,9 +179,9 @@ export function ${n.hook}() {
     hasMore: false,
     loadMore: () => {},
     refresh: () => {},
-    create,
-    update,
-    remove,${
+    ${write("create", said.created)}
+    ${write("update", said.updated)}
+    ${write("remove", said.removed)}${
       toggle
         ? `
     toggle: (${toggle}: string) => {
@@ -201,10 +212,10 @@ const units = (data: DataModel) => [
 ]
 
 /** The hook files (and, locally, the stores behind them) for every collection. `appSlug` namespaces the stored data per app, like the stored session. */
-export function dataLayerFiles(data: DataModel, mode: DataLayerMode, appSlug: string): FileMap {
+export function dataLayerFiles(data: DataModel, mode: DataLayerMode, appSlug: string, toasts = true): FileMap {
   const out: FileMap = {}
   for (const c of data.collections) {
-    out[hookPath(c)] = mode === "local" ? localHook(c, data) : mode.collectionHook(hookShape(c, data))
+    out[hookPath(c)] = mode === "local" ? localHook(c, data, toasts) : mode.collectionHook(hookShape(c, data, toasts))
     if (mode === "local") out[storePath(c)] = storeSource(c, appSlug)
   }
   if (withAuth(data)) {
@@ -249,10 +260,12 @@ const importsStore = (files: FileMap, skip: string, store: string) =>
 export function swapDataLayer(files: FileMap, data: DataModel, from: DataLayerMode, to: DataLayerMode, appSlug: string): FileMap {
   const was = dataLayerFiles(data, from, appSlug)
   const now = dataLayerFiles(data, to, appSlug)
+  // Hooks written before apps showed messages are just as untouched; `to`'s are among them when a connection is repaired.
+  const earlier = [dataLayerFiles(data, from, appSlug, false), dataLayerFiles(data, to, appSlug, false)]
   const out: FileMap = { ...files }
   const dropped: string[] = []
   for (const { hook, store } of units(data)) {
-    if (files[hook] === undefined || files[hook] !== was[hook]) continue
+    if (files[hook] === undefined || ![was, ...earlier].some((v) => files[hook] === v[hook])) continue
     out[hook] = now[hook]
     if (to === "local") out[store] = now[store]
     else if (from === "local" && files[store] === was[store]) dropped.push(store)
@@ -262,6 +275,13 @@ export function swapDataLayer(files: FileMap, data: DataModel, from: DataLayerMo
     if (!importsStore(out, path, store)) delete out[path]
   }
   return out
+}
+
+/** An app's untouched hooks from before apps showed messages, as written today: its next edit or build takes them. */
+export function upgradedHooks(existing: FileMap, data: DataModel, mode: DataLayerMode, appSlug: string): FileMap {
+  const earlier = dataLayerFiles(data, mode, appSlug, false)
+  const now = dataLayerFiles(data, mode, appSlug)
+  return Object.fromEntries(data.collections.map(hookPath).filter((p) => existing[p] !== undefined && existing[p] === earlier[p]).map((p) => [p, now[p]]))
 }
 
 /** The hooks a request is told about: only collections that really have one in the app (an older app may have none). */
@@ -288,5 +308,6 @@ function describeHooks(data: DataModel, collections: DataCollection[], auth: boo
     ].filter(Boolean)
     return `- import { ${n.hook}, ${n.one} } from "@/hooks/${n.hook}": ${n.hook}() -> { items: ${n.type}[], isLoading, error, hasMore, loadMore(), refresh(), create(values: ${n.input}), update(id, patch: ${n.patch}; null clears a field), remove(id)${toggleField(c) ? ", toggle(id)" : ""} }; ${n.one}(id) -> { item: ${n.type} | undefined, isLoading, error }${extras.length ? ` (${extras.join("; ")})` : ""}`
   })
-  return [...lines, ...(auth ? [AUTH_DESCRIPTION] : [])].join("\n")
+  const said = collections.length ? ["Creating, updating and removing already show their own success or error message; don't add an alert for either."] : []
+  return [...lines, ...said, ...(auth ? [AUTH_DESCRIPTION] : [])].join("\n")
 }

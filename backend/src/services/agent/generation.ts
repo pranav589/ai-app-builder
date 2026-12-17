@@ -10,7 +10,7 @@ import { undefinedNames } from "@/lib/app-project/analyze"
 import { applyHunks } from "@/lib/app-project/patch"
 import { ICONS } from "@app/shared/app-project/icons"
 import { platformFiles } from "@/lib/app-project/templates"
-import { describeExistingDataLayer, missingDataLayer } from "@/lib/app-project/data-layer"
+import { describeExistingDataLayer, missingDataLayer, upgradedHooks } from "@/lib/app-project/data-layer"
 import { designStyleSource, STYLE_PATH } from "@/lib/app-project/design-style"
 import { PLATFORM_KIT_FILES } from "@/lib/app-project/platform-kits"
 import { backendClientFiles } from "@/lib/app-backend/client-config"
@@ -513,9 +513,10 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   let sideFiles = {
     ...storedSideFiles(doc.files ?? {}, (p) => SHELL_PATH.test(p)),
     ...missingDataLayer(doc.files ?? {}, data, client ?? "local", projectId, freshApp),
+    ...upgradedHooks(doc.files ?? {}, data, client ?? "local", projectId),
   }
   // After the data layer: whether the app opens on sign-in depends on it having an account hook.
-  const generated = compileManifest(manifest, { queryClientModule: client?.queryClientModule, files: sideFiles })
+  const generated = compileManifest(manifest, { queryClientModule: client?.queryClientModule, files: { ...platform, ...sideFiles } })
   let files: ProjectFiles = { ...platform, ...shellBuilt, ...generated, ...sideFiles }
   // Kept components were checked when they were written.
   const shellFiles = keepComponents ? shellBuilt : await typecheckComponents(run, projectId, shellBuilt, files)

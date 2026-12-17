@@ -7,7 +7,7 @@ import { compileManifest } from "@app/shared/manifest/compile"
 import type { AppManifest } from "@app/shared/manifest/schema"
 import { supabaseClient } from "@/lib/app-backend/supabase/client"
 import { restClient } from "@/lib/app-project/rest-client"
-import { dataLayerFiles, type DataLayerMode, describeDataLayer, describeExistingDataLayer, hookPath, missingAuthLayer, missingDataLayer, platformVersions, storePath, swapDataLayer } from "@/lib/app-project/data-layer"
+import { dataLayerFiles, type DataLayerMode, describeDataLayer, describeExistingDataLayer, hookPath, missingAuthLayer, missingDataLayer, platformVersions, storePath, swapDataLayer, upgradedHooks } from "@/lib/app-project/data-layer"
 import { PLATFORM_KIT_FILES } from "@/lib/app-project/platform-kits"
 import { platformFiles } from "@/lib/app-project/templates"
 import { policyGate } from "@/lib/verify/gates/policy"
@@ -169,7 +169,7 @@ describe("generated files against the real type checker", () => {
 
     it(`${name}: the hooks and a screen using their whole contract type-check and pass the policy gate`, async () => {
       const ws = workspace(mode)
-      const tc = await typecheckGate(ws, Object.keys(ws.files).filter((p) => p.startsWith("hooks/") || p.startsWith("stores/") || p === "app/feed.tsx"))
+      const tc = await typecheckGate(ws, Object.keys(ws.files).filter((p) => p.startsWith("hooks/") || p.startsWith("stores/") || p.startsWith("toast/") || p === "app/feed.tsx" || p === "app/_layout.tsx"))
       expect(tc.diagnostics.filter((d) => d.severity === "error").map((d) => `${d.file}: ${d.message}`)).toEqual([])
       expect(policyGate(ws, undefined).diagnostics.filter((d) => d.severity === "error")).toEqual([])
     })
@@ -312,6 +312,35 @@ export const pinned = 1
 
   it("ignores a collection with no hook file", () => {
     expect(swapDataLayer({}, data, "local", restClient, "p1")).toEqual({})
+  })
+})
+
+describe("messages after a write", () => {
+  const modes = [["local", "local"], ["rest", restClient], ["supabase", supabaseClient("")]] as const
+
+  it("says what was added, updated or deleted in every mode, and only errors for a junction", () => {
+    for (const [, mode] of modes) {
+      const files = dataLayerFiles(data, mode, "p1")
+      for (const text of ["Habit log added", "Habit log updated", "Habit log deleted"]) expect(files["hooks/useHabitLogs.ts"]).toContain(text)
+      expect(files["hooks/useLikes.ts"]).not.toContain("Like added")
+      if (mode !== "local") expect(files["hooks/useLikes.ts"]).toContain("toast.error(e.message)")
+    }
+  })
+
+  it("brings an untouched older hook up to date, leaves an edited one, and still swaps an older one", () => {
+    for (const [, mode] of modes) {
+      const older = dataLayerFiles(data, mode, "p1", false)
+      expect(older["hooks/usePosts.ts"]).not.toContain("@/toast")
+      const edited = `${older["hooks/useLikes.ts"]}\n// mine\n`
+      const out = upgradedHooks({ ...older, "hooks/useLikes.ts": edited }, data, mode, "p1")
+      expect(out["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, mode, "p1")["hooks/usePosts.ts"])
+      expect(out["hooks/useLikes.ts"]).toBeUndefined()
+    }
+    const older = dataLayerFiles(data, "local", "p1", false)
+    expect(swapDataLayer(older, data, "local", restClient, "p1")["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, restClient, "p1")["hooks/usePosts.ts"])
+    // Repairing a connection starts from the client the hooks already use.
+    const connected = dataLayerFiles(data, restClient, "p1", false)
+    expect(swapDataLayer(connected, data, "local", restClient, "p1")["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, restClient, "p1")["hooks/usePosts.ts"])
   })
 })
 

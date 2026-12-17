@@ -72,7 +72,7 @@ export function useParams<S extends ScreenId>(_screen: S): ScreenParams[S] exten
 
 // ---------------------------------------------------------------- app/_layout.tsx, app/(tabs)/_layout.tsx, app/index.tsx
 
-function rootLayoutFile(m: AppManifest, queryClientModule: string | undefined): string {
+function rootLayoutFile(m: AppManifest, queryClientModule: string | undefined, toasts: boolean): string {
   const modals = Object.keys(m.screens)
     .filter((id) => m.screens[id].presentation === "modal")
     .sort()
@@ -108,13 +108,13 @@ import { Appearance } from "react-native"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
 import { SafeAreaProvider } from "react-native-safe-area-context"
 import { ThemeProvider, useTheme } from "@/theme"
-${queryClientModule ? `import { QueryClientProvider } from "@tanstack/react-query"\nimport { queryClient } from "${queryClientModule}"\n` : ""}
+${queryClientModule ? `import { QueryClientProvider } from "@tanstack/react-query"\nimport { queryClient } from "${queryClientModule}"\n` : ""}${toasts ? `import { Toaster } from "@/toast"\n` : ""}
 ${stackComponent}
 export default function RootLayout() {
   return (
     <ThemeProvider>
       <SafeAreaProvider>
-        ${queryClientModule ? `<QueryClientProvider client={queryClient}>\n          ${stack}\n        </QueryClientProvider>` : stack}
+        ${queryClientModule ? `<QueryClientProvider client={queryClient}>\n          ${stack}\n        </QueryClientProvider>` : stack}${toasts ? "\n        <Toaster />" : ""}
       </SafeAreaProvider>
     </ThemeProvider>
   )
@@ -280,7 +280,7 @@ export const COMPILER_PATHS = ["app/_layout.tsx", "app/(tabs)/_layout.tsx", "app
 
 export function compileManifest(m: AppManifest, opts: CompileOptions = {}): FileMap {
   const out: FileMap = {
-    "app/_layout.tsx": rootLayoutFile(m, opts.queryClientModule),
+    "app/_layout.tsx": rootLayoutFile(m, opts.queryClientModule, opts.files?.["toast/index.tsx"] !== undefined),
     "app/index.tsx": indexFile(m, opts),
     "lib/nav.ts": navFile(m),
     "data/types.ts": generateDataTypes(toDataModel(m)),
