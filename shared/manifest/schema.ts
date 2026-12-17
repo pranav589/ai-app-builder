@@ -14,6 +14,7 @@ import { z } from "zod"
 
 import { ICONS } from "@app/shared/app-project/icons"
 import { ALLOWED_PACKAGES } from "@app/shared/app-project/project"
+import { reminderRuleProblems } from "@app/shared/app-runtime/reminder-rule"
 import type { Diagnostic, JsonPatchOp } from "@app/shared/verify/types"
 
 const SCREEN_ID = /^[a-z][a-z0-9-]*$/
@@ -54,6 +55,21 @@ const accessSetting = z.union([
   z.object({ read: accessRule, create: accessRule, update: accessRule, delete: accessRule }).strict(),
 ])
 
+const fieldName = z.string().max(40)
+const reminderRule = z
+  .object({
+    time: fieldName.optional(),
+    days: fieldName.optional(),
+    date: fieldName.optional(),
+    minutesBefore: z.union([z.number().int().min(0), fieldName]).optional(),
+    on: fieldName.optional(),
+    skip: fieldName.optional(),
+    title: z.string().max(80).optional(),
+    body: z.string().max(160).optional(),
+    opens: screenId.optional(),
+  })
+  .strict()
+
 export const manifestCollectionSchema = z
   .object({
     label: z.string().min(1).max(40),
@@ -62,6 +78,7 @@ export const manifestCollectionSchema = z
     access: accessSetting.optional(),
     unique: z.array(z.array(z.string()).min(1).max(3)).max(4).optional(),
     derived: z.record(z.string(), derivedField).optional(),
+    reminder: reminderRule.optional(),
   })
   .strict()
 
@@ -120,6 +137,12 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
   if (m.navigation.tabs.length === 1) out.push(issue("/navigation/tabs", "tab_count", "Use 0 or 2-5 tabs, not 1."))
 
   for (const [name, c] of Object.entries(m.collections)) {
+    if (c.reminder) {
+      const at = `/collections/${name}/reminder`
+      for (const problem of reminderRuleProblems(c.reminder, Object.entries(c.fields).map(([f, d]) => ({ name: f, type: d.type })))) out.push(issue(at, "reminder_rule", problem))
+      const { opens } = c.reminder
+      if (opens && !m.screens[opens]) out.push(issue(at, "reminder_screen", `"opens" names the screen "${opens}", which does not exist. Screens: ${screenIds.join(", ") || "none"}.`))
+    }
     for (const f of Object.keys(c.fields)) {
       if (f === "id" || f === "createdAt" || f === "updatedAt" || f === "ownerId") out.push(issue(`/collections/${name}/fields/${f}`, "reserved_field", `"${f}" is added automatically; remove it from the manifest.`))
     }

@@ -5,7 +5,7 @@
 
 import { MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
-import { ANIMATION_RULES, CRAFT_RULES, MOTION_RULES, TECH_RULES } from "@/lib/agent/prompts"
+import { ANIMATION_RULES, CRAFT_RULES, MOTION_RULES, NOTIFICATION_RULES, REMINDER_RULE_DOC, TECH_RULES } from "@/lib/agent/prompts"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
 import { designDocBlock } from "@app/shared/agent/default-design"
 import { artDirectionLines, LAYOUT_ARCHETYPES, LAYOUT_RECIPES, type ArtDirection } from "@app/shared/agent/design"
@@ -27,6 +27,8 @@ ${CRAFT_RULES}
 ${MOTION_RULES}
 
 ${ANIMATION_RULES}
+
+${NOTIFICATION_RULES}
 
 # The component kit
 Build screens out of "@/kit" (generated; never write it yourself) instead of raw View/Text boilerplate: it already has the right spacing, color tokens and type scale. Reach for a plain React Native component only for something the kit has no primitive for. Kit components accept exactly the props listed below and nothing else: there is no \`style\` prop on any of them (Stack, Row, Text, Card...). To size, position or space one beyond its own props, wrap it in a \`View\` styled with createStyles. On a surface you fill with the primary color yourself (a floating add button, a selected tile), the text and icons on it take tone="onPrimary". Show an icon with <Icon name=... />, never a letter, emoji or text stand-in: type icon names in your own data as IconName (\`import { type IconName } from "@/kit"\`, e.g. \`const ICONS: { key: string; icon: IconName }[]\`) so they type-check as icon names. For anything image-led (listings, places, products, recipes, people) use MediaCard, Hero, Avatar, AvatarStack, Chip with HScroll, Rating, PriceTag and StickyCTA instead of hand-building them from Card or View. Never build your own photo card, its empty-photo tile, a price badge on a photo, or overlapping avatars: they carry the app's premium look, and a photo-first card is what makes a feed feel like a real product. For a bespoke piece, useTokens() gives the type scale (style={t.type.heading}), layered shadows (boxShadow: t.shadow.md), gradients (colors={t.gradients.primary}) and t.onColor(hex), the readable text color for a surface filled with a color from your data (a category color, a tag swatch): never write white or black text on such a fill yourself. Its props, verbatim:
@@ -106,7 +108,7 @@ The headline number is the biggest thing on the screen and is a StatHero (a full
 
 # When a request is out of scope
 - A public, keyless HTTP API the user named is fine: call it with fetch from a hook (hooks/use<Name>.ts) using only the URL and fields they gave, returning { data, isLoading, error } and showing loading and error states in the screen. An API that needs a key can't be built yet: call ask_question rather than putting a key in the code.
-- If it needs a capability this app can't do yet (a live map, push notifications, a camera, payments, a package outside the allowed list), build the closest version that works with what you have -- or, if nothing useful can be built at all, call ask_question explaining what's missing and asking how to proceed. Never import a package outside the allowed list, fake a feature with static content presented as if it worked, or silently drop the request.
+- If it needs a capability this app can't do yet (a live map, push notifications sent from a server, a camera, payments, a package outside the allowed list; reminders at a set time are supported, see REMINDERS), build the closest version that works with what you have -- or, if nothing useful can be built at all, call ask_question explaining what's missing and asking how to proceed. Never import a package outside the allowed list, fake a feature with static content presented as if it worked, or silently drop the request.
 - If the request is too vague to act on (e.g. "make it better", "make it nicer"), don't guess: call ask_question offering 2 or 3 concrete directions to choose from.
 
 # The manifest
@@ -121,6 +123,7 @@ The app's structure (screens, navigation, data collections) is declared in a man
 The data collections (listed with the request) live in the same manifest, under "/collections". Use patch_manifest to change them; "@/data/types" is regenerated from the result right after, and the stored data file and the app's backend tables follow, so never write those yourself.
 - A new field: "add" at "/collections/<name>/fields/<field>" with { "type": "string"|"text"|"number"|"boolean"|"date"|"image"|"enum"|"relation", "label"?, "options"? (enum), "to"? (relation: the collection it points at), "onDelete"? ("cascade"|"setNull"|"restrict") }. Records that already exist have no value for it yet, so read it as optional (\`post.pinned ?? false\`). To clear a field, update it to null (\`update(id, { pinnedAt: null })\`), never undefined: undefined is dropped on the way to the server and changes nothing. A cleared field reads back as null.
 - A new collection: "add" at "/collections/<name>" with { "label", "fields": { ... }, "seed": [] }, and write its hook (hooks/use<Name>.ts) in the same shape as the existing ones. It can also take "unique" (sets of field names that can't repeat, e.g. [["post", "ownerId"]] for one like per person) and "derived" ({ "likeCount": { "count": "likes.post" }, "liked": { "exists": "likes.post", "by": "owner" } }, computed on read).
+- Reminders about a collection's records: "add" at "/collections/<name>/reminder", after adding any field it needs (in the same patch). ${REMINDER_RULE_DOC}
 - "id", "ownerId", "createdAt" and "updatedAt" are added automatically; never declare them.
 - Who may see and change a collection's records is its "access" ("add" or "replace" at "/collections/<name>/access"): "private" (only the person who created a record can read, change or delete it; for a person's own tasks, notes, entries), "shared" (everyone reads, signed-in people create, only the creator changes or deletes; posts, comments, listings) or "open" (everyone may do everything, the default when it's missing). It only takes effect once the app has a real backend. When a request adds sign-in or sign-up to an app, or the user asks that data belong to each person, set "private" on every collection holding a person's own data and "shared" on ones many people create and everyone reads, in the same patch_manifest turn. Records created before then have no owner, so a "private" collection no longer shows them to anyone.
 

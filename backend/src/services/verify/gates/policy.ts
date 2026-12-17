@@ -11,6 +11,7 @@ import { layoutDiagnostics } from "./layout"
 import { loadingStateDiagnostics } from "./loading-state"
 import { secretDiagnostics } from "./secrets"
 import { parityDiagnostics } from "./parity"
+import { reminderDiagnostics, schedulesReminders } from "./reminders"
 
 const MAX_LINES = 300
 
@@ -117,6 +118,7 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
   const diagnostics: Diagnostic[] = []
   const scope = changed ? new Set(changed) : null
   const layer = dataLayerOf(ws)
+  const scheduled = schedulesReminders(ws)
 
   for (const [file, code] of Object.entries(ws.files)) {
     if (!isAppOwned(file)) continue
@@ -131,6 +133,9 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
 
     for (const spec of importsOf(code)) {
       if (PLATFORM_MODULES.includes(spec)) continue
+      // Hand-written scheduling leaves ghost reminders behind. A file that already did it may keep doing so.
+      if (spec === "expo-notifications" && !(prevCode !== undefined && importsOf(prevCode).includes(spec)))
+        diagnostics.push({ gate: "policy", code: "direct_notifications", severity: "error", file, message: `Don't import expo-notifications: use "@/notifications" (see REMINDERS).` })
       if (spec.startsWith("@/") || spec.startsWith(".")) {
         if (!resolveProjectImport(file, spec, ws.files))
           diagnostics.push({ gate: "policy", code: "import_not_resolved", severity: "error", file, message: `Import "${spec}" does not resolve to a file in the project.` })
@@ -150,6 +155,7 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
     diagnostics.push(...layoutDiagnostics(file, code, base?.files[file]))
     diagnostics.push(...secretDiagnostics(file, code))
     diagnostics.push(...parityDiagnostics(file, code))
+    diagnostics.push(...reminderDiagnostics(file, code, scheduled, base?.files[file]))
 
     if (file.startsWith("app/") && !/export\s+default\b/.test(code))
       diagnostics.push({ gate: "policy", code: "missing_default_export", severity: "error", file, message: "The file must have a default export (the screen component)." })

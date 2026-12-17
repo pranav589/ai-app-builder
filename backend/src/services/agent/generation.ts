@@ -76,9 +76,11 @@ async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart,
  * current), and `seeded`: the same model once a second call has written the
  * full seed records. Screens only need the schema to start writing, so they
  * don't wait for the seeds. Never fails: a broken schema answer falls back to
- * an empty data model, a broken seeds answer to the one example record each.
+ * an empty data model, a broken seeds answer to the one example record each. A
+ * fallback is stored without a hash, so the next build asks again instead of
+ * keeping it (a gateway outage or an empty AI wallet must not stick).
  */
-async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null): Promise<{ data: DataModel; motion?: MotionLevel; seeded: Promise<DataModel> }> {
+export async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null): Promise<{ data: DataModel; motion?: MotionLevel; seeded: Promise<DataModel> }> {
   const dHash = dataHash(plan)
   let data: DataModel
   let motion: MotionLevel | undefined
@@ -86,8 +88,9 @@ async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: st
     data = doc.data
   } else {
     const parsed = await foundationCall(run, plan, "schema", designDoc, doc.data)
-    const fresh = parsed?.data ? withAccountFeaturesIfSignIn(plan, normalizeDataModel(parsed.data, dHash)) : emptyDataModel(dHash)
-    data = doc.data ? mergeDataModels(doc.data, fresh, dHash) : fresh
+    const hash = parsed?.data ? dHash : ""
+    const fresh = parsed?.data ? withAccountFeaturesIfSignIn(plan, normalizeDataModel(parsed.data, hash)) : emptyDataModel(hash)
+    data = doc.data ? mergeDataModels(doc.data, fresh, hash) : fresh
     motion = parsed?.motion ? asMotionLevel(parsed.motion) : undefined
   }
   // Collections still on a single example record (just written, or left so
@@ -102,15 +105,15 @@ async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: st
 /**
  * The theme package. Kept when the design is unchanged (a plan tweak that
  * doesn't touch the design keeps the creator's chosen theme). Never fails:
- * falls back to themes derived from the plan.
+ * falls back to themes derived from the plan, without a hash (see buildData).
  */
-async function buildThemes(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null): Promise<ThemePackage> {
+export async function buildThemes(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null): Promise<ThemePackage> {
   const tHash = themeHash(plan)
   if (doc.themes?.hash === tHash && doc.themes.themes.length) return doc.themes
   const parsed = await foundationCall(run, plan, "themes", designDoc)
   const list = parsed?.themes ? normalizeThemes(parsed.themes, plan) : fallbackThemes(plan)
   const keep = doc.themes?.activeId
-  return { themes: list, activeId: list.some((t) => t.id === keep) ? keep! : list[0].id, hash: tHash, motion: parsed?.motion ? asMotionLevel(parsed.motion) : undefined }
+  return { themes: list, activeId: list.some((t) => t.id === keep) ? keep! : list[0].id, hash: parsed?.themes ? tHash : "", motion: parsed?.motion ? asMotionLevel(parsed.motion) : undefined }
 }
 
 /**

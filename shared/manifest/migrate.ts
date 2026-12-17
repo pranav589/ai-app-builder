@@ -77,6 +77,7 @@ export function fromLegacy(plan: AppPlan, doc: AppDoc): AppManifest {
       ...(c.access ? { access: c.access } : {}),
       ...(c.unique ? { unique: c.unique } : {}),
       ...(c.derived ? { derived: c.derived } : {}),
+      ...(c.reminder ? { reminder: c.reminder } : {}),
     }
   }
 

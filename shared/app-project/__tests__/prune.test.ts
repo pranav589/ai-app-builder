@@ -154,3 +154,37 @@ describe("pruneProject: animation module", () => {
     expect(pruned["animation/index.tsx"]).toBeUndefined()
   })
 })
+
+describe("pruneProject: notifications module", () => {
+  const pkg = JSON.stringify({ dependencies: { expo: "~58.0.25", "expo-notifications": "~58.1.9" } })
+  const module = { "notifications/index.tsx": `import * as Notifications from "expo-notifications"\n` }
+
+  it("drops the module and its package when no app file imports it", () => {
+    const pruned = pruneProject({ "package.json": pkg, ...module, "app/home.tsx": `import { View } from "react-native"\n` })
+    expect(pruned["notifications/index.tsx"]).toBeUndefined()
+    expect(JSON.parse(pruned["package.json"]).dependencies).toEqual({ expo: "~58.0.25" })
+  })
+
+  it("keeps them when a screen imports @/notifications, which has no direct package import", () => {
+    const pruned = pruneProject({ "package.json": pkg, ...module, "app/home.tsx": `import { useReminders } from "@/notifications"\n` })
+    expect(pruned["notifications/index.tsx"]).toBeDefined()
+    expect(JSON.parse(pruned["package.json"]).dependencies["expo-notifications"]).toBe("~58.1.9")
+  })
+})
+
+describe("pruneProject: putting back what a later edit uses", () => {
+  const bare = JSON.stringify({ dependencies: { expo: "~58.0.25" } })
+  const bareApp = JSON.stringify({ expo: { plugins: ["expo-router"] } })
+
+  it("adds the package and plugin of a capability that was pruned earlier", () => {
+    const pruned = pruneProject({ "package.json": bare, "app.json": bareApp, "app/home.tsx": `import * as Notifications from "expo-notifications"\n` })
+    expect(JSON.parse(pruned["package.json"]).dependencies["expo-notifications"]).toBe("~58.1.9")
+    expect(JSON.parse(pruned["app.json"]).expo.plugins).toEqual(["expo-router", "expo-notifications"])
+  })
+
+  it("keeps a plugin's options instead of adding it twice", () => {
+    const app = JSON.stringify({ expo: { plugins: [["expo-location", { locationWhenInUsePermission: "Why" }]] } })
+    const pruned = pruneProject({ "app.json": app, "app/home.tsx": `import * as Location from "expo-location"\n` })
+    expect(pruned["app.json"]).toBe(app)
+  })
+})

@@ -38,6 +38,7 @@ import { PREVIEW_MAX_SCALE, PREVIEW_PAD, previewFrameHeight, SCREEN_WIDTH } from
 import { useDeviceErrors } from "@/hooks/use-device-errors"
 import { ExpoQrDialog } from "./expo-qr"
 import { AppPreview, useResetAppData } from "./app-preview"
+import { PreviewReminders, type PreviewNotifications } from "./preview-reminders"
 import { PhoneFrame, type DevicePlatform } from "./screen-mock"
 import { DevicePicker } from "./device-picker"
 import { defaultDevice, devicesFor, profileFromPhone, type DeviceProfile } from "@app/shared/preview/devices"
@@ -70,6 +71,7 @@ function DevicePreview({
   largeText,
   reloadKey,
   appName,
+  onNotifications,
 }: {
   screens: ScreenNode[]
   activeId: string | null
@@ -80,6 +82,7 @@ function DevicePreview({
   largeText: boolean
   reloadKey: number
   appName: string
+  onNotifications: (notifications: PreviewNotifications | null) => void
 }) {
   const stageRef = React.useRef<HTMLDivElement>(null)
   const homeButton = device.platform === "ios" && !device.homeIndicator
@@ -113,6 +116,7 @@ function DevicePreview({
                     largeText={largeText}
                     appName={appName}
                     onTopChange={setTopId}
+                    onNotifications={onNotifications}
                   />
                 </div>
               ) : (
@@ -205,6 +209,7 @@ export function PreviewPanel({
   const device = [...(phone ? [phone] : []), ...devicesFor(platform)].find((d) => d.id === deviceId) ?? defaultDevice(platform)
   const [reloadKey, setReloadKey] = React.useState(0)
   const [qrOpen, setQrOpen] = React.useState(false)
+  const [notifications, setNotifications] = React.useState<PreviewNotifications | null>(null)
   const { errors: phoneErrors } = useDeviceErrors(projectId)
   const [copiedUrl, setCopiedUrl] = React.useState(false)
 
@@ -260,6 +265,7 @@ export function PreviewPanel({
           largeText={largeText}
           reloadKey={reloadKey}
           appName={appName}
+          onNotifications={setNotifications}
         />
         <div className="flex shrink-0 justify-center px-3 pb-3">
             <div className="flex items-center gap-1">
@@ -351,6 +357,7 @@ export function PreviewPanel({
                 ))}
               </div>
               <DevicePicker device={device} phone={phone} largeText={largeText} onDevice={setDeviceId} onLargeText={setLargeText} />
+              {notifications && <PreviewReminders {...notifications} />}
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={

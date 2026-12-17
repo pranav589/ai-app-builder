@@ -24,7 +24,7 @@ Legend: ✅ have, 🟡 partial, ❌ missing.
 | 11 | Lock-in / ownership | ✅ | ZIP export, GitHub push/pull/import, self-host export with real source, `.tendril/project.json` round trip | Import of arbitrary Expo Router repos (future). "Your code stays yours after you stop paying" is not stated anywhere |
 | 12 | Support / billing trust | ❌ | Nothing. The home page footer's Privacy and Terms links point to `#` (`frontend/app/page.tsx:53-54`) | A working support address, a billing-dispute path, real Terms/Privacy/Refund pages. Cheap but needed before taking money |
 | 12b | (Ours, not in the research) Operating Tendril with paying users | ❌ | `console.error` only; no error tracking or structured logs in backend/frontend `package.json` | Error tracking for Tendril itself, an AI-spend alert, confirmed Supabase DB backups. Without these, a broken build or a cost spike is found by users first |
-| 13 | Payments, push, maps, camera, AI APIs inside generated apps | ❌ | `expo-notifications`, `expo-image-picker`, `expo-location` are allowed packages | Router/prompt tell users push, camera, payments, maps "can't be done yet". No token storage/sender, no RevenueCat/Stripe pattern, no map package, no AI API for generated apps |
+| 13 | Payments, push, maps, camera, AI APIs inside generated apps | ❌ | Local reminders built (`@/notifications`), not yet tested on a phone; `expo-image-picker`, `expo-location` are allowed packages | Router/prompt tell users push, camera, payments, maps "can't be done yet". No token storage/sender, no RevenueCat/Stripe pattern, no map package, no AI API for generated apps |
 | 14 | Automated testing / regression | ❌ | Render gate (mount, blank-screen, loop detection, button clicks) is a smoke test only | No saved user flows, no Maestro/Detox, no screenshot diffs, no "test my app" button |
 | 15 | Post-launch: crash monitoring, health | ❌ | Version history, OTA | Crash reports from published apps, analytics for creators |
 | 16 | Competition from Cursor/Copilot | n/a | Strategy question, not a feature | Position around reliability + shipping, not generation speed |
@@ -186,7 +186,8 @@ Goal: marketing proof against credit-burn and "vibe-coded apps leak data". Pain 
 
 ### Phase L4: Generated-app power (≈4–6 weeks, order by user demand) — v1.3+
 From roadmap Phase C; each is large and optional for launch. Pain #13.
-- L4.1 **Push notifications**: token storage + send service in `app-runtime`; remove "push notifications" from the router/prompt "can't do" list when it lands.
+- L4.1a **Reminders** (local notifications, no server): built on `feature/notifications`; needs a phone test in Expo Go and an APK.
+- L4.1b **Push notifications** (Android first): token storage + send service in `app-runtime`; remove "push notifications" from the router/prompt "can't do" list when it lands.
 - L4.2 **Payments pattern** (RevenueCat first for in-app purchase because Apple requires IAP for digital goods; Stripe only for physical goods/web).
 - L4.3 **Maps and camera** packages into `ALLOWED_PACKAGES` with type bundle, preview shims, permission texts, and policy-gate coverage. Check Expo Go compatibility per package.
 - L4.4 **Built-in AI/image APIs** for generated apps, metered through credits.

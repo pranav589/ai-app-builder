@@ -189,49 +189,6 @@ export const LocalAuthentication = {
   SecurityLevel: { NONE: 0, SECRET: 1, BIOMETRIC_WEAK: 2, BIOMETRIC_STRONG: 3 },
 }
 
-// ---------------------------------------------------------------- expo-notifications
-
-let notificationsGranted = false
-const notifPermission = async () => {
-  if (!notificationsGranted) notificationsGranted = await rpc<boolean>("native", { kind: "permission", arg: "notifications" })
-  return notificationsGranted ? granted : { status: "denied", granted: false, canAskAgain: false, expires: "never" }
-}
-
-export const Notifications = {
-  requestPermissionsAsync: notifPermission,
-  getPermissionsAsync: async () => (notificationsGranted ? granted : { status: "undetermined", granted: false, canAskAgain: true, expires: "never" }),
-  setNotificationHandler: () => {},
-  setNotificationChannelAsync: async () => null,
-  scheduleNotificationAsync: async (req: { content?: { title?: string; body?: string } }) => {
-    await rpc("native", { kind: "notify", arg: req?.content?.body ?? "", text: req?.content?.title ?? config.appName })
-    return `n-${Date.now()}`
-  },
-  cancelScheduledNotificationAsync: async () => {},
-  cancelAllScheduledNotificationsAsync: async () => {},
-  getAllScheduledNotificationsAsync: async () => [],
-  addNotificationReceivedListener: () => ({ remove() {} }),
-  addNotificationResponseReceivedListener: () => ({ remove() {} }),
-  removeNotificationSubscription: () => {},
-  getBadgeCountAsync: async () => 0,
-  setBadgeCountAsync: async () => true,
-  getNotificationChannelsAsync: async () => [],
-  getNotificationChannelAsync: async () => null,
-  deleteNotificationChannelAsync: async () => {},
-  getPresentedNotificationsAsync: async () => [],
-  dismissNotificationAsync: async () => {},
-  dismissAllNotificationsAsync: async () => {},
-  getLastNotificationResponseAsync: async () => null,
-  useLastNotificationResponse: () => null,
-  getDevicePushTokenAsync: async () => ({ type: config.platform === "ios" ? "ios" : "android", data: "preview-device-token" }),
-  addPushTokenListener: () => ({ remove() {} }),
-  PermissionStatus: { GRANTED: "granted", DENIED: "denied", UNDETERMINED: "undetermined" },
-  AndroidNotificationPriority: { MIN: "min", LOW: "low", DEFAULT: "default", HIGH: "high", MAX: "max" },
-  DEFAULT_ACTION_IDENTIFIER: "expo.modules.notifications.actions.DEFAULT",
-  getExpoPushTokenAsync: async () => ({ data: "ExponentPushToken[preview]" }),
-  AndroidImportance: { DEFAULT: 3, HIGH: 4, MAX: 5 },
-  SchedulableTriggerInputTypes: { DATE: "date", TIME_INTERVAL: "timeInterval", DAILY: "daily", WEEKLY: "weekly", CALENDAR: "calendar" },
-}
-
 // ---------------------------------------------------------------- small ones
 
 export const Clipboard = {

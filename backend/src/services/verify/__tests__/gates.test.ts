@@ -138,6 +138,32 @@ describe("policyGate", () => {
     })
   })
 
+  it("rejects a new import of expo-notifications, but lets a file that had one keep it", () => {
+    const direct = `import * as Notifications from "expo-notifications"\nexport default function Home() {\n  return null\n}`
+    const flagged = (base?: Workspace) => policyGate(ws({ "app/home.tsx": direct }), ["app/home.tsx"], undefined, base).diagnostics.some((d) => d.code === "direct_notifications")
+    expect(flagged()).toBe(true)
+    expect(flagged(ws({ "app/home.tsx": "export default function Home() {\n  return null\n}" }))).toBe(true)
+    expect(flagged(ws({ "app/home.tsx": direct }))).toBe(false)
+  })
+
+  describe("reminder controls that schedule nothing", () => {
+    const screen = (body: string) => `import { Toggle } from "@/kit"\nexport default function Home() {\n  ${body}\n  return <Toggle value={on} label="Daily reminder" onValueChange={setOn} />\n}`
+    const flagged = (files: Record<string, string>, base?: Workspace) => policyGate(ws(files), ["app/home.tsx"], undefined, base).diagnostics.some((d) => d.code === "reminder_not_scheduled")
+
+    it("rejects a new one, and accepts it when the screen or the root layout schedules", () => {
+      expect(flagged({ "app/home.tsx": screen("") })).toBe(true)
+      expect(flagged({ "app/home.tsx": screen("useReminders(\"daily\", [])") })).toBe(false)
+      expect(flagged({ "app/home.tsx": screen(""), "app/_layout.tsx": "useReminders(\"habits\", [])" })).toBe(false)
+      // The module defines the function in every app, so it doesn't count.
+      expect(flagged({ "app/home.tsx": screen(""), "notifications/index.tsx": "export function useReminders(" })).toBe(true)
+    })
+
+    it("leaves a screen that already had it, and toggles about something else, alone", () => {
+      expect(flagged({ "app/home.tsx": screen("") }, ws({ "app/home.tsx": screen("") }))).toBe(false)
+      expect(flagged({ "app/home.tsx": screen("").replace("Daily reminder", "Metric units") })).toBe(false)
+    })
+  })
+
   describe("Reanimated dependency arrays", () => {
     const screen = (hook: string) =>
       `import Animated, { useSharedValue, useAnimatedStyle, useDerivedValue, useAnimatedReaction } from "react-native-reanimated"\nexport default function Home() {\n  const p = useSharedValue(0)\n  ${hook}\n  return null\n}`

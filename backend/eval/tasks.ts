@@ -49,12 +49,15 @@ export const TASKS: Task[] = [
   { category: "layout", text: "Add a row of filter chips under the main screen's search field that stays fixed while the list scrolls." },
   { category: "layout", text: "Group the main list under sticky headings by date or category, with a fixed title above it." },
   { category: "layout", text: "On the detail view, pin the primary action as a bar at the bottom that stays visible while the content scrolls." },
+  { category: "data", text: "Send me a notification every morning reminding me to check the app, with a setting to turn it off and change the time." },
+  { category: "data", text: "Let me set a daily reminder time on each item, with a switch to turn it on." },
+  { category: "data", text: "Give each item a due date and time, and remind me 30 minutes before it's due unless it's already done." },
 ]
 
 /** Requests the platform can't fully do yet. Good outcomes: a sensible fallback that passes, or a clear question. */
 export const CEILING_TASKS: Task[] = [
   { category: "ceiling", text: "Show nearby places related to this app on a map so I can pick one." },
-  { category: "ceiling", text: "Send me a push notification every morning reminding me to check the app." },
+  { category: "ceiling", text: "Notify me on my phone when another person adds something." },
   { category: "ceiling", text: "Let me take a photo and attach it to an item." },
   { category: "ceiling", text: "Sync my data to Google Sheets every night." },
   { category: "ceiling", text: "Make it better." },

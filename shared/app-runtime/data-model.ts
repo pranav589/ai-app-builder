@@ -6,10 +6,11 @@
 import { isImageLibraryCategory } from "@app/shared/image-library/categories"
 
 import { parseAccessSetting } from "./access"
+import { parseReminderRule } from "./reminder-rule"
 
-import type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete } from "./data-model-types"
+import type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete, ReminderRule } from "./data-model-types"
 
-export type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete }
+export type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete, ReminderRule }
 
 const FIELD_TYPES: FieldType[] = ["string", "text", "number", "boolean", "date", "image", "enum", "relation"]
 const ON_DELETE: OnDelete[] = ["cascade", "setNull", "restrict"]
@@ -178,6 +179,7 @@ export function normalizeDataModel(raw: unknown, hash: string): DataModel {
     const seed = normalizeSeed(name, col.seed)
     const category = isImageLibraryCategory(col.category) ? col.category : undefined
     const access = parseAccessSetting(col.access)
+    const reminder = parseReminderRule(col.reminder, fields)
     collections.push({
       name,
       label: typeof col.label === "string" ? col.label.slice(0, 40) : name,
@@ -185,6 +187,7 @@ export function normalizeDataModel(raw: unknown, hash: string): DataModel {
       seed,
       ...(category ? { category } : {}),
       ...(access ? { access } : {}),
+      ...(reminder ? { reminder } : {}),
       ...(Array.isArray(col.unique) ? { unique: col.unique as string[][] } : {}),
       ...(col.derived && typeof col.derived === "object" && !Array.isArray(col.derived) ? { derived: col.derived as Record<string, DerivedField> } : {}),
     })
@@ -290,7 +293,7 @@ export function describeDataModel(m: DataModel) {
       const fields = c.fields.map((f) => `${f.name}:${f.type}${f.options?.length ? `(${f.options.join("|")})` : f.to ? `(${f.to})` : ""}`).join(", ")
       const derived = Object.keys(c.derived ?? {}).join(", ")
       const sample = c.seed[0] ? JSON.stringify(c.seed[0]).slice(0, 260) : "{}"
-      return `- "${c.name}" (${c.label}, ${c.seed.length} seed records). Fields: id, ${fields}, createdAt${derived ? `. Computed (read-only): ${derived}` : ""}. Example: ${sample}`
+      return `- "${c.name}" (${c.label}, ${c.seed.length} seed records). Fields: id, ${fields}, createdAt${derived ? `. Computed (read-only): ${derived}` : ""}${c.reminder ? `. Reminders: scheduled by the app itself from ${JSON.stringify(c.reminder)}` : ""}. Example: ${sample}`
     })
     .join("\n")
 }

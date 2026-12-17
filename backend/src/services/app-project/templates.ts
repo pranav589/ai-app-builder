@@ -12,6 +12,7 @@ import { generateDataTypes, type DataModel } from "@app/shared/app-runtime/data-
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
 import { FONTS_PATH, fontsSource } from "@app/shared/app-project/fonts"
 import { screenHref, type ProjectFiles } from "@app/shared/app-project/project"
+import { OPTIONAL_PACKAGE_VERSIONS } from "@app/shared/app-project/prune"
 
 import { slug } from "@app/shared/app-project/scaffold"
 import { STYLE_PATH, STYLE_SOURCE } from "./kit-style"
@@ -45,37 +46,15 @@ export function packageJson(name: string) {
       "react-native-reanimated": "4.7.1",
       "react-native-worklets": "0.13.0",
       "@expo/vector-icons": "^15.0.2",
-      // The animation module (@/animation); pruned when no screen imports it.
-      "lottie-react-native": "~7.5.0",
-      "@lottiefiles/dotlottie-react": "^0.13.5",
       "@react-native-async-storage/async-storage": "2.2.0",
       zustand: "^5.1.0",
       "expo-status-bar": "~58.0.5",
-      "expo-symbols": "~58.0.5",
-      "expo-glass-effect": "~58.0.5",
-      "expo-linear-gradient": "~58.0.4",
-      "expo-blur": "~58.0.6",
-      "expo-image": "~58.0.18",
-      "expo-haptics": "~58.0.8",
-      "expo-image-picker": "~58.0.10",
-      "expo-location": "~58.0.22",
-      "expo-local-authentication": "~58.0.3",
-      "expo-notifications": "~58.1.9",
-      "expo-clipboard": "~58.0.4",
-      "expo-sharing": "~58.0.23",
       "expo-linking": "~58.0.17",
       "expo-constants": "~58.0.16",
       "expo-font": "~58.0.12",
       "expo-splash-screen": "~58.0.14",
-      // The curated font pairings (shared/app-project/fonts.ts); pruned to the chosen one.
-      "@expo-google-fonts/inter": "^0.4.2",
-      "@expo-google-fonts/plus-jakarta-sans": "^0.4.2",
-      "@expo-google-fonts/manrope": "^0.4.3",
-      "@expo-google-fonts/fraunces": "^0.4.1",
-      "@expo-google-fonts/space-grotesk": "^0.4.1",
-      "@expo-google-fonts/nunito": "^0.4.2",
-      "@expo-google-fonts/playfair-display": "^0.4.2",
-      "@expo-google-fonts/oswald": "^0.4.2",
+      // Capability and font packages; shared/app-project/prune.ts drops the ones the app never imports.
+      ...OPTIONAL_PACKAGE_VERSIONS,
     },
     devDependencies: { typescript: "~6.0.3", "@types/react": "~19.3.0" },
   })

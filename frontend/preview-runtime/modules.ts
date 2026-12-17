@@ -24,6 +24,7 @@ import * as native from "./shims/native"
 import * as theme from "./shims/theme"
 import * as controls from "./shims/controls"
 import * as keyboard from "./shims/keyboard"
+import { loadNotifications } from "./shims/notifications"
 import * as ui from "./shims/ui"
 // Filled in by the router module (it needs the loader, so it registers itself).
 export const lateModules: Record<string, unknown> = {}
@@ -109,7 +110,7 @@ const PACKAGES: Record<string, () => unknown> = {
   "expo-image-picker": () => withDefault(native.ImagePicker),
   "expo-location": () => withDefault(native.Location),
   "expo-local-authentication": () => withDefault(native.LocalAuthentication),
-  "expo-notifications": () => withDefault(native.Notifications),
+  "expo-notifications": () => withDefault(loadNotifications()),
   "expo-clipboard": () => withDefault(native.Clipboard),
   "expo-sharing": () => withDefault(native.Sharing),
   "expo-linking": () => withDefault(native.Linking),

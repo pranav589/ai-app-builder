@@ -111,6 +111,7 @@ The architecture is cleanly separated into three npm workspaces:
 | Fonts | `shared/app-project/fonts.ts`, generated `fonts/index.ts` | Eight curated font pairings (`@expo-google-fonts/*`), chosen by the planner by app category and shown on the plan card, loaded by the kit's type scale on device and via `@font-face` in the preview |
 | Motion kit | `backend/src/services/app-project/motion.ts`, `platform-kits.ts` | Animation primitives (`@/motion`) on Reanimated 4 + gesture-handler 3, scaled to a per-app motion level |
 | Animation module | `shared/animation/catalog.ts`, `backend/src/services/app-project/animation.ts` | Curated Lottie illustrations (`@/animation`), picked by name from a catalog the prompts list and the typechecker enforces |
+| Reminders module | `backend/src/services/app-project/notifications.ts`, `notification-config.ts` | Local notifications (`@/notifications`): the root layout schedules each collection with a `reminder` rule and the module keeps the phone matching |
 | Preview runtime | `frontend/preview-runtime/` + `shared/preview/**` | Sandboxed iframe runtime: file-based router, RN/Expo shims, element inspector |
 | Device preview | `backend/src/services/device/**` | Exports a project as a real Expo project, runs a local Metro lane, QR-to-Expo-Go |
 | Project Export (ZIP & GitHub) | `backend/src/services/github/**`, `backend/src/services/app-project/zip-export.ts` | Exports runnable Expo project as ZIP or pushes directly to GitHub with real-time SSE progress |
@@ -368,6 +369,38 @@ Supporting pieces:
   `frontend/preview-runtime/shims/lottie.tsx` renders the same props with lottie-web's SVG
   player, loaded only after the file has downloaded (it needs a canvas to initialize, which the
   headless render gate lacks).
+
+- **`lib/app-project/notifications.ts`** (`@/notifications`) — reminders that fire on the phone
+  with no server. `useReminders(group, reminders, options)` is declarative: the app passes what it
+  wants scheduled, and the module adds, replaces and cancels notifications to match, so no record
+  stores a notification id. It keeps at most 60 pending (iOS allows 64), cancels nothing while
+  records are loading or only partly loaded, and asks for permission itself, once per run, when the
+  person adds or changes a reminder (never for records that were already there).
+  When the phone has notifications blocked it refuses without a prompt; the module then says so and
+  offers to open Settings.
+  The Android channel is best effort: its calls crash natively in Expo Go, so scheduling and the
+  permission prompt never wait on them (Android then uses expo-notifications' fallback channel).
+  Reminders are inexact alarms, so Android may deliver them late to save battery.
+  `scheduleNotice`/`cancelNotice` cover timers and one-off messages.
+  - **Records are scheduled by the compiler, not by screens.** A collection's `reminder` rule
+    (`shared/app-runtime/reminder-rule.ts`) names the fields that hold the schedule: `time` (several
+    allowed) with optional `days`, or `date` with optional `minutesBefore`; plus `on`, `skip`,
+    `title`, `body` and `opens`. Without a declared rule, one is inferred from a reminder switch next
+    to a time or a date. `shared/manifest/reminders.ts` compiles each rule into a component in the
+    root layout, because generated screens often left the call out. In an app with sign-in only the
+    person's own records count, and signing out clears them. A file that already calls `useReminders`
+    for the collection keeps doing so instead.
+  - The policy gate rejects new direct imports of `expo-notifications`, and (`gates/reminders.ts`) a
+    screen that adds a reminder control in an app where nothing schedules.
+  - Optional like `@/animation`. On export, `notification-config.ts` gives the config plugin the
+    status bar icon and theme colour, and turns off the iOS push entitlement (reminders are local).
+  - In the preview, `shims/notifications.ts` keeps the scheduled list and reports it to the
+    workspace, which shows a bell in the toolbar under the phone for any app that uses notifications: what is
+    scheduled with "Show now", or "Allow in preview" while the app isn't allowed. What was allowed is
+    remembered per app in the browser (`preview-permissions.ts`) until "Reset app data". Tapping the
+    banner posts `open-notification` back to the frame.
+
+  There is no push (server-sent) notification support yet.
 - **`shared/app-project/prune.ts`** — the generated `package.json`/`app.json` template
   (`lib/app-project/templates.ts`) lists every optional capability an app could need
   (camera roll, location, biometrics, notifications, clipboard, sharing, linking, blur,
@@ -381,7 +414,8 @@ Supporting pieces:
   by nearly every app) are left alone rather than pruned per-screen-import, since that
   would rarely fire for a real app and risks a false removal that breaks the build.
   The `@/animation` module and its two Lottie packages are pruned (or added) by whether any
-  app file imports `@/animation`.
+  app file imports `@/animation`; `@/notifications` and `expo-notifications` work the same way.
+  A package that an earlier save dropped is added back when an edit first imports it.
 - **Reanimated in the preview** — device builds get the worklets Babel plugin from
   `babel-preset-expo` automatically; the preview compiles with Sucrase instead, where
   Reanimated only subscribes to the shared values listed in a hook's dependency array.

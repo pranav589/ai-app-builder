@@ -104,3 +104,7 @@ export type HostMessage =
   | { kind: "deselect" }
   /** Selects the editable element around the current selection. */
   | { kind: "select-parent" }
+  /** The person tapped a notification drawn by the host. */
+  | { kind: "open-notification"; id: string }
+  /** The person allowed notifications from the host's own panel. */
+  | { kind: "permissions-changed" }

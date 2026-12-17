@@ -92,6 +92,8 @@ export type ProgressBarProps = { value: number; tone?: Tone }
 export type SearchFieldProps = { value: string; onChangeText: (text: string) => void; placeholder?: string; onSubmit?: () => void }
 export type TextFieldProps = { label: string; value: string; onChangeText: (text: string) => void; placeholder?: string; keyboard?: "default" | "number" | "email"; multiline?: boolean }
 export type ToggleProps = { label: string; value: boolean; onValueChange: (value: boolean) => void; description?: string }
+/** A time of day, as "HH:mm" on the 24-hour clock (what a daily reminder takes). Hours and minutes are stepped, not typed. */
+export type TimeFieldProps = { label: string; value: string; onChange: (time: string) => void }
 export type EmptyStateProps = { title: string; message?: string; icon?: IconName; art?: React.ReactNode; action?: { label: string; onPress: () => void } }
 export type BadgeProps = { label: string; tone?: Tone }
 export type IconProps = { name: IconName; size?: number; tone?: Tone }
@@ -496,6 +498,30 @@ export function Toggle({ label, value, onValueChange, description, ...rest }: To
         {description ? <RNText style={[TYPE.caption, { color: t.colors.textMuted }]}>{description}</RNText> : null}
       </View>
       <Switch accessibilityLabel={label} value={value} onValueChange={onValueChange} trackColor={{ false: t.colors.border, true: t.colors.primary }} thumbColor={thumb} />
+    </View>
+  )
+}
+
+export function TimeField({ label, value, onChange, ...rest }: TimeFieldProps) {
+  const t = useTheme()
+  const [hour = 0, minute = 0] = value.split(":").map((part) => Number(part) || 0)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  const set = (h: number, m: number) => onChange(pad((h + 24) % 24) + ":" + pad((m + 60) % 60))
+  const part = (name: string, shown: number, step: (by: number) => void) => (
+    <View style={{ flexDirection: "row", alignItems: "center" }}>
+      <IconButton icon="remove" label={"Earlier " + name} onPress={() => step(-1)} />
+      <RNText style={[TYPE.heading, { color: t.colors.text, fontVariant: ["tabular-nums"], minWidth: 32, textAlign: "center" }]}>{pad(shown)}</RNText>
+      <IconButton icon="add" label={"Later " + name} onPress={() => step(1)} />
+    </View>
+  )
+  return (
+    <View {...rest} style={{ gap: t.spacing.xs }}>
+      <RNText style={[TYPE.label, { color: t.colors.text }]}>{label}</RNText>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: t.colors.border, borderRadius: cornerOf(t, STYLE.radius.field), backgroundColor: t.colors.surface }}>
+        {part("hour", hour, (by) => set(hour + by, minute))}
+        <RNText style={[TYPE.heading, { color: t.colors.textMuted }]}>:</RNText>
+        {part("minute", minute, (by) => set(hour, minute + by * 5))}
+      </View>
     </View>
   )
 }

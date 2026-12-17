@@ -5,6 +5,8 @@ import { AlertTriangle, Check, Copy, Mail, MessageCircle, MoreHorizontal, ScanFa
 import { cn } from "cn"
 
 import { RuntimeFrame, useAppRuntime, type FrameHandlers } from "./app-runtime"
+import type { PreviewNotifications, ScheduledReminder } from "./preview-reminders"
+import { allowPermission, isPermissionAllowed } from "./preview-permissions"
 import { AndroidAlert, AndroidBiometric, AndroidSheet } from "./system-ui-android"
 import { HomeIndicator, StatusBarOverlay, useDeviceScale, type DevicePlatform, type StatusBarStyle } from "./screen-mock"
 import { defaultDevice, deviceMetrics, type DeviceProfile } from "@app/shared/preview/devices"
@@ -21,9 +23,9 @@ type DialogAction = { label: string; value: string; style?: "cancel" | "destruct
 type Dialog = { title: string; message?: string; actions: DialogAction[]; resolve: (v: string) => void }
 type Toast = { id: number; text: string; tone: "default" | "success" | "error" }
 type Sheet = { kind: "share"; text: string; resolve: (v: boolean) => void } | { kind: "actions"; title: string; actions: DialogAction[]; resolve: (v: string) => void }
-type Banner = { id: number; title: string; body: string }
+type Banner = { id: number; title: string; body: string; notificationId: string }
 
-function useSystemUI(appName: string, platform: DevicePlatform) {
+function useSystemUI(appId: string, appName: string, platform: DevicePlatform) {
   const [toasts, setToasts] = React.useState<Toast[]>([])
   const [dialog, setDialog] = React.useState<Dialog | null>(null)
   const [sheet, setSheet] = React.useState<Sheet | null>(null)
@@ -31,7 +33,11 @@ function useSystemUI(appName: string, platform: DevicePlatform) {
   const [banner, setBanner] = React.useState<Banner | null>(null)
   const [statusBar, setStatusBar] = React.useState<StatusBarStyle>("auto")
   const seq = React.useRef(0)
-  const granted = React.useRef(new Set<string>())
+  // Null until the app loads its notifications module: most apps never do.
+  const [reminders, setReminders] = React.useState<ScheduledReminder[] | null>(null)
+  const [notificationsAllowed, setNotificationsAllowed] = React.useState(() => isPermissionAllowed(appId, "notifications"))
+  const [permissionsKey, setPermissionsKey] = React.useState(0)
+  const [tappedNotification, setTappedNotification] = React.useState<{ id: string } | null>(null)
 
   const toast = React.useCallback((text: string, tone: Toast["tone"] = "default") => {
     const id = ++seq.current
@@ -45,15 +51,15 @@ function useSystemUI(appName: string, platform: DevicePlatform) {
     []
   )
 
-  const showBanner = React.useCallback((title: string, body: string) => {
+  const showBanner = React.useCallback((title: string, body: string, notificationId: string) => {
     const id = ++seq.current
-    setBanner({ id, title, body })
+    setBanner({ id, title, body, notificationId })
     setTimeout(() => setBanner((b) => (b?.id === id ? null : b)), 3800)
   }, [])
 
   const permission = React.useCallback(
     async (what: string) => {
-      if (granted.current.has(what)) return true
+      if (isPermissionAllowed(appId, what)) return true
       const android = platform === "android"
       const ios: Record<string, [string, string, string]> = {
         location: [`Allow “${appName}” to use your location?`, "Your location is used to show places and results near you.", "Allow While Using App"],
@@ -71,10 +77,13 @@ function useSystemUI(appName: string, platform: DevicePlatform) {
         { label: android ? "Don’t allow" : "Don’t Allow", value: "no", style: "cancel" },
         { label: yes, value: "yes" },
       ])
-      if (v === "yes") granted.current.add(what)
+      if (v === "yes") {
+        allowPermission(appId, what)
+        if (what === "notifications") setNotificationsAllowed(true)
+      }
       return v === "yes"
     },
-    [appName, ask, platform]
+    [appId, appName, ask, platform]
   )
 
   const request = React.useCallback(
@@ -142,6 +151,8 @@ function useSystemUI(appName: string, platform: DevicePlatform) {
         }
         case "permission":
           return permission(arg)
+        case "permissionStatus":
+          return isPermissionAllowed(appId, arg)
         case "location": {
           if (!(await permission("location"))) return null
           return new Promise<{ latitude: number; longitude: number; label: string }>((resolve) => {
@@ -154,11 +165,12 @@ function useSystemUI(appName: string, platform: DevicePlatform) {
             )
           })
         }
-        case "notify": {
-          if (!(await permission("notifications"))) return false
-          setTimeout(() => showBanner(s("text") || appName, arg || "Here’s your reminder."), 1600)
+        case "notify":
+          showBanner(s("text") || appName, arg, s("id"))
           return true
-        }
+        case "scheduled":
+          setReminders((Array.isArray(args.items) ? args.items : []) as ScheduledReminder[])
+          return null
         case "call":
         case "email":
         case "link": {
@@ -176,7 +188,7 @@ function useSystemUI(appName: string, platform: DevicePlatform) {
           return null
       }
     },
-    [appName, ask, permission, showBanner, toast]
+    [appId, appName, ask, permission, showBanner, toast]
   )
 
   const ui = (
@@ -200,10 +212,28 @@ function useSystemUI(appName: string, platform: DevicePlatform) {
       biometric={biometric}
       platform={platform}
       banner={banner}
+      onBanner={() => {
+        if (banner) setTappedNotification({ id: banner.notificationId })
+        setBanner(null)
+      }}
       appName={appName}
     />
   )
-  return { request, toast, ui, statusBar }
+  const notifications = React.useMemo<PreviewNotifications | null>(
+    () =>
+      reminders && {
+        reminders,
+        allowed: notificationsAllowed,
+        allow: () => {
+          allowPermission(appId, "notifications")
+          setNotificationsAllowed(true)
+          setPermissionsKey((k) => k + 1)
+        },
+        show: (r) => showBanner(r.title, r.body, r.id),
+      },
+    [appId, reminders, notificationsAllowed, showBanner]
+  )
+  return { request, toast, ui, statusBar, notifications, tappedNotification, permissionsKey }
 }
 
 function SystemOverlay({
@@ -214,6 +244,7 @@ function SystemOverlay({
   onSheet,
   biometric,
   banner,
+  onBanner,
   appName,
   platform,
 }: {
@@ -224,6 +255,7 @@ function SystemOverlay({
   onSheet: (v: string) => void
   biometric: "scanning" | "done" | null
   banner: Banner | null
+  onBanner: () => void
   appName: string
   platform: DevicePlatform
 }) {
@@ -236,7 +268,7 @@ function SystemOverlay({
       {/* Notification banner */}
       {banner && (
         <div key={banner.id} className="absolute inset-x-3 top-[52px] z-50 animate-in slide-in-from-top-6 fade-in-0 duration-300">
-          <div className={cn("flex gap-3 rounded-[22px] p-3.5 shadow-xl backdrop-blur-xl", glass)}>
+          <button type="button" onClick={onBanner} className={cn("flex w-full gap-3 rounded-[22px] p-3.5 text-left shadow-xl backdrop-blur-xl", glass)}>
             <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-(--app-primary) text-sm font-semibold text-(--app-on-primary)">
               {appName.slice(0, 1).toUpperCase()}
             </span>
@@ -247,7 +279,7 @@ function SystemOverlay({
               </span>
               <span className="line-clamp-2 opacity-80">{banner.body}</span>
             </span>
-          </div>
+          </button>
         </div>
       )}
 
@@ -389,6 +421,7 @@ export function AppPreview({
   inspect,
   edit,
   onSelectElement,
+  onNotifications,
 }: {
   rootId: string | null
   /** Start where the app itself starts (app/index.tsx) instead of on rootId. */
@@ -407,11 +440,17 @@ export function AppPreview({
   inspect?: boolean
   edit?: ElementEdit | null
   onSelectElement?: (el: SelectedElement) => void
+  /** What the app has scheduled, for a panel outside the phone; null while the app doesn't use notifications. */
+  onNotifications?: (notifications: PreviewNotifications | null) => void
 }) {
-  const { theme } = useAppRuntime()
+  const { appId, theme } = useAppRuntime()
   const ref = React.useRef<HTMLDivElement>(null)
   const scale = useDeviceScale(ref, device.width, device.height)
-  const system = useSystemUI(appName, platform)
+  const system = useSystemUI(appId, appName, platform)
+  const { notifications } = system
+  React.useEffect(() => {
+    onNotifications?.(notifications)
+  }, [notifications, onNotifications])
   const metrics = React.useMemo(() => deviceMetrics(device, largeText), [device, largeText])
   const colors = theme?.colors ?? null
 
@@ -451,6 +490,8 @@ export function AppPreview({
             appName={appName}
             handlers={handlers}
             resetKey={restartKey}
+            tappedNotification={system.tappedNotification}
+            permissionsKey={system.permissionsKey}
             inspect={inspect}
             edit={edit}
             className="absolute inset-0 size-full border-0 bg-transparent"

@@ -7,7 +7,7 @@ import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-
 import { THEME_COLOR_KEYS, THEME_TOKEN_DOCS, type AppTheme } from "@app/shared/app-runtime/theme"
 import { ALLOWED_PACKAGES, screenHref, screenPath } from "@app/shared/app-project/project"
 import { PLATFORM_API_DOCS } from "@/lib/app-project/templates"
-import { ANIMATION_PROPS_REFERENCE, KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
+import { ANIMATION_PROPS_REFERENCE, KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE, NOTIFICATIONS_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
 import { animationCatalogDoc } from "@app/shared/animation/catalog"
 import { ICON_VOCABULARY, MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { IMAGE_LIBRARY_CATEGORIES } from "@app/shared/image-library/categories"
@@ -133,6 +133,9 @@ If, and only if, there is a plan and the person's latest message clearly approve
 
 // ---------------------------------------------------------------- foundation (themes + data)
 
+/** How a collection says which of its records the phone reminds about (shared/app-runtime/reminder-rule.ts). */
+export const REMINDER_RULE_DOC = `The rule's values are names of the collection's own fields. Repeating: { "time": a string field holding "HH:mm" (several a day: "08:00,20:00"), "days": optional string field holding weekdays like "1,3,5" (0 = Sunday; empty = every day) }. Once: { "date": a date field holding the full date and time, "minutesBefore": optional, a number or a number field }. Either also takes "on": the boolean field that switches it on, "skip": a boolean field that silences it when true (done, paid; not for something repeated daily), "title" and "body": the notification's words, with {field} filled in from the record, and "opens": the id of the screen a tap opens, when that screen takes just the record's id. Medicine: { "time": "times", "on": "reminderOn", "title": "Time for {name}", "body": "{dose}" }. Task or appointment: { "date": "dueAt", "minutesBefore": 30, "on": "reminderOn", "skip": "done", "title": "{title}" }.`
+
 export const FOUNDATION_INSTRUCTIONS = `You are the design-systems lead and data architect for a mobile app that is about to be built. Before any screen is designed you produce two things in one JSON object:
 
 1. A theme package: a set of complete color themes the creator can switch between instantly. Every screen is styled only through theme tokens, so each theme must work on every screen. Plus the app's motion level: how much animation its screens get.
@@ -162,7 +165,8 @@ Shape:
         "category": "only if this collection has an image field: closest match from [${IMAGE_LIBRARY_CATEGORIES.join('|')}], omit if nothing fits",
         "access": "optional \"shared\" | \"private\"; see Access rules, omit by default",
         "unique": "optional, see Relations: [[\"post\", \"ownerId\"]]",
-        "derived": "optional, see Relations: { \"likeCount\": { \"count\": \"likes.post\" } }"
+        "derived": "optional, see Relations: { \"likeCount\": { \"count\": \"likes.post\" } }",
+        "reminder": "optional, see Reminders: { \"time\": \"reminderTime\", \"on\": \"reminderOn\" }"
       }
     ],
     "settings": { "camelCaseKey": true },
@@ -184,6 +188,7 @@ Data rules:
 - "image" fields: never a URL (lib/agent/seed-images.ts adds the photo afterward). In the schema call's single example record leave it "". In the seeds call write what the photo should show as "<subject>, <setting>": the subject is the 1-3 plain words for the main thing in the picture (the dish, the room, the place, the object) and the setting is a short visual detail, e.g. "flat white, ceramic cup on a wooden table", "Kyoto street, red autumn leaves and a temple", "round side table, bright living room". Describe only what is visible: no titles, brand names, prices or text in the image, and make every record's description different. A photo of a person is always exactly "portrait headshot, female" or "portrait headshot, male". If a collection has an "image" field, also set its "category" to the single closest match from [${IMAGE_LIBRARY_CATEGORIES.join(", ")}] (omit "category" if genuinely none fit) — this is what lets seed-images.ts find an on-topic photo instead of a random one.
 - 5-12 seed records per main collection, with specific, realistic, varied content that fits the app and its audience (real-sounding names, places, amounts). No lorem ipsum, no "Item 1".
 - settings: the toggles and preferences the settings/profile screens show (notifications, reminders, units). Theme or dark mode is NOT a setting here.
+- Reminders: when the app reminds people about records (habits, medicines, tasks, appointments), give that collection the fields that hold the schedule and a "reminder" rule naming them; the app then schedules the notifications by itself. ${REMINDER_RULE_DOC} One reminder for the whole app is the settings "reminderOn" (true/false) and "reminderTime" ("HH:mm") instead. Omit "reminder" when the app doesn't remind people.
 - Relations: when one collection's records belong to another's (a comment's post, a task's project, a post's author), give the child a field of type "relation" with "to" set to the parent collection's name; it holds the parent record's id. A collection never points at itself, and two collections never point at each other. Use "onDelete": "cascade" for records that mean nothing without their parent (the comments of a post); otherwise leave it out. Every seed record has an explicit short "id" (for example "p1"), and a relation field's seed value is the id of a seed record in the parent collection.
 - Counts and per-user flags (only in an app with a sign-in screen, and only when a screen shows them): "derived" on the parent collection, for example on posts { "likeCount": { "count": "likes.post" }, "liked": { "exists": "likes.post", "by": "owner" } }: how many records of "likes" point at this post through their "post" relation, and whether the signed-in user created one. The source is always "<collection>.<relation field>" and that field must be a relation to this collection; at most 4 per collection. Never declare them as fields and never seed them. For a collection like likes or follows, add "unique": [["post", "ownerId"]] so the same person can't add the same record twice ("ownerId" is the signed-in user; the server sets it).
 - Access rules (they only take effect once the app has a real backend): omit "access" unless the planned screens include a sign-in or sign-up screen. When they do, set "shared" on collections many people create and everyone reads (posts, comments, listings, reviews), and "private" on a person's own data nobody else should see (their tasks, notes, journal entries). Leave a collection without "access" when people don't create its records themselves (a fixed catalog).
@@ -236,7 +241,7 @@ ${cols}`
 export const TECH_RULES = `TECH STACK (strict; current as of Expo SDK 58)
 - Expo SDK 58, React Native 0.88 (New Architecture), React 19.3, TypeScript 6 (strict), Expo Router 58 (file-based routing). React Compiler is ON.
 - Function components and hooks only. Follow the Rules of React so the React Compiler can optimize: render is pure, never mutate props, state or objects created in an earlier render, never read or write ref.current during render. Don't add useMemo/useCallback/React.memo for performance; the compiler handles it. Keep hooks at the top level of components.
-- Allowed imports ONLY: React Native core components and APIs, these packages: ${ALLOWED_PACKAGES.join(", ")}, the platform modules "@/theme", "@/motion" and "@/animation", and project files via "@/..." paths. Nothing else (no react-native-svg, no @react-navigation/*, no other npm packages).
+- Allowed imports ONLY: React Native core components and APIs, these packages: ${ALLOWED_PACKAGES.join(", ")}, the platform modules "@/theme", "@/motion", "@/animation" and "@/notifications", and project files via "@/..." paths. Nothing else (no react-native-svg, no @react-navigation/*, no other npm packages).
 
 MODERN API CHOICES (use these, avoid the legacy ones)
 - Tappables: Pressable only (never TouchableOpacity/TouchableHighlight/TouchableWithoutFeedback). Use the style callback ({ pressed }) for feedback.
@@ -262,7 +267,8 @@ APP RULES
   - A piece of data several screens read or write (a collection's records, a cart, settings), or that would otherwise mean passing props down more than ~2 levels: it goes behind an app-owned hook, hooks/use<Name>.ts, and screens and components import only that hook ("@/hooks/use<Name>"), never a store, "@/data/seed.json", "@/lib/api", axios or React Query. The app's collections already have their hooks (the request lists them): use them as they are, and add an action to a hook when a feature needs one. For shared data with no hook yet, write one in the same shape. Before a backend is connected the hook wraps a Zustand store under "stores/<name>.ts" (e.g. stores/useTasksStore.ts), persisted with zustand/middleware's persist + createJSONStorage(() => AsyncStorage) so it survives a reload, seeded from "@/data/seed.json", whose shape is { collections: { <collection name>: record[] }, settings, user }: read \`seed.collections.habits\`, never \`seed.habits\`. Type records from "@/data/types".
   - Anything scoped to one screen (or cheaply passed one or two levels via props): plain useState in that screen, not a store.
   - Never build your own pub/sub, context-based store, or manual AsyncStorage read/write loop: Zustand's persist already does that.
-- Native features through Expo modules, but only the ones a screen's purpose actually calls for — each import pulls a real native capability and permission into the app, so reach for expo-image-picker, expo-location, expo-local-authentication, expo-notifications, expo-clipboard or expo-sharing only when a key element genuinely needs photo/file picking, location, biometric lock, push reminders, copy-to-clipboard or the OS share sheet, never speculatively "in case it's useful." expo-haptics is the one exception, light enough to use freely (light impact on key taps, selection on toggles and pickers, success notification after saving). Share from react-native and Alert.alert for confirmations (destructive ones with style "destructive") don't need an import decision either.
+- Native features through Expo modules, but only the ones a screen's purpose actually calls for — each import pulls a real native capability and permission into the app, so reach for expo-image-picker, expo-location, expo-local-authentication, expo-clipboard or expo-sharing only when a key element genuinely needs photo/file picking, location, biometric lock, copy-to-clipboard or the OS share sheet, never speculatively "in case it's useful." expo-haptics is the one exception, light enough to use freely (light impact on key taps, selection on toggles and pickers, success notification after saving). Share from react-native and Alert.alert for confirmations (destructive ones with style "destructive") don't need an import decision either.
+- Reminders (a notification at a time the person picks) come from the platform module "@/notifications" (see REMINDERS), never from expo-notifications directly. Only when the app or the request is about being reminded.
 
 PLATFORM MODULES
 ${PLATFORM_API_DOCS}`
@@ -307,6 +313,17 @@ ${animationCatalogDoc()}
 - A photo stays the first choice for real things (a dish, a place, a product). An Animation is decorative and hidden from screen readers: state the meaning in a Text beside it.
 - A data-driven choice (a workout type, a mood) is a Record<Type, AnimationName> next to the data, so every case has a valid name.
 - Licence: the animations need a credit. An app that uses an Animation shows <AnimationCredits /> (also from "@/animation") on exactly one screen, as the last item of that screen's scrolling content: its settings, profile or about screen, or, when the app has none, the one screen that uses an Animation. Never on a tab screen that has a settings, profile or about screen elsewhere, never on more than one screen, and never in a pinned footer, bottom bar or ListScreen footer prop (a pinned credit takes room from every screen it sits on). Add it in the same change that first uses an Animation, and never remove it while an Animation remains.`
+
+export const NOTIFICATION_RULES = `REMINDERS (notifications that fire on the phone at a set time, from "@/notifications", platform-owned: import it, never rewrite, and never import expo-notifications yourself)
+Its API, verbatim:
+${NOTIFICATIONS_PROPS_REFERENCE}
+- Reminders about a collection's records (habits, medicines, tasks, bills, appointments, plants) are scheduled by the app's root layout from the collection's "reminder" rule: never call useReminders for them, or they fire twice. Screens only show and save the fields the rule names, with a Toggle and a TimeField from "@/kit" (days: a row of day chips saving "1,3,5", 0 = Sunday; several times a day: one TimeField each, saved as "08:00,20:00"). A collection that needs reminders and has no rule gets one, with the fields it names, in the manifest.
+- A reminder that isn't about records (one "Daily reminder" setting): call useReminders once, in the screen with its switch: useReminders("daily", settings.reminderOn ? [{ id: "daily", title: "Time to check in", when: { daily: settings.reminderTime } }] : []). Both values are stored, so they survive a restart. Pass loading while what it reads is loading.
+- A timer, countdown or finished task: scheduleNotice("rest-timer", { title: "Rest is over", seconds: 90 }) when it starts, so it still arrives with the app closed, and cancelNotice("rest-timer") when it is paused or stopped.
+- Permission is asked for automatically the first time something needs scheduling; never ask at launch, and never make the switch wait for it or turn back off without it: it saves what the person wants. Use useNotificationPermission() only to show, beside a switch that is on while status is "denied", a short line with a button that calls openSettings().
+- Never show a reminder or notification control that schedules nothing.
+- Call cancelAllReminders() when the person deletes their account.
+- These are not push notifications: nothing can notify one person about something another person did.`
 
 export const SHELL_INSTRUCTIONS = `You are a principal React Native engineer and product designer. You set up the app shell of an Expo Router app before its screens are written: the navigation layouts and the app's own small design system of reusable components. Screens written next will import your components, so they define the look and quality of the whole app.
 
