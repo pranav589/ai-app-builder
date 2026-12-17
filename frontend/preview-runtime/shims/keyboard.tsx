@@ -15,7 +15,9 @@ const BAR = IOS ? 44 : 48
 
 type Listener = (e: unknown) => void
 const listeners = new Map<string, Set<Listener>>()
-const state = createStore({ visible: false })
+// "number" is the pad a numeric field gets; "symbols" is what the 123 key switches to.
+type Layout = "letters" | "symbols" | "number"
+const state = createStore<{ visible: boolean; layout: Layout }>({ visible: false, layout: "letters" })
 
 // Android reports the keyboard's height above the navigation bar it covers; iOS reports all of it.
 const REPORTED = IOS ? HEIGHT : HEIGHT - insets.bottom
@@ -29,7 +31,7 @@ function emit(name: string, shown: boolean) {
 // iOS announces before and after the move; Android only once it is done.
 function change(shown: boolean) {
   if (state.get().visible === shown) return
-  state.set({ visible: shown })
+  state.set({ ...state.get(), visible: shown })
   const name = shown ? "Show" : "Hide"
   if (IOS) emit(`keyboardWill${name}`, shown)
   window.setTimeout(() => emit(`keyboardDid${name}`, shown), IOS ? 250 : 180)
@@ -53,11 +55,34 @@ const NO_KEYBOARD = new Set(["checkbox", "radio", "button", "submit", "reset", "
 const isTextField = (el: Element | null): el is HTMLInputElement | HTMLTextAreaElement =>
   (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !NO_KEYBOARD.has(el.type))) && !el.readOnly
 
-document.addEventListener("focusin", (e) => isTextField(e.target as Element) && change(true))
+const layoutFor = (el: HTMLInputElement | HTMLTextAreaElement): Layout => (el.inputMode === "numeric" || el.inputMode === "decimal" || el.type === "tel" ? "number" : "letters")
+
+/** As a phone does, scrolls a field the keyboard would cover to just above it. Only its own scroller moves: scrollIntoView would drag the whole app. */
+function reveal(el: Element) {
+  const covered = el.getBoundingClientRect().bottom + 12 - (window.innerHeight - HEIGHT)
+  if (covered <= 0) return
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (p.scrollHeight > p.clientHeight && /auto|scroll/.test(getComputedStyle(p).overflowY)) {
+      p.scrollTop += covered
+      return
+    }
+  }
+}
+
+document.addEventListener("focusin", (e) => {
+  const el = e.target as Element
+  if (!isTextField(el)) return
+  state.set({ ...state.get(), layout: layoutFor(el) })
+  change(true)
+  // After the screen has finished lifting for the keyboard: until then there may be nowhere to scroll to.
+  window.setTimeout(() => document.activeElement === el && reveal(el), 320)
+})
 // Focus moves from one field to the next through a moment with none: only a field that stays unfocused hides the keyboard.
 document.addEventListener("focusout", () => window.setTimeout(() => !isTextField(document.activeElement) && change(false), 60))
 
 const ROWS = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+const SYMBOL_ROWS = ["1234567890", "-/:;()$&@", ".,?!'#%+="]
+const PAD_ROWS = ["123", "456", "789"]
 
 function press(key: string) {
   const el = document.activeElement
@@ -79,28 +104,46 @@ function Key({ label, wide, dark, flex, onPress }: { label: string; wide?: numbe
 }
 
 export function SimulatedKeyboard() {
-  const { visible } = React.useSyncExternalStore(state.subscribe, state.get)
+  const { visible, layout } = React.useSyncExternalStore(state.subscribe, state.get)
   const dark = React.useSyncExternalStore(themeStore.subscribe, () => themeStore.get().theme.mode === "dark")
   const bg = IOS ? (dark ? "#2b2b2d" : "#d1d3d9") : dark ? "#202124" : "#eceff1"
-  const gap = IOS ? 6 : 6
+  const gap = 6
+  const key = (c: string) => <Key key={c} label={c} dark={dark} onPress={() => press(c)} />
+  const erase = <Key label="⌫" wide={layout === "number" ? undefined : 42} dark={dark} onPress={() => press("delete")} />
+  const show = (next: Layout) => () => state.set({ ...state.get(), layout: next })
   return (
     <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, height: HEIGHT, background: bg, transform: visible ? "none" : "translateY(100%)", transition: "transform 0.25s cubic-bezier(0.32, 0.72, 0, 1)", zIndex: 1000, pointerEvents: visible ? "auto" : "none", display: "flex", flexDirection: "column", padding: `0 ${IOS ? 3 : 4}px`, boxSizing: "border-box" }}>
       <div style={{ height: BAR, display: "flex", alignItems: "center", justifyContent: "center", color: dark ? "#bbb" : "#666", fontSize: 15, fontFamily: IOS ? '-apple-system, "PV Inter", sans-serif' : '"PV Roboto", sans-serif' }}>Suggestions</div>
       <div style={{ display: "flex", flexDirection: "column", gap: IOS ? 12 : gap }}>
-        {ROWS.map((row, i) => (
-          <div key={row} style={{ display: "flex", gap, padding: i === 1 ? "0 18px" : 0 }}>
-            {i === 2 ? <Key label="⇧" wide={42} dark={dark} onPress={() => {}} /> : null}
-            {[...row].map((c) => (
-              <Key key={c} label={c} dark={dark} onPress={() => press(c)} />
+        {layout === "number" ? (
+          <>
+            {PAD_ROWS.map((row) => (
+              <div key={row} style={{ display: "flex", gap }}>
+                {[...row].map(key)}
+              </div>
             ))}
-            {i === 2 ? <Key label="⌫" wide={42} dark={dark} onPress={() => press("delete")} /> : null}
-          </div>
-        ))}
-        <div style={{ display: "flex", gap }}>
-          <Key label="123" wide={IOS ? 92 : 56} dark={dark} onPress={() => {}} />
-          <Key label="space" flex dark={dark} onPress={() => press("space")} />
-          <Key label={IOS ? "return" : "⏎"} wide={IOS ? 92 : 56} dark={dark} onPress={() => press("return")} />
-        </div>
+            <div style={{ display: "flex", gap }}>
+              {key(".")}
+              {key("0")}
+              {erase}
+            </div>
+          </>
+        ) : (
+          <>
+            {(layout === "symbols" ? SYMBOL_ROWS : ROWS).map((row, i) => (
+              <div key={row} style={{ display: "flex", gap, padding: layout === "letters" && i === 1 ? "0 18px" : 0 }}>
+                {layout === "letters" && i === 2 ? <Key label="⇧" wide={42} dark={dark} onPress={() => {}} /> : null}
+                {[...row].map(key)}
+                {i === 2 ? erase : null}
+              </div>
+            ))}
+            <div style={{ display: "flex", gap }}>
+              <Key label={layout === "symbols" ? "ABC" : "123"} wide={IOS ? 92 : 56} dark={dark} onPress={show(layout === "symbols" ? "letters" : "symbols")} />
+              <Key label="space" flex dark={dark} onPress={() => press("space")} />
+              <Key label={IOS ? "return" : "⏎"} wide={IOS ? 92 : 56} dark={dark} onPress={() => press("return")} />
+            </div>
+          </>
+        )}
       </div>
     </div>
   )

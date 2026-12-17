@@ -378,6 +378,7 @@ function SystemOverlay({
 
 export function AppPreview({
   rootId,
+  launch,
   platform,
   device = defaultDevice(platform),
   largeText = false,
@@ -390,6 +391,8 @@ export function AppPreview({
   onSelectElement,
 }: {
   rootId: string | null
+  /** Start where the app itself starts (app/index.tsx) instead of on rootId. */
+  launch?: boolean
   platform: DevicePlatform
   /** The phone to pretend to be (the platform's usual one when omitted). Fixed while mounted: remount (key) to switch. */
   device?: DeviceProfile
@@ -441,7 +444,7 @@ export function AppPreview({
       >
         {rootId ? (
           <RuntimeFrame
-            route={`/${rootId}`}
+            route={launch ? "/" : `/${rootId}`}
             mode="interactive"
             platform={platform}
             device={metrics}

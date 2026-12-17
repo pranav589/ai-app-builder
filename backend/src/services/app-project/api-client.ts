@@ -97,11 +97,11 @@ export const apiClientFiles = (appSlug: string, endpoint: string, appKey: string
   [API_CONFIG_PATH]: apiConfig(endpoint, appKey),
 })
 
-/** Merges API_CLIENT_DEPENDENCIES into a package.json's dependencies; returns the source unchanged if it isn't valid JSON. */
-export function withApiClientDeps(packageJsonSource: string): string {
+/** Merges a client's dependencies into a package.json; returns the source unchanged if it isn't valid JSON. */
+export function withDependencies(packageJsonSource: string, dependencies: Record<string, string>): string {
   try {
     const pkg = JSON.parse(packageJsonSource) as { dependencies?: Record<string, string>; [key: string]: unknown }
-    return JSON.stringify({ ...pkg, dependencies: { ...pkg.dependencies, ...API_CLIENT_DEPENDENCIES } }, null, 2) + "\n"
+    return JSON.stringify({ ...pkg, dependencies: { ...pkg.dependencies, ...dependencies } }, null, 2) + "\n"
   } catch {
     return packageJsonSource
   }

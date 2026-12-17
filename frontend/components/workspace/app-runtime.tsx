@@ -375,7 +375,8 @@ export function AppRuntimeProvider({
         case "ready": {
           const l = latest.current
           sendTheme(win)
-          post(win, { kind: "data", data: l.snapshot })
+          // Nothing until the data has loaded: the frame's stored values (a signed-in session among them) wait for the first snapshot.
+          if (l.snapshot !== EMPTY_SNAPSHOT) post(win, { kind: "data", data: l.snapshot })
           post(win, { kind: "modules", modules: l.modules, planned: l.planned })
           break
         }
@@ -440,7 +441,8 @@ function frameDocument(config: FrameConfig) {
     `img-src data: blob: https: ${origin}`,
     // Hooks of the app call the public HTTPS API the user named (the policy gate allows fetch only there). Same
     // reasoning as img-src: the frame is sandboxed, so these requests carry no cookies or credentials.
-    "connect-src https:",
+    // data: and blob: never leave the browser: an app reads a picked photo through them to upload it.
+    "connect-src https: data: blob:",
     "media-src data: blob:",
   ].join("; ")
   const cfg = JSON.stringify(config).replace(/</g, "\\u003c")

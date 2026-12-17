@@ -98,7 +98,7 @@ export async function importFromGithub(userId: string, body: { repo?: unknown; b
   const intent = `Imported from GitHub @ ${source.head.slice(0, 7)}`
 
   const verdict = await verifyChange(
-    { files: owned, manifest: meta.manifest, connected: false },
+    { files: owned, manifest: meta.manifest },
     { intent, manifestPatch: [], files: Object.entries(appFiles).map(([path, content]) => ({ path, op: "write" as const, content })) },
     undefined
   )

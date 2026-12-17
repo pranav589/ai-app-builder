@@ -78,6 +78,10 @@ const FALLBACK_THEME: AppTheme = {
 
 export const themeStore = createStore<{ theme: AppTheme; themes: AppTheme[] }>({ theme: FALLBACK_THEME, themes: [FALLBACK_THEME] })
 export const dataStore = createStore<RuntimeSnapshot>({ collections: {}, settings: {}, user: null, signedIn: false })
+let arrived: () => void
+/** Resolves with the first snapshot from the host: before it, what the app stored earlier isn't known yet. */
+export const dataArrived = new Promise<void>((resolve) => (arrived = resolve))
+
 export const moduleStore = createStore<{ modules: Record<string, string>; planned: PlannedRoute[]; version: number }>({
   modules: {},
   planned: [],
@@ -111,6 +115,7 @@ window.addEventListener("message", (e) => {
       break
     case "data":
       dataStore.set(m.data)
+      arrived()
       break
     case "modules":
       moduleStore.set({ modules: m.modules, planned: m.planned, version: moduleStore.get().version + 1 })

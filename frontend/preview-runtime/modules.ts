@@ -12,6 +12,7 @@ import * as Worklets from "react-native-worklets"
 import * as Zustand from "zustand"
 import * as ZustandMiddleware from "zustand/middleware"
 import * as ReactQuery from "@tanstack/react-query"
+import * as Supabase from "@supabase/supabase-js"
 import Axios from "axios"
 
 import { isPlatformOwned } from "@app/shared/verify/ownership"
@@ -116,7 +117,7 @@ const PACKAGES: Record<string, () => unknown> = {
   "expo-font": () => withDefault(native.Font),
   "expo-splash-screen": () => withDefault(native.SplashScreen),
   "@react-native-async-storage/async-storage": () => {
-    const s = native.makeAsyncStorage(() => dataStore.get().settings)
+    const s = native.makeAsyncStorage()
     return withDefault(s, s)
   },
   "lottie-react-native": () => withDefault({}, LottieView),
@@ -125,12 +126,13 @@ const PACKAGES: Record<string, () => unknown> = {
   "react-native-worklets": () => withDefault(Worklets),
   "react-native-screens": () => withDefault({ enableScreens() {} }),
   // Real packages, not stand-ins: AI-written Zustand stores (persisted through
-  // the AsyncStorage shim above) and, once a backend is connected, Axios +
-  // React Query run unmodified in the preview, the same code an export ships.
+  // the AsyncStorage shim above) and, once a backend is connected, its client
+  // library and React Query run unmodified in the preview, the same code an export ships.
   zustand: () => withDefault(Zustand, Zustand),
   "zustand/middleware": () => withDefault(ZustandMiddleware, ZustandMiddleware),
   "@tanstack/react-query": () => withDefault(ReactQuery, ReactQuery),
   axios: () => withDefault(Axios, Axios),
+  "@supabase/supabase-js": () => withDefault(Supabase, Supabase),
   // Platform-owned project modules: the preview versions talk to the host.
   "@/theme": () => withDefault(theme, theme),
   "@/lib/backend": () => withDefault(backend, backend),
@@ -214,6 +216,9 @@ function makeJsx(file: string) {
   }
 }
 
+// Expo gives app code process.env for its EXPO_PUBLIC_ values; the preview sets none, so code falls back to its defaults.
+const PROCESS = { env: { NODE_ENV: "production" } }
+
 export function requireModule(spec: string, from = ""): unknown {
   const { modules, version } = moduleStore.get()
   if (version !== cacheVersion) {
@@ -246,8 +251,8 @@ export function requireModule(spec: string, from = ""): unknown {
   }
   try {
     // sourceURL names the file in stack traces, so a crash can be traced back to it.
-    const fn = new Function("require", "module", "exports", "__jsx", "__frag", "React", code + "\n//# sourceURL=project:///" + resolved)
-    fn((s: string) => requireModule(s, resolved), mod, mod.exports, makeJsx(resolved), React.Fragment, React)
+    const fn = new Function("require", "module", "exports", "__jsx", "__frag", "React", "process", code + "\n//# sourceURL=project:///" + resolved)
+    fn((s: string) => requireModule(s, resolved), mod, mod.exports, makeJsx(resolved), React.Fragment, React, PROCESS)
     if (isPlatformOwned(resolved)) for (const v of Object.values(mod.exports)) if (typeof v === "function") platformComponents.add(v)
   } catch (e) {
     cache.delete(resolved)

@@ -1,3 +1,4 @@
+import { syncBackendSchema } from "../app-backend/backend.service";
 import { and, eq } from "drizzle-orm";
 import { db, messages, projects } from "@/db";
 import { parseChangeSummary } from "@app/shared/agent/change-summary";
@@ -95,6 +96,8 @@ export async function restoreProjectVersion(
 
   if (!result) throw new VersionNotFoundError("That version doesn't exist.");
 
+  // The restored version may have other collections or access rules than the database.
+  await syncBackendSchema(projectId);
   refreshDeviceBuild(projectId);
 
   return { version: result.version };
@@ -155,6 +158,8 @@ export async function undoChange(
     .update(messages)
     .set({ pipelineData: { ...data, change: { ...change, undone: true } } })
     .where(eq(messages.id, messageId));
+  // An undone access rule must be undone in the database too.
+  await syncBackendSchema(projectId);
   refreshDeviceBuild(projectId);
   return { version: result.version };
 }

@@ -18,23 +18,9 @@ create table if not exists provider_connections (
   primary key (user_id, provider)
 );
 
--- Move the links that predate provider_connections (CloudHike's own table), then drop it.
-do $$
-begin
-  if to_regclass('public.cloudhike_connections') is not null then
-    insert into provider_connections (user_id, provider, access_token_enc, meta, status, connected_at, created_at, updated_at)
-    select user_id, 'cloudhike', access_token_enc,
-           jsonb_build_object('mcpUrl', mcp_url, 'apiUrl', api_url),
-           status, connected_at, created_at, updated_at
-    from cloudhike_connections
-    on conflict (user_id, provider) do nothing;
-    drop table cloudhike_connections;
-  end if;
-end $$;
-
 create table if not exists app_backends (
   project_id text primary key references projects(id) on delete cascade,
-  provider text not null default 'cloudhike',
+  provider text not null default 'supabase',
   status text not null default 'provisioning',
   external_project_id text,
   external_project_name text,
@@ -46,7 +32,7 @@ create table if not exists app_backends (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
-alter table app_backends add column if not exists provider text not null default 'cloudhike';
+alter table app_backends add column if not exists provider text not null default 'supabase';
 alter table app_backends add column if not exists status text not null default 'provisioning';
 alter table app_backends add column if not exists external_project_id text;
 alter table app_backends add column if not exists external_project_name text;

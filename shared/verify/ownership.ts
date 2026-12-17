@@ -3,7 +3,7 @@
 // gate from this phase on; extended with kit/** in Phase 7 and motion/**
 // (the animation kit) after it.
 
-const PLATFORM_PATHS = new Set(["theme/index.tsx", "theme/themes.json", "lib/backend/index.ts", "data/seed.json", "data/schema.json", "package.json", "app.json", "tsconfig.json"])
+const PLATFORM_PATHS = new Set(["theme/index.tsx", "theme/themes.json", "lib/backend/index.ts", "lib/supabase.ts", "lib/supabase-config.ts", "data/seed.json", "data/schema.json", "package.json", "app.json", "tsconfig.json"])
 
 /** Written by the manifest compiler (Phase 6), never by the AI. Declared now so the gateway already refuses AI writes to them. */
 const COMPILER_PATH = /^app\/_layout\.tsx$|^app\/\([^/)]+\)\/_layout\.tsx$|^app\/index\.tsx$|^lib\/nav\.ts$|^data\/types\.ts$/

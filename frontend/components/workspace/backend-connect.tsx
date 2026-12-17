@@ -10,11 +10,9 @@ import {
   ExternalLink,
   HardDrive,
   KeyRound,
-  Mail,
   RefreshCw,
   Settings2,
   ShieldCheck,
-  Timer,
   Unplug,
   Zap,
   type LucideIcon,
@@ -45,7 +43,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -71,8 +69,6 @@ const SERVICE_ICONS: Record<BackendService, LucideIcon> = {
   postgres: Database,
   auth: KeyRound,
   storage: HardDrive,
-  email: Mail,
-  jobs: Timer,
 };
 const SERVICE_IDS = Object.keys(BACKEND_SERVICE_INFO) as BackendService[];
 
@@ -115,7 +111,6 @@ function ServiceList({
 
 // One entry per provider: the compiler flags a new provider id until it has a mark here.
 const PROVIDER_MARKS: Record<BackendProviderId, { icon: LucideIcon; tone: string }> = {
-  cloudhike: { icon: Cloud, tone: "bg-sky-500/10 text-sky-600 dark:text-sky-400" },
   supabase: { icon: Zap, tone: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" },
 };
 
@@ -318,6 +313,13 @@ function ConnectDialog({
             })}
           </fieldset>
 
+          {sameProvider && !needsAuth && backend && !backend.direct && (
+            <p className="-mt-2 text-xs text-muted-foreground">
+              Saving also moves this app to talk to your {info.label} project
+              directly. Publish it again afterwards.
+            </p>
+          )}
+
           {sameProvider && !needsAuth && (
             <p className="-mt-2 text-xs text-muted-foreground">
               Unchecking a service stops this app from using it; anything already
@@ -332,8 +334,8 @@ function ConnectDialog({
                 ? `You'll sign in to ${info.label} and allow access. `
                 : `Your ${info.label} account is connected. `}
               The agent then creates a project and deploys the services. Keys stay
-              encrypted on our servers and are never shown to the AI or put in
-              your app&apos;s code. {info.billing}
+              encrypted on our servers and are never shown to the AI. Your app
+              only carries the project&apos;s public key. {info.billing}
             </p>
           </div>
 
@@ -425,25 +427,28 @@ function ConnectedPopover({
           The preview reads and writes real data in this project and refreshes
           when it changes elsewhere.
         </p>
+        {!backend.direct && (
+          <p className="rounded-(--r-sm) bg-muted/60 p-2 text-xs text-muted-foreground">
+            This app reaches {label} through our server. Move it so it talks to
+            your project directly, protected by row level security, then
+            publish it again.
+          </p>
+        )}
         {backend.error && backend.error !== "reconnect" && (
           <p className="rounded-(--r-sm) bg-amber-500/10 p-2 text-xs text-amber-800 dark:text-amber-300">
             Last setup attempt: {backend.error}
           </p>
         )}
         <div className="grid gap-1.5">
-          <Button
-            variant="outline"
-            className="h-8 justify-start"
-            render={
-              <a
-                href={dashboardUrl}
-                target="_blank"
-                rel="noreferrer noopener"
-              />
-            }
+          {/* A plain link: Button is for actions, and would lose the link's semantics. */}
+          <a
+            href={dashboardUrl}
+            target="_blank"
+            rel="noreferrer noopener"
+            className={cn(buttonVariants({ variant: "outline" }), "h-8 justify-start")}
           >
             <ExternalLink /> Open {label} dashboard
-          </Button>
+          </a>
           <Button
             variant="ghost"
             className="h-8 justify-start"
@@ -458,7 +463,10 @@ function ConnectedPopover({
             onClick={onRerun}
             disabled={agentBusy}
           >
-            <RefreshCw /> Check and repair setup
+            <RefreshCw />{" "}
+            {backend.direct
+              ? "Check and repair setup"
+              : `Move to direct ${label}`}
           </Button>
           <Button
             variant="ghost"

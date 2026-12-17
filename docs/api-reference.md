@@ -42,7 +42,7 @@ Assembles everything the workspace needs in one call, for SSR loading and hydrat
     "files": { "app/_layout.tsx": "..." },
     "backend": { "provider": "local" },
     "backendInfo": null,
-    "backendProviders": [{ "id": "cloudhike", "configured": true, "accountConnected": true }],
+    "backendProviders": [{ "id": "supabase", "configured": true, "accountConnected": true }],
     "isPublic": false,
     "publicSlug": null,
     "designDoc": null
@@ -170,6 +170,9 @@ kept (not rotated) across future toggles.
 ---
 
 ### `GET /api/public/projects`
+
+An app whose owner connected a backend is returned (and remixed or duplicated) without it: `files` holds the local
+data layer, with no address or key of the owner's backend.
 Public, unauthenticated list of projects their owners have made public, for
 the signed-out homepage gallery: the 24 most recently updated. Only public-safe
 fields are returned (no `prompt`, `assets`, or `userId`).
@@ -289,7 +292,7 @@ one endpoint. **Response is a Server-Sent Events stream**, not a single JSON bod
   - `action` is one of `start`, `resume`, `rejoin`, `message`, `approve`, `backend` (anything else is `400 "Bad request"`).
   - `text` is trimmed; required (non-empty) for `message`, at most 4000 characters for any action (`MAX_PROMPT_LENGTH`).
   - `screenId` / `element` attach the chat message to a screen or to a tapped canvas element (`shared/agent/element-context.ts`), so "this" or "it" means something specific. The server routes such a message straight to a targeted edit, with no classification call.
-  - `provider` is a backend provider id from `shared/app-backend/providers.ts` (`cloudhike` or `supabase`, default `supabase`); `services` lists the services to set up. Both are used only by `action: "backend"`.
+  - `provider` is a backend provider id from `shared/app-backend/providers.ts` (`supabase`); `services` lists the services to set up. Both are used only by `action: "backend"`.
 
 | `action` | What the server does |
 |---|---|
@@ -313,7 +316,7 @@ one endpoint. **Response is a Server-Sent Events stream**, not a single JSON bod
 
 **Sample request — connect backend**
 ```json
-{ "action": "backend", "provider": "cloudhike", "services": ["postgres", "auth", "storage"] }
+{ "action": "backend", "provider": "supabase", "services": ["postgres", "auth", "storage"] }
 ```
 
 **Response**: `text/event-stream`, one `data: <JSON>` event per frame. The event type
@@ -533,9 +536,12 @@ never conflicts with a concurrent build writing screens.
 
 ## Backend (pluggable providers)
 
-An app's backend runs on a **provider** (`shared/app-backend/providers.ts`: `cloudhike` and
-`supabase`). The routes below are the same for every provider: the server looks up which provider
+An app's backend runs on a **provider** (`shared/app-backend/providers.ts`: `supabase` today). The routes below are the same for every provider: the server looks up which provider
 the app is on and hands the work to that provider's adapter.
+
+A **direct** app (`backend.direct`) talks to its own project and uses none of the data routes below; they serve
+apps connected before that. `direct: false` in the status means the app can be moved by running the `backend`
+agent action again.
 
 ### `GET /api/projects/[projectId]/backend`
 Backend connection status: which providers this creator has linked, and this app's backend.
@@ -543,9 +549,10 @@ Backend connection status: which providers this creator has linked, and this app
 **Response 200**
 ```json
 {
-  "providers": [{ "id": "cloudhike", "configured": true, "accountConnected": true }],
+  "providers": [{ "id": "supabase", "configured": true, "accountConnected": true }],
   "backend": {
-    "provider": "cloudhike",
+    "provider": "supabase",
+    "direct": true,
     "status": "ready",
     "projectId": "ch_proj_1",
     "projectName": "recipe-tracker-backend",
@@ -706,7 +713,7 @@ the bare resource, not an `{ "result": ... }` envelope.
 | `DELETE /api/app-runtime/[projectId]/auth/me` | `auth.deleteAccount` | — | `null` |
 | `POST /api/app-runtime/[projectId]/uploads` | `upload` | `{ dataUrl, name? }` | `{ url }` |
 
-**Deleting an account** (`DELETE .../auth/me`, op `auth.deleteAccount`): needs the end user's `x-app-session` (`401` "Sign in to delete your account." without one). It deletes every record the user owns in every collection (children first; `409` "Your account can't be deleted yet because other people's items still depend on your data." when a restrict rule blocks it), then removes the sign-in identity: Supabase through its admin API with the project's service-role key (hard delete); CloudHike through its `/delete-user` endpoint, which only works when that workspace's auth server has user deletion enabled (untested). The records go first, so if removing the identity fails the user is still signed in and can try again.
+**Deleting an account** (`DELETE .../auth/me`, op `auth.deleteAccount`): needs the end user's `x-app-session` (`401` "Sign in to delete your account." without one). It deletes every record the user owns in every collection (children first; `409` "Your account can't be deleted yet because other people's items still depend on your data." when a restrict rule blocks it), then removes the sign-in identity: Supabase through its admin API with the project's service-role key (hard delete); a direct app calls its project's `delete-account` function instead. A provider without an admin API, which only works when that workspace's auth server has user deletion enabled (untested). The records go first, so if removing the identity fails the user is still signed in and can try again.
 
 **Queries** (`POST .../collections/:name/query`, or `{ "op": "query", "collection": ..., ... }` on the
 `/data` route). `GET .../collections/:name` stays as it was: every record, newest first, at most
@@ -783,8 +790,8 @@ hand (no Express there) in `self-host-files.ts` `SERVER_INDEX`.
 ---
 
 ### `GET /api/backend-providers/:provider/connect`
-Start linking the creator's account on `provider` (`cloudhike` or `supabase`), an OAuth-like flow.
-**Always a redirect**, not JSON. (Was `GET /api/cloudhike/connect`.)
+Start linking the creator's account on `provider` (`supabase`), an OAuth-like flow.
+**Always a redirect**, not JSON.
 
 - **Request**: query params `projectId` (required), `services` (comma list), `reconnect` ("1")
 - **Response**: `303` redirect to the provider's authorize URL, or back to the
@@ -793,8 +800,6 @@ Start linking the creator's account on `provider` (`cloudhike` or `supabase`), a
 
 ### `GET /api/backend-providers/:provider/callback`
 OAuth callback, the URL registered with the provider. **Always a redirect.**
-(Was `GET /api/cloudhike/callback`; the URL registered with CloudHike must be updated, or
-`CLOUDHIKE_REDIRECT_URI` set.)
 
 - **Request**: query params `code`, `state`, or `error`
 - **Response**: `303` redirect to `/` (not signed in), `/?backend=expired` (state cookie

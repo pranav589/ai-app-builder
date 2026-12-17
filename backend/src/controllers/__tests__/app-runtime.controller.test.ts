@@ -17,7 +17,7 @@ vi.mock("../../services/app-backend/app-ops", async (orig) => ({
 // The route must hand the call to whichever provider the row names.
 vi.mock("../../services/app-backend/registry", async (orig) => ({
   ...(await orig<typeof import("../../services/app-backend/registry")>()),
-  providerFor: () => ({ runtime }),
+  providerFor: () => ({ proxy: { runtime } }),
 }))
 vi.mock("@/db", async (orig) => ({
   ...(await orig<typeof import("@/db")>()),
@@ -26,7 +26,7 @@ vi.mock("@/db", async (orig) => ({
 
 const { app } = await import("../../index")
 
-const ready = { projectId: "p1", provider: "cloudhike", status: "ready", envEnc: "enc", appKey: "the-app-key" }
+const ready = { projectId: "p1", provider: "supabase", status: "ready", envEnc: "enc", appKey: "the-app-key" }
 let n = 0
 
 function call(headers: Record<string, string>, body: object = { op: "version" }) {

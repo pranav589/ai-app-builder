@@ -153,7 +153,6 @@ Several different AIs are involved, each with one narrow job. Three model sizes 
 | Verified coder | Writes each screen and each edit as a change set, and every repair round after a failed check | `write_file`, `edit_file`, `delete_file`, `patch_manifest`, `ask_question` | coder |
 | Code fixer | Fixes problems found in the shell files | `write_file`, `edit_file` | fast |
 | Backend conversion coder | Rewrites the app's data code when a backend is connected or disconnected | same as the verified coder | fast |
-| Backend engineer | Sets up the CloudHike backend by asking the system to run CloudHike tools for it, in tagged replies (`<call>`, `<done>`, `<fail>`) | none attached; the system runs `create_project`, `deploy_services`, `wait_for_services` and friends | fast |
 
 Things that look like agents but are not: the API gate (plain code), theme edits and canvas tap-to-edit (codemods, no model), and Supabase provisioning (fixed steps). A call that fails before its first output is retried up to three times; a reply cut off by the output limit is retried with reasoning off and a larger budget. Every successful call is logged with its token counts and cost (§16).
 
@@ -223,7 +222,7 @@ flowchart TD
 | `lib/verify/gates/typecheck-core.ts`, `typecheck-worker.ts` | The check itself and the worker thread it runs in, off the API's main thread; `typecheck.ts` only posts jobs to the worker |
 | `lib/verify/gates/render.ts` | Gate 4's entry: starts and reuses the render **worker process** (empty environment; Node permission model in production), sends it each check, and answers a hung or dead worker with a failed check. `render-worker.ts` is that process's entry |
 | `lib/verify/gates/render-core.ts` | Gate 4 itself, running only inside the worker: headless **jsdom mount of the actual preview bundle** — not a mock, the same code that renders in the browser. `handleHttp` runs a connected screen's `@/lib/api` calls (the same `"http"` RPC the real preview host answers) through the real op dispatcher on `app-backend/memory.ts`, over the same in-memory snapshot the legacy `db`/`kv` ops mutate; access rules are dropped there |
-| `lib/app-backend/memory.ts` | An in-memory `AppServices` provider (relations and delete rules, unique sets, derived values, queries with cursors). The render gate's backend, and a reference for what the CloudHike data API must answer; never shipped in an export |
+| `lib/app-backend/memory.ts` | An in-memory `AppServices` provider (relations and delete rules, unique sets, derived values, queries with cursors). The render gate's backend, and a reference for what the server's data routes answer; never shipped in an export |
 | `shared/app-runtime/rest-ops.ts` | `restToOp`: a REST call (`POST /collections/posts/query`) as the `{ op }` the dispatcher runs, so TypeScript on this side of the boundary needn't write the route table again |
 | `lib/verify/run.ts` | `runChange` — the state machine: write → verify → repair (≤3 rounds) → commit. A repair is applied on top of the previous attempt (`onDraft`: that attempt's files are carried over, then the repair's own operations run against them), so it can be a small `edit_file` patch rather than a whole-file rewrite |
 | `lib/agent/generation-guard.ts` | If a regeneration attempt fails entirely, keeps the previously-working version of that screen instead of leaving it broken. Also decides which extra files a screen keeps: new parts it was split into (`components/<screen-id>/…`, `lib/` helpers) and, on a rebuild, side files earlier builds and edits stored |
@@ -276,7 +275,7 @@ flowchart TD
 |---|---|
 | `shared/manifest/schema.ts` | Zod schema for `AppManifest` — screens, navigation, collections, with ownership awareness |
 | `shared/manifest/migrate.ts` | `fromLegacy` / `ensureManifest` / `syncManifest` — builds/refreshes a manifest from the older `AppPlan` + `AppDoc` shape |
-| `shared/manifest/compile.ts` | `compileManifest` — deterministically **generates** `app/_layout.tsx`, the tabs layout, `lib/nav.ts`, `data/types.ts` from the manifest. This output is never AI-written. |
+| `shared/manifest/compile.ts` | `compileManifest` — deterministically **generates** `app/_layout.tsx`, the tabs layout, `app/index.tsx`, `lib/nav.ts`, `data/types.ts` from the manifest. In an app with sign-in, `app/index.tsx` sends a signed-out person to sign-in and a signed-in one into the app; the workspace preview launches there (`homeScreenId` reads the home screen back for the canvas highlight). This output is never AI-written. |
 | `lib/app-project/kit.ts` | `@/kit` — the typed component library the AI is steered toward: `Screen`, `ListScreen`, `SearchField`, `Stack`, `Text`, `Button`, `Card`, etc. |
 | `lib/app-project/motion.ts` | `@/motion` — the motion kit (`Reveal`, `Stagger`, `PressableScale`, `AnimatedNumber`, `Skeleton`, `ParallaxScroll`, `SwipeRow`, `Sheet`, `SegmentedTabs`, `useMotion`) and the per-project `motion/level.ts` file |
 | `lib/app-project/animation.ts` | `@/animation` — `Animation` (a named Lottie illustration with an icon fallback and a still frame for reduce-motion), `weatherAnimation` and `AnimationCredits` (the CC BY 4.0 attribution line); its source is generated from `shared/animation/catalog.ts` |
@@ -529,85 +528,44 @@ on a real phone (verified 2026-11-30) but is dev-only and one project at a time 
 
 ## 8. Connect Backend (real Postgres/Auth/Storage)
 
-**What it does**: a generated app starts with its data on the device: sample records seeded into Zustand stores, one `hooks/use<Name>` hook per collection in front of them. "Connect Backend" provisions a *real* backend (Postgres, Auth, Storage) on CloudHike or Supabase and then **rewrites the app's data code to use it**, as a verified change like any other edit. "Disconnect" runs the same rewrite in reverse.
+**What it does**: a generated app starts with its data on the device, one `hooks/use<Name>` hook per collection in front
+of local Zustand stores. "Connect Backend" creates a Supabase project in the creator's account and rewrites those hooks
+to use it directly with `supabase-js`, as a verified change. "Disconnect" runs the same rewrite in reverse. Design and
+security rules: `architecture.md` section 6.
 
-**The flow**:
+**The flow**: link the Supabase account (OAuth) -> fixed setup steps, no AI -> tables, access rules and sample data ->
+the hooks are swapped by template (edited ones by an AI rewrite, checked by the gates and `uiFreezeGate`) -> one new
+version. After that the app talks only to the creator's project.
 
-```mermaid
-flowchart TD
-    A["New app: data lives in per-collection\nhooks over local Zustand stores"] --> B["You click 'Connect Backend'\nand pick a provider"]
-    B --> C["You link your provider account\n(OAuth, once per provider)"]
-    C --> D["Provision the backend.\nCloudHike: a 'backend engineer' AI calls\nCloudHike's MCP tools.\nSupabase: fixed API steps, no AI"]
-    D --> E["Tables are created from the\napp's data model; credentials are\nstored encrypted"]
-    E --> F["convertBackend: hooks the AI never touched\nare swapped by template; the rest are\nrewritten (stores to Axios + React Query)\nthrough the verified gateway"]
-    F --> G["uiFreezeGate proves the JSX and styles\nare unchanged; one new version is saved"]
-    G --> H["The app now calls this server's\n/api/app-runtime/... routes with a\nper-app key"]
-```
-
-**Step by step, in plain English**:
-
-1. A brand-new app keeps its data on the device: sample records in local stores, reached only through small hooks (`useTasks()`), so screens never touch a store directly.
-2. When you click "Connect Backend" you choose a provider and link your account there (an OAuth-style login). The link is stored encrypted and reused for your other apps.
-3. The backend is provisioned. For CloudHike a dedicated, separate AI (the "backend engineer") creates a project and deploys the services by asking the system to call CloudHike's tools. For Supabase there is no AI: fixed steps create the project, wait for it, read its keys and set it up. On both providers every table in the app's database has row level security on with no policies: the Supabase project's public REST API (anon key) can read and write nothing, and the platform server, which owns the tables, is unaffected (`postgres-data/data.ts`). An app connected earlier gets it at its next schema sync.
-4. The app's data model becomes real tables, and the credentials are saved encrypted against the app.
-5. Then the app's code is converted. Hooks still exactly as the generator wrote them are swapped for the connected version by template, with no AI. Whatever is left (hooks the AI edited, screens of older apps that read stores directly) is rewritten by an AI to call the server instead of a store.
-6. That rewrite goes through the same gates as any change, plus one more: it may change *how* data is read and written but never a prop, an element or a style value. If the AI can't manage it within its repair budget, the backend stays connected and the app keeps working on its old data code, with a message saying so.
-7. From then on the app, wherever it runs, calls `/api/app-runtime/:projectId/...` with a per-app key. Disconnecting deletes the key and converts the code back.
-
-**Files involved**:
+**Files involved** (under `backend/src/services/` unless said otherwise):
 
 | File | Role |
 |---|---|
-| `components/workspace/backend-connect.tsx` | The "Connect Backend" UI flow |
-| `shared/app-backend/providers.ts` | The provider catalogue (labels, services, required services) both sides read, plus `parseServices` |
-| `lib/app-backend/types.ts` | `BackendProvider`: what every provider adapter implements (account link, provisioning, runtime, self-host, and an optional `checkEnv` that `backend.service.ts` runs before using a stored env) |
-| `lib/app-backend/cloudhike/env-targets.ts` | `assertPublicEnvTargets`: CloudHike project env values are builder-editable, so `DATABASE_URL`/`DIRECT_URL` (postgres) and `AUTH_URL`/`S3_ENDPOINT` (https) must use those schemes and resolve only to public addresses (reusing `api-probe/safe-get.ts` `isPublicAddress`), and a Postgres `?host=`/`?hostaddr=` override is refused. Checked at setup before the tables are created and again whenever the stored env is used |
-| `lib/app-backend/registry.ts` | `getProvider(id)` / `providerFor(row)`: the one place providers are listed |
-| `lib/app-backend/contract.ts` | `AppServices` (data/auth/upload) and `AppBackendError`: the provider-neutral contract the op dispatcher runs on. No imports (a copy ships in exports) |
-| `lib/app-backend/app-ops.ts` | The one `{ op }` dispatcher (list/insert/auth.*/upload/...) shared by the preview route, the public route and the self-host server. It is also the single place a collection's access rules are enforced (who may read/create/update/delete, owner scoping, a 30 s per-app session cache); a collection without an `access` setting takes the unchanged "open" path |
-| `shared/app-runtime/security-report.ts`, `backend/src/services/publish/security-report.ts`, `frontend/components/workspace/security-report-note.tsx` | Publish-time security report (L3.2): per-collection read/create/update/delete rules plus issues for a connected app. Advice only (never blocks a publish); the Publish dialog shows it. |
-| `shared/app-runtime/access.ts` | The pure definitions behind those rules: the `shared` / `private` / `open` presets, `resolveAccess`, `parseAccessSetting`. Copied into the self-host export beside `app-ops.ts`. Where the AI sets them: `access` per collection in the foundation step (`agent/prompts.ts`), kept only when the plan has a sign-in screen (`withAccountFeaturesIfSignIn`, `agent/generation-guard.ts`, which also drops `derived` and `unique`, since both need a signed-in creator) |
-| `shared/app-runtime/query.ts` | A collection query's types, its limits and `normalizeQuery` (checks every field, operator and size against the data model, resolves `$me`, decodes the cursor) plus `encodeCursor`. Pure; copied into the self-host export |
-| `lib/app-backend/postgres-data/query-sql.ts` | Compiles a validated query to parameterised SQL (filters, nulls-last ordering, keyset cursor) and a collection's derived fields to select columns. Copied into the self-host export |
-| `shared/manifest/compile.ts` `dataFromManifest`, `shared/app-runtime/data-model.ts` `repairRelations` / `modelSchemaHash` | Keep `doc.data` in step with an edited manifest; make an AI-written model's relations, unique sets and derived fields consistent; the structure hash the backend's schema sync keys on |
-| `lib/app-backend/backend.service.ts` | What the routes do (status, disconnect, preview/runtime data calls, file serving, schema sync after builds), via the row's provider. `disconnectBackend` also runs `convertBackend(null, projectId, "disconnect")` (best-effort) after flipping the doc back to local |
-| `lib/app-backend/app-backend.ts` | The `app_backends` row and the app doc's `backend` field: `getBackend`, `saveBackend`, `setDocBackend`, `readEnv`/`sealEnv`, `backendInfo`, `ensureAppKey` |
-| `lib/app-backend/connect-state.ts` | Signed state cookie pinning a provider's account-link redirect to one user, app and provider |
-| `lib/app-backend/rate-limit.ts` | In-memory per-key rate limiter for the public route |
-| `lib/app-backend/cloudhike/index.ts` | The CloudHike `BackendProvider` adapter, wiring the files below |
-| `lib/app-backend/connections.ts` | Provider-neutral store for a creator's account link (`provider_connections`: encrypted tokens, optional refresh token/expiry, `meta`) used by every provider |
-| `lib/app-backend/cloudhike/connect.ts`, `config.ts` | CloudHike Connect: authorize URL, code exchange; the token is kept through `connections.ts` |
-| `lib/app-backend/cloudhike/mcp.ts` | Client for CloudHike's MCP server (the protocol used to actually provision resources) |
-| `lib/app-backend/cloudhike/provision.ts` | A dedicated "backend engineer" AI agent (fast model, 2000 tokens, at most 16 steps) with no SDK tools: it answers in tagged text (`<call tool="…">{json}</call>`, `<done>`, `<fail>`), the system runs each call against CloudHike's MCP server (`list_projects`, `create_project`, `get_project`, `deploy_services`, `wait_for_services`, `get_docs`; `get_environment` and SQL tools are never offered) and feeds the result back. Three malformed replies abort the setup. `runBackendSetup` hands its steps to `runProvisionSession` (below) |
-| `lib/app-backend/provision-session.ts` | The provider-neutral half of setup: the `app_backends` row, chat progress lines, table sync, `setDocBackend`, `convertBackend(run, projectId, "connect")` and failure handling. A provider supplies `setup()` and throws `ProvisionError` |
-| `lib/agent/backend-conversion.ts` | `convertBackend(run, projectId, direction)` — the AI rewrite between Zustand/useState and Axios+React Query on connect/disconnect. `swapDataLayer` first swaps hooks still exactly as `data-layer.ts` wrote them (no model call); `pickTargets` (exported for its own tests) finds what is left to convert; recompiles the root layout for the new `connected` state *before* verifying (a converted screen's `useQuery` needs `QueryClientProvider` in context during that very check); runs `runChange` with its own model/prompt and the `uiFreezeGate`; commits one version either way, even on a repair-budget failure (soft message, not a throw) |
-| `lib/verify/conversion-prompts.ts`, `conversion-coder.ts` | The conversion's own system prompt (`CONVERSION_INSTRUCTIONS`, much narrower than `VERIFIED_CODER_INSTRUCTIONS`) and its own `Agent`/`ModelAdapter` (the fast model, like the backend-setup agent). The prompts know the `query` route and, when hooks are being converted, add the hook rules |
-| `lib/verify/gates/ui-freeze.ts` | `uiFreezeGate` — a `Gate` (see `pipeline.ts`'s `extraGates`) only the conversion run adds: parses each changed file's JSX tree and `createStyles(...)` call with the real TypeScript AST and blocks the reply if either differs from before the change |
-| `lib/app-project/api-client.ts` | `apiClientFiles()` — the connected app's `lib/api.ts` (Axios instance + `QueryClient`, close to `frontend/lib/api-client.ts`'s own shape) and `lib/api-config.ts` (endpoint + app key, `EXPO_PUBLIC_*` overridable). `withApiClientDeps` adds axios/react-query to `package.json` |
-| `lib/app-project/data-layer.ts` | The app's data layer, written from the data model: `dataLayerFiles` (a `hooks/use<Name>.ts` per collection, plus `stores/use<Name>Store.ts` while local), `missingDataLayer` (what a build adds), `swapDataLayer` (connect/disconnect for untouched hooks; derived fields are sorted so a jsonb round trip of the model can't make an untouched hook look edited), `describeExistingDataLayer` (the hooks block of a prompt), `missingAuthLayer` (the account hook for an app built before it) |
-| `lib/app-project/auth-layer.ts` | The account hook `hooks/useAuth.ts` (sign-in, sign-up, sign-out and `deleteAccount`, which the store rules require; plus `stores/useAuthStore.ts` while local) for an app with sign-in: a local one-user version and a connected one over `/auth/*`, and how it is described to the model |
-| `lib/verify/gates/data-boundary.ts` | The `data_layer_boundary` policy rule: in an app with a hook layer, screens and components can't import a wrapped store, `@/data/seed.json`, `@/lib/api`, `axios` or React Query; only an added violation blocks a file |
-| `lib/verify/gates/loading-state.ts` | The `missing_loading_state` policy rule: a screen that destructures a data hook's `items`/`item` must also read that hook's `isLoading` (so only the area the records fill shows a skeleton while its API call is in flight). Only an added miss blocks a file; plain `const q = useX()` uses and `useAuth` are not judged |
-| `routes/app-runtime.routes.ts`, `controllers/app-runtime.controller.ts` | The REST routes a connected app's `lib/api.ts` calls (`/collections/:name[/:id]`, `/settings[/:key]`, `/auth/*`, `/uploads`), each mapped onto the legacy `{ op }` dispatcher through `handleRuntimeDataOp` so the app-key check/rate limit/`declaredOnly` are shared; the legacy `POST /data` route is unchanged alongside them |
-| `lib/app-backend/postgres-data/` (`data.ts`, `pool.ts`, `query-sql.ts`) | The Postgres data plane every provider shares: tables/queries, schema sync, connection pools. No builder-only imports (a copy ships in exports) |
-| `lib/app-backend/compose-services.ts`, `uploads.ts` | `composeServices` builds a provider's `AppServices` from the shared data plane plus its own `authApi` and `uploadFile`; `uploads.ts` has the shared file type/size rules |
-| `lib/app-backend/cloudhike/{auth,storage,services}.ts` | CloudHike's end-user auth (HTTP), S3 uploads and the `AppServices` composition |
-| `lib/app-backend/supabase/` | The Supabase `BackendProvider`: `connect.ts` (OAuth with token refresh), `management.ts` (Management API client), `provision.ts` (fixed setup steps, no AI), `auth.ts` (GoTrue REST), `storage.ts` (Storage REST), `services.ts`, `self-host.ts` |
-| `lib/app-backend/self-host-files.ts`, `backend-readme.ts` | The `server/` folder and README section a ZIP/GitHub export gets; each provider's `self-host.ts` names its own files, env keys and packages |
-| `routes/backend-providers.routes.ts`, `controllers/backend.controller.ts` | `/api/backend-providers/:provider/{connect,callback}` plus the generic `/api/projects/:id/backend*` handlers |
-| `routes/app-runtime.routes.ts` (`POST /:projectId/data`) | The legacy public route: one `{ op }` endpoint exported apps from before the redesign still call (the REST routes above are its replacement). Mounted before the CORS/cookie middleware so it can answer wildcard CORS |
-| `lib/app-project/with-backend.ts` | Legacy swap, kept for apps generated before the state-management redesign: at output time (APK, QR preview, web deploy, ZIP, GitHub), swaps a stored on-device `lib/backend` for the remote one when a backend is connected, adds `axios`/`@tanstack/react-query` to `package.json` at the same time, and answers which provider. New apps have no `lib/backend` for it to swap |
-| `lib/app-project/backend-remote.ts` | The legacy generated remote `lib/backend` module -- Axios + a standalone React Query `QueryClient` passed explicitly to every hook -- and its `config.ts`; only still generated by `with-backend.ts` above for a pre-redesign project |
-| `middleware/requireProjectOwner.ts` | Ownership check used by backend-related routes |
-| `lib/crypto/secret-box.ts` | Symmetric encryption for stored tokens/secrets |
-| `frontend/lib/backend/` (`types.ts`, `local-backend.ts`, `server-backend.ts`, `index.ts`) | How the **builder's own preview** answers the sandboxed app's data, auth and storage calls (including the `"http"` RPC of `@/lib/api`): `createBackend` picks `LocalBackend` (browser storage, before a backend is connected, and always for the public gallery) or `ServerBackend` (every call goes to `/api/projects/:id/backend/data` with the creator's session). This is the host side of the preview, not code in the generated app |
-| `backend/src/routes/projects.routes.ts` (`/backend`, `/backend/data`) | `GET` / `DELETE /api/projects/:id/backend` (status; disconnect, returns the converted files) and `POST /api/projects/:id/backend/data` (the creator-session data route the preview uses) |
+| `frontend/components/workspace/backend-connect.tsx` | The Connect UI, including "Move to direct Supabase" for apps connected earlier |
+| `shared/app-backend/providers.ts` | The provider catalogue both sides read |
+| `app-backend/types.ts`, `registry.ts` | `BackendProvider` (the server side of a provider) and the list of them |
+| `app-backend/app-client.ts`, `clients.ts` | `AppClient` (the code a built app talks to its backend with) and which one an app uses |
+| `app-backend/client-config.ts` | The public values written into an app's client |
+| `app-backend/supabase/client/` | Supabase's `AppClient`: `lib/supabase.ts`, its config and the hook templates |
+| `app-backend/supabase/schema-sql.ts`, `sync.ts` | Data model -> tables, grants, policies, computed fields; applying it and seeding |
+| `app-backend/supabase/delete-account.ts` | The Edge Function that removes a user and their files |
+| `app-backend/supabase/export-files.ts` | The `supabase/` folder and README section an export gets |
+| `app-backend/supabase/{connect,management,provision,public-config}.ts` | OAuth, the Management API, setup steps, public values |
+| `app-backend/provision-session.ts` | The provider-neutral half of setup |
+| `app-backend/backend.service.ts` | Status, disconnect, schema sync; data calls of apps reached through this server |
+| `app-backend/app-backend.ts` | The `app_backends` row and the app doc's `backend` field |
+| `agent/backend-conversion.ts` | `convertBackend(run, projectId, previousBackend)` |
+| `verify/conversion-prompts.ts`, `conversion-coder.ts`, `gates/ui-freeze.ts` | The AI rewrite and its extra gate |
+| `app-project/data-layer.ts`, `auth-layer.ts` | Writes the data hooks and the account hook, local or through an `AppClient` |
 
-**What a built app does**: the builder's own preview talks to the creator-session route. An installed APK, Expo Go preview, web deploy or exported project can't hold the database password, so once the backend is connected the converted app's `lib/api.ts` (Axios) sends its calls to `/api/app-runtime/:projectId/collections/...`, `/settings`, `/auth/*` and `/uploads` with a public per-project app key; not connected, the same app keeps using its on-device stores. Apps generated before the redesign get an equivalent remote `lib/backend` swapped in at output time (`with-backend.ts`) and call the legacy `POST /data` route. A ZIP/GitHub export additionally ships a `server/` the owner can run with their own `.env` (see the README the export generates). The key stops working when the backend is disconnected.
+**Apps connected earlier** still call `/api/app-runtime/...` until moved. That path is `app-project/rest-client.ts`,
+`api-client.ts`, `with-backend.ts`, `backend-remote.ts`, `routes/app-runtime.routes.ts`, `app-backend/app-ops.ts`
+(access rules), `postgres-data/`, `supabase/{auth,storage,services,self-host}.ts`, `self-host-files.ts` and
+`frontend/lib/backend/`.
 
-The routes enforce who may touch which record: per-collection access rules (`open`, `shared`, `private`, or explicit read/create/update/delete rules) are applied in one place, `app-ops.ts`, and the owner scope goes into the SQL itself (`where id = $1 and owner_id = $2`), so a leaked app key can only reach collections the data model declares and only the rows its rules allow. 240 requests a minute per project and IP are allowed.
-
-**How to explain it to someone technical**: "Connecting a backend is not a flag flip: it's a verified code change. A generated app keeps its data behind one hook per collection, so converting it means swapping those hooks (by template when untouched, by an AI rewrite when edited) from local stores to React Query over a REST API, and a dedicated gate proves the UI itself didn't change. Provisioning the real backend is the provider adapter's job: for CloudHike a *second*, separate AI agent (`lib/app-backend/cloudhike/provision.ts`) that is allowed to call CloudHike's MCP tools through a tagged-reply loop; for Supabase, plain fixed steps. Every provider hands the same `AppServices` contract to one operation dispatcher, which is why the generated app and its exports never change per provider."
+**How to explain it to someone technical**: "Connecting a backend is a verified code change, not a flag. The app's
+hooks move from local stores to `supabase-js`, and row level security generated from the data model protects the
+data. Our server is not in the request path."
 
 ---
 
@@ -1007,7 +965,7 @@ flowchart TD
 | `lib/usage/context.ts` | `withUsageContext` / `currentUsageContext`: the implicit run, project, step and screen ids |
 | `lib/usage/record.ts` | `usageRow`, `rawUsageOf`, `recordModelCall`: shape one call into a row and insert it |
 | `db/sql/llm-usage.sql`, `db/schema.ts` | The `llm_usage` table (including `is_repair`) and its `(project_id, created_at)` and `run_id` indexes |
-| `lib/agent/agents.ts`, `lib/verify/coder.ts`, `lib/app-backend/cloudhike/provision.ts` | The call sites that record usage |
+| `lib/agent/agents.ts`, `lib/verify/coder.ts` | The call sites that record usage |
 
 ---
 
@@ -1433,7 +1391,7 @@ are dispatched manually as `new MessageEvent("message", {data, source: window})`
 satisfy that check. An in-memory backend seeded from the project's sample data answers
 the app's data calls. A connected screen's `@/lib/api` requests (the `"http"` RPC) are run
 through the **real op dispatcher** on `app-backend/memory.ts`, an in-memory provider that
-follows the CloudHike data API's rules (foreign keys and delete rules, unique sets, derived
+follows the server data routes' rules (foreign keys and delete rules, unique sets, derived
 values, nulls-last ordering, keyset cursors), so a screen that filters, pages or expands a
 relation sees what it will see against a database. Access rules are dropped there (seed
 rows have no owner), since the gate checks that screens render and run, not who may do

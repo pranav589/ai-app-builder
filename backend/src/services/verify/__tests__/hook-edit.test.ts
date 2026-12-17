@@ -72,7 +72,7 @@ function appDoc(): AppDoc {
   return readAppDoc({
     ...base,
     manifest,
-    files: { ...platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, data), ...PLATFORM_KIT_FILES, ...compileManifest(manifest, { connected: false }), ...dataLayerFiles(data, "local", "p1") },
+    files: { ...platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, data), ...PLATFORM_KIT_FILES, ...compileManifest(manifest), ...dataLayerFiles(data, "local", "p1") },
   })
 }
 

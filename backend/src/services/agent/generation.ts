@@ -13,7 +13,9 @@ import { platformFiles } from "@/lib/app-project/templates"
 import { describeExistingDataLayer, missingDataLayer } from "@/lib/app-project/data-layer"
 import { designStyleSource, STYLE_PATH } from "@/lib/app-project/design-style"
 import { PLATFORM_KIT_FILES } from "@/lib/app-project/platform-kits"
-import { withApiClientDeps } from "@/lib/app-project/api-client"
+import { backendClientFiles } from "@/lib/app-backend/client-config"
+import { appClientFor } from "@/lib/app-backend/clients"
+import { withDependencies } from "@/lib/app-project/api-client"
 import { compileManifest } from "@app/shared/manifest/compile"
 import { syncManifest } from "@app/shared/manifest/migrate"
 import { coderAdapter } from "@/lib/verify/coder"
@@ -490,29 +492,30 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // the plan. The component and motion kits ship the same way: platform
   // files, not AI-written.
   // platformFiles() always starts package.json from the base template, which
-  // has no axios/react-query -- backend-conversion.ts only adds those once,
-  // at connect time, into package.json directly, not this template, so every
-  // build after that has to re-merge them back in or they silently vanish
-  // the moment any edit (not just a connect/disconnect) rebuilds this file,
-  // even though the connected screens still import @/lib/api and need them.
+  // has none of a backend client's packages -- backend-conversion.ts only adds
+  // those once, at connect time, into package.json directly, so every build
+  // after that has to re-merge them or they silently vanish on any rebuild of
+  // this file, even though the connected screens still need them.
+  const client = appClientFor(doc.backend)
+  const clientFiles = client ? await backendClientFiles(projectId, doc, client) : {}
   const platformFor = (t: ThemePackage) => {
     // The app's look comes from its design (a preset or the creator's design.md); a rebuild keeps what an edit already changed (sideFiles).
-    const out: Record<string, string> = { ...platformFiles(plan, t, data), ...PLATFORM_KIT_FILES, [STYLE_PATH]: designStyleSource(project.designDoc) }
-    if (doc.backend.provider !== "local" && out["package.json"]) out["package.json"] = withApiClientDeps(out["package.json"])
+    const out: Record<string, string> = { ...platformFiles(plan, t, data), ...PLATFORM_KIT_FILES, [STYLE_PATH]: designStyleSource(project.designDoc), ...clientFiles }
+    if (client && out["package.json"]) out["package.json"] = withDependencies(out["package.json"], client.dependencies)
     return out
   }
   let platform = platformFor(themes)
   const manifest = syncManifest({ ...doc, data }, plan)
-  const generated = compileManifest(manifest, { connected: doc.backend.provider !== "local" })
   // The data layer (a hook per collection, with a store behind it until a backend is connected) is written from the
   // data model, so every screen below is told the same hooks. A new app gets all of them; an app that has some gets
   // the missing ones; an older app that reads its stores directly keeps doing so.
-  const dataMode = doc.backend.provider === "local" ? "local" : "connected"
   const freshApp = ![...previous.values()].some((s) => s.code)
   let sideFiles = {
     ...storedSideFiles(doc.files ?? {}, (p) => SHELL_PATH.test(p)),
-    ...missingDataLayer(doc.files ?? {}, data, dataMode, projectId, freshApp),
+    ...missingDataLayer(doc.files ?? {}, data, client ?? "local", projectId, freshApp),
   }
+  // After the data layer: whether the app opens on sign-in depends on it having an account hook.
+  const generated = compileManifest(manifest, { queryClientModule: client?.queryClientModule, files: sideFiles })
   let files: ProjectFiles = { ...platform, ...shellBuilt, ...generated, ...sideFiles }
   // Kept components were checked when they were written.
   const shellFiles = keepComponents ? shellBuilt : await typecheckComponents(run, projectId, shellBuilt, files)

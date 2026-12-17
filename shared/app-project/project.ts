@@ -54,6 +54,7 @@ export const ALLOWED_PACKAGES = [
   "zustand/middleware",
   "axios",
   "@tanstack/react-query",
+  "@supabase/supabase-js",
 ]
 
 /** Project modules the platform owns; generated code imports them, never rewrites them. */

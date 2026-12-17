@@ -8,8 +8,7 @@ import { rawUsageOf, recordModelCall } from "../usage/record"
 
 // A separate Agent from the verified coder's (coder.ts): the backend
 // conversion needs a much narrower system prompt (CONVERSION_INSTRUCTIONS),
-// and is a mechanical, well-specified rewrite -- the fast model is enough,
-// the same choice the backend-setup agent (cloudhike/provision.ts) makes.
+// and is a mechanical, well-specified rewrite -- the fast model is enough.
 
 let conversionCoder: Agent | null = null
 

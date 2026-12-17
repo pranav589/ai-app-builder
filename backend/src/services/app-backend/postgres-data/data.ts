@@ -25,11 +25,14 @@ import { compileQuery, derivedColumns, type Columns } from "./query-sql"
 // public schema over its own REST API to anyone holding the anon key; this shuts
 // that door, while this server, the tables' owner, is not restricted by it.
 
+/** The table-name prefix of the layout this server reads and writes. */
+export const PROXIED_PREFIX = "app_c_"
+
 const COLLECTION = /^[A-Za-z][A-Za-z0-9_-]{0,47}$/
 
 export function tableName(collection: string) {
   if (!COLLECTION.test(collection)) throw new AppBackendError("Unknown collection.")
-  return `app_c_${collection.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`
+  return `${PROXIED_PREFIX}${collection.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`
 }
 
 const META_DDL = `
@@ -48,7 +51,7 @@ begin
 end $$;`
 
 /** Field type -> the real Postgres column type it's given. */
-const PG_TYPE: Record<FieldType, string> = {
+export const PG_TYPE: Record<FieldType, string> = {
   string: "text",
   text: "text",
   number: "numeric",
@@ -65,7 +68,7 @@ const PG_TYPE: Record<FieldType, string> = {
 const RESERVED_FIELD_NAMES = new Set(["id", "createdAt", "updatedAt", "ownerId", "extra"])
 const COLUMN = /^[A-Za-z][A-Za-z0-9_]{0,47}$/
 
-type EffectiveField = { name: string; column: string; type: FieldType; to?: string; onDelete?: OnDelete }
+export type EffectiveField = { name: string; column: string; type: FieldType; to?: string; onDelete?: OnDelete }
 
 /**
  * The data model's fields for one collection, as real (quoted, validated)
@@ -74,7 +77,7 @@ type EffectiveField = { name: string; column: string; type: FieldType; to?: stri
  * dropped here (its value still round-trips, just through `extra`) rather
  * than failing the whole sync over one bad field.
  */
-function effectiveFields(fields: DataField[]): EffectiveField[] {
+export function effectiveFields(fields: DataField[]): EffectiveField[] {
   const out: EffectiveField[] = []
   const seen = new Set<string>()
   for (const f of fields) {
@@ -181,7 +184,7 @@ async function ensureCollection(sql: postgres.Sql, model: DataModel | null | und
 }
 
 /** Collections with the ones others point at first, so seed rows exist before the rows that reference them. */
-function parentsFirst(collections: DataCollection[]): DataCollection[] {
+export function parentsFirst(collections: DataCollection[]): DataCollection[] {
   const byName = new Map(collections.map((c) => [c.name, c]))
   const out: DataCollection[] = []
   const seen = new Set<string>()
@@ -193,6 +196,26 @@ function parentsFirst(collections: DataCollection[]): DataCollection[] {
   }
   collections.forEach(visit)
   return out
+}
+
+/** Fills a table that has no rows yet with the collection's sample records. */
+export async function seedIfEmpty(sql: postgres.Sql | postgres.TransactionSql, table: string, fields: EffectiveField[], seed: Record<string, unknown>[]) {
+  const [{ n }] = await sql.unsafe<{ n: number }[]>(`select count(*)::int as n from ${table}`)
+  if (n !== 0) return
+  const stamp = Date.now()
+  for (const [i, r] of seed.entries()) {
+    const { id, createdAt, updatedAt: _u, ...rest } = r as Record<string, unknown>
+    const created = typeof createdAt === "string" ? createdAt : new Date(stamp - i * 3_600_000).toISOString()
+    const { columns, values, extra } = splitRecord(fields, rest)
+    const cols = ["id", "created_at", ...columns.map((col) => `"${col}"`), "extra"]
+    const placeholders = cols.map((_, idx) => (idx === cols.length - 1 ? `$${idx + 1}::jsonb` : `$${idx + 1}`))
+    await sql.unsafe(`insert into ${table} (${cols.join(", ")}) values (${placeholders.join(", ")}) on conflict (id) do nothing`, [
+      String(id ?? randomUUID()),
+      created,
+      ...values,
+      sql.json(extra as postgres.JSONValue),
+    ] as postgres.ParameterOrJSON<never>[])
+  }
 }
 
 /**
@@ -209,23 +232,7 @@ export async function syncSchema(env: AppEnv, model: DataModel) {
       const table = tableName(c.name)
       const fields = effectiveFields(c.fields)
       await ensureCollection(sql, model, c.name)
-      const [{ n }] = await sql.unsafe<{ n: number }[]>(`select count(*)::int as n from ${table}`)
-      if (n === 0 && c.seed.length) {
-        const stamp = Date.now()
-        for (const [i, r] of c.seed.entries()) {
-          const { id, createdAt, updatedAt: _u, ...rest } = r as Record<string, unknown>
-          const created = typeof createdAt === "string" ? createdAt : new Date(stamp - i * 3_600_000).toISOString()
-          const { columns, values, extra } = splitRecord(fields, rest)
-          const cols = ["id", "created_at", ...columns.map((col) => `"${col}"`), "extra"]
-          const placeholders = cols.map((_, idx) => (idx === cols.length - 1 ? `$${idx + 1}::jsonb` : `$${idx + 1}`))
-          await sql.unsafe(`insert into ${table} (${cols.join(", ")}) values (${placeholders.join(", ")}) on conflict (id) do nothing`, [
-            String(id ?? randomUUID()),
-            created,
-            ...values,
-            sql.json(extra as postgres.JSONValue),
-          ] as postgres.ParameterOrJSON<never>[])
-        }
-      }
+      await seedIfEmpty(sql, table, fields, c.seed)
     }
     for (const [key, value] of Object.entries(model.settings)) {
       await sql`insert into app_settings (key, value) values (${key}, ${sql.json(value as postgres.JSONValue)}) on conflict (key) do nothing`

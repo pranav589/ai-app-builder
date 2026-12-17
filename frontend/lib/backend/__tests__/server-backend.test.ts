@@ -17,7 +17,7 @@ beforeEach(() => {
 describe("ServerBackend.db.query", () => {
   it("sends the request as a query op for the collection, through the same preview route as every other call", async () => {
     post.mockResolvedValue({ data: { result: { items: [{ id: "r1" }], nextCursor: "c1" } } })
-    const page = await new ServerBackend("p1", "cloudhike").db.query("posts", { where: { author: "u1" }, limit: 5, expand: ["author"] })
+    const page = await new ServerBackend("p1", "supabase").db.query("posts", { where: { author: "u1" }, limit: 5, expand: ["author"] })
     expect(page).toEqual({ items: [{ id: "r1" }], nextCursor: "c1" })
     expect(post.mock.calls[0][0]).toBe("/api/projects/p1/backend/data")
     expect(post.mock.calls[0][1]).toEqual({ op: "query", where: { author: "u1" }, limit: 5, expand: ["author"], collection: "posts" })
@@ -27,7 +27,7 @@ describe("ServerBackend.db.query", () => {
     post.mockImplementation(async () => {
       throw { data: { error: "Sort by createdAt, updatedAt, or a number or date field." } }
     })
-    await expect(new ServerBackend("p1", "cloudhike").db.query("posts", { sort: [{ field: "text" }] })).rejects.toThrow("Sort by")
+    await expect(new ServerBackend("p1", "supabase").db.query("posts", { sort: [{ field: "text" }] })).rejects.toThrow("Sort by")
   })
 })
 

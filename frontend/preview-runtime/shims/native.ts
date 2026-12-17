@@ -5,7 +5,7 @@
 
 import * as React from "react"
 import * as RNW from "react-native-web"
-import { config, rpc } from "../bridge"
+import { config, rpc, dataArrived, dataStore } from "../bridge"
 
 type AlertButton = { text?: string; style?: "default" | "cancel" | "destructive"; onPress?: () => void }
 
@@ -305,19 +305,29 @@ export const SplashScreen = {
 }
 
 const storageKey = (k: string) => `asyncStorage:${k}`
-export function makeAsyncStorage(getSettings: () => Record<string, unknown>) {
+export function makeAsyncStorage() {
+  const settings = async () => {
+    await dataArrived
+    return dataStore.get().settings
+  }
+  // Kept here too until the host's next snapshot, so a value just written reads back (a session right after sign-in).
+  const write = (k: string, value: string | null) => {
+    const data = dataStore.get()
+    dataStore.set({ ...data, settings: { ...data.settings, [storageKey(k)]: value } })
+    return rpc<void>("kv.set", { key: storageKey(k), value })
+  }
   const api = {
     getItem: async (k: string) => {
-      const v = getSettings()[storageKey(k)]
+      const v = (await settings())[storageKey(k)]
       return typeof v === "string" ? v : null
     },
-    setItem: (k: string, v: string) => rpc<void>("kv.set", { key: storageKey(k), value: v }),
-    removeItem: (k: string) => rpc<void>("kv.set", { key: storageKey(k), value: null }),
+    setItem: (k: string, v: string) => write(k, v),
+    removeItem: (k: string) => write(k, null),
     mergeItem: async (k: string, v: string) => {
       const cur = await api.getItem(k)
       return api.setItem(k, JSON.stringify({ ...(cur ? JSON.parse(cur) : {}), ...JSON.parse(v) }))
     },
-    getAllKeys: async () => Object.keys(getSettings()).filter((k) => k.startsWith("asyncStorage:")).map((k) => k.slice(13)),
+    getAllKeys: async () => Object.entries(await settings()).filter(([k, v]) => k.startsWith("asyncStorage:") && v !== null).map(([k]) => k.slice(13)),
     multiGet: async (keys: string[]) => Promise.all(keys.map(async (k) => [k, await api.getItem(k)] as const)),
     multiSet: async (pairs: [string, string][]) => void (await Promise.all(pairs.map(([k, v]) => api.setItem(k, v)))),
     multiRemove: async (keys: string[]) => void (await Promise.all(keys.map((k) => api.removeItem(k)))),

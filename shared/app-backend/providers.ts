@@ -17,8 +17,6 @@ export const BACKEND_SERVICE_INFO = {
     label: "File storage",
     body: "Photos and files your users upload.",
   },
-  email: { label: "Email", body: "Transactional email from your app." },
-  jobs: { label: "Background jobs", body: "Scheduled and long-running tasks." },
 } as const;
 
 export type BackendService = keyof typeof BACKEND_SERVICE_INFO;
@@ -47,16 +45,6 @@ export const BACKEND_PROVIDERS = {
     services: ["postgres", "auth", "storage"],
     required: ["postgres", "auth", "storage"],
   },
-  cloudhike: {
-    label: "CloudHike",
-    tagline:
-      "Managed Postgres, Auth, Storage, Email and Jobs, in your own CloudHike workspace.",
-    dashboardUrl: "https://cloudhike.dev",
-    billing:
-      "Usage is billed to your CloudHike workspace, and deploying needs about a day of the services' cost in credits.",
-    services: ["postgres", "auth", "storage"],
-    required: ["postgres", "auth", "storage"],
-  },
 } as const satisfies Record<string, ProviderInfo>;
 
 export type BackendProviderId = keyof typeof BACKEND_PROVIDERS;
@@ -67,9 +55,6 @@ export const BACKEND_PROVIDER_IDS = Object.keys(
 
 /** Preselected in the Connect dialog, and used when a new request doesn't name a provider. */
 export const DEFAULT_BACKEND_PROVIDER: BackendProviderId = "supabase";
-
-/** What a stored row or a run queued before providers were pluggable (no provider, or one we no longer know) was set up with. Never changes, unlike the default above. */
-export const LEGACY_BACKEND_PROVIDER: BackendProviderId = "cloudhike";
 
 export function isBackendProviderId(v: unknown): v is BackendProviderId {
   return typeof v === "string" && Object.hasOwn(BACKEND_PROVIDERS, v);

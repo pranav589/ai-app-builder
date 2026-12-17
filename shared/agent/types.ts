@@ -98,6 +98,8 @@ export type BackendInfo = {
   projectId: string | null
   projectName: string | null
   services: string[]
+  /** False for an app whose calls still go through the builder's server; setting it up again moves it. */
+  direct: boolean
   /** "reconnect" when the provider account must be connected again; otherwise a message for the creator. */
   error: string | null
   connectedAt: string | null

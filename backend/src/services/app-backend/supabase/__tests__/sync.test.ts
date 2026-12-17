@@ -1,0 +1,59 @@
+import { PGlite, type Transaction } from "@electric-sql/pglite"
+import type { DataCollection, DataModel } from "@app/shared/app-runtime/data-model-types"
+import { beforeAll, describe, expect, it, vi } from "vitest"
+import { SUPABASE } from "./supabase-database"
+
+const held = vi.hoisted(() => ({ db: null as unknown as PGlite }))
+
+/** The few calls syncSchema makes on a postgres.js connection, answered by an in-process Postgres. */
+const over = (tx: Transaction) =>
+  Object.assign(async (text: TemplateStringsArray) => (await tx.query(text.join(""))).rows, {
+    unsafe: async (text: string, params?: unknown[]) => (params ? (await tx.query(text, params)).rows : ((await tx.exec(text)).at(-1)?.rows ?? [])),
+    json: (v: unknown) => JSON.stringify(v),
+  })
+vi.mock("../../postgres-data/pool", () => ({
+  withDirect: (_env: unknown, fn: (sql: unknown) => unknown) => fn({ begin: (run: (tx: unknown) => Promise<unknown>) => held.db.transaction((tx) => run(over(tx))) }),
+  appSql: vi.fn(),
+}))
+
+const { syncSchema } = await import("../sync")
+
+const collection = (name: string, fields: DataCollection["fields"], seed: Record<string, unknown>[]): DataCollection => ({ name, label: name, access: "private", fields, seed })
+const model = (...extra: DataCollection[]): DataModel => ({
+  hash: "h",
+  settings: {},
+  user: { name: "", email: "" },
+  collections: [
+    collection("items", [{ name: "title", type: "string" }, { name: "list", type: "relation", to: "lists" }], [{ id: "i1", title: "one", list: "l1" }]),
+    collection("lists", [{ name: "title", type: "string" }], [{ id: "l1", title: "L" }]),
+    ...extra,
+  ],
+})
+const sync = (m: DataModel) => syncSchema({}, m, { direct: true })
+const count = async (table: string) => (await held.db.query<{ n: number }>(`select count(*)::int as n from ${table}`)).rows[0].n
+
+beforeAll(async () => {
+  held.db = await PGlite.create()
+  await held.db.exec(SUPABASE)
+  await sync(model())
+}, 120_000)
+
+describe("syncSchema", () => {
+  it("fills the tables it makes with sample records", async () => {
+    expect([await count("items"), await count("lists")]).toEqual([1, 1])
+  })
+
+  it("leaves a table its users emptied empty, and seeds a new one", async () => {
+    await held.db.exec("delete from items")
+    await sync(model(collection("tags", [{ name: "title", type: "string" }], [{ id: "t1", title: "T" }])))
+    expect([await count("items"), await count("tags")]).toEqual([0, 1])
+  }, 60_000)
+
+  it("undoes everything when it fails partway, so a retry starts clean", async () => {
+    const notes = (list: string) => model(collection("notes", [{ name: "list", type: "relation", to: "lists" }], [{ id: "n1", list }]))
+    await expect(sync(notes("nowhere"))).rejects.toThrow(/foreign key/)
+    expect((await held.db.query("select 1 from pg_tables where tablename = 'notes'")).rows).toHaveLength(0)
+    await sync(notes("l1"))
+    expect(await count("notes")).toBe(1)
+  }, 60_000)
+})

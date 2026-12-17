@@ -199,23 +199,25 @@ const server = createServer(async (req, res) => {
   }
 
   // REST routes: what a connected app's lib/api.ts actually calls -- see docs/api-reference.md.
+  // An exported lib/backend/config.ts ends its address in "/data", which these paths then start with.
+  const route = url.pathname.startsWith("/data/") ? url.pathname.slice("/data".length) : url.pathname
   let p: Record<string, string> | null
   let opBody: Record<string, unknown> | null = null
-  if (method === "GET" && (p = match("/collections/:name", url.pathname))) opBody = { op: "list", collection: p.name }
-  else if (method === "POST" && (p = match("/collections/:name", url.pathname))) opBody = { op: "insert", collection: p.name, values: body }
-  else if (method === "POST" && (p = match("/collections/:name/query", url.pathname))) opBody = { ...body, op: "query", collection: p.name }
-  else if (method === "GET" && (p = match("/collections/:name/:id", url.pathname))) opBody = { op: "get", collection: p.name, id: p.id }
-  else if (method === "PATCH" && (p = match("/collections/:name/:id", url.pathname))) opBody = { op: "update", collection: p.name, id: p.id, patch: body }
-  else if (method === "DELETE" && (p = match("/collections/:name/:id", url.pathname))) opBody = { op: "remove", collection: p.name, id: p.id }
-  else if (method === "GET" && url.pathname === "/settings") opBody = { op: "settings" }
-  else if (method === "PUT" && (p = match("/settings/:key", url.pathname))) opBody = { op: "setSetting", key: p.key, value: (body as { value?: unknown } | null)?.value }
-  else if (method === "POST" && url.pathname === "/auth/sign-up") opBody = { op: "auth.signUp", ...body }
-  else if (method === "POST" && url.pathname === "/auth/sign-in") opBody = { op: "auth.signIn", ...body }
-  else if (method === "POST" && url.pathname === "/auth/sign-out") opBody = { op: "auth.signOut" }
-  else if (method === "POST" && url.pathname === "/auth/reset-password") opBody = { op: "auth.resetPassword", ...body }
-  else if (method === "GET" && url.pathname === "/auth/me") opBody = { op: "auth.current" }
-  else if (method === "DELETE" && url.pathname === "/auth/me") opBody = { op: "auth.deleteAccount" }
-  else if (method === "POST" && url.pathname === "/uploads") opBody = { op: "upload", dataUrl: (body as { dataUrl?: unknown } | null)?.dataUrl }
+  if (method === "GET" && (p = match("/collections/:name", route))) opBody = { op: "list", collection: p.name }
+  else if (method === "POST" && (p = match("/collections/:name", route))) opBody = { op: "insert", collection: p.name, values: body }
+  else if (method === "POST" && (p = match("/collections/:name/query", route))) opBody = { ...body, op: "query", collection: p.name }
+  else if (method === "GET" && (p = match("/collections/:name/:id", route))) opBody = { op: "get", collection: p.name, id: p.id }
+  else if (method === "PATCH" && (p = match("/collections/:name/:id", route))) opBody = { op: "update", collection: p.name, id: p.id, patch: body }
+  else if (method === "DELETE" && (p = match("/collections/:name/:id", route))) opBody = { op: "remove", collection: p.name, id: p.id }
+  else if (method === "GET" && route === "/settings") opBody = { op: "settings" }
+  else if (method === "PUT" && (p = match("/settings/:key", route))) opBody = { op: "setSetting", key: p.key, value: (body as { value?: unknown } | null)?.value }
+  else if (method === "POST" && route === "/auth/sign-up") opBody = { op: "auth.signUp", ...body }
+  else if (method === "POST" && route === "/auth/sign-in") opBody = { op: "auth.signIn", ...body }
+  else if (method === "POST" && route === "/auth/sign-out") opBody = { op: "auth.signOut" }
+  else if (method === "POST" && route === "/auth/reset-password") opBody = { op: "auth.resetPassword", ...body }
+  else if (method === "GET" && route === "/auth/me") opBody = { op: "auth.current" }
+  else if (method === "DELETE" && route === "/auth/me") opBody = { op: "auth.deleteAccount" }
+  else if (method === "POST" && route === "/uploads") opBody = { op: "upload", dataUrl: (body as { dataUrl?: unknown } | null)?.dataUrl }
 
   if (!opBody) return send(res, 404, { error: "Not found." })
   const { status, body: out } = await callOp(req, opBody)

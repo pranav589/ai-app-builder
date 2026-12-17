@@ -37,7 +37,9 @@ export function appSql(projectId: string, env: AppEnv): postgres.Sql {
 
 /** A schema change needs a session connection: DIRECT_URL when the provider gives one. */
 export async function withDirect<T>(env: AppEnv, fn: (sql: postgres.Sql) => Promise<T>) {
-  const sql = postgres(env.DIRECT_URL || dbUrl(env), { max: 1, prepare: false, connect_timeout: 30 })
+  // Re-running idempotent DDL raises a notice per object; only the warnings (a unique index not created) matter.
+  const onnotice = (n: postgres.Notice) => n.severity === "WARNING" && console.warn(n.message)
+  const sql = postgres(env.DIRECT_URL || dbUrl(env), { max: 1, prepare: false, connect_timeout: 30, onnotice })
   try {
     return await fn(sql)
   } finally {

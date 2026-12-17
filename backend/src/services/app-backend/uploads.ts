@@ -5,9 +5,11 @@ import { AppBackendError } from "./contract"
 // Rules for the files an app's users upload, the same on every provider: which
 // types, how big, and what a stored key looks like. Providers only move bytes.
 
-const MAX_UPLOAD = 8 * 1024 * 1024
+export const MAX_UPLOAD = 8 * 1024 * 1024
 const EXTENSIONS: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/heic": "heic", "application/pdf": "pdf" }
 const FILE_KEY = /^uploads\/\d{4}-\d{2}\/[0-9a-f-]{36}\.([a-z]{2,5})$/
+
+export const UPLOAD_TYPES = Object.keys(EXTENSIONS)
 
 export const CACHE_CONTROL = "public, max-age=31536000, immutable"
 

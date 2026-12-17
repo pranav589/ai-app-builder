@@ -5,6 +5,7 @@ import { providerFor } from "@/lib/app-backend/registry"
 import type { FileMap } from "@app/shared/verify/types"
 import type { BackendProvider } from "@/lib/app-backend/types"
 import { remoteBackendFiles, withRemoteBackendDeps } from "./backend-remote"
+import { DIRECT_CLIENT_PATHS } from "@/lib/app-backend/clients"
 import { API_CONFIG_PATH } from "./api-client"
 
 // Only for apps generated before the backend-conversion redesign
@@ -43,6 +44,8 @@ export async function builderUrl(): Promise<string> {
 export async function withBackend(projectId: string, files: FileMap): Promise<WithBackend> {
   const row = await getBackend(projectId)
   if (!row || row.status !== "ready" || !row.envEnc) return { files, provider: null }
+  // A converted app already has its backend client in its files.
+  if (DIRECT_CLIENT_PATHS.some((p) => files[p])) return { files, provider: null }
   if (files[API_CONFIG_PATH]) return { files, provider: providerFor(row) }
   const appKey = await ensureAppKey(row)
   const endpoint = `${await builderUrl()}/api/app-runtime/${encodeURIComponent(projectId)}/data`

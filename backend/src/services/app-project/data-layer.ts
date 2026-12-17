@@ -16,9 +16,11 @@ import {
   type DataModel,
 } from "@app/shared/app-runtime/data-model"
 import type { FileMap } from "@app/shared/verify/types"
-import { AUTH_DESCRIPTION, AUTH_HOOK, AUTH_STORE, LOCAL_OWNER, connectedAuthHook, hasAccounts, localAuthHook, localAuthStore } from "./auth-layer"
+import type { AppClient, HookShape } from "../app-backend/app-client"
+import { AUTH_DESCRIPTION, AUTH_HOOK, AUTH_STORE, LOCAL_OWNER, hasAccounts, localAuthHook, localAuthStore } from "./auth-layer"
 
-export type DataLayerMode = "local" | "connected"
+/** Before a backend is connected the hooks wrap local stores; after, the connected client writes them. */
+export type DataLayerMode = "local" | AppClient
 
 /** The query endpoint embeds at most this many parents per record (shared/app-runtime/query.ts). */
 const MAX_EXPAND = 3
@@ -52,6 +54,23 @@ const dependents = (c: DataCollection, data: DataModel) =>
   data.collections.filter(
     (d) => d.name !== c.name && (d.fields.some((f) => f.type === "relation" && f.to === c.name) || Object.values(d.derived ?? {}).some((x) => derivedSource(x).split(".")[0] === c.name))
   )
+
+/** Everything a client needs to write one collection's hook. */
+function hookShape(c: DataCollection, data: DataModel): HookShape {
+  const n = names(c)
+  return {
+    collection: c,
+    model: data,
+    hook: n.hook,
+    one: n.one,
+    type: n.type,
+    input: n.input,
+    patch: n.patch,
+    expand: expandFields(c, data).map((f) => f.name),
+    toggle: toggleField(c),
+    refetch: [c.name, ...dependents(c, data).map((d) => d.name)],
+  }
+}
 
 // ---------------------------------------------------------------- local
 
@@ -172,106 +191,6 @@ export function ${n.one}(id: string | undefined) {
 `
 }
 
-// ---------------------------------------------------------------- connected
-
-function connectedHook(c: DataCollection, data: DataModel): string {
-  const n = names(c)
-  const route = `/collections/${c.name}`
-  const expand = expandFields(c, data).map((f) => f.name)
-  const body = `limit: 30${expand.length ? `, expand: ${JSON.stringify(expand)}` : ""}`
-  const keys = [c.name, ...dependents(c, data).map((d) => d.name)]
-  const toggle = toggleField(c)
-  return `import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query"
-import { api } from "@/lib/api"
-import type { ${n.type}, ${n.input}, ${n.patch} } from "@/data/types"
-
-type Page = { items: ${n.type}[]; nextCursor?: string }
-type Pages = InfiniteData<Page>
-
-const KEY = [${JSON.stringify(c.name)}] as const
-// JSON drops undefined, so a field set to undefined to clear it would reach the server as no change at all.
-const sendable = (patch: ${n.patch}) => Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v === undefined ? null : v]))
-// A change here also changes what these show (counts, embedded parents), so they refetch too.
-const REFETCH = ${JSON.stringify(keys)}
-
-export function ${n.hook}() {
-  const qc = useQueryClient()
-  const refetch = () => Promise.all(REFETCH.map((k) => qc.invalidateQueries({ queryKey: [k] })))
-  const edit = (fn: (items: ${n.type}[]) => ${n.type}[]) =>
-    qc.setQueryData<Pages>(KEY, (d) => d && { ...d, pages: d.pages.map((p) => ({ ...p, items: fn(p.items) })) })
-
-  const list = useInfiniteQuery({
-    queryKey: KEY,
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => api.post<Page>("${route}/query", { ${body}, cursor: pageParam }).then((r) => r.data),
-    getNextPageParam: (last) => last.nextCursor,
-  })
-
-  const create = useMutation({
-    mutationFn: (values: ${n.input}) => api.post<${n.type}>("${route}", values).then((r) => r.data),
-    onSettled: refetch,
-  })
-  const update = useMutation({
-    mutationFn: (v: { id: string; patch: ${n.patch} }) => api.patch<${n.type}>(\`${route}/\${v.id}\`, sendable(v.patch)).then((r) => r.data),
-    onMutate: async (v) => {
-      await qc.cancelQueries({ queryKey: KEY })
-      const previous = qc.getQueryData<Pages>(KEY)
-      edit((items) => items.map((x) => (x.id === v.id ? ({ ...x, ...v.patch } as ${n.type}) : x)))
-      return { previous }
-    },
-    onError: (_e, _v, ctx) => ctx?.previous && qc.setQueryData(KEY, ctx.previous),
-    onSettled: refetch,
-  })
-  const remove = useMutation({
-    mutationFn: (id: string) => api.delete(\`${route}/\${id}\`),
-    onMutate: async (id) => {
-      await qc.cancelQueries({ queryKey: KEY })
-      const previous = qc.getQueryData<Pages>(KEY)
-      edit((items) => items.filter((x) => x.id !== id))
-      return { previous }
-    },
-    onError: (_e, _id, ctx) => ctx?.previous && qc.setQueryData(KEY, ctx.previous),
-    onSettled: refetch,
-  })${
-    toggle
-      ? `
-  const toggle = useMutation({
-    mutationFn: async (${toggle}: string) => {
-      const mine = await api.post<Page>("${route}/query", { where: { ${toggle}, ownerId: "$me" }, limit: 1 })
-      if (mine.data.items[0]) await api.delete(\`${route}/\${mine.data.items[0].id}\`)
-      else await api.post("${route}", { ${toggle} })
-    },
-    onSettled: refetch,
-  })`
-      : ""
-  }
-
-  return {
-    items: list.data?.pages.flatMap((p) => p.items) ?? [],
-    isLoading: list.isLoading,
-    error: list.error ?? create.error ?? update.error ?? remove.error,
-    hasMore: list.hasNextPage,
-    loadMore: () => {
-      if (list.hasNextPage && !list.isFetchingNextPage) void list.fetchNextPage()
-    },
-    refresh: () => void list.refetch(),
-    create: (values: ${n.input}) => create.mutate(values),
-    update: (id: string, patch: ${n.patch}) => update.mutate({ id, patch }),
-    remove: (id: string) => remove.mutate(id),${toggle ? `\n    toggle: (${toggle}: string) => toggle.mutate(${toggle}),` : ""}
-  }
-}
-
-export function ${n.one}(id: string | undefined) {
-  const q = useQuery({
-    queryKey: [...KEY, "one", id],
-    enabled: !!id,
-    queryFn: () => api.post<Page>("${route}/query", { where: { id }, limit: 1${expand.length ? `, expand: ${JSON.stringify(expand)}` : ""} }).then((r) => r.data.items[0]),
-  })
-  return { item: q.data, isLoading: q.isLoading, error: q.error }
-}
-`
-}
-
 /** A collection named "auth" would own hooks/useAuth.ts itself, so such an app gets no account hook. */
 const withAuth = (data: DataModel) => hasAccounts(data) && !data.collections.some((c) => hookPath(c) === AUTH_HOOK)
 
@@ -285,11 +204,11 @@ const units = (data: DataModel) => [
 export function dataLayerFiles(data: DataModel, mode: DataLayerMode, appSlug: string): FileMap {
   const out: FileMap = {}
   for (const c of data.collections) {
-    out[hookPath(c)] = mode === "local" ? localHook(c, data) : connectedHook(c, data)
+    out[hookPath(c)] = mode === "local" ? localHook(c, data) : mode.collectionHook(hookShape(c, data))
     if (mode === "local") out[storePath(c)] = storeSource(c, appSlug)
   }
   if (withAuth(data)) {
-    out[AUTH_HOOK] = mode === "local" ? localAuthHook() : connectedAuthHook()
+    out[AUTH_HOOK] = mode === "local" ? localAuthHook() : mode.authHook()
     if (mode === "local") out[AUTH_STORE] = localAuthStore(appSlug)
   }
   return out
@@ -323,20 +242,20 @@ const importsStore = (files: FileMap, skip: string, store: string) =>
   Object.entries(files).some(([p, code]) => p !== skip && code.includes(`@/stores/${store}"`))
 
 /**
- * Connecting or disconnecting: a hook still exactly as this module wrote it is swapped for the other mode's
- * version with no model call. An edited hook (a feature action, say) is left alone for the model to convert,
- * and so is any store something still imports.
+ * Connecting, disconnecting or changing client: a hook still exactly as this module wrote it for `from` is swapped
+ * for `to`'s version with no model call. An edited hook (a feature action, say) is left alone for the model to
+ * convert, and so is any store something still imports.
  */
-export function swapDataLayer(files: FileMap, data: DataModel, direction: "connect" | "disconnect", appSlug: string): FileMap {
-  const was = dataLayerFiles(data, direction === "connect" ? "local" : "connected", appSlug)
-  const now = dataLayerFiles(data, direction === "connect" ? "connected" : "local", appSlug)
+export function swapDataLayer(files: FileMap, data: DataModel, from: DataLayerMode, to: DataLayerMode, appSlug: string): FileMap {
+  const was = dataLayerFiles(data, from, appSlug)
+  const now = dataLayerFiles(data, to, appSlug)
   const out: FileMap = { ...files }
   const dropped: string[] = []
   for (const { hook, store } of units(data)) {
     if (files[hook] === undefined || files[hook] !== was[hook]) continue
     out[hook] = now[hook]
-    if (direction === "disconnect") out[store] = now[store]
-    else if (files[store] === was[store]) dropped.push(store)
+    if (to === "local") out[store] = now[store]
+    else if (from === "local" && files[store] === was[store]) dropped.push(store)
   }
   for (const path of dropped) {
     const store = path.replace(/^stores\//, "").replace(/\.ts$/, "")

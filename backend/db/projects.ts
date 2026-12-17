@@ -93,7 +93,12 @@ export async function deleteProjectForUser(projectId: string, userId: string): P
  * Clones a project (screens, assets list, engine...) into a new row owned by the
  * same user. The copy always starts private, with its own id and no public slug.
  */
-export async function duplicateProject(projectId: string, userId: string): Promise<ProjectSummary | null> {
+export async function duplicateProject(
+  projectId: string,
+  userId: string,
+  /** The app as the copy should have it. */
+  appFor: (previewScreens: unknown, newId: string) => unknown
+): Promise<ProjectSummary | null> {
   const [source] = await db
     .select()
     .from(projects)
@@ -116,7 +121,7 @@ export async function duplicateProject(projectId: string, userId: string): Promi
       status: source.status,
       themeColor: source.themeColor,
       gradient: source.gradient,
-      previewScreens: source.previewScreens,
+      previewScreens: appFor(source.previewScreens, newId),
       prompt: source.prompt,
       assets: source.assets,
       engine: source.engine,
