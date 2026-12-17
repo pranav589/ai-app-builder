@@ -89,6 +89,7 @@ export function styleFromDesign(md: string | null | undefined): StyleValues {
     type: Object.fromEntries(variants.map((v) => [v, typeFor(v, design)])) as StyleValues["type"],
     radius: Object.fromEntries(controls.map((c) => [c, radiusFor(c, design)])) as StyleValues["radius"],
     height: DEFAULT_STYLE.height,
+    toast: DEFAULT_STYLE.toast,
   }
 }
 

@@ -1,4 +1,4 @@
-// The one kit file a project owns: its look (type scale, shapes, control heights). Everything else in kit/ is
+// The one kit file a project owns: its look (type scale, shapes, control heights, the message after saving). Everything else in kit/ is
 // platform-owned and stays locked, so a fix to the kit reaches every app, while "make the buttons pill-shaped" or
 // "bigger titles" is an edit here that touches this app only. The defaults are the kit's own values, so an app that
 // never edits it looks exactly as before. It is written once and never overwritten (platform-kits.ts).
@@ -17,6 +17,7 @@ export type StyleValues = {
   type: Record<Variant, { size: number; lineHeight: number; weight: Weight; letterSpacing?: number }>
   radius: Record<Control, Radius>
   height: Record<"button" | "field" | "chip" | "search", number>
+  toast: { position: "top" | "bottom"; variant: "card" | "pill" | "solid"; icon: boolean }
 }
 
 export const DEFAULT_STYLE: StyleValues = {
@@ -31,6 +32,7 @@ export const DEFAULT_STYLE: StyleValues = {
   },
   radius: { button: "lg", card: "lg", field: "lg", chip: "pill", search: "pill" },
   height: { button: 52, field: 52, chip: 40, search: 48 },
+  toast: { position: "top", variant: "card", icon: true },
 }
 
 const lit = (v: string | number) => (typeof v === "number" ? String(v) : JSON.stringify(v))
@@ -53,6 +55,7 @@ ${type}
   },
   radius: { ${radius} },
   height: { ${height} },
+  toast: { position: ${lit(v.toast.position)}, variant: ${lit(v.toast.variant)}, icon: ${v.toast.icon} },
 }
 `
 }
