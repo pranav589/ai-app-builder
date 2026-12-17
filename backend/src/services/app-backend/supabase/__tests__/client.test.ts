@@ -34,6 +34,21 @@ function load() {
 const dataUrl = (type: string, bytes: number[]) => `data:${type};base64,${Buffer.from(bytes).toString("base64")}`
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]
 
+// Node has neither of these; they stand in for React Native's and read through fetch.
+vi.stubGlobal("XMLHttpRequest", class {
+  response?: Blob
+  onload?: () => void
+  onerror?: () => void
+  private url = ""
+  open(_method: string, url: string) { this.url = url }
+  send() { fetch(this.url).then(async (r) => { this.response = await r.blob(); this.onload?.() }, () => this.onerror?.()) }
+})
+vi.stubGlobal("FileReader", class {
+  result?: ArrayBuffer
+  onload?: () => void
+  readAsArrayBuffer(blob: Blob) { void blob.arrayBuffer().then((b) => { this.result = b; this.onload?.() }) }
+})
+
 beforeEach(() => void (uploaded.length = 0))
 
 describe("uploads", () => {

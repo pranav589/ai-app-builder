@@ -76,9 +76,28 @@ function kindOf(body: ArrayBuffer): { type: string; extension: string } | null {
 
 const token = () => Math.random().toString(36).slice(2, 12)
 
+// Not fetch: Expo's can't open a picked file inside Expo Go on Android, where the path has escaped characters.
+// React Native reads local files only as a blob.
+function read(uri: string): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const failed = () => reject(new Error("Couldn't read that photo. Pick it again."))
+    const request = new XMLHttpRequest()
+    request.responseType = "blob"
+    request.onerror = failed
+    request.onload = () => {
+      const reader = new FileReader()
+      reader.onerror = failed
+      reader.onload = () => resolve(reader.result as ArrayBuffer)
+      reader.readAsArrayBuffer(request.response as Blob)
+    }
+    request.open("GET", uri)
+    request.send()
+  })
+}
+
 /** Uploads a picked file into the signed-in user's folder and answers its public link. */
 export async function upload(uri: string): Promise<string> {
-  const body = await (await fetch(uri)).arrayBuffer()
+  const body = await read(uri)
   const kind = kindOf(body)
   if (!kind) throw new Error("Only photos and PDFs can be uploaded.")
   const path = \`\${(await currentUserId()) ?? "public"}/\${Date.now().toString(36)}-\${token()}\${token()}.\${kind.extension}\`
