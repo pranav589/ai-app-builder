@@ -29,6 +29,7 @@ import type { ElementEdit } from "@app/shared/preview/protocol"
 import { logTiming } from "../timing"
 import { withUsageContext } from "../usage/context"
 import { refreshDeviceBuild } from "../device/device.service"
+import { syncBackendSchema } from "@/lib/app-backend/backend.service"
 import { touchLive } from "../device/hot"
 import { creditShortfall } from "../credits/credits.service"
 import { withUserLock } from "./user-lock"
@@ -248,7 +249,10 @@ async function withRepairLock<T>(projectId: string, work: (runId: string) => Pro
   } finally {
     release()
     await finishRun(lock.id, ok ? "succeeded" : "failed").catch((e) => console.error("releasing repair lock failed", e))
-    if (ok) refreshDeviceBuild(projectId)
+    if (ok) {
+      refreshDeviceBuild(projectId)
+      void syncBackendSchema(projectId)
+    }
   }
 }
 

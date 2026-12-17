@@ -77,6 +77,21 @@ async function createEnv(): Promise<Env> {
     window.ResizeObserver = ResizeObserver
     window.matchMedia = () => ({ matches: false, media: "", addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true } })
     window.fetch = () => new Promise(() => {})
+    // A Supabase app builds its client as it loads, which needs Headers.
+    window.Headers ??= class Headers {
+      #map = new Map()
+      constructor(init) { for (const [k, v] of init instanceof Headers || Array.isArray(init) ? init : Object.entries(init ?? {})) this.append(k, v) }
+      append(k, v) { const key = String(k).toLowerCase(); this.#map.set(key, this.#map.has(key) ? this.#map.get(key) + ", " + v : String(v)) }
+      set(k, v) { this.#map.set(String(k).toLowerCase(), String(v)) }
+      get(k) { return this.#map.get(String(k).toLowerCase()) ?? null }
+      has(k) { return this.#map.has(String(k).toLowerCase()) }
+      delete(k) { this.#map.delete(String(k).toLowerCase()) }
+      forEach(fn) { this.#map.forEach((v, k) => fn(v, k, this)) }
+      keys() { return this.#map.keys() }
+      values() { return this.#map.values() }
+      entries() { return this.#map.entries() }
+      [Symbol.iterator]() { return this.#map.entries() }
+    }
     window.reportError = (err) => window.dispatchEvent(new ErrorEvent("error", { message: err instanceof Error ? err.message : String(err), error: err }))
   })()`)
 
@@ -213,6 +228,9 @@ async function check(ws: Workspace, changed: string[] | undefined, crashFirstScr
         el.dispatchEvent(new env.win.MouseEvent("click", { bubbles: true, cancelable: true, view: env.win }))
         await new Promise((r) => setTimeout(r, SETTLE_MS))
       }
+      // A crash from before this mount (the root layout, as its files loaded) was reported to nobody: only its error card is left.
+      const card = env.win.document.querySelector('[data-testid="pv-error-message"]')
+      if (card && !errors.length) errors.push({ message: card.textContent ?? "The app failed to start." })
       const blank = !errors.length && !!body && !body.textContent?.trim() && !body.querySelector("input, textarea, img")
       for (const l of logged) if (/Maximum update depth|Too many re-renders|VirtualizedLists should never be nested/.test(l)) errors.push({ message: l.slice(0, 300) })
       return { errors, blank, buttons: pressables.length, pressedLabel }

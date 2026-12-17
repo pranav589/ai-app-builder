@@ -276,7 +276,7 @@ function ErrorScreen({ error, onRetry }: { error: Error; onRetry: () => void }) 
           <Icon name="bug-outline" size={20} color={t.colors.danger} />
           <RN.Text style={{ fontSize: 17, fontWeight: "600", color: t.colors.text }}>This screen hit an error</RN.Text>
         </RN.View>
-        <RN.Text style={{ marginTop: 10, fontSize: 13, lineHeight: 19, color: t.colors.textMuted, fontFamily: "ui-monospace, Menlo, monospace" }}>{error.message}</RN.Text>
+        <RN.Text style={{ marginTop: 10, fontSize: 13, lineHeight: 19, color: t.colors.textMuted, fontFamily: "ui-monospace, Menlo, monospace" }} testID="pv-error-message">{error.message}</RN.Text>
         <RN.Pressable onPress={onRetry} style={{ marginTop: 14, alignSelf: "flex-start" }}>
           <RN.Text style={{ color: t.colors.primary, fontSize: 15, fontWeight: "600" }}>Try again</RN.Text>
         </RN.Pressable>

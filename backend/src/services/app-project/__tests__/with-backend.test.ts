@@ -12,7 +12,7 @@ vi.mock("@/lib/app-backend/app-backend", () => ({
 
 import { withBackend } from "../with-backend"
 
-const ready = { projectId: "p1", provider: "cloudhike", status: "ready", envEnc: "enc", appKey: "key-1" }
+const ready = { projectId: "p1", provider: "supabase", status: "ready", envEnc: "enc", appKey: "key-1" }
 const configOf = (files: Record<string, string>) => files["lib/backend/config.ts"] ?? ""
 
 let savedUrl: string | undefined

@@ -16,10 +16,12 @@ export class SupabaseApiError extends Error {
 }
 
 async function call<T>(token: string, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  // A FormData body sets its own content type, with the boundary in it.
+  const form = init.body instanceof FormData
   const res = await fetch(`${SUPABASE_API}${path}`, {
     method: init.method ?? "GET",
-    headers: { authorization: `Bearer ${token}`, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
-    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    headers: { authorization: `Bearer ${token}`, ...(init.body !== undefined && !form ? { "content-type": "application/json" } : {}) },
+    body: init.body === undefined ? undefined : init.body instanceof FormData ? init.body : JSON.stringify(init.body),
     cache: "no-store",
     signal: AbortSignal.timeout(30_000),
   })
@@ -48,11 +50,15 @@ export const getProject = (token: string, ref: string) => call<SupabaseProject>(
 
 type ApiKey = { name: string; api_key: string | null; type?: string | null }
 
-/** The project's legacy `anon` and `service_role` keys (JWTs that work against Auth and Storage). */
+/**
+ * The publishable key apps ship with, and the legacy `anon` and `service_role` keys (JWTs) this server's own calls
+ * to Auth and Storage use.
+ */
 export async function getApiKeys(token: string, ref: string) {
   const keys = await call<ApiKey[]>(token, `/projects/${encodeURIComponent(ref)}/api-keys?reveal=true`)
   const pick = (name: string) => keys.find((k) => k.name === name && k.api_key)?.api_key ?? null
-  return { anon: pick("anon"), serviceRole: pick("service_role") }
+  const publishable = keys.find((k) => k.type === "publishable" && k.api_key)?.api_key ?? null
+  return { publishable, anon: pick("anon"), serviceRole: pick("service_role") }
 }
 
 type PoolerConfig = { db_user: string; db_host: string; db_port: number; db_name: string; database_type?: string }
@@ -66,3 +72,14 @@ export async function getPooler(token: string, ref: string) {
 /** Lets the app's end users sign up and in at once, without a confirmation email step (our sign-up call returns a session). */
 export const enableAutoconfirm = (token: string, ref: string) =>
   call<unknown>(token, `/projects/${encodeURIComponent(ref)}/config/auth`, { method: "PATCH", body: { mailer_autoconfirm: true } })
+
+/**
+ * Deploys a single-file Edge Function, replacing any with that name. The platform's own token check is off: these
+ * functions check the caller themselves, which also works with the publishable key's non-JWT format.
+ */
+export function deployFunction(token: string, ref: string, name: string, source: string) {
+  const form = new FormData()
+  form.set("metadata", JSON.stringify({ name, entrypoint_path: "index.ts", verify_jwt: false }))
+  form.set("file", new Blob([source], { type: "application/typescript" }), "index.ts")
+  return call<unknown>(token, `/projects/${encodeURIComponent(ref)}/functions/deploy?slug=${encodeURIComponent(name)}`, { method: "POST", body: form })
+}

@@ -64,6 +64,7 @@ function DevicePreview({
   screens,
   activeId,
   onActiveChange,
+  launch,
   platform,
   device,
   largeText,
@@ -73,6 +74,7 @@ function DevicePreview({
   screens: ScreenNode[]
   activeId: string | null
   onActiveChange: (id: string) => void
+  launch: boolean
   platform: DevicePlatform
   device: DeviceProfile
   largeText: boolean
@@ -105,6 +107,7 @@ function DevicePreview({
                 <div key={`${reloadKey}-${device.id}-${largeText}`} className="size-full animate-in fade-in-0 duration-300">
                   <AppPreview
                     rootId={screen.id}
+                    launch={launch}
                     platform={platform}
                     device={device}
                     largeText={largeText}
@@ -167,6 +170,7 @@ export function PreviewPanel({
   screens,
   activeId,
   onActiveChange,
+  launch,
   files,
   jumpTo,
   tab,
@@ -179,6 +183,8 @@ export function PreviewPanel({
   screens: ScreenNode[]
   activeId: string | null
   onActiveChange: (id: string) => void
+  /** Nothing is picked: run the app from its launch route rather than opening activeId directly. */
+  launch: boolean
   files: FileNode[]
   /** Where the Code tab opens (set by the canvas editor's "View in Code tab"). */
   jumpTo: { path: string; line: number; nonce: number } | null
@@ -248,6 +254,7 @@ export function PreviewPanel({
           screens={screens}
           activeId={activeId}
           onActiveChange={onActiveChange}
+          launch={launch}
           platform={platform}
           device={device}
           largeText={largeText}

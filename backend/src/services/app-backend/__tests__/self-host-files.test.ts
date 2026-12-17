@@ -1,12 +1,8 @@
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
-import { selfHost as cloudhike } from "../cloudhike/self-host"
 import { selfHost as supabase } from "../supabase/self-host"
 
-describe.each([
-  ["cloudhike", cloudhike],
-  ["supabase", supabase],
-])("selfHostFiles (%s)", (_name, selfHost) => {
+describe.each([["supabase", supabase]])("selfHostFiles (%s)", (_name, selfHost) => {
   const files = selfHost().files
   const sources = Object.entries(files).filter(([p]) => p.endsWith(".ts"))
 
@@ -55,20 +51,20 @@ describe.each([
   it("answers the same REST routes the hosted /api/app-runtime route does, mapped to the same ops", () => {
     const code = files["server/index.ts"]
     const mappings: [string, string][] = [
-      [`match("/collections/:name", url.pathname))) opBody = { op: "list"`, "GET /collections/:name -> list"],
-      [`match("/collections/:name", url.pathname))) opBody = { op: "insert"`, "POST /collections/:name -> insert"],
-      [`match("/collections/:name/query", url.pathname))) opBody = { ...body, op: "query"`, "POST /collections/:name/query -> query"],
-      [`match("/collections/:name/:id", url.pathname))) opBody = { op: "get"`, "GET /collections/:name/:id -> get"],
-      [`match("/collections/:name/:id", url.pathname))) opBody = { op: "update"`, "PATCH /collections/:name/:id -> update"],
-      [`match("/collections/:name/:id", url.pathname))) opBody = { op: "remove"`, "DELETE /collections/:name/:id -> remove"],
-      [`url.pathname === "/settings") opBody = { op: "settings"`, "GET /settings -> settings"],
-      [`match("/settings/:key", url.pathname))) opBody = { op: "setSetting"`, "PUT /settings/:key -> setSetting"],
-      [`url.pathname === "/auth/sign-up") opBody = { op: "auth.signUp"`, "POST /auth/sign-up -> auth.signUp"],
-      [`url.pathname === "/auth/sign-in") opBody = { op: "auth.signIn"`, "POST /auth/sign-in -> auth.signIn"],
-      [`url.pathname === "/auth/sign-out") opBody = { op: "auth.signOut"`, "POST /auth/sign-out -> auth.signOut"],
-      [`url.pathname === "/auth/me") opBody = { op: "auth.current"`, "GET /auth/me -> auth.current"],
-      [`url.pathname === "/auth/me") opBody = { op: "auth.deleteAccount"`, "DELETE /auth/me -> auth.deleteAccount"],
-      [`url.pathname === "/uploads") opBody = { op: "upload"`, "POST /uploads -> upload"],
+      [`match("/collections/:name", route))) opBody = { op: "list"`, "GET /collections/:name -> list"],
+      [`match("/collections/:name", route))) opBody = { op: "insert"`, "POST /collections/:name -> insert"],
+      [`match("/collections/:name/query", route))) opBody = { ...body, op: "query"`, "POST /collections/:name/query -> query"],
+      [`match("/collections/:name/:id", route))) opBody = { op: "get"`, "GET /collections/:name/:id -> get"],
+      [`match("/collections/:name/:id", route))) opBody = { op: "update"`, "PATCH /collections/:name/:id -> update"],
+      [`match("/collections/:name/:id", route))) opBody = { op: "remove"`, "DELETE /collections/:name/:id -> remove"],
+      [`route === "/settings") opBody = { op: "settings"`, "GET /settings -> settings"],
+      [`match("/settings/:key", route))) opBody = { op: "setSetting"`, "PUT /settings/:key -> setSetting"],
+      [`route === "/auth/sign-up") opBody = { op: "auth.signUp"`, "POST /auth/sign-up -> auth.signUp"],
+      [`route === "/auth/sign-in") opBody = { op: "auth.signIn"`, "POST /auth/sign-in -> auth.signIn"],
+      [`route === "/auth/sign-out") opBody = { op: "auth.signOut"`, "POST /auth/sign-out -> auth.signOut"],
+      [`route === "/auth/me") opBody = { op: "auth.current"`, "GET /auth/me -> auth.current"],
+      [`route === "/auth/me") opBody = { op: "auth.deleteAccount"`, "DELETE /auth/me -> auth.deleteAccount"],
+      [`route === "/uploads") opBody = { op: "upload"`, "POST /uploads -> upload"],
     ]
     for (const [needle, label] of mappings) expect(code, label).toContain(needle)
   })

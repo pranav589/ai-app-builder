@@ -1,0 +1,1 @@
+ALTER TABLE "app_backends" ALTER COLUMN "provider" SET DEFAULT 'supabase';

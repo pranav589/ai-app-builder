@@ -4,6 +4,7 @@ import { emptyDataModel } from "@app/shared/app-runtime/data-model"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { projectExports } from "@app/shared/app-project/project"
 import { ensureManifest } from "@app/shared/manifest/migrate"
+import { appClientFor } from "@/lib/app-backend/clients"
 import { describeExistingDataLayer, missingAuthLayer } from "@/lib/app-project/data-layer"
 import { coderAdapter } from "@/lib/verify/coder"
 import { asksAboutLook, changeEvidence, describeStores, kitPartsBehind, sameLayout, selectFiles } from "@/lib/verify/context"
@@ -51,7 +52,7 @@ export async function runVerifiedEdit(
   const manifest = ensureManifest(doc, plan)
   if (!manifest) return { needsPlan: true }
   const current = withCurrentPlatform(workspaceFromDoc({ ...doc, manifest }))
-  const mode = doc.backend.provider === "local" ? "local" : "connected"
+  const mode = appClientFor(doc.backend) ?? "local"
   const ws = { ...current, files: { ...missingAuthLayer(current.files, doc.data ?? emptyDataModel(), mode, projectId), ...current.files } }
 
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "")

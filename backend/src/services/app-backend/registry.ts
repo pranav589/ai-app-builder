@@ -1,5 +1,4 @@
-import { isBackendProviderId, LEGACY_BACKEND_PROVIDER, type BackendProviderId } from "@app/shared/app-backend/providers"
-import { cloudhikeProvider } from "./cloudhike"
+import { isBackendProviderId, type BackendProviderId } from "@app/shared/app-backend/providers"
 import { supabaseProvider } from "./supabase"
 import type { BackendProvider } from "./types"
 
@@ -7,7 +6,6 @@ import type { BackendProvider } from "./types"
 // entry in shared/app-backend/providers.ts, an adapter folder implementing
 // BackendProvider, and a line here.
 const PROVIDERS: Record<BackendProviderId, BackendProvider> = {
-  cloudhike: cloudhikeProvider,
   supabase: supabaseProvider,
 }
 
@@ -21,7 +19,7 @@ export function getProvider(id: unknown): BackendProvider {
   return PROVIDERS[id]
 }
 
-/** The provider a stored app_backends row was set up with. */
-export function providerFor(row: { provider: string }): BackendProvider {
-  return PROVIDERS[isBackendProviderId(row.provider) ? row.provider : LEGACY_BACKEND_PROVIDER]
+/** The provider a stored app_backends row was set up with (getBackend only answers rows of providers we offer). */
+export function providerFor(row: { provider: BackendProviderId }): BackendProvider {
+  return PROVIDERS[row.provider]
 }

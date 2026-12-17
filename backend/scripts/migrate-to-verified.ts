@@ -11,6 +11,7 @@
 // skipped. Pass --dry-run to see what would happen without writing anything.
 //
 // Usage: npm run migrate-to-verified -- [--dry-run]
+import { appClientFor } from "../src/services/app-backend/clients"
 import { eq } from "drizzle-orm"
 
 import { db, projects } from "@/db"
@@ -48,7 +49,7 @@ async function main() {
         continue
       }
 
-      const generated = compileManifest(manifest, { connected: doc.backend.provider !== "local" })
+      const generated = compileManifest(manifest, { queryClientModule: appClientFor(doc.backend)?.queryClientModule })
       console.log(`- ${row.id} (${row.name}): migrating -- ${Object.keys(manifest.screens).length} screen(s) in the manifest, ${Object.keys(generated).length} generated file(s)`)
       migrated++
       if (dryRun) continue

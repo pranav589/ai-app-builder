@@ -240,7 +240,7 @@ export const providerConnections = pgTable(
     /** Only for providers whose access tokens expire. */
     refreshTokenEnc: text("refresh_token_enc"),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
-    /** Provider-specific, non-secret: e.g. CloudHike's MCP and API URLs. */
+    /** Provider-specific, non-secret values, e.g. the provider's own URLs. */
     meta: jsonb("meta").$type<Record<string, string>>().notNull().default({}),
     /** "active", or "revoked" once the provider rejected the token (the user disconnected the app). */
     status: text("status").notNull().default("active"),
@@ -258,7 +258,7 @@ export const appBackends = pgTable("app_backends", {
   projectId: text("project_id")
     .primaryKey()
     .references(() => projects.id, { onDelete: "cascade" }),
-  provider: text("provider").notNull().default("cloudhike"),
+  provider: text("provider").notNull().default("supabase"),
   status: text("status").$type<BackendStatus>().notNull().default("provisioning"),
   externalProjectId: text("external_project_id"),
   externalProjectName: text("external_project_name"),

@@ -7,11 +7,12 @@
 
 import { importsOf } from "@app/shared/app-project/project"
 import type { Diagnostic, Workspace } from "@app/shared/verify/types"
+import { CLIENT_MODULES } from "../../app-backend/clients"
 
 // seed.json is only the local stores' starting data: a screen reading it would show stale records once a backend is
 // connected, and connecting would have to rewrite that screen.
 const SEED = "@/data/seed.json"
-const DATA_MODULES = new Set(["@/lib/api", "axios", "@tanstack/react-query", SEED])
+const DATA_MODULES = new Set([...CLIENT_MODULES, "@tanstack/react-query", SEED])
 
 /** Screens and components. The root layout is exempt: a connected app's compiled layout mounts the QueryClientProvider. */
 export const isUiFile = (path: string) => (path.startsWith("app/") && path !== "app/_layout.tsx") || path.startsWith("components/")
@@ -27,7 +28,7 @@ export function dataLayerOf(ws: Workspace): DataLayer {
   for (const [path, code] of Object.entries(ws.files)) {
     if (!path.startsWith("hooks/")) continue
     for (const spec of importsOf(code)) {
-      if (spec === "@/lib/api") any = true
+      if (CLIENT_MODULES.includes(spec)) any = true
       if (!spec.startsWith("@/stores/")) continue
       any = true
       // useLikesStore belongs to useLikes, even when usePosts reads it too to count likes.

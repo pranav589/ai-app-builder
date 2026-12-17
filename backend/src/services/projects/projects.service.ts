@@ -3,13 +3,13 @@ import { db, projects } from "@/db"
 import {
   createProjectRecord,
   deleteProjectForUser,
-  duplicateProject,
+  duplicateProject as duplicateRow,
   getLastMessageSender,
   getProjectForUser,
   getProjectStatusForUser,
-  getPublicProjectBySlug,
+  getPublicProjectBySlug as publicRow,
   listProjectsForUser,
-  listPublicProjects,
+  listPublicProjects as publicRows,
   renameProject,
   setProjectDesignDoc,
   setProjectVisibility,
@@ -18,6 +18,7 @@ import {
   type PublicProjectSummary,
 } from "@/db/projects"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
+import { withoutBackend } from "../app-backend/detach"
 import { slug } from "@app/shared/app-project/scaffold"
 import { buildExportFileMap, zipFileMap } from "../app-project/zip-export"
 
@@ -25,11 +26,8 @@ export {
   listProjectsForUser,
   renameProject,
   deleteProjectForUser,
-  duplicateProject,
   setProjectDesignDoc,
   setProjectVisibility,
-  listPublicProjects,
-  getPublicProjectBySlug,
   getProjectForUser,
   getProjectStatusForUser,
   getLastMessageSender,
@@ -37,6 +35,19 @@ export {
   updateProjectTheme,
   type ProjectSummary,
   type PublicProjectSummary,
+}
+
+// Everything another person (or another project) gets of an app goes without its owner's backend.
+export const duplicateProject = (projectId: string, userId: string) => duplicateRow(projectId, userId, withoutBackend)
+
+export async function getPublicProjectBySlug(slug: string) {
+  const project = await publicRow(slug)
+  return project && { ...project, previewScreens: withoutBackend(project.previewScreens, project.id) }
+}
+
+export async function listPublicProjects() {
+  const rows = await publicRows()
+  return rows.map((p) => ({ ...p, previewScreens: withoutBackend(p.previewScreens, p.id) }))
 }
 
 export async function getProjectExportZip(

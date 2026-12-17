@@ -5,7 +5,7 @@ import { AppBackendError, type AppRecord, type AppServices, type AppUser, type Q
 // A provider that keeps everything in a plain object. The render gate (verify/gates/render.ts) runs a
 // screen's REST calls through the real op dispatcher on top of it, so a screen that filters, pages,
 // expands a relation or reads a count behaves there as it will against a real database. It follows the
-// same rules as the CloudHike data API (cloudhike/app-data.ts): foreign keys with their delete rules,
+// same rules as the Postgres data API (postgres-data/data.ts): foreign keys with their delete rules,
 // unique sets, derived values, nulls-last ordering with an id tiebreak, keyset cursors. Nothing here is
 // persisted or shipped in an export.
 

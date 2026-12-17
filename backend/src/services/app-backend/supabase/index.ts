@@ -1,8 +1,10 @@
 import type { BackendProvider } from "../types"
-import { syncSchema } from "../postgres-data/data"
 import { isConnectConfigured } from "./config"
 import { authorizeUrl, completeConnect, forgetConnection, hasConnection } from "./connect"
 import { runBackendSetup } from "./provision"
+import { exportFiles } from "./export-files"
+import { publicConfig } from "./public-config"
+import { schemaHash, syncSchema } from "./sync"
 import { selfHost } from "./self-host"
 import { appServices, readFile } from "./services"
 
@@ -20,7 +22,8 @@ export const supabaseProvider: BackendProvider = {
   },
   provision: runBackendSetup,
   syncSchema,
-  runtime: appServices,
-  readFile,
-  selfHost,
+  schemaHash,
+  publicConfig,
+  exportFiles,
+  proxy: { runtime: appServices, readFile, selfHost },
 }

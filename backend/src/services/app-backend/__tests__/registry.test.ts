@@ -8,15 +8,12 @@ describe("backend provider registry", () => {
   })
 
   it("resolves a provider by id and refuses unknown ones with a 404", () => {
-    expect(getProvider("cloudhike").id).toBe("cloudhike")
+    expect(getProvider("supabase").id).toBe("supabase")
     expect(() => getProvider("nope")).toThrow(expect.objectContaining({ status: 404 }))
     expect(() => getProvider(undefined)).toThrow(expect.objectContaining({ status: 404 }))
   })
 
   it("answers the provider a stored row was set up with", () => {
-    expect(providerFor({ provider: "cloudhike" }).id).toBe("cloudhike")
-    // A row naming nothing we know was set up before providers were pluggable: CloudHike's, whatever the default is now.
-    expect(providerFor({ provider: "" }).id).toBe("cloudhike")
     expect(providerFor({ provider: "supabase" }).id).toBe("supabase")
   })
 })

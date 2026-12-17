@@ -10,21 +10,25 @@ const m = vi.hoisted(() => ({
 }))
 
 vi.mock("../history", () => ({ loadProject: m.loadProject }))
-vi.mock("../../app-backend/app-backend", () => ({ getBackend: m.getBackend, ensureAppKey: m.ensureAppKey }))
+vi.mock("../../app-backend/app-backend", () => ({ getBackend: m.getBackend, ensureAppKey: m.ensureAppKey, readEnv: () => ({ SUPABASE_URL: "https://x.supabase.co", SUPABASE_PUBLISHABLE_KEY: "pk" }) }))
 vi.mock("../../app-project/with-backend", () => ({ builderUrl: m.builderUrl }))
 vi.mock("../../verify/run", () => ({ runChange: m.runChange }))
 vi.mock("../../versions/store", () => ({ commitSnapshot: m.commitSnapshot }))
 
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import { dataLayerFiles } from "../../app-project/data-layer"
+import { restClient } from "../../app-project/rest-client"
+import { supabaseClient } from "../../app-backend/supabase/client"
 
 const { convertBackend, pickTargets } = await import("../backend-conversion")
 
+const LOCAL = { provider: "local" as const }
+const PROXIED = { provider: "supabase" as const, projectRef: "ref1" }
 const manifest = { schemaVersion: 1, app: { name: "App", slug: "app" }, screens: {}, navigation: { tabs: [], initial: "home" }, collections: {}, allowedPackages: [] }
 
 beforeEach(() => {
   m.loadProject.mockReset().mockResolvedValue({ id: "p1", previewScreens: null })
-  m.getBackend.mockReset().mockResolvedValue({ projectId: "p1", provider: "cloudhike", status: "ready", appKey: null })
+  m.getBackend.mockReset().mockResolvedValue({ projectId: "p1", provider: "supabase", status: "ready", appKey: null })
   m.ensureAppKey.mockReset().mockResolvedValue("key-1")
   m.builderUrl.mockReset().mockResolvedValue("https://builder.example")
   m.runChange.mockReset()
@@ -40,7 +44,7 @@ describe("pickTargets", () => {
       "app/unrelated.tsx": `export default function Y() { return null }`,
       "lib/api.ts": "export const api = {}",
     }
-    expect(pickTargets(files, "connect").sort()).toEqual(["app/home.tsx", "app/seeded.tsx", "stores/useTasksStore.ts"])
+    expect(pickTargets(files, null).sort()).toEqual(["app/home.tsx", "app/seeded.tsx", "stores/useTasksStore.ts"])
   })
 
   it("disconnect: picks every app file importing @/lib/api, not stores", () => {
@@ -48,7 +52,7 @@ describe("pickTargets", () => {
       "app/home.tsx": `import { api } from "@/lib/api"\nexport default function Home() { return null }`,
       "app/unrelated.tsx": `export default function Y() { return null }`,
     }
-    expect(pickTargets(files, "disconnect")).toEqual(["app/home.tsx"])
+    expect(pickTargets(files, restClient)).toEqual(["app/home.tsx"])
   })
 
   it("disconnect: a store is not a target (disconnecting is what creates them); a hook that calls the api is", () => {
@@ -57,12 +61,27 @@ describe("pickTargets", () => {
       "hooks/useTasks.ts": `import { api } from "@/lib/api"
 export const useTasks = () => api`,
     }
-    expect(pickTargets(files, "disconnect")).toEqual(["hooks/useTasks.ts"])
+    expect(pickTargets(files, restClient)).toEqual(["hooks/useTasks.ts"])
   })
 
   it("ignores platform-owned files even if they happen to mention a store import", () => {
     const files = { "theme/index.tsx": `// @/stores/useTasksStore\nexport {}` }
-    expect(pickTargets(files, "connect")).toEqual([])
+    expect(pickTargets(files, null)).toEqual([])
+  })
+})
+
+describe("repairing a backend the app already uses", () => {
+  it("puts its client files back and asks the model for nothing", async () => {
+    const direct = { ...PROXIED, direct: true as const }
+    const data = normalizeDataModel({ collections: [{ name: "tasks", fields: [{ name: "title", type: "string" }], seed: [] }] }, "h")
+    const hooks = dataLayerFiles(data, supabaseClient(""), "p1")
+    m.getBackend.mockResolvedValue({ projectId: "p1", provider: "supabase", status: "ready" })
+    m.loadProject.mockResolvedValue({ id: "p1", previewScreens: { v: 2, screens: [], data, files: { ...hooks, "lib/supabase.ts": "// old" }, manifest, backend: direct } })
+    await convertBackend(null, "p1", direct)
+    expect(m.runChange).not.toHaveBeenCalled()
+    const files = m.commitSnapshot.mock.calls[0][1].files
+    expect(files["lib/supabase.ts"]).toContain("createClient(")
+    expect(files["hooks/useTasks.ts"]).toBe(hooks["hooks/useTasks.ts"])
   })
 })
 
@@ -72,7 +91,7 @@ describe("convertBackend", () => {
     screens: [{ id: "home", name: "Home", state: "ready" as const, path: "app/home.tsx", code: `import { useTasksStore } from "@/stores/useTasksStore"\nexport default function Home() { return null }` }],
     files: { "stores/useTasksStore.ts": "export const useTasksStore = () => {}" },
     manifest: { ...manifest, screens: { home: { title: "Home" } } },
-    backend: { provider: "cloudhike" as const, projectRef: "ref1" },
+    backend: { provider: "supabase" as const, projectRef: "ref1" },
   }
 
   it("connect: adds lib/api.ts/.config.ts, runs the conversion, and commits one version", async () => {
@@ -89,7 +108,7 @@ describe("convertBackend", () => {
     }))
 
     const emit = vi.fn()
-    const result = await convertBackend({ emit } as never, "p1", "connect")
+    const result = await convertBackend({ emit } as never, "p1", LOCAL)
     expect(result.converted).toBe(true)
     // The client builds its preview from the stream, so the converted code must be pushed to it.
     expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "screen_done", screen: expect.objectContaining({ id: "home", code: "export default function Home() { return null }" }) }))
@@ -112,7 +131,7 @@ describe("convertBackend", () => {
     m.loadProject.mockResolvedValue({ id: "p1", previewScreens: baseDoc })
     m.runChange.mockResolvedValue({ state: "needs_user", reason: "exhausted", message: "still failing", attempts: [] })
 
-    const result = await convertBackend(null, "p1", "connect")
+    const result = await convertBackend(null, "p1", LOCAL)
     expect(result.converted).toBe(true)
     expect(result.message).toContain("still failing")
     expect(m.commitSnapshot).toHaveBeenCalledTimes(1)
@@ -134,7 +153,7 @@ describe("convertBackend", () => {
       attempts: [],
     }))
 
-    const result = await convertBackend(null, "p1", "disconnect")
+    const result = await convertBackend(null, "p1", PROXIED)
     expect(result.converted).toBe(true)
     const committedDoc = m.commitSnapshot.mock.calls[0][1]
     expect(committedDoc.files["lib/api.ts"]).toBeUndefined()
@@ -144,7 +163,7 @@ describe("convertBackend", () => {
 
   it("does nothing but still return gracefully when there's no manifest yet", async () => {
     m.loadProject.mockResolvedValue({ id: "p1", previewScreens: { v: 2, screens: [], backend: { provider: "local" } } })
-    const result = await convertBackend(null, "p1", "connect")
+    const result = await convertBackend(null, "p1", LOCAL)
     expect(result.converted).toBe(false)
     expect(m.commitSnapshot).not.toHaveBeenCalled()
   })
@@ -166,15 +185,15 @@ describe("convertBackend with a data-hook layer", () => {
   const docWith = (mode: "local" | "connected", extra: Record<string, string> = {}) => ({
     v: 2 as const,
     screens: [{ id: "home", name: "Home", state: "ready" as const, path: "app/home.tsx", code: screen }],
-    files: { ...dataLayerFiles(data, mode, "p1"), ...(mode === "connected" ? { "lib/api.ts": "export const api = {}", "lib/api-config.ts": "" } : {}), ...extra },
+    files: { ...dataLayerFiles(data, mode === "local" ? "local" : restClient, "p1"), ...(mode === "connected" ? { "lib/api.ts": "export const api = {}", "lib/api-config.ts": "" } : {}), ...extra },
     data,
     manifest: { ...manifest, screens: { home: { title: "Home" } } },
-    backend: { provider: mode === "local" ? ("local" as const) : ("cloudhike" as const), projectRef: "ref1" },
+    backend: { provider: mode === "local" ? ("local" as const) : ("supabase" as const), projectRef: "ref1" },
   })
 
   it("connect: swaps untouched hooks for their connected versions and deletes their stores, with no model call", async () => {
-    m.loadProject.mockResolvedValue({ id: "p1", previewScreens: docWith("local") })
-    const result = await convertBackend(null, "p1", "connect")
+    m.loadProject.mockResolvedValue({ id: "p1", previewScreens: { ...docWith("local"), backend: PROXIED } })
+    const result = await convertBackend(null, "p1", LOCAL)
     expect(result.converted).toBe(true)
     expect(m.runChange).not.toHaveBeenCalled()
     const files = m.commitSnapshot.mock.calls[0][1].files
@@ -186,8 +205,8 @@ describe("convertBackend with a data-hook layer", () => {
   })
 
   it("disconnect: puts the local hooks and their stores back, with no model call", async () => {
-    m.loadProject.mockResolvedValue({ id: "p1", previewScreens: docWith("connected") })
-    await convertBackend(null, "p1", "disconnect")
+    m.loadProject.mockResolvedValue({ id: "p1", previewScreens: { ...docWith("connected"), backend: LOCAL } })
+    await convertBackend(null, "p1", PROXIED)
     expect(m.runChange).not.toHaveBeenCalled()
     const files = m.commitSnapshot.mock.calls[0][1].files
     expect(files["hooks/usePosts.ts"]).toContain("usePostsStore")
@@ -197,9 +216,9 @@ describe("convertBackend with a data-hook layer", () => {
 
   it("connect: an edited hook, and the store it still imports, go to the model; the screen does not", async () => {
     const edited = `${dataLayerFiles(data, "local", "p1")["hooks/usePosts.ts"]}\nexport const pinned = 1\n`
-    m.loadProject.mockResolvedValue({ id: "p1", previewScreens: docWith("local", { "hooks/usePosts.ts": edited }) })
+    m.loadProject.mockResolvedValue({ id: "p1", previewScreens: { ...docWith("local", { "hooks/usePosts.ts": edited }), backend: PROXIED } })
     m.runChange.mockResolvedValue({ state: "needs_user", reason: "exhausted", message: "still failing", attempts: [] })
-    await convertBackend(null, "p1", "connect")
+    await convertBackend(null, "p1", LOCAL)
     const prompt = m.runChange.mock.calls[0][1] as string
     expect(prompt).toContain('<current path="hooks/usePosts.ts">')
     expect(prompt).toContain("mutateAsync")

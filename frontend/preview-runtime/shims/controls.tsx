@@ -216,11 +216,13 @@ function Pullable({ control, children }: { control: RefreshControlProps; childre
   )
 }
 
-type RefreshProps = { refreshControl?: React.ReactElement<RefreshControlProps>; onRefresh?: (() => void) | null; refreshing?: boolean | null }
+type RefreshProps = { refreshControl?: React.ReactElement<RefreshControlProps>; onRefresh?: (() => void) | null; refreshing?: boolean | null; keyboardDismissMode?: string }
 
 /** A scrollable that takes a refreshControl, or FlatList's onRefresh and refreshing, and draws the pull to refresh itself. */
 export function withPullToRefresh(Scrollable: React.ElementType): React.ElementType {
-  const Refreshable = React.forwardRef<unknown, RefreshProps>(function Refreshable({ refreshControl, onRefresh, refreshing, ...rest }, ref) {
+  // keyboardDismissMode is dropped: react-native-web's "on-drag" closes the keyboard on any scroll, including the one
+  // the browser makes to keep the cursor in view while typing, so a field low on the screen lost it at every key.
+  const Refreshable = React.forwardRef<unknown, RefreshProps>(function Refreshable({ refreshControl, onRefresh, refreshing, keyboardDismissMode: _, ...rest }, ref) {
     const control: RefreshControlProps | null = refreshControl ? refreshControl.props : onRefresh ? { onRefresh, refreshing } : null
     const list = <Scrollable {...rest} ref={ref} />
     return control?.onRefresh ? <Pullable control={control}>{list}</Pullable> : list

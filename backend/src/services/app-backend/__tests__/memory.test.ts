@@ -4,7 +4,7 @@ import { runAppOp } from "../app-ops"
 import type { AppServices } from "../contract"
 import { memoryServices, type MemoryState } from "../memory"
 
-// The in-memory provider must answer exactly as the CloudHike data API does. These are the scenarios
+// The in-memory provider must answer exactly as the Postgres data API does. These are the scenarios
 // that were run against a real Postgres when that data API was written (see docs/relational-data-design.md).
 
 const model = normalizeDataModel(

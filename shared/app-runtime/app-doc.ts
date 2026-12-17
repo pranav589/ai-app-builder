@@ -8,11 +8,21 @@ import type { PlannedRoute } from "@app/shared/preview/protocol"
 import type { DataModel } from "./data-model"
 import type { ThemePackage } from "./theme"
 
-export type BackendConfig =
-  /** Data lives in the browser (default until a backend is connected). */
-  | { provider: "local" }
-  /** Filled in when the creator connects a backend provider; data then goes through the builder's server. */
-  | { provider: BackendProviderId; projectRef: string; region?: string }
+/** How a connected app reaches its backend. */
+export type BackendLayout = {
+  /** The app talks to its provider's project itself. Unset for apps connected before that, whose calls go through this server. */
+  direct?: true
+  /** Table-name prefix of a direct app that was first connected through this server. */
+  tablePrefix?: string
+}
+
+export type BackendConfig = BackendLayout &
+  (
+    | /** Data lives in the browser (default until a backend is connected). */
+    { provider: "local" }
+    /** Filled in when the creator connects a backend provider. */
+    | { provider: BackendProviderId; projectRef: string; region?: string }
+  )
 
 export type AppDoc = {
   v: 2

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 import { transform } from "sucrase"
 import axios from "axios"
 
-import { apiClientFiles, apiClientSource, apiConfig, withApiClientDeps } from "../api-client"
+import { apiClientFiles, apiClientSource, apiConfig, withDependencies, API_CLIENT_DEPENDENCIES } from "../api-client"
 
 const ENDPOINT = "https://builder.example/api/app-runtime/p1"
 const KEY = "app-key-123"
@@ -64,17 +64,17 @@ describe("apiConfig / apiClientFiles", () => {
   })
 })
 
-describe("withApiClientDeps", () => {
+describe("withDependencies", () => {
   it("adds axios and react-query to an existing package.json's dependencies", () => {
     const pkg = JSON.stringify({ name: "x", dependencies: { react: "19.3.0" } })
-    const out = JSON.parse(withApiClientDeps(pkg))
+    const out = JSON.parse(withDependencies(pkg, API_CLIENT_DEPENDENCIES))
     expect(out.dependencies.react).toBe("19.3.0")
     expect(out.dependencies.axios).toBeTruthy()
     expect(out.dependencies["@tanstack/react-query"]).toBeTruthy()
   })
 
   it("leaves malformed input untouched instead of throwing", () => {
-    expect(withApiClientDeps("not json")).toBe("not json")
+    expect(withDependencies("not json", API_CLIENT_DEPENDENCIES)).toBe("not json")
   })
 })
 

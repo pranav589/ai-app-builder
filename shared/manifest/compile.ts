@@ -72,7 +72,7 @@ export function useParams<S extends ScreenId>(_screen: S): ScreenParams[S] exten
 
 // ---------------------------------------------------------------- app/_layout.tsx, app/(tabs)/_layout.tsx, app/index.tsx
 
-function rootLayoutFile(m: AppManifest, connected: boolean): string {
+function rootLayoutFile(m: AppManifest, queryClientModule: string | undefined): string {
   const modals = Object.keys(m.screens)
     .filter((id) => m.screens[id].presentation === "modal")
     .sort()
@@ -99,8 +99,8 @@ ${modals.map((id) => `        <Stack.Screen name="${id}" options={{ presentation
 }
 `
   // QueryClientProvider only once a backend is connected: that's the only
-  // time any screen uses React Query (lib/api.ts, written by the
-  // backend-conversion step alongside the connected screens themselves).
+  // time any screen uses React Query (the backend's client module, written by
+  // the backend-conversion step alongside the connected screens themselves).
   return `${GENERATED_HEADER}import { Stack } from "expo-router"
 import { StatusBar } from "expo-status-bar"
 import { useEffect } from "react"
@@ -108,13 +108,13 @@ import { Appearance } from "react-native"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
 import { SafeAreaProvider } from "react-native-safe-area-context"
 import { ThemeProvider, useTheme } from "@/theme"
-${connected ? `import { QueryClientProvider } from "@tanstack/react-query"\nimport { queryClient } from "@/lib/api"\n` : ""}
+${queryClientModule ? `import { QueryClientProvider } from "@tanstack/react-query"\nimport { queryClient } from "${queryClientModule}"\n` : ""}
 ${stackComponent}
 export default function RootLayout() {
   return (
     <ThemeProvider>
       <SafeAreaProvider>
-        ${connected ? `<QueryClientProvider client={queryClient}>\n          ${stack}\n        </QueryClientProvider>` : stack}
+        ${queryClientModule ? `<QueryClientProvider client={queryClient}>\n          ${stack}\n        </QueryClientProvider>` : stack}
       </SafeAreaProvider>
     </ThemeProvider>
   )
@@ -163,16 +163,70 @@ ${m.navigation.tabs
 `
 }
 
-function indexFile(m: AppManifest): string {
-  const href = screenHref({ id: m.navigation.initial })
-  return `${GENERATED_HEADER}import { Redirect } from "expo-router"
+// Whole words: "author" and "log-insulin" aren't ways in.
+const SIGN_IN = /\b(sign[- ]?in|log[- ]?in|auth)\b/i
+const SIGN_UP = /\b(sign[- ]?up|register|create[- ](an[- ])?account)\b/i
+const WELCOME = /\b(welcome|onboarding|get[- ]started|landing|splash)\b/i
+const DETAIL = /\b(details?|edit|view)\b/i
+
+/** Where the app opens for someone signed out and for someone signed in; undefined when it has no sign-in to choose between. */
+function sessionScreens(m: AppManifest): { signedOut: string; home: string } | undefined {
+  const is = (pattern: RegExp) => (id: string) => pattern.test(`${id} ${m.screens[id].title}`)
+  // A tab is part of the signed-in app even when its name mentions signing in (an "Account" tab with "Log in" on it).
+  // Sign-in is looked for among all of these, params or not: a generated one sometimes declares a param it never needs.
+  const outside = Object.keys(m.screens).filter((id) => m.screens[id].presentation !== "tab")
+  const signIn = outside.find(is(SIGN_IN)) ?? outside.find(is(SIGN_UP))
+  if (!signIn) return undefined
+  const entry = (id: string) => is(SIGN_IN)(id) || is(SIGN_UP)(id) || is(WELCOME)(id)
+  const { initial, tabs } = m.navigation
+  // Any screen something navigates to is given an `id` param, the main list included, so params alone don't rule one out.
+  const needsRecord = (id: string) => Object.keys(m.screens[id].params ?? {}).length > 0 && is(DETAIL)(id)
+  const home = [initial, ...tabs, ...outside.filter((id) => m.screens[id].presentation !== "modal")].find((id) => m.screens[id] && !entry(id) && !needsRecord(id))
+  if (!home) return undefined
+  // A welcome screen the app already opens on stays the front door; it leads to sign-in itself.
+  return { signedOut: is(WELCOME)(initial) ? initial : signIn, home }
+}
+
+// With no backend, the signed-in user is read back from storage after the first render: until then "nobody" means nothing.
+const RESTORED_HOOK = `function useSessionRestored() {
+  const [restored, setRestored] = useState(() => useAuthStore.persist.hasHydrated())
+  useEffect(() => {
+    const stop = useAuthStore.persist.onFinishHydration(() => setRestored(true))
+    setRestored(useAuthStore.persist.hasHydrated())
+    return stop
+  }, [])
+  return restored
+}
+`
+
+function indexFile(m: AppManifest, opts: CompileOptions): string {
+  const session = opts.files?.["hooks/useAuth.ts"] !== undefined ? sessionScreens(m) : undefined
+  if (!session) {
+    return `${GENERATED_HEADER}import { Redirect } from "expo-router"
 
 // The app opens on its first screen.
 export default function Index() {
-  return <Redirect href="${href}" />
+  return <Redirect href="${screenHref({ id: m.navigation.initial })}" />
+}
+`
+  }
+  const local = !opts.queryClientModule && opts.files?.["stores/useAuthStore.ts"] !== undefined
+  return `${GENERATED_HEADER}import { Redirect } from "expo-router"
+${local ? `import { useEffect, useState } from "react"\n` : ""}import { useAuth } from "@/hooks/useAuth"
+${local ? `import { useAuthStore } from "@/stores/useAuthStore"\n` : ""}
+const HOME = "${screenHref({ id: session.home })}"
+${local ? `\n${RESTORED_HOOK}` : ""}
+// A signed-in person lands in the app, anyone else on the way in.
+export default function Index() {
+  const { user, isLoading } = useAuth()
+${local ? `  const restored = useSessionRestored()\n  if (isLoading || !restored) return null` : `  if (isLoading) return null`}
+  return <Redirect href={user ? HOME : "${screenHref({ id: session.signedOut })}"} />
 }
 `
 }
+
+/** The screen a signed-in person (or anyone, in an app without sign-in) lands on, read back from a compiled app/index.tsx. */
+export const homeScreenId = (indexSource: string | undefined) => indexSource?.match(/(?:const HOME = |href=)"\/([^"]+)"/)?.[1]
 
 // ---------------------------------------------------------------- data/types.ts
 
@@ -214,13 +268,20 @@ export function dataFromManifest(prev: DataModel | undefined, m: AppManifest): D
 
 // ---------------------------------------------------------------- entry point
 
+type CompileOptions = {
+  /** Where a connected app's React Query client lives; absent while data stays on the device. */
+  queryClientModule?: string
+  /** The app's files, read for the account hook: with it, the app opens on sign-in for someone signed out. */
+  files?: FileMap
+}
+
 /** Paths this compiler writes; nothing else may write them (lib/verify/ownership.ts). */
 export const COMPILER_PATHS = ["app/_layout.tsx", "app/(tabs)/_layout.tsx", "app/index.tsx", "lib/nav.ts", "data/types.ts"]
 
-export function compileManifest(m: AppManifest, opts: { connected?: boolean } = {}): FileMap {
+export function compileManifest(m: AppManifest, opts: CompileOptions = {}): FileMap {
   const out: FileMap = {
-    "app/_layout.tsx": rootLayoutFile(m, !!opts.connected),
-    "app/index.tsx": indexFile(m),
+    "app/_layout.tsx": rootLayoutFile(m, opts.queryClientModule),
+    "app/index.tsx": indexFile(m, opts),
     "lib/nav.ts": navFile(m),
     "data/types.ts": generateDataTypes(toDataModel(m)),
   }
