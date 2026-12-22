@@ -6,6 +6,7 @@ import { autoImport, fixLibImports, fixSeedAccess, projectExports, screenPath } 
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
 import { compileManifest, dataFromManifest } from "@app/shared/manifest/compile"
+import { appClientFor } from "@/lib/app-backend/clients"
 import { applyPatch, validateManifest, type AppManifest } from "@app/shared/manifest/schema"
 import { dataFiles } from "@/lib/app-project/templates"
 import { isAppOwned, isCompilerOwned, isPlatformOwned } from "@app/shared/verify/ownership"
@@ -15,7 +16,21 @@ import type { ChangeSet, Diagnostic, FileMap, Workspace } from "@app/shared/veri
 export function workspaceFromDoc(doc: AppDoc): Workspace {
   const files: FileMap = { ...(doc.files ?? {}) }
   for (const s of doc.screens) if (s.path && s.code !== undefined) files[s.path] = s.code
-  return { files, manifest: doc.manifest, connected: doc.backend.provider !== "local" }
+  if (doc.themes && files[THEMES_PATH]) files[THEMES_PATH] = withActiveTheme(files[THEMES_PATH], doc.themes.activeId)
+  return { files, manifest: doc.manifest, queryClientModule: appClientFor(doc.backend)?.queryClientModule }
+}
+
+const THEMES_PATH = "theme/themes.json"
+
+/** Switching theme only records the choice on the doc, so the app's own copy of it is brought in line here, for every reader. */
+function withActiveTheme(source: string, activeId: string): string {
+  try {
+    const pkg = JSON.parse(source) as { activeId?: string; themes?: { id: string }[] }
+    if (pkg.activeId === activeId || !pkg.themes?.some((t) => t.id === activeId)) return source
+    return JSON.stringify({ ...pkg, activeId }, null, 2) + "\n"
+  } catch {
+    return source
+  }
 }
 
 /**
@@ -157,7 +172,7 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
   }
 
   if (manifest && cs.manifestPatch.length) {
-    const generated = compileManifest(manifest, { connected: base.connected })
+    const generated = compileManifest(manifest, { queryClientModule: base.queryClientModule, files })
     for (const [path, code] of Object.entries(generated)) {
       if (files[path] !== code) changed.add(path)
       files[path] = code
@@ -178,5 +193,6 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
     if (diagnostics.length) return { changed: [...changed], diagnostics }
   }
 
-  return { ws: { manifest, files }, changed: [...changed].sort(), diagnostics: [] }
+  // Kept: a second change set on this result (a repair round) must still compile the connected layout.
+  return { ws: { manifest, files, queryClientModule: base.queryClientModule }, changed: [...changed].sort(), diagnostics: [] }
 }

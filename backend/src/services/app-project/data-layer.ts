@@ -16,9 +16,11 @@ import {
   type DataModel,
 } from "@app/shared/app-runtime/data-model"
 import type { FileMap } from "@app/shared/verify/types"
-import { AUTH_DESCRIPTION, AUTH_HOOK, AUTH_STORE, LOCAL_OWNER, connectedAuthHook, hasAccounts, localAuthHook, localAuthStore } from "./auth-layer"
+import type { AppClient, HookShape } from "../app-backend/app-client"
+import { AUTH_DESCRIPTION, AUTH_HOOK, AUTH_STORE, LOCAL_OWNER, hasAccounts, localAuthHook, localAuthStore } from "./auth-layer"
 
-export type DataLayerMode = "local" | "connected"
+/** Before a backend is connected the hooks wrap local stores; after, the connected client writes them. */
+export type DataLayerMode = "local" | AppClient
 
 /** The query endpoint embeds at most this many parents per record (shared/app-runtime/query.ts). */
 const MAX_EXPAND = 3
@@ -52,6 +54,31 @@ const dependents = (c: DataCollection, data: DataModel) =>
   data.collections.filter(
     (d) => d.name !== c.name && (d.fields.some((f) => f.type === "relation" && f.to === c.name) || Object.values(d.derived ?? {}).some((x) => derivedSource(x).split(".")[0] === c.name))
   )
+
+/** Everything a client needs to write one collection's hook. */
+function hookShape(c: DataCollection, data: DataModel, toasts: boolean): HookShape {
+  const n = names(c)
+  return {
+    collection: c,
+    model: data,
+    hook: n.hook,
+    one: n.one,
+    type: n.type,
+    input: n.input,
+    patch: n.patch,
+    expand: expandFields(c, data).map((f) => f.name),
+    toggle: toggleField(c),
+    refetch: [c.name, ...dependents(c, data).map((d) => d.name)],
+    messages: toasts ? messages(c) : null,
+  }
+}
+
+/** "MealPlan" -> "Meal plan added". A like or a bookmark is its own feedback, so a junction only reports errors. */
+function messages(c: DataCollection): NonNullable<HookShape["messages"]> {
+  if (toggleField(c)) return {}
+  const label = names(c).type.replace(/([a-z0-9])([A-Z])/g, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`)
+  return { created: `${label} added`, updated: `${label} updated`, removed: `${label} deleted` }
+}
 
 // ---------------------------------------------------------------- local
 
@@ -98,8 +125,10 @@ function joins(c: DataCollection, data: DataModel): DataCollection[] {
   return data.collections.filter((x) => wanted.has(x.name))
 }
 
-function localHook(c: DataCollection, data: DataModel): string {
+function localHook(c: DataCollection, data: DataModel, toasts: boolean): string {
   const n = names(c)
+  const said = toasts ? messages(c) : {}
+  const write = (name: "create" | "update" | "remove", text: string | undefined) => (text ? `${name}: announce(${JSON.stringify(text)}, ${name}),` : `${name},`)
   const others = joins(c, data)
   const rowsOf = (name: string) => (name === c.name ? "rows" : names(data.collections.find((x) => x.name === name)!).rows)
   const props: string[] = []
@@ -118,6 +147,7 @@ function localHook(c: DataCollection, data: DataModel): string {
     `import { ${n.store} } from "@/stores/${n.store}"`,
     ...others.map((o) => `import { ${names(o).store} } from "@/stores/${names(o).store}"`),
     `import type { ${n.type} } from "@/data/types"`,
+    ...(said.created ? [`import { announce } from "@/toast"`] : []),
   ]
   const read = props.length
     ? `function ${n.hook}Rows(): ${n.type}[] {
@@ -149,9 +179,9 @@ export function ${n.hook}() {
     hasMore: false,
     loadMore: () => {},
     refresh: () => {},
-    create,
-    update,
-    remove,${
+    ${write("create", said.created)}
+    ${write("update", said.updated)}
+    ${write("remove", said.removed)}${
       toggle
         ? `
     toggle: (${toggle}: string) => {
@@ -172,106 +202,6 @@ export function ${n.one}(id: string | undefined) {
 `
 }
 
-// ---------------------------------------------------------------- connected
-
-function connectedHook(c: DataCollection, data: DataModel): string {
-  const n = names(c)
-  const route = `/collections/${c.name}`
-  const expand = expandFields(c, data).map((f) => f.name)
-  const body = `limit: 30${expand.length ? `, expand: ${JSON.stringify(expand)}` : ""}`
-  const keys = [c.name, ...dependents(c, data).map((d) => d.name)]
-  const toggle = toggleField(c)
-  return `import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query"
-import { api } from "@/lib/api"
-import type { ${n.type}, ${n.input}, ${n.patch} } from "@/data/types"
-
-type Page = { items: ${n.type}[]; nextCursor?: string }
-type Pages = InfiniteData<Page>
-
-const KEY = [${JSON.stringify(c.name)}] as const
-// JSON drops undefined, so a field set to undefined to clear it would reach the server as no change at all.
-const sendable = (patch: ${n.patch}) => Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v === undefined ? null : v]))
-// A change here also changes what these show (counts, embedded parents), so they refetch too.
-const REFETCH = ${JSON.stringify(keys)}
-
-export function ${n.hook}() {
-  const qc = useQueryClient()
-  const refetch = () => Promise.all(REFETCH.map((k) => qc.invalidateQueries({ queryKey: [k] })))
-  const edit = (fn: (items: ${n.type}[]) => ${n.type}[]) =>
-    qc.setQueryData<Pages>(KEY, (d) => d && { ...d, pages: d.pages.map((p) => ({ ...p, items: fn(p.items) })) })
-
-  const list = useInfiniteQuery({
-    queryKey: KEY,
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => api.post<Page>("${route}/query", { ${body}, cursor: pageParam }).then((r) => r.data),
-    getNextPageParam: (last) => last.nextCursor,
-  })
-
-  const create = useMutation({
-    mutationFn: (values: ${n.input}) => api.post<${n.type}>("${route}", values).then((r) => r.data),
-    onSettled: refetch,
-  })
-  const update = useMutation({
-    mutationFn: (v: { id: string; patch: ${n.patch} }) => api.patch<${n.type}>(\`${route}/\${v.id}\`, sendable(v.patch)).then((r) => r.data),
-    onMutate: async (v) => {
-      await qc.cancelQueries({ queryKey: KEY })
-      const previous = qc.getQueryData<Pages>(KEY)
-      edit((items) => items.map((x) => (x.id === v.id ? ({ ...x, ...v.patch } as ${n.type}) : x)))
-      return { previous }
-    },
-    onError: (_e, _v, ctx) => ctx?.previous && qc.setQueryData(KEY, ctx.previous),
-    onSettled: refetch,
-  })
-  const remove = useMutation({
-    mutationFn: (id: string) => api.delete(\`${route}/\${id}\`),
-    onMutate: async (id) => {
-      await qc.cancelQueries({ queryKey: KEY })
-      const previous = qc.getQueryData<Pages>(KEY)
-      edit((items) => items.filter((x) => x.id !== id))
-      return { previous }
-    },
-    onError: (_e, _id, ctx) => ctx?.previous && qc.setQueryData(KEY, ctx.previous),
-    onSettled: refetch,
-  })${
-    toggle
-      ? `
-  const toggle = useMutation({
-    mutationFn: async (${toggle}: string) => {
-      const mine = await api.post<Page>("${route}/query", { where: { ${toggle}, ownerId: "$me" }, limit: 1 })
-      if (mine.data.items[0]) await api.delete(\`${route}/\${mine.data.items[0].id}\`)
-      else await api.post("${route}", { ${toggle} })
-    },
-    onSettled: refetch,
-  })`
-      : ""
-  }
-
-  return {
-    items: list.data?.pages.flatMap((p) => p.items) ?? [],
-    isLoading: list.isLoading,
-    error: list.error ?? create.error ?? update.error ?? remove.error,
-    hasMore: list.hasNextPage,
-    loadMore: () => {
-      if (list.hasNextPage && !list.isFetchingNextPage) void list.fetchNextPage()
-    },
-    refresh: () => void list.refetch(),
-    create: (values: ${n.input}) => create.mutate(values),
-    update: (id: string, patch: ${n.patch}) => update.mutate({ id, patch }),
-    remove: (id: string) => remove.mutate(id),${toggle ? `\n    toggle: (${toggle}: string) => toggle.mutate(${toggle}),` : ""}
-  }
-}
-
-export function ${n.one}(id: string | undefined) {
-  const q = useQuery({
-    queryKey: [...KEY, "one", id],
-    enabled: !!id,
-    queryFn: () => api.post<Page>("${route}/query", { where: { id }, limit: 1${expand.length ? `, expand: ${JSON.stringify(expand)}` : ""} }).then((r) => r.data.items[0]),
-  })
-  return { item: q.data, isLoading: q.isLoading, error: q.error }
-}
-`
-}
-
 /** A collection named "auth" would own hooks/useAuth.ts itself, so such an app gets no account hook. */
 const withAuth = (data: DataModel) => hasAccounts(data) && !data.collections.some((c) => hookPath(c) === AUTH_HOOK)
 
@@ -282,14 +212,14 @@ const units = (data: DataModel) => [
 ]
 
 /** The hook files (and, locally, the stores behind them) for every collection. `appSlug` namespaces the stored data per app, like the stored session. */
-export function dataLayerFiles(data: DataModel, mode: DataLayerMode, appSlug: string): FileMap {
+export function dataLayerFiles(data: DataModel, mode: DataLayerMode, appSlug: string, toasts = true): FileMap {
   const out: FileMap = {}
   for (const c of data.collections) {
-    out[hookPath(c)] = mode === "local" ? localHook(c, data) : connectedHook(c, data)
+    out[hookPath(c)] = mode === "local" ? localHook(c, data, toasts) : mode.collectionHook(hookShape(c, data, toasts))
     if (mode === "local") out[storePath(c)] = storeSource(c, appSlug)
   }
   if (withAuth(data)) {
-    out[AUTH_HOOK] = mode === "local" ? localAuthHook() : connectedAuthHook()
+    out[AUTH_HOOK] = mode === "local" ? localAuthHook() : mode.authHook()
     if (mode === "local") out[AUTH_STORE] = localAuthStore(appSlug)
   }
   return out
@@ -323,26 +253,35 @@ const importsStore = (files: FileMap, skip: string, store: string) =>
   Object.entries(files).some(([p, code]) => p !== skip && code.includes(`@/stores/${store}"`))
 
 /**
- * Connecting or disconnecting: a hook still exactly as this module wrote it is swapped for the other mode's
- * version with no model call. An edited hook (a feature action, say) is left alone for the model to convert,
- * and so is any store something still imports.
+ * Connecting, disconnecting or changing client: a hook still exactly as this module wrote it for `from` is swapped
+ * for `to`'s version with no model call. An edited hook (a feature action, say) is left alone for the model to
+ * convert, and so is any store something still imports.
  */
-export function swapDataLayer(files: FileMap, data: DataModel, direction: "connect" | "disconnect", appSlug: string): FileMap {
-  const was = dataLayerFiles(data, direction === "connect" ? "local" : "connected", appSlug)
-  const now = dataLayerFiles(data, direction === "connect" ? "connected" : "local", appSlug)
+export function swapDataLayer(files: FileMap, data: DataModel, from: DataLayerMode, to: DataLayerMode, appSlug: string): FileMap {
+  const was = dataLayerFiles(data, from, appSlug)
+  const now = dataLayerFiles(data, to, appSlug)
+  // Hooks written before apps showed messages are just as untouched; `to`'s are among them when a connection is repaired.
+  const earlier = [dataLayerFiles(data, from, appSlug, false), dataLayerFiles(data, to, appSlug, false)]
   const out: FileMap = { ...files }
   const dropped: string[] = []
   for (const { hook, store } of units(data)) {
-    if (files[hook] === undefined || files[hook] !== was[hook]) continue
+    if (files[hook] === undefined || ![was, ...earlier].some((v) => files[hook] === v[hook])) continue
     out[hook] = now[hook]
-    if (direction === "disconnect") out[store] = now[store]
-    else if (files[store] === was[store]) dropped.push(store)
+    if (to === "local") out[store] = now[store]
+    else if (from === "local" && files[store] === was[store]) dropped.push(store)
   }
   for (const path of dropped) {
     const store = path.replace(/^stores\//, "").replace(/\.ts$/, "")
     if (!importsStore(out, path, store)) delete out[path]
   }
   return out
+}
+
+/** An app's untouched hooks from before apps showed messages, as written today: its next edit or build takes them. */
+export function upgradedHooks(existing: FileMap, data: DataModel, mode: DataLayerMode, appSlug: string): FileMap {
+  const earlier = dataLayerFiles(data, mode, appSlug, false)
+  const now = dataLayerFiles(data, mode, appSlug)
+  return Object.fromEntries(data.collections.map(hookPath).filter((p) => existing[p] !== undefined && existing[p] === earlier[p]).map((p) => [p, now[p]]))
 }
 
 /** The hooks a request is told about: only collections that really have one in the app (an older app may have none). */
@@ -355,15 +294,20 @@ export function describeDataLayer(data: DataModel): string {
   return describeHooks(data, data.collections, withAuth(data))
 }
 
+/** `trip_` is the whole parent record, for display; the AI kept filtering children with `e.trip_ === trip.id`, which is never true. */
+const expandedNote = (fields: string[]) =>
+  `each record has its parent record under ${fields.map((f) => `${f}_`).join(", ")} (for showing it); to filter or match by parent, compare the id field (${fields.map((f) => `e.${f} === parent.id`).join(", ")}), never the _ field`
+
 function describeHooks(data: DataModel, collections: DataCollection[], auth: boolean): string {
   const lines = collections.map((c) => {
     const n = names(c)
     const extras = [
       Object.keys(c.derived ?? {}).length ? `computed ${Object.keys(c.derived!).join(", ")}` : "",
-      expandFields(c, data).length ? `each record has its parent under ${expandFields(c, data).map((f) => `${f.name}_`).join(", ")}` : "",
+      expandFields(c, data).length ? expandedNote(expandFields(c, data).map((f) => f.name)) : "",
       toggleField(c) ? `toggle(${toggleField(c)}) adds or removes the signed-in user's row` : "",
     ].filter(Boolean)
     return `- import { ${n.hook}, ${n.one} } from "@/hooks/${n.hook}": ${n.hook}() -> { items: ${n.type}[], isLoading, error, hasMore, loadMore(), refresh(), create(values: ${n.input}), update(id, patch: ${n.patch}; null clears a field), remove(id)${toggleField(c) ? ", toggle(id)" : ""} }; ${n.one}(id) -> { item: ${n.type} | undefined, isLoading, error }${extras.length ? ` (${extras.join("; ")})` : ""}`
   })
-  return [...lines, ...(auth ? [AUTH_DESCRIPTION] : [])].join("\n")
+  const said = collections.length ? ["Creating, updating and removing already show their own success or error message; don't add an alert for either."] : []
+  return [...lines, ...said, ...(auth ? [AUTH_DESCRIPTION] : [])].join("\n")
 }

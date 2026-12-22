@@ -1,10 +1,13 @@
 import JSZip from "jszip"
 import type { FileMap } from "@app/shared/verify/types"
 import { readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
+import { withCurrentPlatform } from "@/lib/agent/verify-glue"
 import { workspaceFromDoc } from "@/lib/verify/workspace"
 import { readmeFile, scaffoldFiles } from "@app/shared/app-project/scaffold"
-import { withBackend } from "./with-backend"
+import { withBackend, type WithBackend } from "./with-backend"
+import { getProvider } from "@/lib/app-backend/registry"
 import { TENDRIL_META_PATH, tendrilMetaFile } from "./tendril-meta"
+import { notificationConfig } from "./notification-config"
 import { storeExportFiles } from "../store/store-settings.service"
 
 /** Files that aren't text (app icon, splash image), by path. Kept apart from FileMap, which is text everywhere else. */
@@ -34,27 +37,37 @@ export function assertProjectBuilt(previewScreens: unknown) {
  * README that explains both.
  */
 export async function buildExportFileMap(projectId: string, projectName: string, doc: AppDoc, opts: { selfHost?: boolean } = {}): Promise<ExportBundle> {
-  const { files } = workspaceFromDoc(doc)
-  assertAppBuilt(files)
+  const stored = workspaceFromDoc(doc)
+  assertAppBuilt(stored.files)
+  // Without this a fix to a platform file would only reach the app after its next edit.
+  const { files } = withCurrentPlatform(stored)
   const backend = await withBackend(projectId, files)
-  const selfHost = opts.selfHost && backend.provider ? backend.provider.selfHost() : null
-  const exported: FileMap = { ...backend.files, ...scaffoldFiles(null), "README.md": readmeFile(projectName, selfHost?.readme ?? "") }
+  const extra = opts.selfHost ? backendExport(backend, doc) : null
+  const exported: FileMap = { ...backend.files, ...scaffoldFiles(null), "README.md": readmeFile(projectName, extra?.readme ?? "") }
   // What a repo needs to be imported back as a project (see tendril-meta.ts).
   const meta = tendrilMetaFile(doc, files, projectName)
   if (meta) exported[TENDRIL_META_PATH] = meta
   const store = await storeExportFiles(projectId, exported["app.json"] ?? "")
   if (exported["app.json"]) exported["app.json"] = store.appJson
-  const binaries = store.binaries
-  if (!selfHost) return { files: exported, binaries }
-  const tsconfig = excludeServerFromTsconfig(exported["tsconfig.json"])
-  return { files: { ...exported, ...selfHost.files, ...(tsconfig ? { "tsconfig.json": tsconfig } : {}) }, binaries }
+  const notifications = notificationConfig(exported, doc.themes)
+  if (notifications.appJson) exported["app.json"] = notifications.appJson
+  const binaries = { ...store.binaries, ...notifications.binaries }
+  if (!extra) return { files: exported, binaries }
+  const tsconfig = excludeFromTsconfig(exported["tsconfig.json"])
+  return { files: { ...exported, ...extra.files, ...(tsconfig ? { "tsconfig.json": tsconfig } : {}) }, binaries }
 }
 
-/** The app's tsconfig globs every .ts file; a self-host server (under server/) isn't part of the app's type-check. */
-export function excludeServerFromTsconfig(tsconfig: string | undefined): string | undefined {
+/** The backend's own files: the schema of a direct app, or the server an app reached through the builder can run itself. */
+function backendExport({ provider }: WithBackend, { backend, data }: AppDoc) {
+  if (backend.direct && backend.provider !== "local") return data ? getProvider(backend.provider).exportFiles(data, backend) : null
+  return provider?.proxy?.selfHost() ?? null
+}
+
+/** The app's tsconfig globs every .ts file; backend code (server/, supabase/) isn't part of the app's type-check. */
+export function excludeFromTsconfig(tsconfig: string | undefined): string | undefined {
   if (!tsconfig) return tsconfig
   try {
-    return JSON.stringify({ ...JSON.parse(tsconfig), exclude: ["server", "node_modules"] }, null, 2) + "\n"
+    return JSON.stringify({ ...JSON.parse(tsconfig), exclude: ["server", "supabase", "node_modules"] }, null, 2) + "\n"
   } catch {
     return tsconfig
   }

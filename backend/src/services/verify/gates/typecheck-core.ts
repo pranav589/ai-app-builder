@@ -15,6 +15,7 @@ import path from "node:path"
 import ts from "typescript"
 
 import type { Diagnostic, GateName, GateResult, Workspace } from "@app/shared/verify/types"
+import { changesEveryScreen } from "@app/shared/verify/ownership"
 import { BACKEND_ROOT } from "./backend-root"
 
 const slash = (p: string) => p.replace(/\\/g, "/")
@@ -51,6 +52,9 @@ const BLOCKING_CODES = new Set([
   2322, 2741, 2769, // props and assignment, including JSX props
   2345, 2554, 2555, // wrong arguments
   2339, // property doesn't exist
+  // Comparison that can never be true. Mostly an expanded relation compared to an id (`e.trip_ === trip.id`), which
+  // empties a detail screen's list while every other gate passes.
+  2367,
   18047, 18048, // possibly null/undefined
   2786, // not a valid JSX component
 ])
@@ -170,7 +174,8 @@ function createService() {
     for (const k of [...vfs.keys()]) if (!wanted.has(k)) vfs.delete(k)
     scriptNames = names
 
-    const scope = changed ? new Set(changed.map((p) => key(`${VFS}/${p}`))) : null
+    // A style or kit-override change can break any screen that uses the kit, so none is left out.
+    const scope = changed && !changed.some(changesEveryScreen) ? new Set(changed.map((p) => key(`${VFS}/${p}`))) : null
     const diagnostics: Diagnostic[] = []
     for (const name of scriptNames) {
       if (scope && !scope.has(key(name))) continue

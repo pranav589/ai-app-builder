@@ -13,6 +13,7 @@ const KEY_SHAPES: { kind: string; re: RegExp }[] = [
   { kind: "an OpenAI API key", re: /\bsk-(?:proj-)?[0-9a-zA-Z_-]{40,}/ },
   { kind: "a GitHub token", re: /\bgh[pousr]_[0-9a-zA-Z]{36,}/ },
   { kind: "a Slack token", re: /\bxox[abprs]-[0-9a-zA-Z-]{10,}/ },
+  { kind: "a Supabase secret key", re: /\bsb_secret_[0-9a-zA-Z_-]{10,}/ },
 ]
 
 // A JWT is only a secret when its payload says so: Supabase's anon key is public by design, its service-role key

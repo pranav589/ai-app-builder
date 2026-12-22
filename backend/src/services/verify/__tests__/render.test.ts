@@ -1,3 +1,5 @@
+import { restClient } from "../../app-project/rest-client"
+import { supabaseClient } from "../../app-backend/supabase/client"
 import { execFileSync, type ChildProcess } from "node:child_process"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import path from "node:path"
@@ -11,6 +13,7 @@ import { fallbackThemes } from "@app/shared/app-runtime/theme"
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import type { AppPlan } from "@app/shared/agent/types"
 import { dataLayerFiles } from "@/lib/app-project/data-layer"
+import { platformKitUpdates } from "@/lib/app-project/platform-kits"
 import { compileManifest } from "@app/shared/manifest/compile"
 import type { AppManifest } from "@app/shared/manifest/schema"
 
@@ -114,6 +117,37 @@ export default function Home() {
     expect(r.diagnostics.some((d) => d.code === "render_error")).toBe(true)
   }, 15000)
 
+  it("opens a detail screen with a record of its own collection, not just the first one", async () => {
+    // trips comes first, so the entry screen used to get a trip id, show "not found" and never reach the crash.
+    const twoCollections = normalizeDataModel(
+      {
+        collections: [
+          { name: "trips", label: "Trips", fields: [{ name: "name", type: "string" }], seed: [{ id: "t1", name: "Lisbon", createdAt: "2026-01-01" }] },
+          { name: "entries", label: "Entries", fields: [{ name: "notes", type: "string" }], seed: [{ id: "e1", notes: "Tram 28", createdAt: "2026-01-02" }] },
+        ],
+        settings: {},
+        user: { name: "Alex", email: "alex@example.com" },
+      },
+      "test-hash"
+    )
+    const code = `import { Text } from "react-native"
+import { useLocalSearchParams } from "expo-router"
+import { useRecord } from "@/lib/backend"
+
+export default function EntryDetail() {
+  const { id } = useLocalSearchParams<{ id?: string }>()
+  const { data } = useRecord("entries", id)
+  if (!data) return <Text>Entry not found</Text>
+  const theme = {} as { shadow: { sm: string } }
+  return <Text>{data.notes} {theme.shadow.sm}</Text>
+}
+`
+    const files = platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, twoCollections)
+    const r = await renderGate({ files: { ...files, "app/home.tsx": code } }, ["app/home.tsx"])
+    expect(r.ok).toBe(false)
+    expect(r.diagnostics.some((d) => d.code === "render_error" && d.message.includes('{"id":"e1"}'))).toBe(true)
+  }, 15000)
+
   it("passes when the missing-record case is handled", async () => {
     const code = `import { Text } from "react-native"
 import { useLocalSearchParams } from "expo-router"
@@ -188,7 +222,7 @@ export default function Home() {
       allowedPackages: [],
     }
     const ws = baseWorkspace(code)
-    const r = await renderGate({ files: { ...ws.files, ...compileManifest(manifest, { connected: true }) } }, ["app/home.tsx"])
+    const r = await renderGate({ files: { ...ws.files, ...compileManifest(manifest, { queryClientModule: "@/lib/api" }) } }, ["app/home.tsx"])
     expect(r.ok).toBe(true)
   }, 15000)
 
@@ -336,7 +370,7 @@ describe("renderGate with relations, counts and queries", () => {
       allowedPackages: [],
     }
     const files = platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, social)
-    return { files: { ...files, ...compileManifest(manifest, { connected: true }), "app/home.tsx": screen } }
+    return { files: { ...files, ...compileManifest(manifest, { queryClientModule: "@/lib/api" }), "app/home.tsx": screen } }
   }
   // Throws while rendering when the data isn't what the real server would answer, so a wrong fake fails the gate.
   const screen = (check: string) => `import { Text, View } from "react-native"
@@ -368,7 +402,7 @@ export default function Home() {
   const withHooks = (mode: "local" | "connected", screenCode: string): Workspace => {
     const ws = mode === "connected" ? connectedFiles(screenCode) : baseWorkspace(screenCode)
     const base = mode === "connected" ? ws.files : { ...platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, social), "app/home.tsx": screenCode }
-    return { files: { ...base, ...dataLayerFiles(social, mode, "p1") } }
+    return { files: { ...base, ...platformKitUpdates(base), ...dataLayerFiles(social, mode === "local" ? "local" : restClient, "p1") } }
   }
   // Reports what it ends up showing by throwing, so the gate's diagnostic carries the final state: "final:<likeCount>" once the like was toggled.
   const hookScreen = `import { useEffect, useState } from "react"
@@ -404,6 +438,87 @@ export default function Home() {
       expect(said).not.toContain("wrong parent")
     }, 20000)
   }
+
+  // Expo gives app code process.env; the preview must too, or a client's config file fails as it loads.
+  it("app code can read process.env, as it can on a phone", async () => {
+    const code = `import { Text } from "react-native"
+const url = process.env.EXPO_PUBLIC_URL || "fallback"
+export default function Home() {
+  return <Text>{url}</Text>
+}
+`
+    const r = await renderGate(connectedFiles(code), ["app/home.tsx"])
+    expect(r.diagnostics.map((d) => d.message)).toEqual([])
+  }, 60000)
+
+  // The layout loads before any screen is mounted, so its crash shows only as the error card.
+  it("fails a screen when the root layout itself can't load", async () => {
+    const { files } = connectedFiles(`import { Text } from "react-native"
+export default function Home() {
+  return <Text>hi</Text>
+}
+`)
+    const layout = `throw new Error("layout broke")
+export default function Layout() {
+  return null
+}
+`
+    const r = await renderGate({ files: { ...files, "app/_layout.tsx": layout } }, ["app/home.tsx"])
+    expect(r.ok).toBe(false)
+    expect(r.diagnostics[0].message).toContain("layout broke")
+  }, 60000)
+
+  it.each([
+    ["signed out", "user: null,", "reached sign-in"],
+    ["signed in", `user: { id: "u1", name: "Alex", email: "alex@example.com" },`, "reached home"],
+  ])("app launch with no backend: %s", async (_, user, reached) => {
+    const open = normalizeDataModel({ collections: [{ name: "items", label: "Items", fields: [{ name: "title", type: "string" }], seed: [] }] }, "h")
+    const hooks = dataLayerFiles({ ...open, collections: open.collections.map((c) => ({ ...c, access: "shared" as const })) }, "local", "p1")
+    const screen = (name: string) => `export default function Screen(): null {
+  throw new Error("reached ${name}")
+}
+`
+    const manifest: AppManifest = {
+      schemaVersion: 1,
+      app: { name: "Render Test App", slug: "render-test" },
+      screens: { home: { title: "Home", presentation: "stack" }, "sign-in": { title: "Sign in", presentation: "stack" } },
+      navigation: { tabs: [], initial: "home" },
+      collections: {},
+      allowedPackages: ["react", "react-native"],
+    }
+    const files: Record<string, string> = { ...baseWorkspace(screen("home")).files, "app/sign-in.tsx": screen("sign-in"), ...hooks }
+    files["stores/useAuthStore.ts"] = files["stores/useAuthStore.ts"].replace("user: null,", user)
+    Object.assign(files, compileManifest(manifest, { files }))
+    // The gate checks screens, not app/index.tsx: a screen that goes to "/" gets there the way a launch does.
+    files["app/launch.tsx"] = `import { Redirect } from "expo-router"
+export default function Launch() {
+  return <Redirect href="/" />
+}
+`
+    const r = await renderGate({ files }, ["app/launch.tsx"])
+    expect(r.diagnostics.map((d) => d.message).join("\n")).toContain(reached)
+  }, 60000)
+
+  // The gate has no network: what matters is that the real client loads in the sandbox and the screen renders.
+  it("supabase: the client and the generated hooks load, and a screen renders while they wait", async () => {
+    const client = supabaseClient("")
+    const config = { SUPABASE_URL: "https://x.supabase.co", SUPABASE_PUBLISHABLE_KEY: "sb_publishable_x" }
+    const withAccounts = { ...social, collections: social.collections.map((c) => ({ ...c, access: "shared" as const })) }
+    const { files } = connectedFiles(`import { Text } from "react-native"
+import { useAuth } from "@/hooks/useAuth"
+import { usePosts } from "@/hooks/usePosts"
+export default function Home() {
+  const { items, isLoading } = usePosts()
+  const auth = useAuth()
+  if (!isLoading && !items.length) throw new Error("not loading")
+  return <Text>{auth.user?.name ?? "loading"}</Text>
+}
+`)
+    const layout = files["app/_layout.tsx"].replace('"@/lib/api"', JSON.stringify(client.queryClientModule))
+    const r = await renderGate({ files: { ...files, "app/_layout.tsx": layout, ...client.files({ appSlug: "p1", config }), ...platformKitUpdates(files), ...dataLayerFiles(withAccounts, client, "p1") } }, ["app/home.tsx"])
+    expect(r.diagnostics.map((d) => d.message)).toEqual([])
+    expect(r.ok).toBe(true)
+  }, 60000)
 
   it("still catches a screen that reads an expanded parent it never asked for", async () => {
     const code = screen(`if (first) console.log(first.author_.handle)`).replace(`expand: ["author"], `, "")

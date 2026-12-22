@@ -1,15 +1,15 @@
 import type { LiveRun } from "@/lib/agent/registry"
 import type { BackendProviderId, BackendService } from "@app/shared/app-backend/providers"
+import type { BackendLayout } from "@app/shared/app-runtime/app-doc"
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import type { FileMap } from "@app/shared/verify/types"
 import type { AppEnv, AppServices } from "./contract"
 
 // A backend provider a creator can connect a generated app to. Each lives in
-// its own folder next to this file (cloudhike/ today) and is listed in
-// registry.ts; nothing outside its folder knows how it works. Generated apps
-// always talk to this server ({ op, ...args }), so a provider never changes
-// app code: it links the creator's account, sets a backend up, and answers
-// the app's calls through AppServices.
+// its own folder next to this file (supabase/ today) and is listed in
+// registry.ts; nothing outside its folder knows how it works. A provider links
+// the creator's account and sets a backend up, and its AppClient (clients.ts)
+// is the code a built app talks to that backend with, directly.
 
 /** A failed account link. `code` "invalid_grant" means the link expired; "invalid_client" means our own credentials are wrong. */
 export class ConnectError extends Error {
@@ -45,27 +45,33 @@ export interface BackendProvider {
    */
   provision(run: LiveRun, projectId: string, userId: string, services: BackendService[]): Promise<void>
 
-  /** Creates/updates the tables for the app's data model, seeding empty ones. */
-  syncSchema(env: AppEnv, model: DataModel): Promise<void>
+  /** Creates/updates the tables and access rules for the app's data model, seeding empty ones. */
+  syncSchema(env: AppEnv, model: DataModel, layout: BackendLayout): Promise<void>
 
-  /** The app's data, auth and uploads on this provider. */
-  runtime(input: {
-    projectId: string
-    env: AppEnv
-    model?: DataModel | null
-    fileUrl: (key: string) => string
-    resetRedirect: string
-  }): AppServices
+  /** Changes exactly when syncSchema has something new to apply. */
+  schemaHash(model: DataModel, layout: BackendLayout): string
 
-  /**
-   * Optional: throws an AppBackendError when a stored env points this server at somewhere it must not connect. Called
-   * before the env is used, for providers whose env values come from something the creator can edit.
-   */
-  checkEnv?(env: AppEnv): Promise<void>
+  /** What a built app is configured with, for this provider's AppClient: only values that are public by design. */
+  publicConfig(env: AppEnv): Record<string, string>
 
-  /** A stored upload, for serving from our origin. Throws a 404 AppBackendError when it doesn't exist. */
-  readFile(env: AppEnv, key: string): Promise<{ body: Uint8Array; type: string }>
+  /** What a ZIP/GitHub export of a direct app adds so the backend can be recreated: schema files and a README section. */
+  exportFiles(model: DataModel, layout: BackendLayout): { files: FileMap; readme: string }
 
-  /** What a ZIP/GitHub export adds so the creator can run the backend themselves: files under server/ and a README section. */
-  selfHost(): { files: FileMap; readme: string }
+  /** Only for apps connected before they talked to their provider directly, whose calls go through this server. */
+  proxy?: {
+    /** The app's data, auth and uploads on this provider. */
+    runtime(input: {
+      projectId: string
+      env: AppEnv
+      model?: DataModel | null
+      fileUrl: (key: string) => string
+      resetRedirect: string
+    }): AppServices
+
+    /** A stored upload, for serving from our origin. Throws a 404 AppBackendError when it doesn't exist. */
+    readFile(env: AppEnv, key: string): Promise<{ body: Uint8Array; type: string }>
+
+    /** What a ZIP/GitHub export adds so the creator can run the backend themselves: files under server/ and a README section. */
+    selfHost(): { files: FileMap; readme: string }
+  }
 }

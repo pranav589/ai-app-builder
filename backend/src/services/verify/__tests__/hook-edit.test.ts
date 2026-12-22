@@ -6,6 +6,7 @@ import { fallbackThemes } from "@app/shared/app-runtime/theme"
 import { compileManifest } from "@app/shared/manifest/compile"
 import { syncManifest } from "@app/shared/manifest/migrate"
 import { dataLayerFiles } from "@/lib/app-project/data-layer"
+import { PLATFORM_KIT_FILES } from "@/lib/app-project/platform-kits"
 import { platformFiles } from "@/lib/app-project/templates"
 import { runChange, type ModelAdapter } from "@/lib/verify/run"
 import type { ToolCallLog } from "@/lib/verify/tools"
@@ -71,7 +72,7 @@ function appDoc(): AppDoc {
   return readAppDoc({
     ...base,
     manifest,
-    files: { ...platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, data), ...compileManifest(manifest, { connected: false }), ...dataLayerFiles(data, "local", "p1") },
+    files: { ...platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, data), ...PLATFORM_KIT_FILES, ...compileManifest(manifest), ...dataLayerFiles(data, "local", "p1") },
   })
 }
 
@@ -81,7 +82,7 @@ describe("an edit that adds a stored field and a hook action", () => {
   it("passes every gate, regenerates the types, and reaches the data model", async () => {
     const doc = appDoc()
     const hook = doc.files!["hooks/usePosts.ts"]
-    const pinned = hook.replace("    remove,\n", "    remove,\n    pin: (id: string, pinned: boolean) => update(id, { pinned }),\n")
+    const pinned = hook.replace("  return {\n", "  return {\n    pin: (id: string, pinned: boolean) => update(id, { pinned }),\n")
     expect(pinned).not.toBe(hook)
     const screen = `import { Pressable, Text, View } from "react-native"
 import { usePosts } from "@/hooks/usePosts"

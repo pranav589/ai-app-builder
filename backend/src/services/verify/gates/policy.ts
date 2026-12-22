@@ -10,6 +10,8 @@ import { dataBoundaryDiagnostics, dataLayerOf } from "./data-boundary"
 import { layoutDiagnostics } from "./layout"
 import { loadingStateDiagnostics } from "./loading-state"
 import { secretDiagnostics } from "./secrets"
+import { parityDiagnostics } from "./parity"
+import { reminderDiagnostics, schedulesReminders } from "./reminders"
 
 const MAX_LINES = 300
 
@@ -20,6 +22,9 @@ const isHook = (file: string) => file.startsWith("hooks/")
 const FORBIDDEN: { re: RegExp; code: string; message: string; allowed?: (file: string) => boolean }[] = [
   { re: /\bfetch\s*\(/, code: "network", allowed: isHook, message: `Network calls belong in a hook (hooks/use<Name>.ts), not in a screen or component: put the request in a hook and import it. Use local state (Zustand/useState) for the app's own data.` },
   { re: /\bXMLHttpRequest\b|\bWebSocket\b/, code: "network", message: "Network APIs aren't allowed in app code." },
+  // react-native-web still has it, so the preview looks right; on a phone the spread is undefined, the layer stays in the
+  // layout flow and a decorative overlay can stretch its parent to the height of the screen.
+  { re: /\babsoluteFillObject\b/, code: "removed_api", message: "StyleSheet.absoluteFillObject was removed from React Native: use StyleSheet.absoluteFill (or position: \"absolute\" with top/left/right/bottom: 0)." },
   { re: /\beval\s*\(|\bnew\s+Function\s*\(/, code: "eval", message: "eval and new Function aren't allowed." },
   // Defence in depth only: the render gate runs this code in-process, and reaching Function through a constructor chain
   // is how code escapes a jsdom window. A deny-list can't be exhaustive, so this is not the isolation boundary.
@@ -59,7 +64,7 @@ function callArgs(code: string, open: number): string[] {
   return args.map((a) => a.trim()).filter(Boolean)
 }
 
-function reanimatedDiagnostics(file: string, body: string): Diagnostic[] {
+export function reanimatedDiagnostics(file: string, body: string): Diagnostic[] {
   const out: Diagnostic[] = []
   for (const m of body.matchAll(new RegExp(`\\b(${Object.keys(REACTIVE_HOOKS).join("|")})\\s*(?:<[^>()]*>)?\\s*\\(`, "g"))) {
     const hook = m[1]
@@ -113,6 +118,7 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
   const diagnostics: Diagnostic[] = []
   const scope = changed ? new Set(changed) : null
   const layer = dataLayerOf(ws)
+  const scheduled = schedulesReminders(ws)
 
   for (const [file, code] of Object.entries(ws.files)) {
     if (!isAppOwned(file)) continue
@@ -127,6 +133,9 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
 
     for (const spec of importsOf(code)) {
       if (PLATFORM_MODULES.includes(spec)) continue
+      // Hand-written scheduling leaves ghost reminders behind. A file that already did it may keep doing so.
+      if (spec === "expo-notifications" && !(prevCode !== undefined && importsOf(prevCode).includes(spec)))
+        diagnostics.push({ gate: "policy", code: "direct_notifications", severity: "error", file, message: `Don't import expo-notifications: use "@/notifications" (see REMINDERS).` })
       if (spec.startsWith("@/") || spec.startsWith(".")) {
         if (!resolveProjectImport(file, spec, ws.files))
           diagnostics.push({ gate: "policy", code: "import_not_resolved", severity: "error", file, message: `Import "${spec}" does not resolve to a file in the project.` })
@@ -145,6 +154,8 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
     if (layer) diagnostics.push(...loadingStateDiagnostics(file, code, base?.files[file]))
     diagnostics.push(...layoutDiagnostics(file, code, base?.files[file]))
     diagnostics.push(...secretDiagnostics(file, code))
+    diagnostics.push(...parityDiagnostics(file, code))
+    diagnostics.push(...reminderDiagnostics(file, code, scheduled, base?.files[file]))
 
     if (file.startsWith("app/") && !/export\s+default\b/.test(code))
       diagnostics.push({ gate: "policy", code: "missing_default_export", severity: "error", file, message: "The file must have a default export (the screen component)." })

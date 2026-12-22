@@ -11,5 +11,7 @@ packagerStatusRouter.get("/status", deviceController.packagerStatus)
 export const deviceReportRouter = Router()
 deviceReportRouter.post("/:projectId/errors", express.json({ limit: "16kb" }), deviceController.postDeviceError)
 
+deviceRouter.get("/tendril-app", deviceController.getTendrilApp)
+deviceRouter.get("/:projectId/open", deviceController.getOpen)
 deviceRouter.get("/:projectId/manifest", deviceController.getManifest)
 deviceRouter.get("/:projectId/metro/*path", deviceController.proxyMetro)

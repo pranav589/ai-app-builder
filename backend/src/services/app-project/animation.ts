@@ -9,9 +9,14 @@
 // "AnimationName" is a closed union: an invented name fails the typecheck gate.
 // It's String.raw: no backticks or dollar-brace in the source.
 
-import { ANIMATIONS, ANIMATION_BASE_URL, ANIMATION_CREDITS, ANIMATION_PATH } from "@app/shared/animation/catalog"
+import {
+  ANIMATIONS,
+  ANIMATION_BASE_URL,
+  ANIMATION_CREDITS,
+  ANIMATION_PATH,
+} from "@app/shared/animation/catalog";
 
-export { ANIMATION_PATH }
+export { ANIMATION_PATH };
 
 const TEMPLATE = String.raw`// Platform module: curated animated illustrations. Import, never rewrite.
 // Credits: weather animations are Meteocons by Bas Milius (MIT license); the others are Google's
@@ -22,6 +27,7 @@ import LottieView from "lottie-react-native"
 import { useReducedMotion } from "react-native-reanimated"
 import { Ionicons } from "@expo/vector-icons"
 import { useTheme } from "@/theme"
+import { TYPE } from "@/kit/tokens"
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"]
 type Entry = { file: string; icon: IconName; loop: boolean }
@@ -37,7 +43,7 @@ __ENTRIES__
 export type AnimationName = keyof typeof ANIMATIONS
 /** An animated illustration picked by name. A soft icon tile shows while it loads and stays if it can't load (offline), and with the system reduce-motion setting on it shows a still frame. size is its width and height (default 160). loop overrides whether it repeats (the catalog says: weather loops, one-shot moments play once). Decorative: it is hidden from screen readers, so put the meaning in a Text next to it. */
 export type AnimationProps = { name: AnimationName; size?: number; loop?: boolean; style?: StyleProp<ViewStyle> }
-/** The licence credit for the animations ("Animations: ... (CC BY 4.0)"), a small muted line. Required: show it once, at the bottom of the settings, profile or about screen, in any app that uses an Animation. */
+
 export type AnimationCreditsProps = Record<string, never>
 /** What weatherAnimation accepts: a condition's text ("Light rain", "Partly cloudy") or a WMO weather code (Open-Meteo's weather_code). */
 export type WeatherCondition = string | number
@@ -47,7 +53,7 @@ const STILL_FRAME = 0.35
 
 export function AnimationCredits({ ...rest }: AnimationCreditsProps) {
   const t = useTheme()
-  return <RNText {...rest} style={{ color: t.colors.textMuted, fontSize: 12, textAlign: "center" }}>{"Animations: " + CREDITS}</RNText>
+  return <RNText {...rest} style={[TYPE.caption, { color: t.colors.textMuted, textAlign: "center" }]}>{"Animations: " + CREDITS}</RNText>
 }
 
 export function Animation({ name, size = 160, loop, style, ...rest }: AnimationProps) {
@@ -119,8 +125,16 @@ export function weatherAnimation(condition: WeatherCondition, opts: { night?: bo
   const found = typeof condition === "number" ? codeName(condition) : (TEXT_RULES.find(([re]) => re.test(text))?.[1] ?? "cloudy")
   return opts.night ? (NIGHT[found] ?? found) : found
 }
-`
+`;
 
-const entries = ANIMATIONS.map((a) => `  ${JSON.stringify(a.name)}: { file: ${JSON.stringify(a.file)}, icon: ${JSON.stringify(a.icon)}, loop: ${a.loop} },`).join("\n")
+const entries = ANIMATIONS.map(
+  (a) =>
+    `  ${JSON.stringify(a.name)}: { file: ${JSON.stringify(a.file)}, icon: ${JSON.stringify(a.icon)}, loop: ${a.loop} },`,
+).join("\n");
 
-export const ANIMATION_SOURCE = TEMPLATE.replace("__BASE_URL__", JSON.stringify(ANIMATION_BASE_URL)).replace("__CREDITS__", JSON.stringify(ANIMATION_CREDITS)).replace("__ENTRIES__", entries)
+export const ANIMATION_SOURCE = TEMPLATE.replace(
+  "__BASE_URL__",
+  JSON.stringify(ANIMATION_BASE_URL),
+)
+  .replace("__CREDITS__", JSON.stringify(ANIMATION_CREDITS))
+  .replace("__ENTRIES__", entries);

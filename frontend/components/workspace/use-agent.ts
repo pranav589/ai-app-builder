@@ -40,6 +40,7 @@ export function useAgent({
   initialMessages,
   initialScreens,
   initialName,
+  initialDesignDoc,
   initialThemes,
   initialData,
   initialFiles,
@@ -55,6 +56,7 @@ export function useAgent({
   initialMessages: ChatMessage[]
   initialScreens: GeneratedScreen[]
   initialName: string
+  initialDesignDoc: string | null
   /** Which backend providers the creator has linked. Can go stale (a disconnect in another tab, another project); refreshed on a failed backend action. */
   initialProviders: BackendProviderStatus[]
 }) {
@@ -68,9 +70,10 @@ export function useAgent({
   const [screens, setScreens] = React.useState<GeneratedScreen[]>(initialScreens)
   const [activeScreenId, setActiveScreenId] = React.useState<string | null>(null)
   const [name, setName] = React.useState(initialName)
+  const [designDoc, setDesignDoc] = React.useState(initialDesignDoc)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<AgentError | null>(null)
-  const [credits, setCredits] = React.useState<{ used: number; freeRepairs: number } | null>(null)
+  const [credits, setCredits] = React.useState<{ used: number; freeRepairs: number; failedWork?: boolean } | null>(null)
   const [themes, setThemes] = React.useState<ThemePackage | null>(initialThemes)
   const [dataModel, setDataModel] = React.useState<DataModel | null>(initialData)
   const [files, setFiles] = React.useState<Record<string, string>>(initialFiles)
@@ -138,6 +141,9 @@ export function useAgent({
         case "project":
           setName(e.name)
           break
+        case "design":
+          setDesignDoc(e.designDoc)
+          break
         case "message_start":
           setStreaming({ id: e.id, text: "" })
           setPlanProgress([])
@@ -201,7 +207,7 @@ export function useAgent({
           setStreaming(null)
           break
         case "credits":
-          setCredits({ used: e.used, freeRepairs: e.freeRepairs ?? 0 })
+          setCredits({ used: e.used, freeRepairs: e.freeRepairs ?? 0, failedWork: e.failedWork })
           break
         case "done":
           setStatus(null)
@@ -389,6 +395,8 @@ export function useAgent({
       // The saved messages replace the placeholder question, so a reload shows the same chat.
       setMessages((prev) => [...prev.filter((m) => m.id !== asked.id), ...(data.messages ?? [])])
       if (data.fixed) applyRepair(data)
+      // This path never charges, and it isn't a run, so no credits event says so.
+      setCredits({ used: 0, freeRepairs: 0 })
     },
     onError: (err, { asked }) => {
       setMessages((prev) => prev.filter((m) => m.id !== asked.id))
@@ -436,6 +444,8 @@ export function useAgent({
       const asked: ChatMessage = { id: `fix-pending-${errorId}`, sender: "user", kind: "standard", text: `Fix this error from my phone: ${message}`, createdAt: new Date().toISOString() }
       setMessages((prev) => [...prev, asked])
       setError(null)
+      // The last run's line would otherwise reappear under this fix as if it were its cost.
+      setCredits(null)
       setBusy(true)
       setStatus("Fixing the error from your phone")
       setStatusSince(Date.now())
@@ -556,6 +566,7 @@ export function useAgent({
     screens,
     activeScreenId,
     name,
+    designDoc,
     rename: renameMutation.mutate,
     busy,
     error,

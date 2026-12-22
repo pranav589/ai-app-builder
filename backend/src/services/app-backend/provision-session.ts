@@ -5,8 +5,9 @@ import { db, messages, projects } from "@/db"
 import { convertBackend } from "@/lib/agent/backend-conversion"
 import type { LiveRun } from "@/lib/agent/registry"
 import { BACKEND_SERVICE_INFO, type BackendProviderId, type BackendService } from "@app/shared/app-backend/providers"
-import { readAppDoc } from "@app/shared/app-runtime/app-doc"
-import { modelSchemaHash } from "@app/shared/app-runtime/data-model"
+import { readAppDoc, type BackendLayout } from "@app/shared/app-runtime/app-doc"
+import { waiveRun } from "../usage/context"
+import { PROXIED_PREFIX } from "./postgres-data/data"
 import { backendInfo, getBackend, saveBackend, sealEnv, setDocBackend } from "./app-backend"
 import type { AppEnv } from "./contract"
 import type { BackendProvider } from "./types"
@@ -40,7 +41,7 @@ export async function runProvisionSession(input: {
   run: LiveRun
   projectId: string
   services: BackendService[]
-  syncSchema: BackendProvider["syncSchema"]
+  provider: Pick<BackendProvider, "syncSchema" | "schemaHash">
   /**
    * Creates or repairs the provider's project. `say` adds a progress line to the chat;
    * `remember` records the project (and any credentials known so far) as soon as it exists, so a retry after a later failure reuses it.
@@ -51,10 +52,11 @@ export async function runProvisionSession(input: {
   const [project] = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1)
   if (!project) throw new Error("project not found")
   const previous = await getBackend(projectId)
+  let layout: BackendLayout = readAppDoc(project.previewScreens).backend
 
   const save = (patch: Parameters<typeof saveBackend>[2]) => saveBackend(projectId, providerId, patch)
   const emitInfo = (row: Awaited<ReturnType<typeof getBackend>>) => {
-    const info = backendInfo(row)
+    const info = backendInfo(row, layout)
     if (info) run.emit({ type: "backend", backend: info })
   }
 
@@ -91,25 +93,36 @@ export async function runProvisionSession(input: {
 
     // Tables for the app's data model, seeded once.
     const doc = readAppDoc(project.previewScreens)
-    say("Creating the app's tables and sample data")
-    if (doc.data) await input.syncSchema(result.env, doc.data)
+    // An app that was connected through this server has tables under the old names, which its installed builds use.
+    // A doc that says "local" over a connected row is a retry or a restored version: only a proxied app was ever given a key.
+    const proxied = !!previous?.connectedAt && (doc.backend.provider !== "local" || !!previous.appKey)
+    const tablePrefix = doc.backend.direct ? doc.backend.tablePrefix : proxied ? PROXIED_PREFIX : ""
+    const backend = { provider: providerId, projectRef: result.externalProjectId, direct: true as const, ...(tablePrefix ? { tablePrefix } : {}) }
+    say("Creating the app's tables, access rules and sample data")
+    if (doc.data) await input.provider.syncSchema(result.env, doc.data, backend)
 
     const row = await save({
       status: "ready",
       externalProjectId: result.externalProjectId,
       externalProjectName: result.externalProjectName,
       envEnc: sealEnv(result.env),
-      schemaHash: doc.data ? modelSchemaHash(doc.data) : null,
+      schemaHash: doc.data ? input.provider.schemaHash(doc.data, backend) : null,
       error: null,
       connectedAt: previous?.connectedAt ?? new Date(),
     })
     // The app now runs on this provider in the preview (and in exports).
-    await setDocBackend(projectId, { provider: providerId, projectRef: result.externalProjectId })
+    await setDocBackend(projectId, backend)
+    layout = backend
     emitInfo(row)
 
-    const conversion = await convertBackend(run, projectId, "connect").catch((e) => {
+    const conversion = await convertBackend(run, projectId, doc.backend).catch(async (e) => {
       console.error("backend-conversion (connect) failed", projectId, e)
-      return { converted: false, message: undefined }
+      // The run still ends normally, so without this the calls made before the crash would be billed.
+      waiveRun()
+      // The code still runs on what it was written for, so the app must say so too.
+      await setDocBackend(projectId, doc.backend)
+      layout = doc.backend
+      throw new ProvisionError(`The ${label} project is ready, but the app's code couldn't be switched to it. Try connecting again.`)
     })
 
     await finish(

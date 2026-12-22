@@ -1,0 +1,160 @@
+import { PGlite } from "@electric-sql/pglite"
+import type { AccessSetting, DataCollection, DataModel } from "@app/shared/app-runtime/data-model-types"
+import { beforeAll, describe, expect, it } from "vitest"
+import { schemaSql, storageSql } from "../schema-sql"
+import { ALICE, BOB, SUPABASE } from "./supabase-database"
+
+// The policies are the only thing protecting a direct-client app's data, so they are exercised on a real Postgres,
+// as the two roles Supabase runs client requests under.
+
+const collection = (name: string, access: AccessSetting | undefined, extra: Partial<DataCollection> = {}): DataCollection => ({
+  name,
+  label: name,
+  fields: [{ name: "title", type: "string" }],
+  seed: [],
+  ...(access ? { access } : {}),
+  ...extra,
+})
+
+const model = (collections: DataCollection[]): DataModel => ({ collections, settings: {}, user: { name: "A", email: "a@example.com" }, hash: "h" })
+
+const APP = model([
+  collection("posts", "shared", { derived: { likeCount: { count: "likes.post" }, liked: { exists: "likes.post", by: "owner" } } }),
+  collection("likes", "shared", { fields: [{ name: "post", type: "relation", to: "posts", onDelete: "cascade" }], unique: [["post", "ownerId"]] }),
+  collection("diary", "private"),
+  collection("wall", "open"),
+  collection("notices", { read: "public", create: "none", update: "none", delete: "none" }),
+  collection("order", "open", { fields: [{ name: "user", type: "number" }] }),
+])
+
+let db: PGlite
+
+/** Runs `sql` as a client request would: a visitor when `user` is null. */
+async function as<T = Record<string, unknown>>(user: string | null, sql: string): Promise<T[]> {
+  await db.exec(`select set_config('request.jwt.claims', '${user ? JSON.stringify({ sub: user }) : ""}', false); set role ${user ? "authenticated" : "anon"};`)
+  try {
+    return (await db.query<T>(sql)).rows
+  } finally {
+    await db.exec("reset role;")
+  }
+}
+
+const denied = (p: Promise<unknown>) => expect(p).rejects.toThrow(/permission denied|row-level security/)
+
+beforeAll(async () => {
+  db = await PGlite.create()
+  await db.exec(SUPABASE)
+  await db.exec(schemaSql(APP))
+  await db.exec(storageSql(APP))
+}, 120_000)
+
+describe("private records", () => {
+  beforeAll(async () => {
+    await as(ALICE, "insert into diary (title) values ('secret')")
+  })
+
+  it("stamps the signed-in user as owner", async () => {
+    expect((await db.query<{ owner_id: string }>("select owner_id from diary")).rows).toEqual([{ owner_id: ALICE }])
+  })
+
+  it("shows them to their owner only", async () => {
+    expect(await as(ALICE, "select title from diary")).toHaveLength(1)
+    expect(await as(BOB, "select title from diary")).toHaveLength(0)
+    expect(await as(null, "select title from diary")).toHaveLength(0)
+  })
+
+  it("lets nobody else change or delete them", async () => {
+    expect(await as(BOB, "update diary set title = 'x' returning id")).toHaveLength(0)
+    expect(await as(BOB, "delete from diary returning id")).toHaveLength(0)
+    expect(await as(null, "delete from diary returning id")).toHaveLength(0)
+    expect(await as(ALICE, "update diary set title = 'mine' returning updated_at")).toEqual([{ updated_at: expect.any(Date) }])
+  })
+
+  it("refuses a visitor's insert", async () => {
+    await denied(as(null, "insert into diary (title) values ('x')"))
+  })
+})
+
+describe("what a client may never write", () => {
+  it("can't claim another owner, or choose a record's id or dates", async () => {
+    await denied(as(BOB, `insert into diary (title, owner_id) values ('x', '${ALICE}')`))
+    await denied(as(BOB, "insert into diary (title, id) values ('x', 'chosen')"))
+    await denied(as(ALICE, `update diary set owner_id = '${BOB}'`))
+    await denied(as(ALICE, "update diary set created_at = now()"))
+    await denied(as(BOB, "truncate diary"))
+  })
+})
+
+describe("shared records", () => {
+  it("everyone reads, signed-in people create, only the creator changes", async () => {
+    await denied(as(null, "insert into posts (title) values ('x')"))
+    await as(ALICE, "insert into posts (title) values ('hello')")
+    expect(await as(null, "select title from posts")).toEqual([{ title: "hello" }])
+    expect(await as(BOB, "update posts set title = 'hacked' returning id")).toHaveLength(0)
+    expect(await as(BOB, "delete from posts returning id")).toHaveLength(0)
+  })
+
+  it("answers computed fields as columns, per reader", async () => {
+    await as(BOB, `insert into likes (post) select id from posts`)
+    const read = `select posts."likeCount" as n, posts."liked" as liked from posts`
+    expect(await as(BOB, read)).toEqual([{ n: 1, liked: true }])
+    expect(await as(ALICE, read)).toEqual([{ n: 1, liked: false }])
+    expect(await as(null, read)).toEqual([{ n: 1, liked: false }])
+  })
+
+  it("keeps a unique set and a relation", async () => {
+    await expect(as(BOB, `insert into likes (post) select id from posts`)).rejects.toThrow(/duplicate key/)
+    await expect(as(BOB, `insert into likes (post) values ('nowhere')`)).rejects.toThrow(/foreign key/)
+  })
+})
+
+describe("other rules", () => {
+  it("open collections take visitors, and reserved words work as names", async () => {
+    await as(null, "insert into wall (title) values ('hi')")
+    expect(await as(null, "update wall set title = 'yo' returning id")).toHaveLength(1)
+    await as(null, `insert into "order" ("user") values (3)`)
+    expect(await as(null, "delete from wall returning id")).toHaveLength(1)
+  })
+
+  it("a collection nobody may write is read only", async () => {
+    await db.exec("insert into notices (title) values ('closed monday')")
+    expect(await as(null, "select title from notices")).toHaveLength(1)
+    await denied(as(ALICE, "insert into notices (title) values ('x')"))
+    expect(await as(ALICE, "delete from notices returning id")).toHaveLength(0)
+  })
+
+  it("deleting a user takes their records with them", async () => {
+    await db.exec(`delete from auth.users where id = '${BOB}'`)
+    expect((await db.query("select 1 from likes")).rows).toHaveLength(0)
+    await db.exec(`insert into auth.users values ('${BOB}')`)
+  })
+})
+
+describe("uploads", () => {
+  const put = (user: string | null, name: string) => as(user, `insert into storage.objects (bucket_id, name) values ('app-files', '${name}')`)
+
+  it("go only into the signed-in user's own folder", async () => {
+    await put(ALICE, `${ALICE}/a.jpg`)
+    await denied(put(BOB, `${ALICE}/b.jpg`))
+    await denied(put(null, "public/c.jpg"))
+    // delete-account lists one folder, so nothing may hide in a deeper one.
+    await denied(put(ALICE, `${ALICE}/deep/d.jpg`))
+  })
+})
+
+describe("running it again", () => {
+  it("is safe, and applies a changed rule", async () => {
+    await db.exec(schemaSql(APP))
+    const locked = model(APP.collections.map((c) => (c.name === "wall" ? { ...c, access: "private" as const } : c)))
+    await db.exec(schemaSql(locked))
+    await denied(as(null, "insert into wall (title) values ('x')"))
+  }, 60_000)
+
+  it("converts a table from the proxied layout in place", async () => {
+    await db.exec(`create table app_c_notes (id text primary key, created_at timestamptz not null default now(), updated_at timestamptz, owner_id text, extra jsonb not null default '{}'::jsonb, title text);
+      insert into app_c_notes (id, owner_id, title) values ('seed-1', null, 'sample'), ('r1', '${ALICE}', 'hers'), ('r2', 'local-user', 'stray');`)
+    await db.exec(schemaSql(model([collection("notes", "private")]), "app_c_"))
+    expect(await as(ALICE, "select id from app_c_notes")).toEqual([{ id: "r1" }])
+    expect(await as(BOB, "select id from app_c_notes")).toEqual([])
+  }, 60_000)
+})

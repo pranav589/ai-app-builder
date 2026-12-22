@@ -3,8 +3,11 @@ import { generateDataTypes, normalizeDataModel } from "@app/shared/app-runtime/d
 import { fallbackThemes } from "@app/shared/app-runtime/theme"
 import type { AppPlan } from "@app/shared/agent/types"
 import type { Workspace } from "@app/shared/verify/types"
-import { apiClientFiles } from "@/lib/app-project/api-client"
-import { dataLayerFiles, describeDataLayer, describeExistingDataLayer, hookPath, missingAuthLayer, missingDataLayer, platformVersions, storePath, swapDataLayer } from "@/lib/app-project/data-layer"
+import { compileManifest } from "@app/shared/manifest/compile"
+import type { AppManifest } from "@app/shared/manifest/schema"
+import { supabaseClient } from "@/lib/app-backend/supabase/client"
+import { restClient } from "@/lib/app-project/rest-client"
+import { dataLayerFiles, type DataLayerMode, describeDataLayer, describeExistingDataLayer, hookPath, missingAuthLayer, missingDataLayer, platformVersions, storePath, swapDataLayer, upgradedHooks } from "@/lib/app-project/data-layer"
 import { PLATFORM_KIT_FILES } from "@/lib/app-project/platform-kits"
 import { platformFiles } from "@/lib/app-project/templates"
 import { policyGate } from "@/lib/verify/gates/policy"
@@ -85,8 +88,8 @@ export default function Feed() {
 `
 
 const base = () => platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, data)
-const workspace = (mode: "local" | "connected"): Workspace => ({
-  files: { ...base(), ...PLATFORM_KIT_FILES, ...(mode === "connected" ? apiClientFiles("p1", "https://x.test/api", "key") : {}), ...dataLayerFiles(data, mode, "p1"), "app/feed.tsx": SCREEN },
+const workspace = (mode: DataLayerMode): Workspace => ({
+  files: { ...base(), ...PLATFORM_KIT_FILES, ...(mode !== "local" ? mode.files({ appSlug: "p1", config: { API_URL: "https://x.test/api", APP_KEY: "key", SUPABASE_URL: "https://x.supabase.co", SUPABASE_PUBLISHABLE_KEY: "sb_publishable_x" } }) : {}), ...dataLayerFiles(data, mode, "p1"), "app/feed.tsx": SCREEN },
 })
 
 describe("dataLayerFiles", () => {
@@ -95,7 +98,7 @@ describe("dataLayerFiles", () => {
     expect(Object.keys(local).sort()).toEqual(
       [...data.collections.flatMap((c) => [hookPath(c), storePath(c)]), "hooks/useAuth.ts", "stores/useAuthStore.ts"].sort()
     )
-    expect(Object.keys(dataLayerFiles(data, "connected", "p1")).every((p) => p.startsWith("hooks/"))).toBe(true)
+    expect(Object.keys(dataLayerFiles(data, restClient, "p1")).every((p) => p.startsWith("hooks/"))).toBe(true)
   })
 
   it("names hooks after the collection, falling back when the singular is the same word", () => {
@@ -107,11 +110,11 @@ describe("dataLayerFiles", () => {
     const local = dataLayerFiles(data, "local", "p1")["hooks/usePosts.ts"]
     expect(local).toContain("likeCount: likesRows.filter((x) => x.post === r.id).length")
     expect(local).toContain("author_: profilesRows.find((x) => x.id === r.author) ?? null")
-    const connected = dataLayerFiles(data, "connected", "p1")["hooks/usePosts.ts"]
+    const connected = dataLayerFiles(data, restClient, "p1")["hooks/usePosts.ts"]
     expect(connected).toContain('"/collections/posts/query"')
     expect(connected).toContain('expand: ["author"]')
     // A like changes a post's count, so liking refetches posts.
-    expect(dataLayerFiles(data, "connected", "p1")["hooks/useLikes.ts"]).toContain('const REFETCH = ["likes","posts"]')
+    expect(dataLayerFiles(data, restClient, "p1")["hooks/useLikes.ts"]).toContain('const REFETCH = ["likes","posts"]')
   })
 
   it("gives a toggle only to a junction collection (one relation, unique per signed-in user)", () => {
@@ -122,7 +125,7 @@ describe("dataLayerFiles", () => {
 
   it("clears a field with null: a Patch type allows it, and the connected hook never sends undefined", () => {
     expect(generateDataTypes(data)).toContain("export type PostPatch = { [K in keyof PostInput]?: PostInput[K] | null }")
-    const connected = dataLayerFiles(data, "connected", "p1")["hooks/usePosts.ts"]
+    const connected = dataLayerFiles(data, restClient, "p1")["hooks/usePosts.ts"]
     expect(connected).toContain("sendable(v.patch)")
     expect(connected).toContain("v === undefined ? null : v")
     expect(dataLayerFiles(data, "local", "p1")["stores/usePostsStore.ts"]).toContain("update: (id: string, patch: PostPatch) => void")
@@ -137,9 +140,9 @@ describe("dataLayerFiles", () => {
 
   it("writes the same hooks whatever order the stored model's derived keys come back in (jsonb reorders them)", () => {
     const reordered = { ...data, collections: data.collections.map((c) => (c.derived ? { ...c, derived: Object.fromEntries(Object.entries(c.derived).reverse()) } : c)) }
-    for (const mode of ["local", "connected"] as const) expect(dataLayerFiles(reordered, mode, "p1")).toEqual(dataLayerFiles(data, mode, "p1"))
+    for (const mode of ["local", restClient] as const) expect(dataLayerFiles(reordered, mode, "p1")).toEqual(dataLayerFiles(data, mode, "p1"))
     const built = dataLayerFiles(data, "local", "p1")
-    expect(swapDataLayer(built, reordered, "connect", "p1")["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, "connected", "p1")["hooks/usePosts.ts"])
+    expect(swapDataLayer(built, reordered, "local", restClient, "p1")["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, restClient, "p1")["hooks/usePosts.ts"])
   })
 
   it("keeps each app's stored data apart", () => {
@@ -151,25 +154,65 @@ describe("dataLayerFiles", () => {
     expect(text).toContain('import { usePosts, usePost } from "@/hooks/usePosts"')
     expect(text).toContain("computed likeCount, liked")
     expect(text).toContain("toggle(id)")
+    expect(text).toContain("compare the id field (e.author === parent.id)")
   })
 })
 
 describe("generated files against the real type checker", () => {
-  for (const mode of ["local", "connected"] as const) {
-    it(`${mode}: a screen misusing the contract is rejected, so the check above is not vacuous`, async () => {
+  for (const [name, mode] of [["local", "local"], ["rest", restClient], ["supabase", supabaseClient("")]] as const) {
+    it(`${name}: a screen misusing the contract is rejected, so the check above is not vacuous`, async () => {
       const ws = workspace(mode)
       ws.files["app/feed.tsx"] = SCREEN.replace('create({ author: "p1", text: "new" })', 'create({ author: 1, text: "new" })').replace("item?.author_?.handle", "item?.author_?.nothing")
       const tc = await typecheckGate(ws, ["app/feed.tsx"])
       expect(tc.diagnostics.filter((d) => d.severity === "error").length).toBeGreaterThanOrEqual(2)
     })
 
-    it(`${mode}: the hooks and a screen using their whole contract type-check and pass the policy gate`, async () => {
+    it(`${name}: the hooks and a screen using their whole contract type-check and pass the policy gate`, async () => {
       const ws = workspace(mode)
-      const tc = await typecheckGate(ws, Object.keys(ws.files).filter((p) => p.startsWith("hooks/") || p.startsWith("stores/") || p === "app/feed.tsx"))
+      const tc = await typecheckGate(ws, Object.keys(ws.files).filter((p) => p.startsWith("hooks/") || p.startsWith("stores/") || p.startsWith("toast/") || p === "app/feed.tsx" || p === "app/_layout.tsx"))
       expect(tc.diagnostics.filter((d) => d.severity === "error").map((d) => `${d.file}: ${d.message}`)).toEqual([])
       expect(policyGate(ws, undefined).diagnostics.filter((d) => d.severity === "error")).toEqual([])
     })
+
+    it(`${name}: the launch redirect that reads the account hook type-checks`, async () => {
+      const ws = workspace(mode)
+      const manifest: AppManifest = {
+        schemaVersion: 1,
+        app: { name: "Pulse", slug: "pulse" },
+        screens: { feed: { title: "Feed", presentation: "stack" }, "sign-in": { title: "Sign in", presentation: "stack" } },
+        navigation: { tabs: [], initial: "feed" },
+        collections: {},
+        allowedPackages: [],
+      }
+      ws.files["app/sign-in.tsx"] = "export default function SignIn() {\n  return null\n}\n"
+      ws.files["app/index.tsx"] = compileManifest(manifest, { files: ws.files, queryClientModule: mode === "local" ? undefined : mode.queryClientModule })["app/index.tsx"]
+      expect(ws.files["app/index.tsx"]).toContain("useAuth()")
+      const tc = await typecheckGate(ws, ["app/index.tsx"])
+      expect(tc.diagnostics.filter((d) => d.severity === "error").map((d) => `${d.file}: ${d.message}`)).toEqual([])
+    })
   }
+})
+
+describe("supabase hooks", () => {
+  const files = dataLayerFiles(data, supabaseClient(""), "p1")
+
+  it("read the table directly, with the app's field names, embedded parents and computed fields", () => {
+    const posts = files["hooks/usePosts.ts"]
+    expect(posts).toContain('const TABLE = "posts"')
+    expect(posts).toContain("ownerId:owner_id")
+    expect(posts).toContain("author_:profiles!author(")
+    expect(posts).toContain("likeCount")
+    expect(files["hooks/useAuth.ts"]).toContain('supabase.functions.invoke("delete-account")')
+  })
+
+  it("keep the old table names for an app moved from the server layout", () => {
+    expect(dataLayerFiles(data, supabaseClient("app_c_"), "p1")["hooks/usePosts.ts"]).toContain('const TABLE = "app_c_posts"')
+  })
+
+  it("replace untouched server-backed hooks on a move", () => {
+    const moved = swapDataLayer(dataLayerFiles(data, restClient, "p1"), data, restClient, supabaseClient("app_c_"), "p1")
+    expect(moved).toEqual(dataLayerFiles(data, supabaseClient("app_c_"), "p1"))
+  })
 })
 
 describe("the account hook", () => {
@@ -178,28 +221,28 @@ describe("the account hook", () => {
   it("is written only for an app with sign-in (collections with access rules)", () => {
     expect(dataLayerFiles(data, "local", "p1")).toHaveProperty(["hooks/useAuth.ts"])
     expect(dataLayerFiles(data, "local", "p1")).toHaveProperty(["stores/useAuthStore.ts"])
-    expect(dataLayerFiles(data, "connected", "p1")).toHaveProperty(["hooks/useAuth.ts"])
-    expect(dataLayerFiles(data, "connected", "p1")).not.toHaveProperty(["stores/useAuthStore.ts"])
+    expect(dataLayerFiles(data, restClient, "p1")).toHaveProperty(["hooks/useAuth.ts"])
+    expect(dataLayerFiles(data, restClient, "p1")).not.toHaveProperty(["stores/useAuthStore.ts"])
     expect(Object.keys(dataLayerFiles(noAccounts, "local", "p1")).filter((k) => k.includes("Auth"))).toEqual([])
   })
 
   it("signs in locally as the owner the stores stamp, and calls the auth routes once connected", () => {
     expect(dataLayerFiles(data, "local", "p1")["hooks/useAuth.ts"]).toContain('id: "local-user"')
-    const connected = dataLayerFiles(data, "connected", "p1")["hooks/useAuth.ts"]
+    const connected = dataLayerFiles(data, restClient, "p1")["hooks/useAuth.ts"]
     for (const route of ['"/auth/me"', '"/auth/sign-in"', '"/auth/sign-up"', '"/auth/sign-out"']) expect(connected).toContain(route)
     expect(connected).toContain('api.delete("/auth/me")')
   })
 
   it("gives both account hooks the same deleteAccount, so screens are written once", () => {
-    for (const mode of ["local", "connected"] as const) expect(dataLayerFiles(data, mode, "p1")["hooks/useAuth.ts"]).toContain("deleteAccount")
+    for (const mode of ["local", restClient] as const) expect(dataLayerFiles(data, mode, "p1")["hooks/useAuth.ts"]).toContain("deleteAccount")
   })
 
   it("swaps on connect like any untouched hook, drops its store, and swaps back exactly", () => {
     const local = dataLayerFiles(data, "local", "p1")
-    const connected = swapDataLayer(local, data, "connect", "p1")
-    expect(connected["hooks/useAuth.ts"]).toBe(dataLayerFiles(data, "connected", "p1")["hooks/useAuth.ts"])
+    const connected = swapDataLayer(local, data, "local", restClient, "p1")
+    expect(connected["hooks/useAuth.ts"]).toBe(dataLayerFiles(data, restClient, "p1")["hooks/useAuth.ts"])
     expect(connected).not.toHaveProperty(["stores/useAuthStore.ts"])
-    expect(swapDataLayer(connected, data, "disconnect", "p1")).toEqual(local)
+    expect(swapDataLayer(connected, data, restClient, "local", "p1")).toEqual(local)
   })
 
   it("is described to the model only when the app has it", () => {
@@ -210,7 +253,7 @@ describe("the account hook", () => {
 
   it("is added on the next edit to an app built before it existed, in the app's current mode", () => {
     const old = { "hooks/usePosts.ts": "x" }
-    expect(Object.keys(missingAuthLayer(old, data, "connected", "p1"))).toEqual(["hooks/useAuth.ts"])
+    expect(Object.keys(missingAuthLayer(old, data, restClient, "p1"))).toEqual(["hooks/useAuth.ts"])
     expect(Object.keys(missingAuthLayer(old, data, "local", "p1")).sort()).toEqual(["hooks/useAuth.ts", "stores/useAuthStore.ts"])
     expect(missingAuthLayer({ ...old, "hooks/useAuth.ts": "// edited" }, data, "local", "p1")).toEqual({})
     expect(missingAuthLayer({ "stores/useTasksStore.ts": "// old" }, data, "local", "p1")).toEqual({})
@@ -223,7 +266,7 @@ describe("platformVersions", () => {
     const local = platformVersions(["hooks/usePosts.ts", "hooks/useAuth.ts"], data, "local", "p1")
     expect(Object.keys(local).sort()).toEqual(["hooks/useAuth.ts", "hooks/usePosts.ts", "stores/useAuthStore.ts", "stores/usePostsStore.ts"])
     expect(local["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, "local", "p1")["hooks/usePosts.ts"])
-    expect(Object.keys(platformVersions(["hooks/usePosts.ts", "app/feed.tsx"], data, "connected", "p1"))).toEqual(["hooks/usePosts.ts"])
+    expect(Object.keys(platformVersions(["hooks/usePosts.ts", "app/feed.tsx"], data, restClient, "p1"))).toEqual(["hooks/usePosts.ts"])
   })
 })
 
@@ -250,25 +293,54 @@ describe("swapDataLayer", () => {
   const local = dataLayerFiles(data, "local", "p1")
 
   it("swaps every untouched hook to the connected version and drops the stores, and swaps back to exactly what it was", () => {
-    const connected = swapDataLayer(local, data, "connect", "p1")
-    expect(connected).toEqual(dataLayerFiles(data, "connected", "p1"))
-    expect(swapDataLayer(connected, data, "disconnect", "p1")).toEqual(local)
+    const connected = swapDataLayer(local, data, "local", restClient, "p1")
+    expect(connected).toEqual(dataLayerFiles(data, restClient, "p1"))
+    expect(swapDataLayer(connected, data, restClient, "local", "p1")).toEqual(local)
   })
 
   it("leaves an edited hook for the model, and keeps a store that hook still imports", () => {
     const files = { ...local, "hooks/usePosts.ts": `${local["hooks/usePosts.ts"]}
 export const pinned = 1
 ` }
-    const out = swapDataLayer(files, data, "connect", "p1")
+    const out = swapDataLayer(files, data, "local", restClient, "p1")
     expect(out["hooks/usePosts.ts"]).toBe(files["hooks/usePosts.ts"])
-    expect(out["hooks/useLikes.ts"]).toBe(dataLayerFiles(data, "connected", "p1")["hooks/useLikes.ts"])
+    expect(out["hooks/useLikes.ts"]).toBe(dataLayerFiles(data, restClient, "p1")["hooks/useLikes.ts"])
     // usePosts reads the likes and profiles stores to count and embed, so those stay until it is converted.
     expect(out["stores/useLikesStore.ts"]).toBeDefined()
     expect(out["stores/useProfilesStore.ts"]).toBeDefined()
   })
 
   it("ignores a collection with no hook file", () => {
-    expect(swapDataLayer({}, data, "connect", "p1")).toEqual({})
+    expect(swapDataLayer({}, data, "local", restClient, "p1")).toEqual({})
+  })
+})
+
+describe("messages after a write", () => {
+  const modes = [["local", "local"], ["rest", restClient], ["supabase", supabaseClient("")]] as const
+
+  it("says what was added, updated or deleted in every mode, and only errors for a junction", () => {
+    for (const [, mode] of modes) {
+      const files = dataLayerFiles(data, mode, "p1")
+      for (const text of ["Habit log added", "Habit log updated", "Habit log deleted"]) expect(files["hooks/useHabitLogs.ts"]).toContain(text)
+      expect(files["hooks/useLikes.ts"]).not.toContain("Like added")
+      if (mode !== "local") expect(files["hooks/useLikes.ts"]).toContain("toast.error(e.message)")
+    }
+  })
+
+  it("brings an untouched older hook up to date, leaves an edited one, and still swaps an older one", () => {
+    for (const [, mode] of modes) {
+      const older = dataLayerFiles(data, mode, "p1", false)
+      expect(older["hooks/usePosts.ts"]).not.toContain("@/toast")
+      const edited = `${older["hooks/useLikes.ts"]}\n// mine\n`
+      const out = upgradedHooks({ ...older, "hooks/useLikes.ts": edited }, data, mode, "p1")
+      expect(out["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, mode, "p1")["hooks/usePosts.ts"])
+      expect(out["hooks/useLikes.ts"]).toBeUndefined()
+    }
+    const older = dataLayerFiles(data, "local", "p1", false)
+    expect(swapDataLayer(older, data, "local", restClient, "p1")["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, restClient, "p1")["hooks/usePosts.ts"])
+    // Repairing a connection starts from the client the hooks already use.
+    const connected = dataLayerFiles(data, restClient, "p1", false)
+    expect(swapDataLayer(connected, data, "local", restClient, "p1")["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, restClient, "p1")["hooks/usePosts.ts"])
   })
 })
 

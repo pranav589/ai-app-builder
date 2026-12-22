@@ -14,7 +14,8 @@ import type { EditRequest } from "./protocol"
 import type { LiveRun } from "./registry"
 import { checkRequestedApis } from "./api-gate"
 import { logTiming } from "../timing"
-import { withUsageContext } from "../usage/context"
+import { reportError } from "../ops/monitoring"
+import { nothingWaived, withUsageContext } from "../usage/context"
 import { refreshDeviceBuild } from "../device/device.service"
 import { chargeRun, freeRepairCount } from "../credits/credits.service"
 
@@ -47,10 +48,12 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
   let ok = true
   let failure: string | undefined
   const t0 = Date.now()
+  // Filled by whatever fails along the way (usage/context.ts).
+  const waived = nothingWaived()
   const step = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
     const s = Date.now()
     try {
-      return await withUsageContext({ runId, projectId, step: name }, fn)
+      return await withUsageContext({ runId, projectId, step: name, waived }, fn)
     } finally {
       logTiming(projectId, name, Date.now() - s)
     }
@@ -58,7 +61,6 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
 
   try {
     if (input.task === "backend") {
-      // Runs queued before providers were pluggable carry no provider: they were CloudHike's.
       const provider = getProvider(input.provider ?? DEFAULT_BACKEND_PROVIDER)
       await step("backend-provision", () => provider.provision(run, projectId, input.userId!, parseServices(provider.id, input.services)))
     } else if (input.task === "plan") {
@@ -70,7 +72,7 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
       // that failed are known, and leaving it to the model to call a tool once left the chat saying "rebuilding" with nothing rebuilt.
       let handled: boolean
       if (await step("retry-check", () => retryRequested(projectId))) {
-        await step("generation", () => generate(run, projectId))
+        await step("generation", () => runGeneration(run, projectId))
         handled = true
       } else ({ handled } = await step("router", () => routeMessage(run, projectId)))
       if (!handled) {
@@ -88,25 +90,26 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
           .where(and(eq(messages.projectId, projectId), eq(messages.sender, "assistant")))
           .limit(1)
         const { approved, edit } = await step("planning", () => runPlanning(run, projectId, { first: hasAssistant.length === 0, apiSamples: api.samples }))
-        if (approved) await step("generation", () => generate(run, projectId))
+        if (approved) await step("generation", () => runGeneration(run, projectId))
         // Changes to built screens skip the plan and the full build.
         else if (edit) {
           const { needsPlan } = await step("edit", () => dispatchEdit(run, projectId, edit, { escalate: true }))
           // It needed a new screen after all: plan it (once), then build just that.
           if (needsPlan) {
             const again = await step("planning-retry", () => runPlanning(run, projectId, { first: false, nudge: NEW_SCREEN_NUDGE, apiSamples: api.samples }))
-            if (again.approved) await step("generation", () => generate(run, projectId))
+            if (again.approved) await step("generation", () => runGeneration(run, projectId))
             else if (again.edit) await step("edit", () => dispatchEdit(run, projectId, again.edit!))
           }
         }
       }
     } else {
-      await step("generation", () => generate(run, projectId))
+      await step("generation", () => runGeneration(run, projectId))
     }
   } catch (e) {
     ok = false
     failure = e instanceof Error ? e.message : String(e)
     console.error("agent run failed", projectId, runId, e)
+    reportError(e)
     const fallback = await fallbackPhase(projectId, input.task).catch((): AgentPhase => "draft")
     await setPhase(projectId, fallback).catch(() => {})
     run.emit({ type: "phase", phase: fallback })
@@ -115,11 +118,18 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
     release()
     // Free the project before "done" reaches the browser, so its next message is accepted.
     await finishRun(runId, ok ? "succeeded" : "failed", failure).catch((e) => console.error("finishing agent run failed", runId, e))
-    // Charged before "done" so the browser's balance refresh sees the charge. Only a run that worked is billed.
-    const used = ok ? await chargeRun(runId, projectId).catch((e) => (console.error("charging credits failed", runId, e), 0)) : 0
+    // Builds and edits alike can change the data model or its access rules; a connected database follows.
+    if (ok) {
+      const t = Date.now()
+      await syncBackendSchema(projectId)
+      logTiming(projectId, "sync-backend-schema", Date.now() - t)
+    }
+    // Charged before "done" so the browser's balance refresh sees the charge. Only work that succeeded is billed.
+    const used = ok ? await chargeRun(runId, projectId, waived).catch((e) => (console.error("charging credits failed", runId, e), reportError(e), 0)) : 0
     // Shown so the user sees what the "repairs are free" promise saved them.
     const freeRepairs = ok ? await freeRepairCount(runId).catch(() => 0) : 0
-    if (used || freeRepairs) run.emit({ type: "credits", used, freeRepairs })
+    const failedWork = ok && (waived.all || waived.screens.size > 0)
+    if (used || freeRepairs || failedWork) run.emit({ type: "credits", used, freeRepairs, ...(failedWork && { failedWork }) })
     run.emit({ type: "done" })
     await run.close()
     logTiming(projectId, `run total (task=${input.task} action=${input.action})`, Date.now() - t0, ok ? "ok" : "failed")
@@ -128,13 +138,6 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
   return { taken: true, ok }
 }
 
-/** A build, then the connected backend's tables for any new collections. */
-async function generate(run: Parameters<typeof runGeneration>[0], projectId: string) {
-  await runGeneration(run, projectId)
-  const t = Date.now()
-  await syncBackendSchema(projectId)
-  logTiming(projectId, "sync-backend-schema", Date.now() - t)
-}
 
 /** The latest message only asks for another go, and the app has screens that failed to build or the message names the whole app (and a plan to build from). */
 async function retryRequested(projectId: string): Promise<boolean> {

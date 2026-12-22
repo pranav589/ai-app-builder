@@ -412,7 +412,8 @@ the gate that caught most of the POC's real bugs.
    (missing name); 2305, 2614, 2724 (missing export); 2307 (missing module); 2322, 2741, 2769
    (props and assignment, including JSX props); 2345, 2554, 2555 (wrong arguments); 2339
    (property doesn't exist); 18047, 18048 (possibly null/undefined); 2786 (not a valid JSX
-   component). Put the list in one constant. In the report, list the warning codes that
+   component); 2367 (a comparison that can never be true, added 2026-12-12:
+   generated screens compared an expanded relation `trip_` to an id and showed empty lists). Put the list in one constant. In the report, list the warning codes that
    appear most on the fixtures so the user can decide to promote them later.
 5. Pipeline: add `tsc` after `policy`. `undefinedNames` from `analyze.ts` is no longer used by
    the verified engine. `autoImport` still runs as a pre-pass for now, but log each time it

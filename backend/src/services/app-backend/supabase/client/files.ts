@@ -1,0 +1,114 @@
+// The files a Supabase app talks to its project with, following Supabase's Expo guide: one client holding only the
+// publishable key, with the session kept in AsyncStorage. Row level security (../schema-sql.ts) is what protects
+// the data, so nothing here is secret.
+
+import { BUCKET } from "../schema-sql"
+
+export const SUPABASE_PATH = "lib/supabase.ts"
+export const SUPABASE_CONFIG_PATH = "lib/supabase-config.ts"
+
+export const configSource = (url: string, key: string) => `// The Supabase project this app uses. Both values are public by design: row level security decides what each
+// visitor may read and write. Override them with a .env file to point the app at another project.
+export const SUPABASE_URL: string = process.env.EXPO_PUBLIC_SUPABASE_URL || ${JSON.stringify(url)}
+export const SUPABASE_PUBLISHABLE_KEY: string = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY || ${JSON.stringify(key)}
+`
+
+export const CLIENT_SOURCE = `// Platform module: this app's Supabase client. Import it, never rewrite it.
+import AsyncStorage from "@react-native-async-storage/async-storage"
+import { createClient } from "@supabase/supabase-js"
+import { QueryClient } from "@tanstack/react-query"
+import { AppState } from "react-native"
+import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "./supabase-config"
+
+export const queryClient = new QueryClient()
+
+export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+  auth: { storage: AsyncStorage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
+})
+
+// Sessions are only refreshed while the app is on screen.
+AppState.addEventListener("change", (state) => {
+  if (state === "active") void supabase.auth.startAutoRefresh()
+  else void supabase.auth.stopAutoRefresh()
+})
+
+// However the session ends (signing out, or Supabase rejecting it), nothing the last person loaded stays for the next.
+// Deferred: a listener must not call back into the client while it is still notifying.
+supabase.auth.onAuthStateChange((event) => {
+  if (event === "SIGNED_OUT") setTimeout(() => {
+    queryClient.setQueryData(["auth"], null)
+    void queryClient.resetQueries({ predicate: (q) => q.queryKey[0] !== "auth" })
+  }, 0)
+  else if (event === "TOKEN_REFRESHED") setTimeout(() => void queryClient.invalidateQueries({ queryKey: ["auth"] }), 0)
+})
+
+/** Throws a request's error with a message fit to show. */
+export function check<R extends { data: unknown; error: { message: string; code?: string } | null }>(result: R): Extract<R, { error: null }>["data"] {
+  const { data, error } = result
+  if (!error) return data
+  if (error.code === "23505") throw new Error("That already exists.")
+  if (error.code === "23503" || error.code === "23001") throw new Error("Other items still use this, or it refers to one that no longer exists.")
+  if (error.code === "42501") throw new Error("You can't do that.")
+  throw new Error(error.message)
+}
+
+export async function currentUserId(): Promise<string | null> {
+  return (await supabase.auth.getSession()).data.session?.user.id ?? null
+}
+
+// Specific enough that text someone typed ("data: 5 items") isn't taken for a file.
+const LOCAL_FILE = /^((file|content|ph):\\/\\/|blob:(https?:|null)|data:[\\w.+-]+\\/[\\w.+-]+[;,])/
+
+/**
+ * What a file really is, from its first bytes. A record can come from another person, so a "photo" in it may point at
+ * any file on this phone: only real images and PDFs are ever uploaded.
+ */
+function kindOf(body: ArrayBuffer): { type: string; extension: string } | null {
+  const head = String.fromCharCode(...new Uint8Array(body.slice(0, 12)))
+  if (head.startsWith("\\xff\\xd8\\xff")) return { type: "image/jpeg", extension: "jpg" }
+  if (head.startsWith("\\x89PNG")) return { type: "image/png", extension: "png" }
+  if (head.startsWith("GIF8")) return { type: "image/gif", extension: "gif" }
+  if (head.startsWith("RIFF") && head.slice(8) === "WEBP") return { type: "image/webp", extension: "webp" }
+  if (head.slice(4, 8) === "ftyp" && /^(hei|hev|mif1|msf1)/.test(head.slice(8))) return { type: "image/heic", extension: "heic" }
+  if (head.startsWith("%PDF")) return { type: "application/pdf", extension: "pdf" }
+  return null
+}
+
+const token = () => Math.random().toString(36).slice(2, 12)
+
+// Not fetch: Expo's can't open a picked file inside Expo Go on Android, where the path has escaped characters.
+// React Native reads local files only as a blob.
+function read(uri: string): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const failed = () => reject(new Error("Couldn't read that photo. Pick it again."))
+    const request = new XMLHttpRequest()
+    request.responseType = "blob"
+    request.onerror = failed
+    request.onload = () => {
+      const reader = new FileReader()
+      reader.onerror = failed
+      reader.onload = () => resolve(reader.result as ArrayBuffer)
+      reader.readAsArrayBuffer(request.response as Blob)
+    }
+    request.open("GET", uri)
+    request.send()
+  })
+}
+
+/** Uploads a picked file into the signed-in user's folder and answers its public link. */
+export async function upload(uri: string): Promise<string> {
+  const body = await read(uri)
+  const kind = kindOf(body)
+  if (!kind) throw new Error("Only photos and PDFs can be uploaded.")
+  const path = \`\${(await currentUserId()) ?? "public"}/\${Date.now().toString(36)}-\${token()}\${token()}.\${kind.extension}\`
+  check(await supabase.storage.from(${JSON.stringify(BUCKET)}).upload(path, body, { contentType: kind.type }))
+  return supabase.storage.from(${JSON.stringify(BUCKET)}).getPublicUrl(path).data.publicUrl
+}
+
+/** A record ready to save: a photo picked on this device is uploaded first, or only this phone could open it. */
+export async function withUploads<T extends Record<string, unknown>>(row: T): Promise<T> {
+  const out: Record<string, unknown> = { ...row }
+  for (const [key, value] of Object.entries(out)) if (typeof value === "string" && LOCAL_FILE.test(value)) out[key] = await upload(value)
+  return out as T
+}
+`

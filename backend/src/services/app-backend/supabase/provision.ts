@@ -4,12 +4,13 @@ import type { LiveRun } from "@/lib/agent/registry"
 import type { BackendService } from "@app/shared/app-backend/providers"
 import { readEnv } from "../app-backend"
 import type { AppEnv } from "../contract"
-import { syncSchema } from "../postgres-data/data"
 import { ProvisionError, runProvisionSession } from "../provision-session"
 import { regionGroup } from "./config"
+import { DELETE_ACCOUNT, DELETE_ACCOUNT_SOURCE } from "./delete-account"
 import { getAccessToken, markRevoked } from "./connect"
-import { enableAutoconfirm, createProject, getApiKeys, getPooler, getProject, listOrganizations, SupabaseApiError, SupabaseRevokedError } from "./management"
+import { deployFunction, enableAutoconfirm, createProject, getApiKeys, getPooler, getProject, listOrganizations, SupabaseApiError, SupabaseRevokedError } from "./management"
 import { ensureBucket } from "./storage"
+import { schemaHash, syncSchema } from "./sync"
 
 // Sets up a Supabase project for an app through the Management API: no AI
 // involved, the steps are fixed. The database password is only known at
@@ -44,6 +45,7 @@ async function buildEnv(token: string, ref: string, password: string): Promise<A
     DATABASE_URL: url(6543),
     DIRECT_URL: url(5432),
     SUPABASE_URL: `https://${ref}.supabase.co`,
+    ...(keys.publishable ? { SUPABASE_PUBLISHABLE_KEY: keys.publishable } : {}),
     SUPABASE_ANON_KEY: keys.anon,
     SUPABASE_SERVICE_ROLE_KEY: keys.serviceRole,
     DB_PASSWORD: password,
@@ -57,7 +59,7 @@ export async function runBackendSetup(run: LiveRun, projectId: string, userId: s
     run,
     projectId,
     services,
-    syncSchema,
+    provider: { syncSchema, schemaHash },
     setup: async ({ appName, previous, say, remember }) => {
       const token = await getAccessToken(userId)
       if (!token) throw new ProvisionError("I couldn't reach your Supabase account. Connect it again from **Connect Backend**, then I'll finish the setup.", true)
@@ -86,6 +88,11 @@ export async function runBackendSetup(run: LiveRun, projectId: string, userId: s
         say("Setting up sign-in and file storage")
         await enableAutoconfirm(token, ref)
         await ensureBucket(env)
+        await deployFunction(token, ref, DELETE_ACCOUNT, DELETE_ACCOUNT_SOURCE).catch((e) => {
+          // The rest of the backend works without it, and connecting again retries.
+          console.error("deploying the delete-account function failed", ref, e)
+          say("Account deletion couldn't be set up. Connect Supabase again to allow it, then retry.")
+        })
         return { externalProjectId: ref, externalProjectName: name, env }
       } catch (e) {
         if (e instanceof SupabaseRevokedError) {

@@ -3,16 +3,21 @@ import {
   getDeviceBuildStatus,
   stopDeviceBuild,
   getMetroLaneStatus,
+  getOpenPage,
   getPublicDeviceManifest,
   liveMetroPort,
+  resumeLivePreview,
   startMetroLane,
   stopMetroLane,
   triggerDeviceBuild,
 } from "../services/device/device.service"
+import { connectedPhone } from "../services/device/phones"
 import { clearDeviceErrors, listDeviceErrors, parseReport, recordDeviceError } from "../services/device/errors"
 import { logTiming } from "@/lib/timing"
 import { isPhoneMetroPath, proxyToMetro } from "../services/device/metro-proxy"
-import type { DeviceManifestPlatform } from "../services/device/manifest"
+import { encodeManifest, type DeviceManifestPlatform } from "../services/device/manifest"
+import { openPageHtml } from "../services/device/open-page"
+import { tendrilAppDownloadUrl } from "../services/device/tendril-app"
 
 function parsePlatform(req: Request): DeviceManifestPlatform {
   const header = String(req.headers["expo-platform"] || req.headers["exponent-platform"] || "").toLowerCase()
@@ -76,6 +81,19 @@ export async function getDeviceBuild(req: Request, res: Response, next: NextFunc
   }
 }
 
+export async function postLivePreview(req: Request, res: Response, next: NextFunction) {
+  try {
+    const status = await resumeLivePreview(req.user!.id, String(req.params.projectId || ""), req.headers.host)
+    if (!status) {
+      res.status(404).json({ error: "Project not found." })
+      return
+    }
+    res.json(status)
+  } catch (err) {
+    next(err)
+  }
+}
+
 export async function postDeviceBuild(req: Request, res: Response, next: NextFunction) {
   try {
     const projectId = String(req.params.projectId || "")
@@ -95,18 +113,44 @@ export async function getManifest(req: Request, res: Response, next: NextFunctio
   try {
     const projectId = String(req.params.projectId || "")
     const platform = parsePlatform(req)
-    const manifest = await getPublicDeviceManifest(projectId, platform, req.headers.host)
-    if (!manifest) {
+    const found = await getPublicDeviceManifest(projectId, platform, req.headers.host)
+    if (!found) {
       res.status(404).send("Not found.")
       return
     }
 
-    logTiming(projectId, `device-manifest ${platform}`, 0, `live=${manifest.live}`)
+    logTiming(projectId, `device-manifest ${platform}`, 0, `live=${found.live}`)
+    const { contentType, body } = encodeManifest(found.manifest, req.headers.accept)
     res.setHeader("expo-protocol-version", "0")
     res.setHeader("expo-sfv-version", "0")
     res.setHeader("cache-control", "private, max-age=0")
-    res.setHeader("content-type", manifest.contentType)
-    res.send(Buffer.from(manifest.body))
+    res.setHeader("content-type", contentType)
+    res.send(body)
+  } catch (err) {
+    next(err)
+  }
+}
+
+/** The page the QR code opens for an app Expo Go can't run. Public like the manifest it leads to. */
+export async function getOpen(req: Request, res: Response, next: NextFunction) {
+  try {
+    const page = await getOpenPage(String(req.params.projectId || ""), req.headers.host)
+    if (!page) {
+      res.status(404).type("text/plain").send("Not found.")
+      return
+    }
+    res.setHeader("cache-control", "no-store")
+    res.type("html").send(openPageHtml({ ...page, missing: "missing" in req.query, iphone: /iPhone|iPad/.test(String(req.headers["user-agent"])) }))
+  } catch (err) {
+    next(err)
+  }
+}
+
+/** Always the current Tendril app, so the link never changes. */
+export async function getTendrilApp(_req: Request, res: Response, next: NextFunction) {
+  try {
+    res.setHeader("cache-control", "no-store")
+    res.redirect(await tendrilAppDownloadUrl())
   } catch (err) {
     next(err)
   }
@@ -124,6 +168,11 @@ export async function postDeviceError(req: Request, res: Response, next: NextFun
   } catch (err) {
     next(err)
   }
+}
+
+/** The phone that has the project open right now, or null: the preview offers its size. */
+export function getDevicePhone(req: Request, res: Response) {
+  res.json({ phone: connectedPhone(req.project!.id) })
 }
 
 export async function getDeviceErrors(req: Request, res: Response, next: NextFunction) {

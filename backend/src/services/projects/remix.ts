@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm"
 import { db, projects } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { commitSnapshot } from "../versions/store"
+import { withoutBackend } from "../app-backend/detach"
 
 /**
  * Copies a public project's app (screens, data model, themes, code) into a new
@@ -19,10 +20,10 @@ export async function remixPublicProject(slug: string, userId: string): Promise<
     .limit(1)
   if (!source) return null
 
-  const doc = readAppDoc(source.previewScreens)
-  if (doc.screens.length === 0) return null
+  if (readAppDoc(source.previewScreens).screens.length === 0) return null
 
   const projectId = `proj-${Date.now()}-${randomBytes(3).toString("hex")}`
+  const doc = readAppDoc(withoutBackend(source.previewScreens, projectId))
   // The doc goes in through commitSnapshot (not this insert) so the remix starts
   // with a real version 1 instead of a head with no history behind it.
   await db.insert(projects).values({

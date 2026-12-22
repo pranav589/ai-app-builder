@@ -13,7 +13,8 @@ vi.mock("@/db", async (orig) => ({
 const { app } = await import("../../index")
 
 const auth = { Authorization: "Bearer token" }
-const project = { id: "p1", name: "App", currentVersion: 3, previewScreens: null }
+const builtScreens = [{ id: "home", name: "Home", state: "ready", path: "app/home.tsx", code: "export default function Home() { return null }" }]
+const project = { id: "p1", name: "App", currentVersion: 3, previewScreens: builtScreens }
 
 beforeEach(() => {
   m.limit.mockReset()
@@ -30,6 +31,14 @@ describe("/api/projects/:id/device-build", () => {
     expect(res.status).toBe(200)
     expect(res.body).toMatchObject({ status: "building", stale: false, live: expect.any(Boolean), manifestUrl: null })
     expect(m.startDeviceBuild).toHaveBeenCalledWith(expect.objectContaining({ projectId: "p1", userId: "u1", currentVersion: 3 }))
+  })
+
+  it("POST refuses to build before any screen exists, with a message the dialog can show as is", async () => {
+    m.limit.mockResolvedValueOnce([{ ...project, previewScreens: null }])
+    const res = await request(app).post("/api/projects/p1/device-build").set(auth).send()
+    expect(res.status).toBe(409)
+    expect(res.body.error).toMatch(/no screens yet/i)
+    expect(m.startDeviceBuild).not.toHaveBeenCalled()
   })
 
   it("GET reports status none when no build exists yet", async () => {

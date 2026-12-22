@@ -10,14 +10,19 @@ import { undefinedNames } from "@/lib/app-project/analyze"
 import { applyHunks } from "@/lib/app-project/patch"
 import { ICONS } from "@app/shared/app-project/icons"
 import { platformFiles } from "@/lib/app-project/templates"
-import { describeExistingDataLayer, missingDataLayer } from "@/lib/app-project/data-layer"
+import { describeExistingDataLayer, missingDataLayer, upgradedHooks } from "@/lib/app-project/data-layer"
+import { designStyleSource, STYLE_PATH } from "@/lib/app-project/design-style"
 import { PLATFORM_KIT_FILES } from "@/lib/app-project/platform-kits"
-import { withApiClientDeps } from "@/lib/app-project/api-client"
+import { backendClientFiles } from "@/lib/app-backend/client-config"
+import { appClientFor } from "@/lib/app-backend/clients"
+import { withDependencies } from "@/lib/app-project/api-client"
 import { compileManifest } from "@app/shared/manifest/compile"
 import { syncManifest } from "@app/shared/manifest/migrate"
+import { withFittedNotify } from "@app/shared/manifest/push"
 import { coderAdapter } from "@/lib/verify/coder"
 import { MAX_REPAIRS, runChange, type ModelAdapter } from "@/lib/verify/run"
 import { verifiedNewScreenPrompt } from "@/lib/verify/prompts"
+import { typecheckGate } from "@/lib/verify/gates/typecheck"
 import { toolCallsToFileMap, type ToolCallLog } from "@/lib/verify/tools"
 import { commitSnapshot } from "@/lib/versions/store"
 import { getAgents, heartbeat, runWithTools } from "./agents"
@@ -47,7 +52,7 @@ import type { AppPlan, BuildProgress, GeneratedScreen } from "@app/shared/agent/
 import { emitAttempts, verifyDebugFail } from "./verify-glue"
 import { apiSamplesFor } from "../api-probe/sample"
 import { logTiming } from "../timing"
-import { withUsageContext } from "../usage/context"
+import { settleScreen, waiveRun, withUsageContext } from "../usage/context"
 
 // ---------------------------------------------------------------- foundation
 
@@ -72,9 +77,11 @@ async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart,
  * current), and `seeded`: the same model once a second call has written the
  * full seed records. Screens only need the schema to start writing, so they
  * don't wait for the seeds. Never fails: a broken schema answer falls back to
- * an empty data model, a broken seeds answer to the one example record each.
+ * an empty data model, a broken seeds answer to the one example record each. A
+ * fallback is stored without a hash, so the next build asks again instead of
+ * keeping it (a gateway outage or an empty AI wallet must not stick).
  */
-async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null): Promise<{ data: DataModel; motion?: MotionLevel; seeded: Promise<DataModel> }> {
+export async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null): Promise<{ data: DataModel; motion?: MotionLevel; seeded: Promise<DataModel> }> {
   const dHash = dataHash(plan)
   let data: DataModel
   let motion: MotionLevel | undefined
@@ -82,8 +89,9 @@ async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: st
     data = doc.data
   } else {
     const parsed = await foundationCall(run, plan, "schema", designDoc, doc.data)
-    const fresh = parsed?.data ? withAccountFeaturesIfSignIn(plan, normalizeDataModel(parsed.data, dHash)) : emptyDataModel(dHash)
-    data = doc.data ? mergeDataModels(doc.data, fresh, dHash) : fresh
+    const hash = parsed?.data ? dHash : ""
+    const fresh = parsed?.data ? withAccountFeaturesIfSignIn(plan, normalizeDataModel(parsed.data, hash)) : emptyDataModel(hash)
+    data = doc.data ? mergeDataModels(doc.data, fresh, hash) : fresh
     motion = parsed?.motion ? asMotionLevel(parsed.motion) : undefined
   }
   // Collections still on a single example record (just written, or left so
@@ -98,15 +106,15 @@ async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: st
 /**
  * The theme package. Kept when the design is unchanged (a plan tweak that
  * doesn't touch the design keeps the creator's chosen theme). Never fails:
- * falls back to themes derived from the plan.
+ * falls back to themes derived from the plan, without a hash (see buildData).
  */
-async function buildThemes(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null): Promise<ThemePackage> {
+export async function buildThemes(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null): Promise<ThemePackage> {
   const tHash = themeHash(plan)
   if (doc.themes?.hash === tHash && doc.themes.themes.length) return doc.themes
   const parsed = await foundationCall(run, plan, "themes", designDoc)
   const list = parsed?.themes ? normalizeThemes(parsed.themes, plan) : fallbackThemes(plan)
   const keep = doc.themes?.activeId
-  return { themes: list, activeId: list.some((t) => t.id === keep) ? keep! : list[0].id, hash: tHash, motion: parsed?.motion ? asMotionLevel(parsed.motion) : undefined }
+  return { themes: list, activeId: list.some((t) => t.id === keep) ? keep! : list[0].id, hash: parsed?.themes ? tHash : "", motion: parsed?.motion ? asMotionLevel(parsed.motion) : undefined }
 }
 
 /**
@@ -156,8 +164,9 @@ function inspectFile(path: string, code: string, files: ProjectFiles): { code: s
 /**
  * Checks a file and asks the model to repair it until it passes (or the
  * attempts run out). `reported` adds problems seen at runtime, which always
- * get at least one repair attempt. Returns the best version and what is
- * still wrong.
+ * get at least one repair attempt. `extra` adds a check that inspectFile
+ * can't do (the type checker), run on the first version and on every fix.
+ * Returns the best version and what is still wrong.
  */
 async function checkAndFix(
   run: LiveRun,
@@ -165,10 +174,15 @@ async function checkAndFix(
   code: string,
   files: ProjectFiles,
   label: string,
-  reported: string[] = []
+  reported: string[] = [],
+  extra?: (code: string) => Promise<string[]>
 ): Promise<{ code: string; problems: string[] }> {
   const { fixer } = getAgents()
-  let { code: current, problems } = inspectFile(path, code, files)
+  const inspect = async (candidate: string) => {
+    const r = inspectFile(path, candidate, files)
+    return { code: r.code, problems: [...r.problems, ...(extra ? await extra(r.code) : [])] }
+  }
+  let { code: current, problems } = await inspect(code)
   problems = [...reported, ...problems]
   // Only problems that stop the app from running are worth a (slow) rewrite.
   // Style warnings ride along in the same request when there is one.
@@ -190,7 +204,7 @@ async function checkAndFix(
         }
       }
       if (candidate === null) continue
-      const next = inspectFile(path, candidate, files)
+      const next = await inspect(candidate)
       // Keep the fix only if it is no worse. A runtime report counts as fixed once the model has rewritten the file.
       if (next.problems.length <= problems.length) {
         current = next.code
@@ -257,7 +271,7 @@ import { useTheme } from "@/theme"
 export default function TabsLayout() {
   const t = useTheme()
   return (
-    <NativeTabs tintColor={t.colors.primary}>
+    <NativeTabs tintColor={t.colors.primary} backgroundColor={t.colors.surface} indicatorColor={t.colors.primarySoft} iconColor={{ default: t.colors.textMuted, selected: t.colors.primary }} labelStyle={{ default: { color: t.colors.textMuted }, selected: { color: t.colors.primary } }}>
 ${tabs
   .map((s) => {
     const i = icon(s)
@@ -323,6 +337,31 @@ async function buildShell(
   )
   const out: ProjectFiles = { ...keep?.components, ...Object.fromEntries(checked.filter((x): x is readonly [string, string] => !!x)) }
   for (const [path, code] of Object.entries(templates)) out[path] ??= code
+  return out
+}
+
+/**
+ * Type-checks newly written shared components against the real data model, which doesn't exist yet while the shell
+ * is written. Screens pass the type and render gates; components only get inspectFile, so a bad one (Postmark's
+ * `t.shadow.sm`, when shadows live in useTokens()) crashed every screen that used it. Fixed like any shell file, or
+ * dropped, as buildShell does, so no screen is built on it.
+ */
+export async function typecheckComponents(run: LiveRun, projectKey: string, shell: ProjectFiles, files: ProjectFiles): Promise<ProjectFiles> {
+  const paths = Object.keys(shell).filter((p) => p.startsWith("components/") && /\.tsx?$/.test(p))
+  if (!paths.length) return shell
+  const errorsIn = (r: Awaited<ReturnType<typeof typecheckGate>>, path: string) =>
+    r.diagnostics.filter((d) => d.severity === "error" && d.file === path).map((d) => `Type error at line ${d.line} (${d.code}): ${d.message}`)
+  const first = await typecheckGate({ files }, paths, projectKey)
+  const out = { ...shell }
+  for (const path of paths) {
+    if (!errorsIn(first, path).length) continue
+    const recheck = async (code: string) => errorsIn(await typecheckGate({ files: { ...files, [path]: code } }, [path], projectKey), path)
+    const r = await checkAndFix(run, path, shell[path], files, path.replace(/^components\//, ""), [], recheck)
+    if (blocking(r.problems).length) {
+      console.warn("dropping shell component", path, r.problems)
+      delete out[path]
+    } else out[path] = r.code
+  }
   return out
 }
 
@@ -398,7 +437,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     logTiming(projectId, "foundation themes", Date.now() - t0)
     return t
   })
-  const [{ data: schemaData, motion: dataMotion, seeded }, shellFiles] = await Promise.all([
+  const [{ data: schemaData, motion: dataMotion, seeded }, shellBuilt] = await Promise.all([
     buildData(run, plan, doc, project.designDoc).then((r) => {
       logTiming(projectId, "foundation schema", Date.now() - t0)
       const seeded = r.seeded.then(async (full) => {
@@ -457,29 +496,37 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // the plan. The component and motion kits ship the same way: platform
   // files, not AI-written.
   // platformFiles() always starts package.json from the base template, which
-  // has no axios/react-query -- backend-conversion.ts only adds those once,
-  // at connect time, into package.json directly, not this template, so every
-  // build after that has to re-merge them back in or they silently vanish
-  // the moment any edit (not just a connect/disconnect) rebuilds this file,
-  // even though the connected screens still import @/lib/api and need them.
+  // has none of a backend client's packages -- backend-conversion.ts only adds
+  // those once, at connect time, into package.json directly, so every build
+  // after that has to re-merge them or they silently vanish on any rebuild of
+  // this file, even though the connected screens still need them.
+  const client = appClientFor(doc.backend)
+  const clientFiles = client ? await backendClientFiles(projectId, doc, client) : {}
   const platformFor = (t: ThemePackage) => {
-    const out = { ...platformFiles(plan, t, data), ...PLATFORM_KIT_FILES }
-    if (doc.backend.provider !== "local" && out["package.json"]) out["package.json"] = withApiClientDeps(out["package.json"])
+    // The app's look comes from its design (a preset or the creator's design.md); a rebuild keeps what an edit already changed (sideFiles).
+    const out: Record<string, string> = { ...platformFiles(plan, t, data), ...PLATFORM_KIT_FILES, [STYLE_PATH]: designStyleSource(project.designDoc), ...clientFiles }
+    if (client && out["package.json"]) out["package.json"] = withDependencies(out["package.json"], client.dependencies)
     return out
   }
   let platform = platformFor(themes)
   const manifest = syncManifest({ ...doc, data }, plan)
-  const generated = compileManifest(manifest, { connected: doc.backend.provider !== "local" })
+  // The app's database sends pushes from the data model, the root layout opens them from the manifest: same taps.
+  data = withFittedNotify(data, manifest.screens)
   // The data layer (a hook per collection, with a store behind it until a backend is connected) is written from the
   // data model, so every screen below is told the same hooks. A new app gets all of them; an app that has some gets
   // the missing ones; an older app that reads its stores directly keeps doing so.
-  const dataMode = doc.backend.provider === "local" ? "local" : "connected"
   const freshApp = ![...previous.values()].some((s) => s.code)
   let sideFiles = {
     ...storedSideFiles(doc.files ?? {}, (p) => SHELL_PATH.test(p)),
-    ...missingDataLayer(doc.files ?? {}, data, dataMode, projectId, freshApp),
+    ...missingDataLayer(doc.files ?? {}, data, client ?? "local", projectId, freshApp),
+    ...upgradedHooks(doc.files ?? {}, data, client ?? "local", projectId),
   }
-  let files: ProjectFiles = { ...platform, ...shellFiles, ...generated, ...sideFiles }
+  // After the data layer: whether the app opens on sign-in depends on it having an account hook.
+  const generated = compileManifest(manifest, { queryClientModule: client?.queryClientModule, files: { ...platform, ...sideFiles } })
+  let files: ProjectFiles = { ...platform, ...shellBuilt, ...generated, ...sideFiles }
+  // Kept components were checked when they were written.
+  const shellFiles = keepComponents ? shellBuilt : await typecheckComponents(run, projectId, shellBuilt, files)
+  files = { ...platform, ...shellFiles, ...generated, ...sideFiles }
   await saveDoc(projectId, { ...doc, screens, themes, data, files, manifest, shellHash: sHash, componentsHash: cHash })
   run.emit({ type: "files", files })
 
@@ -488,7 +535,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // every screen's verdict waits for them (the render gate runs screens
   // against the seed data), so no screen is ever checked against examples only.
   const seedsLanded = seeded.then((full) => {
-    data = full
+    data = withFittedNotify(full, manifest.screens)
     platform = platformFor(themes)
     files = { ...platform, ...shellFiles, ...generated, ...sideFiles }
     run.emit({ type: "foundation", themes, data })
@@ -637,6 +684,8 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     const outcome = regenOutcome(previous.get(screenId), path, code, error)
     if (outcome.kept) kept.push(spec.name)
     if (outcome.failed) failures++
+    // A kept previous version is still a failed rebuild, so it is free too.
+    settleScreen(screenId, !!code)
     void update(screenId, outcome.patch)
     run.emit({ type: "screen_done", screen: screens.find((s) => s.id === screenId)! })
     if (active.size) run.emit({ type: "status", text: statusText() })
@@ -679,6 +728,8 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     await Promise.all(Array.from({ length: Math.min(SCREEN_CONCURRENCY, again.length) }, redo))
   }
   await Promise.all([saveChain, themesLanded, seedsLanded])
+  // Not one screen came out: the setup calls around them bought nothing either.
+  if (todo.length && failures + kept.length === todo.length) waiveRun()
   logTiming(projectId, "screens (all)", Date.now() - tBuild, `count=${todo.length} concurrency=${SCREEN_CONCURRENCY}`)
 
   // The shell is kept; refresh only in case a later build changes it.

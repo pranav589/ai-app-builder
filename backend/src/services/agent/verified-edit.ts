@@ -4,10 +4,13 @@ import { emptyDataModel } from "@app/shared/app-runtime/data-model"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { projectExports } from "@app/shared/app-project/project"
 import { ensureManifest } from "@app/shared/manifest/migrate"
-import { describeExistingDataLayer, missingAuthLayer } from "@/lib/app-project/data-layer"
+import { appClientFor } from "@/lib/app-backend/clients"
+import { describeExistingDataLayer, missingAuthLayer, upgradedHooks } from "@/lib/app-project/data-layer"
 import { coderAdapter } from "@/lib/verify/coder"
 import { asksAboutLook, changeEvidence, describeStores, kitPartsBehind, sameLayout, selectFiles } from "@/lib/verify/context"
 import { groundReply } from "@/lib/verify/reply-check"
+import { reviewLook, screenshotScreens } from "@/lib/verify/visual-review"
+import { screensToCheck } from "@/lib/verify/gates/render-host"
 import { describeScreenLayout } from "@/lib/verify/gates/render"
 import { verifiedEditPrompt } from "@/lib/verify/prompts"
 import type { PendingEdit } from "@/lib/verify/router"
@@ -21,7 +24,7 @@ import type { LiveRun } from "./registry"
 import { emitAttempts, verifyDebugFail, withCurrentPlatform } from "./verify-glue"
 import { apiSamplesFor } from "../api-probe/sample"
 import { logTiming } from "../timing"
-import { withUsageContext } from "../usage/context"
+import { waiveRun, withUsageContext } from "../usage/context"
 
 /**
  * The edit path: builds a Workspace from the AppDoc, runs the change
@@ -38,7 +41,7 @@ export async function runVerifiedEdit(
   run: LiveRun,
   projectId: string,
   edit: EditRequest,
-  opts: { escalate?: boolean; chat?: RecentChat; loaded?: { project: Awaited<ReturnType<typeof loadProject>>; plan: Awaited<ReturnType<typeof latestPlan>> } } = {}
+  opts: { escalate?: boolean; lookReview?: boolean; chat?: RecentChat; loaded?: { project: Awaited<ReturnType<typeof loadProject>>; plan: Awaited<ReturnType<typeof latestPlan>> } } = {}
 ): Promise<{ needsPlan: boolean }> {
   const t0 = Date.now()
   // The router already read these in this run; nothing writes them in between.
@@ -49,8 +52,9 @@ export async function runVerifiedEdit(
   const manifest = ensureManifest(doc, plan)
   if (!manifest) return { needsPlan: true }
   const current = withCurrentPlatform(workspaceFromDoc({ ...doc, manifest }))
-  const mode = doc.backend.provider === "local" ? "local" : "connected"
-  const ws = { ...current, files: { ...missingAuthLayer(current.files, doc.data ?? emptyDataModel(), mode, projectId), ...current.files } }
+  const mode = appClientFor(doc.backend) ?? "local"
+  const data = doc.data ?? emptyDataModel()
+  const ws = { ...current, files: { ...missingAuthLayer(current.files, data, mode, projectId), ...current.files, ...upgradedHooks(current.files, data, mode, projectId) } }
 
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "")
   const targetPaths = new Set<string>()
@@ -128,7 +132,22 @@ export async function runVerifiedEdit(
       }
     }
   }
+  // A change that restyles the whole app is judged by how the screens look: the gates only know the code is valid. One fix round at most.
+  if (opts.lookReview && result.state === "committed" && result.changed.length && !result.declined) {
+    run.emit({ type: "status", text: "Checking how it looks", since: Date.now() })
+    const styled = result.ws
+    const problem = await reviewLook(edit.instruction, await screenshotScreens(styled, screensToCheck(styled, result.changed)))
+    if (problem) {
+      const note = `\n\nYour previous attempt is in the files above. Looking at the screens after it: ${problem}\nFix that and keep everything the request asked for.`
+      const retry = await withUsageContext({ repair: true }, () => attempt(styled, buildPrompt(styled, layout) + note))
+      emitAttempts(run, retry.attempts)
+      if (retry.state === "committed" && retry.changed.length) result = retry
+    }
+  }
   logTiming(projectId, "edit-change", Date.now() - tChange, `attempts=${result.attempts.length} state=${result.state}`)
+
+  // A change that never passed the checks, or changed nothing, is free. A question back to the person is a reply.
+  if (result.state === "needs_user" ? result.reason === "exhausted" : !result.changed.length) waiveRun()
 
   if (result.state === "needs_user") {
     // The person's reply is an answer to this, not a new request: the router resumes the edit from it.

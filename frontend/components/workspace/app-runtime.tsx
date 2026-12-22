@@ -5,12 +5,15 @@ import * as React from "react"
 import type { BackendConfig } from "@app/shared/app-runtime/app-doc"
 import { emptyDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
 import type { AppTheme } from "@app/shared/app-runtime/theme"
-import { previewFontCss } from "@app/shared/app-project/fonts"
+import { previewFontCss, previewSystemFontCss } from "@app/shared/app-project/fonts"
 import { compileForPreview, projectExports, type ProjectFiles } from "@app/shared/app-project/project"
+import { defaultDevice, deviceMetrics } from "@app/shared/preview/devices"
 import { BackendError, createBackend, type AppBackend } from "@/lib/backend"
+import { forgetPermissions } from "./preview-permissions"
 import {
   BRIDGE_TAG,
   type ElementEdit,
+  type DeviceMetrics,
   type FrameConfig,
   type FrameMessage,
   type HostMessage,
@@ -43,6 +46,7 @@ export type FrameHandlers = {
 type Entry = { handlers: React.RefObject<FrameHandlers>; mode: PreviewMode }
 
 type RuntimeContextValue = {
+  appId: string
   theme: AppTheme | null
   register: (win: Window, handlers: React.RefObject<FrameHandlers>, mode: PreviewMode) => () => void
   post: (win: Window, msg: HostMessage) => void
@@ -373,7 +377,8 @@ export function AppRuntimeProvider({
         case "ready": {
           const l = latest.current
           sendTheme(win)
-          post(win, { kind: "data", data: l.snapshot })
+          // Nothing until the data has loaded: the frame's stored values (a signed-in session among them) wait for the first snapshot.
+          if (l.snapshot !== EMPTY_SNAPSHOT) post(win, { kind: "data", data: l.snapshot })
           post(win, { kind: "modules", modules: l.modules, planned: l.planned })
           break
         }
@@ -417,9 +422,12 @@ export function AppRuntimeProvider({
     }
   }, [])
 
-  const resetData = React.useCallback(() => backend.reset(), [backend])
+  const resetData = React.useCallback(() => {
+    forgetPermissions(appId)
+    return backend.reset()
+  }, [backend, appId])
 
-  const value = React.useMemo<RuntimeContextValue>(() => ({ theme, register, post, latest, resetData }), [theme, register, post, resetData])
+  const value = React.useMemo<RuntimeContextValue>(() => ({ appId, theme, register, post, latest, resetData }), [appId, theme, register, post, resetData])
   return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>
 }
 
@@ -438,11 +446,12 @@ function frameDocument(config: FrameConfig) {
     `img-src data: blob: https: ${origin}`,
     // Hooks of the app call the public HTTPS API the user named (the policy gate allows fetch only there). Same
     // reasoning as img-src: the frame is sandboxed, so these requests carry no cookies or credentials.
-    "connect-src https:",
+    // data: and blob: never leave the browser: an app reads a picked photo through them to upload it.
+    "connect-src https: data: blob:",
     "media-src data: blob:",
   ].join("; ")
   const cfg = JSON.stringify(config).replace(/</g, "\\u003c")
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>@font-face{font-family:Ionicons;src:url(${origin}/preview/Ionicons.ttf) format("truetype");font-display:block}${previewFontCss(`${origin}/preview/fonts`)}</style></head><body><div id="root"></div><script>window.__PREVIEW_CFG__=${cfg}</script><script src="${origin}/preview/runtime.js"></script></body></html>`
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>@font-face{font-family:Ionicons;src:url(${origin}/preview/Ionicons.ttf) format("truetype");font-display:block}${previewFontCss(`${origin}/preview/fonts`)}${previewSystemFontCss(`${origin}/preview/fonts`)}</style></head><body><div id="root"></div><script>window.__PREVIEW_CFG__=${cfg}</script><script src="${origin}/preview/runtime.js"></script></body></html>`
 }
 
 /**
@@ -453,6 +462,7 @@ export function RuntimeFrame({
   route,
   mode,
   platform = "ios",
+  device,
   appName,
   handlers,
   inspect = false,
@@ -460,6 +470,8 @@ export function RuntimeFrame({
   deselectKey,
   selectParentKey,
   resetKey,
+  tappedNotification,
+  permissionsKey,
   className,
   style,
 }: {
@@ -467,6 +479,8 @@ export function RuntimeFrame({
   route: string
   mode: PreviewMode
   platform?: "ios" | "android"
+  /** The phone the app sees (window, insets, font scale); the platform's default phone when omitted. Fixed for the frame's life: remount to change it. */
+  device?: DeviceMetrics
   appName: string
   handlers?: FrameHandlers
   /** Hover/select elements (for the inline editor). */
@@ -478,6 +492,10 @@ export function RuntimeFrame({
   selectParentKey?: unknown
   /** Changing it sends the app back to `route` without reloading. */
   resetKey?: unknown
+  /** A new object each time the person taps a notification banner. */
+  tappedNotification?: { id: string } | null
+  /** Changing it tells the app its permissions changed outside it. */
+  permissionsKey?: number
   className?: string
   style?: React.CSSProperties
 }) {
@@ -488,7 +506,7 @@ export function RuntimeFrame({
 
   // Built once in the browser (it needs our origin); code, theme and data then arrive as messages.
   const [doc, setDoc] = React.useState<string | null>(null)
-  const initial = React.useRef({ mode, route, platform, appName })
+  const initial = React.useRef<FrameConfig>({ mode, route, platform, appName, device: device ?? deviceMetrics(defaultDevice(platform)) })
   React.useEffect(() => setDoc(frameDocument(initial.current)), [])
 
   React.useEffect(() => {
@@ -536,6 +554,16 @@ export function RuntimeFrame({
     const win = ref.current?.contentWindow
     if (win) post(win, { kind: "select-parent" })
   }, [selectParentKey, post])
+
+  React.useEffect(() => {
+    const win = ref.current?.contentWindow
+    if (win && tappedNotification) post(win, { kind: "open-notification", id: tappedNotification.id })
+  }, [tappedNotification, post])
+
+  React.useEffect(() => {
+    const win = ref.current?.contentWindow
+    if (win && permissionsKey) post(win, { kind: "permissions-changed" })
+  }, [permissionsKey, post])
 
   return (
     <iframe

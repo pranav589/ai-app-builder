@@ -213,7 +213,7 @@ export function appOpFailure(e: unknown, what: string): { error: string; status:
   if (e instanceof AppBackendError) return { error: e.message, status: e.status }
   console.error("app backend call failed", what, e)
   const msg = e instanceof Error ? e.message : ""
-  // Free hosted databases (CloudHike's, among others) sleep when idle; the first call wakes them.
+  // Free hosted databases sleep when idle; the first call wakes them.
   if (/ECONNREFUSED|ETIMEDOUT|terminating connection|connect_timeout|sleep/i.test(msg))
     return { error: "The app's database is waking up. Try again in a moment.", status: 503 }
   return { error: "Something went wrong. Please try again.", status: 500 }

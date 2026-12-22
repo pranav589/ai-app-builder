@@ -12,8 +12,10 @@ import { generateDataTypes, type DataModel } from "@app/shared/app-runtime/data-
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
 import { FONTS_PATH, fontsSource } from "@app/shared/app-project/fonts"
 import { screenHref, type ProjectFiles } from "@app/shared/app-project/project"
+import { OPTIONAL_PACKAGE_VERSIONS } from "@app/shared/app-project/prune"
 
 import { slug } from "@app/shared/app-project/scaffold"
+import { STYLE_PATH, STYLE_SOURCE } from "./kit-style"
 import { MOTION_LEVEL_PATH, motionLevelSource } from "./motion"
 
 export { slug }
@@ -44,33 +46,15 @@ export function packageJson(name: string) {
       "react-native-reanimated": "4.7.1",
       "react-native-worklets": "0.13.0",
       "@expo/vector-icons": "^15.0.2",
-      // The animation module (@/animation); pruned when no screen imports it.
-      "lottie-react-native": "~7.5.0",
-      "@lottiefiles/dotlottie-react": "^0.13.5",
       "@react-native-async-storage/async-storage": "2.2.0",
       zustand: "^5.1.0",
       "expo-status-bar": "~58.0.5",
-      "expo-symbols": "~58.0.5",
-      "expo-glass-effect": "~58.0.5",
-      "expo-linear-gradient": "~58.0.4",
-      "expo-blur": "~58.0.6",
-      "expo-image": "~58.0.18",
-      "expo-haptics": "~58.0.8",
-      "expo-image-picker": "~58.0.10",
-      "expo-location": "~58.0.22",
-      "expo-local-authentication": "~58.0.3",
-      "expo-notifications": "~58.1.9",
-      "expo-clipboard": "~58.0.4",
-      "expo-sharing": "~58.0.23",
       "expo-linking": "~58.0.17",
       "expo-constants": "~58.0.16",
       "expo-font": "~58.0.12",
       "expo-splash-screen": "~58.0.14",
-      // The curated font pairings (shared/app-project/fonts.ts); pruned to the chosen one.
-      "@expo-google-fonts/inter": "^0.4.2",
-      "@expo-google-fonts/plus-jakarta-sans": "^0.4.2",
-      "@expo-google-fonts/manrope": "^0.4.3",
-      "@expo-google-fonts/fraunces": "^0.4.1",
+      // Capability and font packages; shared/app-project/prune.ts drops the ones the app never imports.
+      ...OPTIONAL_PACKAGE_VERSIONS,
     },
     devDependencies: { typescript: "~6.0.3", "@types/react": "~19.3.0" },
   })
@@ -147,12 +131,18 @@ const KEY = ${JSON.stringify(`app:${appSlug}:theme`)}
 const Ctx = React.createContext<{ theme: Theme; setTheme: (id: string) => void }>({ theme: themes[0], setTheme: () => {} })
 
 export function ThemeProvider({ children }: { children?: React.ReactNode }) {
-  const [id, setId] = React.useState<string>(pkg.activeId)
+  // Only a theme picked inside the app is state. The app's default is read on every render, so changing it updates a running preview.
+  // A pick remembers the default it was made against: once the builder switches the default, the old pick no longer wins,
+  // or a phone that ever used a dark-mode switch would never show a theme chosen on the canvas.
+  const [picked, setPicked] = React.useState<{ id: string; base: string } | null>(null)
   React.useEffect(() => {
-    AsyncStorage.getItem(KEY).then((v) => v && setId(v))
+    AsyncStorage.getItem(KEY).then((v) => {
+      try { const p = v && JSON.parse(v); if (p && typeof p.id === "string") setPicked(p) } catch {}
+    })
   }, [])
-  const theme = themes.find((t) => t.id === id) ?? themes[0]
-  const value = React.useMemo(() => ({ theme, setTheme: (next: string) => { setId(next); AsyncStorage.setItem(KEY, next) } }), [theme])
+  const current = picked && picked.base === pkg.activeId ? picked.id : null
+  const theme = themes.find((t) => t.id === current) ?? themes.find((t) => t.id === pkg.activeId) ?? themes[0]
+  const value = React.useMemo(() => ({ theme, setTheme: (next: string) => { const p = { id: next, base: pkg.activeId }; setPicked(p); AsyncStorage.setItem(KEY, JSON.stringify(p)) } }), [theme])
   return React.createElement(Ctx.Provider, { value }, children)
 }
 
@@ -200,6 +190,7 @@ export function platformFiles(plan: AppPlan, themes: ThemePackage, data: DataMod
     "theme/themes.json": json({ activeId: themes.activeId, themes: themes.themes }),
     "theme/index.tsx": themeDevice(appSlug),
     [MOTION_LEVEL_PATH]: motionLevelSource(themes.motion ?? "subtle"),
+    [STYLE_PATH]: STYLE_SOURCE,
     [FONTS_PATH]: fontsSource(plan.design.fontPairing),
     ...dataFiles(data),
     "data/types.ts": generateDataTypes(data),

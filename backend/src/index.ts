@@ -5,6 +5,7 @@
 import express from "express"
 import cors from "cors"
 import cookieParser from "cookie-parser"
+import compression from "compression"
 import { authRouter } from "./routes/auth.routes"
 import { projectsRouter } from "./routes/projects.routes"
 import { backendProvidersRouter } from "./routes/backend-providers.routes"
@@ -34,6 +35,10 @@ export const app = express()
 
 // Trust reverse proxy (for secure cookies, correct IP headers, etc.)
 app.set("trust proxy", 1)
+
+// A project's files or the gallery are hundreds of KB of JSON that shrink about 4x. Only JSON: event streams must go out
+// as they're written, and the device proxy gzips its own responses.
+app.use(compression({ filter: (_req, res) => String(res.getHeader("content-type") ?? "").includes("application/json") }))
 
 // Mounted ahead of the cors()/cookie-parser/body-parser chain below: this route is
 // deliberately called cross-origin by built apps (APK, Expo preview, web/ZIP/GitHub

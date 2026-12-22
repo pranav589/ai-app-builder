@@ -22,7 +22,8 @@ import { and, eq } from "drizzle-orm"
 import { db, deviceBuilds } from "@/db"
 import { withBackend } from "@/lib/app-project/with-backend"
 import { DEVICE_ROOT, DeviceDepsMissingError, exportExpoProject } from "@/lib/device/export"
-import { notifyPhones } from "./hot"
+import { isLive, isWarm } from "./hot"
+import { notifyPhones } from "./phones"
 import { killTree } from "./kill-tree"
 import { deprioritize, expoChildEnv, METRO_WORKERS } from "./child-env"
 import { hasHeadroom } from "./memory"
@@ -96,6 +97,15 @@ export const exportLoad = () => exportSlot.load()
 // this it runs anyway, so a slow leak elsewhere can't stall builds for good.
 const HEADROOM_WAIT_MS = 2 * 60_000
 const HEADROOM_POLL_MS = 2000
+
+// A phone opens the live preview, not this export, whenever it can: let the live bundle have the CPUs first so the QR
+// isn't held back by the fallback build.
+const LIVE_WARM_WAIT_MS = 90_000
+
+async function waitForLiveWarm(projectId: string, isCurrent: () => boolean) {
+  const t0 = Date.now()
+  while (isLive(projectId) && !isWarm(projectId) && isCurrent() && Date.now() - t0 < LIVE_WARM_WAIT_MS) await new Promise((r) => setTimeout(r, HEADROOM_POLL_MS))
+}
 
 async function waitForHeadroom(isCurrent: () => boolean) {
   const t0 = Date.now()
@@ -198,6 +208,7 @@ async function runBuild(projectId: string, files: FileMap, currentVersion: numbe
     await exportSlot(async () => {
       // Stopped while it waited for its turn: there is no process to kill, so just don't start one.
       if (runs.get(projectId) !== run) throw new Error("Stopped by you.")
+      await waitForLiveWarm(projectId, () => runs.get(projectId) === run)
       await waitForHeadroom(() => runs.get(projectId) === run)
       if (runs.get(projectId) !== run) throw new Error("Stopped by you.")
       await runExportCli(projectDir, outDir, platform, run)
@@ -205,7 +216,7 @@ async function runBuild(projectId: string, files: FileMap, currentVersion: numbe
     const tExported = Date.now()
     const prev = await prevP
 
-    const s3Prefix = `device/${projectId}/${buildId}/`
+    const s3Prefix = `device/${projectId}/${buildId}/` // buildIdOf (manifest.ts) reads the id back
     // The Expo Updates protocol requires each asset's (and the bundle's) base64url SHA-256 hash
     // for integrity verification; Expo Go silently drops an asset it can't verify rather than
     // erroring, which looked like "icons just don't show up" with this omitted. Computed once
@@ -247,8 +258,7 @@ async function runBuild(projectId: string, files: FileMap, currentVersion: numbe
       .update(deviceBuilds)
       .set({ status: "ready", s3Prefix, builtVersion: currentVersion, error: null, updatedAt: new Date(), finishedAt: new Date() })
       .where(eq(deviceBuilds.projectId, projectId))
-    // Only a phone running a production build acts on this (live-entry.ts): one on the live preview already has these edits.
-    notifyPhones(projectId, { type: "build" })
+    notifyPhones(projectId, { type: "build", id: buildId, live: isLive(projectId) })
   } catch (e) {
     if (runs.get(projectId) !== run) return
     runs.delete(projectId)

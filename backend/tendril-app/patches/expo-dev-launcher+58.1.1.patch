@@ -1,0 +1,238 @@
+diff --git a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/DevLauncherController.kt b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/DevLauncherController.kt
+index 8c20a56..e83c022 100644
+--- a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/DevLauncherController.kt
++++ b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/DevLauncherController.kt
+@@ -132,6 +132,8 @@ class DevLauncherController private constructor(
+ 
+     try {
+       ensureHostWasCleared(appHost, activityToBeInvalidated = mainActivity)
++      // A link that starts the app gets here before expo-updates has handed itself over (it is posted to the next run loop).
++      kotlinx.coroutines.withTimeoutOrNull(3000) { while (updatesInterface == null) kotlinx.coroutines.delay(50) }
+       (updatesInterface as UpdatesDevLauncherInterface?)?.reset()
+ 
+       val result = createAppLoader(url, projectUrl, context, appHost, updatesInterface, this, installationIDHelper)
+@@ -303,6 +305,11 @@ class DevLauncherController private constructor(
+         }
+ 
+         if (!launch.isLauncherCommand) {
++          // Android recreates an app it closed in the background from the link that first opened it, whose project address
++          // was already taken out: with no project running, reopen the last one, as for a start from the icon.
++          if (mode != Mode.APP) {
++            return@let
++          }
+           return handleExternalIntent(intent)
+         }
+ 
+@@ -348,7 +355,7 @@ class DevLauncherController private constructor(
+ 
+     intent?.let {
+       // If the app is already open or the intent is not a main intent, we don't want to handle it.
+-      if (mode == Mode.APP || intent.action != Intent.ACTION_MAIN) {
++      if (mode == Mode.APP) {
+         return@let
+       }
+ 
+diff --git a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/BindingView.kt b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/BindingView.kt
+index efda197..27a1079 100644
+--- a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/BindingView.kt
++++ b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/BindingView.kt
+@@ -3,27 +3,18 @@ package expo.modules.devlauncher.compose
+ import android.content.Context
+ import android.widget.LinearLayout
+ import androidx.compose.ui.platform.ComposeView
+-import expo.modules.devlauncher.services.PackagerService
+-import expo.modules.devlauncher.services.injectService
+ import expo.modules.devmenu.compose.newtheme.AppTheme
+ 
+ class BindingView(context: Context) : LinearLayout(context) {
+   init {
+-    injectService<PackagerService>().start()
+-
+     addView(
+       ComposeView(context).apply {
+         setContent {
+           AppTheme {
+-            DevLauncherBottomTabsNavigator()
++            TendrilHome()
+           }
+         }
+       }
+     )
+   }
+-
+-  override fun onDetachedFromWindow() {
+-    super.onDetachedFromWindow()
+-    injectService<PackagerService>().stop()
+-  }
+ }
+diff --git a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/TendrilHome.kt b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/TendrilHome.kt
+new file mode 100644
+index 0000000..4d172cc
+--- /dev/null
++++ b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/TendrilHome.kt
+@@ -0,0 +1,114 @@
++package expo.modules.devlauncher.compose
++
++import android.widget.Toast
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.navigationBarsPadding
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import androidx.lifecycle.viewmodel.compose.viewModel
++import com.composeunstyled.UnstyledButton
++import expo.modules.devlauncher.DevLauncherController
++import expo.modules.devlauncher.compose.models.HomeAction
++import expo.modules.devlauncher.compose.models.HomeViewModel
++import expo.modules.devlauncher.compose.primitives.CircularProgressBar
++import expo.modules.devlauncher.compose.ui.ActionButton
++import expo.modules.devlauncher.compose.ui.AppLoadingErrorDialog
++import expo.modules.devlauncher.compose.ui.DefaultScreenContainer
++import expo.modules.devlauncher.compose.ui.rememberAppLoadingErrorDialogState
++import expo.modules.devmenu.compose.newtheme.NewAppTheme
++import expo.modules.devmenu.compose.primitives.NewText
++import expo.modules.devmenu.compose.primitives.RoundedSurface
++
++/** A project's QR code holds the web page that opens it here (or offers this app); the project itself is next to it. */
++private fun projectUrl(scanned: String) = scanned.replace(Regex("(/api/device/[^/?]+)/open(\\?.*)?$"), "$1/manifest")
++
++/** The app's home screen, in place of Expo's one for developers: scan a project's QR code, or open a recent one. */
++@Composable
++fun TendrilHome() {
++  val viewModel = viewModel<HomeViewModel>()
++  val context = LocalContext.current
++  val opening by DevLauncherController.instance.isLoadingToBundler
++
++  AppLoadingErrorDialog(
++    rememberAppLoadingErrorDialogState(viewModel.state, viewModel::onAction),
++    currentError = "Open the project in Tendril on your computer, then try again."
++  )
++
++  DefaultScreenContainer {
++    if (opening) {
++      Column(
++        horizontalAlignment = Alignment.CenterHorizontally,
++        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
++        modifier = Modifier.fillMaxSize()
++      ) {
++        CircularProgressBar(size = 28.dp)
++        NewText("Opening your app...", style = NewAppTheme.font.lg)
++      }
++      return@DefaultScreenContainer
++    }
++
++    Column(
++      verticalArrangement = Arrangement.spacedBy(12.dp),
++      modifier = Modifier
++        .fillMaxSize()
++        .verticalScroll(rememberScrollState())
++        .navigationBarsPadding()
++        .padding(horizontal = 24.dp, vertical = 32.dp)
++    ) {
++      NewText("Tendril Preview", style = NewAppTheme.font.xxl.merge(fontWeight = FontWeight.SemiBold))
++      NewText(
++        "In Tendril, open your project and choose Open on your phone. Then scan the QR code.",
++        color = NewAppTheme.colors.text.secondary,
++        style = NewAppTheme.font.lg
++      )
++
++      ActionButton(
++        "Scan QR code",
++        foreground = NewAppTheme.colors.buttons.primary.foreground,
++        background = NewAppTheme.colors.buttons.primary.background,
++        modifier = Modifier.padding(vertical = 16.dp),
++        onClick = {
++          viewModel.scanQRCode(
++            context = context,
++            onResult = { viewModel.onAction(HomeAction.OpenApp(projectUrl(it))) },
++            onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
++          )
++        }
++      )
++
++      val recent = viewModel.state.recentlyOpenedApps.sortedByDescending { it.timestamp }
++      if (recent.isNotEmpty()) {
++        NewText(
++          "Recent projects",
++          color = NewAppTheme.colors.text.secondary,
++          modifier = Modifier.padding(top = 20.dp)
++        )
++        for (app in recent) {
++          RoundedSurface(
++            borderRadius = NewAppTheme.borderRadius.xl,
++            color = NewAppTheme.colors.background.subtle
++          ) {
++            UnstyledButton(onClick = { viewModel.onAction(HomeAction.OpenApp(app.url)) }) {
++              Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
++                NewText(app.name ?: app.url, maxLines = 1, overflow = TextOverflow.Ellipsis, style = NewAppTheme.font.lg)
++              }
++            }
++          }
++        }
++      }
++    }
++  }
++}
+diff --git a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/screens/ErrorScreen.kt b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/screens/ErrorScreen.kt
+index 11b9edd..63daba7 100644
+--- a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/screens/ErrorScreen.kt
++++ b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/screens/ErrorScreen.kt
+@@ -59,13 +59,13 @@ fun ErrorScreen(
+         )
+     ) {
+       NewText(
+-        "There was a problem loading the project.",
++        "This app couldn't be opened",
+         style = NewAppTheme.font.lg.merge(
+           fontWeight = FontWeight.SemiBold
+         )
+       )
+ 
+-      NewText("This development build encountered the following error:")
++      NewText("Open the project in Tendril on your computer, then scan its QR code again. If that doesn't help, this is what went wrong:")
+     }
+ 
+     StackTrace(
+diff --git a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/launcher/DevLauncherRecentlyOpenedAppsRegistry.kt b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/launcher/DevLauncherRecentlyOpenedAppsRegistry.kt
+index ad21086..c1833ed 100644
+--- a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/launcher/DevLauncherRecentlyOpenedAppsRegistry.kt
++++ b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/launcher/DevLauncherRecentlyOpenedAppsRegistry.kt
+@@ -9,7 +9,8 @@ import androidx.core.net.toUri
+ 
+ private const val RECENTLY_OPENED_APPS_SHARED_PREFERENCES = "expo.modules.devlauncher.recentyopenedapps"
+ 
+-private const val TIME_TO_REMOVE = 1000 * 60 * 60 * 24 * 3 // 3 days
++// Notifications open their project from this list, so a project stays on it for as long as one may plausibly arrive.
++private const val TIME_TO_REMOVE = 1000L * 60 * 60 * 24 * 90 // 90 days
+ 
+ data class DevLauncherAppEntry(
+   val timestamp: Long,
+diff --git a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/react/activitydelegates/DevLauncherReactActivityRedirectDelegate.kt b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/react/activitydelegates/DevLauncherReactActivityRedirectDelegate.kt
+index f3a0e7e..23fcc31 100644
+--- a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/react/activitydelegates/DevLauncherReactActivityRedirectDelegate.kt
++++ b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/react/activitydelegates/DevLauncherReactActivityRedirectDelegate.kt
+@@ -18,7 +18,11 @@ class DevLauncherReactActivityRedirectDelegate(
+       plainActivity.requestPermissions(arrayOf(LocalNetworkPermission.PERMISSION), LocalNetworkPermission.REQUEST_CODE)
+     }
+     if (!requested) {
+-      redirect(plainActivity.intent)
++      // An app Android closed in the background is recreated with its old intent, and the one that reopened it (a tapped
++      // notification) arrives right after, so look at the intent once both are in.
++      android.os.Handler(android.os.Looper.getMainLooper()).post {
++        redirect(plainActivity.intent)
++      }
+     }
+   }
+ 

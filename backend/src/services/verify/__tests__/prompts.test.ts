@@ -1,3 +1,4 @@
+import { restClient } from "../../app-project/rest-client"
 import { describe, expect, it } from "vitest"
 import { TECH_RULES } from "@/lib/agent/prompts"
 import { CONVERSION_INSTRUCTIONS, conversionPrompt } from "@/lib/verify/conversion-prompts"
@@ -8,6 +9,15 @@ import type { AppManifest } from "@app/shared/manifest/schema"
 const manifest: AppManifest = { schemaVersion: 1, app: { name: "A", slug: "a" }, screens: {}, navigation: { tabs: [], initial: "home" }, collections: {}, allowedPackages: [] }
 const data = emptyDataModel()
 const HOOKS = '- import { usePosts, usePost } from "@/hooks/usePosts": usePosts() -> { items }'
+
+describe("the app's style in an edit's prompt", () => {
+  it("gives the rule for writing it only when kit/style.ts is what is being changed", () => {
+    const edit = verifiedEditPrompt("make the buttons pill-shaped", [{ path: "kit/style.ts", code: "export const STYLE = {}" }], { manifest, components: "", data })
+    expect(edit).toContain("This app's style")
+    expect(edit).toContain('<current path="kit/style.ts">')
+    expect(verifiedEditPrompt("x", [{ path: "app/home.tsx", code: "" }], { manifest, components: "", data })).not.toContain("This app's style")
+  })
+})
 
 describe("the data hooks in the coder's prompts", () => {
   it("lists the app's hooks in an edit and in a new screen, and says nothing for an app with none", () => {
@@ -87,22 +97,22 @@ describe("conversion prompts", () => {
   const targets = (path: string) => [{ path, code: "export {}" }]
 
   it("teach the query route, and add the hook rules only when a hook is being converted", () => {
-    const hook = conversionPrompt("connect", targets("hooks/usePosts.ts"), data)
+    const hook = conversionPrompt(restClient, targets("hooks/usePosts.ts"), data)
     expect(hook).toContain("POST   /collections/:name/query")
     expect(hook).toContain("never mutateAsync")
     expect(hook).toContain("optimistic update")
     expect(hook).toContain("useInfiniteQuery")
-    expect(conversionPrompt("connect", targets("app/home.tsx"), data)).not.toContain("never mutateAsync")
-    expect(conversionPrompt("disconnect", targets("hooks/usePosts.ts"), data)).toContain("hasMore false")
+    expect(conversionPrompt(restClient, targets("app/home.tsx"), data)).not.toContain("never mutateAsync")
+    expect(conversionPrompt(null, targets("hooks/usePosts.ts"), data)).toContain("hasMore false")
   })
 
   it("gives an edited hook the platform's own version to start from, so it keeps the real stores", () => {
     const platform = [{ path: "hooks/usePosts.ts", code: 'import { usePostsStore } from "@/stores/usePostsStore"' }, { path: "stores/usePostsStore.ts", code: "export const usePostsStore = 1" }]
-    const p = conversionPrompt("disconnect", targets("hooks/usePosts.ts"), data, platform)
+    const p = conversionPrompt(null, targets("hooks/usePosts.ts"), data, platform)
     expect(p).toContain('<platform path="hooks/usePosts.ts">\nimport { usePostsStore } from "@/stores/usePostsStore"\n</platform>')
     expect(p).toContain('<platform path="stores/usePostsStore.ts">')
     expect(p).toContain("never create another store for a collection")
-    expect(conversionPrompt("disconnect", targets("hooks/usePosts.ts"), data)).not.toContain("<platform")
+    expect(conversionPrompt(null, targets("hooks/usePosts.ts"), data)).not.toContain("<platform")
   })
 
   it("still forbids anything but a data-access rewrite", () => {

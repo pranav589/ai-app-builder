@@ -42,7 +42,7 @@ Assembles everything the workspace needs in one call, for SSR loading and hydrat
     "files": { "app/_layout.tsx": "..." },
     "backend": { "provider": "local" },
     "backendInfo": null,
-    "backendProviders": [{ "id": "cloudhike", "configured": true, "accountConnected": true }],
+    "backendProviders": [{ "id": "supabase", "configured": true, "accountConnected": true }],
     "isPublic": false,
     "publicSlug": null,
     "designDoc": null
@@ -170,6 +170,9 @@ kept (not rotated) across future toggles.
 ---
 
 ### `GET /api/public/projects`
+
+An app whose owner connected a backend is returned (and remixed or duplicated) without it: `files` holds the local
+data layer, with no address or key of the owner's backend.
 Public, unauthenticated list of projects their owners have made public, for
 the signed-out homepage gallery: the 24 most recently updated. Only public-safe
 fields are returned (no `prompt`, `assets`, or `userId`).
@@ -248,7 +251,7 @@ prompt box submits to.
   stored as text on the project, not as an asset; 400 if empty or over 40 KB).
   When no `designDoc` is sent, a fast model call picks the design preset that best
   suits the prompt and its design.md is stored instead (the built-in default if
-  that call fails)
+  that call fails). The response doesn't wait for that pick (about 2 s); the first plan does
 
 **Sample request** (form fields)
 ```
@@ -289,7 +292,7 @@ one endpoint. **Response is a Server-Sent Events stream**, not a single JSON bod
   - `action` is one of `start`, `resume`, `rejoin`, `message`, `approve`, `backend` (anything else is `400 "Bad request"`).
   - `text` is trimmed; required (non-empty) for `message`, at most 4000 characters for any action (`MAX_PROMPT_LENGTH`).
   - `screenId` / `element` attach the chat message to a screen or to a tapped canvas element (`shared/agent/element-context.ts`), so "this" or "it" means something specific. The server routes such a message straight to a targeted edit, with no classification call.
-  - `provider` is a backend provider id from `shared/app-backend/providers.ts` (`cloudhike` or `supabase`, default `cloudhike`); `services` lists the services to set up. Both are used only by `action: "backend"`.
+  - `provider` is a backend provider id from `shared/app-backend/providers.ts` (`supabase`); `services` lists the services to set up. Both are used only by `action: "backend"`.
 
 | `action` | What the server does |
 |---|---|
@@ -299,7 +302,7 @@ one endpoint. **Response is a Server-Sent Events stream**, not a single JSON bod
 | `rejoin` | What a page sends when it opens on a project that was planning or building. Joins a run that is going (like `start`/`resume`), but never starts work: with no run going it answers `error` (`retryable: true`, "The agent stopped responding. Retry to pick up where it left off.") + `done` for a project marked planning or building (its run was cut off by a restart or crash), or a `phase` + `done` otherwise. Retry then sends `resume`. |
 | `backend` | Runs a `backend` task: provisions the project's backend on `provider` and converts the app's data layer. `409` + `reconnect: true` if the creator hasn't linked that provider account. |
 
-**Credits**: a run only starts if the balance covers a minimum for its task (3 for a plan, chat message, edit or backend setup; 15 to build after approval), otherwise `402 { "error": "Not enough credits: ...", "outOfCredits": true, "needed": 15, "balance": 4 }`. Runs already going in the user's other projects have not been charged yet, so their minimums are added to `needed` (two builds at once need 30). The charge comes after a run that succeeds: the gateway cost of its model calls (`llm_usage`) times `CREDIT_MARGIN` (default 4), rounded up, one credit per rupee. Calls that only repair our own failed draft (`llm_usage.is_repair`) are not billed, and a failed run costs nothing, and the balance may end slightly below zero because the cost isn't known up front. New users start with 30 credits.
+**Credits**: a run only starts if the balance covers a minimum for its task (3 for a plan, chat message, edit or backend setup; 15 to build after approval), otherwise `402 { "error": "Not enough credits: ...", "outOfCredits": true, "needed": 15, "balance": 4 }`. Runs already going in the user's other projects have not been charged yet, so their minimums are added to `needed` (two builds at once need 30). The charge comes after a run that succeeds: the gateway cost of its model calls (`llm_usage`) times `CREDIT_MARGIN` (default 4), rounded up, one credit per rupee. Calls that only repair our own failed draft (`llm_usage.is_repair`) are not billed. Work that failed is not billed either: a screen that didn't build (its `llm_usage.screen_id` is left out), and the whole run when no screen of a build succeeded, an edit never passed the checks or changed nothing, a backend conversion didn't verify, or the run itself failed. Also the balance may end slightly below zero because the cost isn't known up front. New users start with 30 credits.
 
 **Sample request — chat message**
 ```json
@@ -313,7 +316,7 @@ one endpoint. **Response is a Server-Sent Events stream**, not a single JSON bod
 
 **Sample request — connect backend**
 ```json
-{ "action": "backend", "provider": "cloudhike", "services": ["postgres", "auth", "storage"] }
+{ "action": "backend", "provider": "supabase", "services": ["postgres", "auth", "storage"] }
 ```
 
 **Response**: `text/event-stream`, one `data: <JSON>` event per frame. The event type
@@ -324,6 +327,7 @@ is the `AgentEvent` union in `shared/agent/types.ts`:
 | `phase` | `phase`: `draft` \| `planning` \| `awaiting_approval` \| `generating` \| `ready` | The project's phase changed |
 | `status` | `text`, `since?` (epoch ms) | A progress label; sent only when the label changes, the client counts elapsed seconds from `since` |
 | `project` | `name` | The project was named (after the first plan) |
+| `design` | `designDoc` (string or null) | The design the first plan follows, when it was picked after the workspace page had loaded; null is the default design |
 | `message_start` / `text` / `message_done` | `id`; `id` + `delta`; `message` (`StoredMessage`) | An assistant chat message streams in, then is stored |
 | `plan_progress` | `screens: string[]` | Screen names the planner has proposed so far |
 | `build_start` | `message`, `screens` | A build began; the chat shows a build card with these pending screens |
@@ -336,7 +340,7 @@ is the `AgentEvent` union in `shared/agent/types.ts`:
 | `run_state` | `state`, `round?` | Verified-engine state: `received`, `routed`, `planned`, `writing`, `verifying`, `repairing`, `committed`, `answered`, `needs_user`, `failed` |
 | `attempt` | `n`, `modelMs`, `gatesMs`, `ok`, `failedAt?`, `diagnostics?`, `tokens?` | One model call plus its gate run (`failedAt` is `manifest`, `parse`, `policy`, `tsc`, `render`, `bundle` or `uiFreeze`) |
 | `error` | `message`, `retryable` | The run failed; it is followed by `done` |
-| `credits` | `used` | What the run cost, in credits; sent just before `done`, only for a successful run that cost something |
+| `credits` | `used`, `freeRepairs`, `failedWork?` | What the run cost, in credits; sent just before `done`, only for a successful run with something to report. `failedWork: true` means part or all of it failed and was not charged (`used` may be 0) |
 | `busy` | none | Another run holds the project |
 | `done` | none | Terminal event; the stream closes after it |
 
@@ -532,9 +536,12 @@ never conflicts with a concurrent build writing screens.
 
 ## Backend (pluggable providers)
 
-An app's backend runs on a **provider** (`shared/app-backend/providers.ts`: `cloudhike` and
-`supabase`). The routes below are the same for every provider: the server looks up which provider
+An app's backend runs on a **provider** (`shared/app-backend/providers.ts`: `supabase` today). The routes below are the same for every provider: the server looks up which provider
 the app is on and hands the work to that provider's adapter.
+
+A **direct** app (`backend.direct`) talks to its own project and uses none of the data routes below; they serve
+apps connected before that. `direct: false` in the status means the app can be moved by running the `backend`
+agent action again.
 
 ### `GET /api/projects/[projectId]/backend`
 Backend connection status: which providers this creator has linked, and this app's backend.
@@ -542,9 +549,10 @@ Backend connection status: which providers this creator has linked, and this app
 **Response 200**
 ```json
 {
-  "providers": [{ "id": "cloudhike", "configured": true, "accountConnected": true }],
+  "providers": [{ "id": "supabase", "configured": true, "accountConnected": true }],
   "backend": {
-    "provider": "cloudhike",
+    "provider": "supabase",
+    "direct": true,
     "status": "ready",
     "projectId": "ch_proj_1",
     "projectName": "recipe-tracker-backend",
@@ -705,7 +713,7 @@ the bare resource, not an `{ "result": ... }` envelope.
 | `DELETE /api/app-runtime/[projectId]/auth/me` | `auth.deleteAccount` | — | `null` |
 | `POST /api/app-runtime/[projectId]/uploads` | `upload` | `{ dataUrl, name? }` | `{ url }` |
 
-**Deleting an account** (`DELETE .../auth/me`, op `auth.deleteAccount`): needs the end user's `x-app-session` (`401` "Sign in to delete your account." without one). It deletes every record the user owns in every collection (children first; `409` "Your account can't be deleted yet because other people's items still depend on your data." when a restrict rule blocks it), then removes the sign-in identity: Supabase through its admin API with the project's service-role key (hard delete); CloudHike through its `/delete-user` endpoint, which only works when that workspace's auth server has user deletion enabled (untested). The records go first, so if removing the identity fails the user is still signed in and can try again.
+**Deleting an account** (`DELETE .../auth/me`, op `auth.deleteAccount`): needs the end user's `x-app-session` (`401` "Sign in to delete your account." without one). It deletes every record the user owns in every collection (children first; `409` "Your account can't be deleted yet because other people's items still depend on your data." when a restrict rule blocks it), then removes the sign-in identity: Supabase through its admin API with the project's service-role key (hard delete); a direct app calls its project's `delete-account` function instead. A provider without an admin API, which only works when that workspace's auth server has user deletion enabled (untested). The records go first, so if removing the identity fails the user is still signed in and can try again.
 
 **Queries** (`POST .../collections/:name/query`, or `{ "op": "query", "collection": ..., ... }` on the
 `/data` route). `GET .../collections/:name` stays as it was: every record, newest first, at most
@@ -782,8 +790,8 @@ hand (no Express there) in `self-host-files.ts` `SERVER_INDEX`.
 ---
 
 ### `GET /api/backend-providers/:provider/connect`
-Start linking the creator's account on `provider` (`cloudhike` or `supabase`), an OAuth-like flow.
-**Always a redirect**, not JSON. (Was `GET /api/cloudhike/connect`.)
+Start linking the creator's account on `provider` (`supabase`), an OAuth-like flow.
+**Always a redirect**, not JSON.
 
 - **Request**: query params `projectId` (required), `services` (comma list), `reconnect` ("1")
 - **Response**: `303` redirect to the provider's authorize URL, or back to the
@@ -792,8 +800,6 @@ Start linking the creator's account on `provider` (`cloudhike` or `supabase`), a
 
 ### `GET /api/backend-providers/:provider/callback`
 OAuth callback, the URL registered with the provider. **Always a redirect.**
-(Was `GET /api/cloudhike/callback`; the URL registered with CloudHike must be updated, or
-`CLOUDHIKE_REDIRECT_URI` set.)
 
 - **Request**: query params `code`, `state`, or `error`
 - **Response**: `303` redirect to `/` (not signed in), `/?backend=expired` (state cookie
@@ -871,8 +877,21 @@ Current build status for this project (auth required, owner only).
 }
 ```
 `platform` (`"android" | "ios"`) is the one platform this build exported. `status` is `"none" | "building" | "ready" | "failed"`; with `"none"` the body is only `{ "status": "none" }`. `manifestUrl` is `null` unless
-`status` is `"ready"`; its host is the request's `Host` header in production and the machine's LAN IPv4 address (`<lan-ip>:4000`) in development, so a phone on the same network can reach a local backend. `stale` is true once `projects.current_version` has moved past the
-version this build was made from **and** the project has no live preview Metro running (a phone on the live preview already has every edit; a "Rebuild" prompt in the dialog, not an error). Asking for this status also starts the project's live preview Metro and has it build the development bundle in the background, so a scan right after doesn't wait for either. `live` is whether the project's live preview Metro is running right now: a phone on it shows edits by itself, otherwise it runs the last production build and must be reopened to pick up a rebuild (the dialog's hint depends on it; it can still read `false` on the first reply, while Metro is starting). A row stuck at `building` after a server restart is reported as `failed` with `"The build was interrupted because the server restarted. Build again."`.
+`status` is `"ready"` **or** the project's live preview Metro has already built its first bundle (`live: true`), in which case it is set even while `status` is `"building"` or `"none"` (with `"none"` and a warm preview the body is `{ "status": "none", "live": true, "manifestUrl": "..." }`), because a scan opens the live preview first; its host is the request's `Host` header in production and the machine's LAN IPv4 address (`<lan-ip>:4000`) in development, so a phone on the same network can reach a local backend. `stale` is true once `projects.current_version` has moved past the
+version this build was made from **and** the project has no live preview Metro running (a phone on the live preview already has every edit; a "Rebuild" prompt in the dialog, not an error). Asking for this status also starts the project's live preview Metro (even before any build row exists) and has it build the development bundle in the background, so a scan right after doesn't wait for either. `live` is whether the project's live preview Metro is running right now: a phone on it shows edits by itself, otherwise it runs the last production build and must be reopened to pick up a rebuild (the dialog's hint depends on it; it can still read `false` on the first reply, while Metro is starting). A row stuck at `building` after a server restart is reported as `failed` with `"The build was interrupted because the server restarted. Build again."`.
+
+When every live preview slot is taken, the project waits in line and the body also has `queuePosition` (1 = next). Asking for this status is what joins the line and keeps the place: repeat it at least every 90 s (the dialog does every 10 s). `released: true` means the project's live preview made way for a waiting one after 3 minutes without use; it is not restarted by this request, only by the `POST .../live` below or the project's next edit while its phone is connected. Both fields are absent otherwise, and can accompany `"status": "none"`.
+
+`preparing` (`["android", "ios"]`, or the one left) lists the phone types a starting live preview hasn't compiled the app for yet; the dialog shows no QR for them, even when `manifestUrl` is set, and polls every 3 s. Absent otherwise.
+
+`tendrilAppUrl` is set (whatever the status) for an app Expo Go can't run: the `GET /api/device/[projectId]/open` page below. The dialog puts it in the Android QR code instead of `manifestUrl`, once there is something to open. Absent for every other app.
+
+### `POST /api/projects/[projectId]/device-build/live`
+Asks for the live preview again after it was `released`: starts it, or joins the line. No body.
+
+- **Auth**: required (user must own project)
+
+**Response 200**: the same shape as `GET`. **Errors**: `404` project not found.
 
 ### `DELETE /api/projects/[projectId]/device-build`
 Stops a device build that is still `building`: kills its `expo export` if it runs in this backend process, and marks the row `failed` with `"Stopped by you."` (a build orphaned by a backend restart is released the same way).
@@ -888,11 +907,14 @@ Starts a build (`expo export` for one platform on the project's current files, u
 isn't already running; no-ops otherwise. Body: `{ "platform": "android" | "ios" }` (defaults to `android`). Returns immediately with the same shape as the `GET`
 above (usually `{"status": "building"}` on the first response) -- follow `GET` (kept fresh by `status-stream`) for completion.
 
+**Errors**: `409` `{ "error": "Your app has no screens yet. Once the build finishes you can test it on your phone." }` when no screen has been built yet (there are no app files to bundle). `GET` likewise does not start the live preview for such a project.
+
 ### `GET /api/device/[projectId]/manifest`
 **Public, unauthenticated.** What the QR code / "Enter URL manually" link in Expo Go actually
 opens (`exp://<host>/api/device/[projectId]/manifest`). Reads the `expo-platform` request header
 (`ios` or `android`, defaulting to `android`) and returns an Expo Updates protocol manifest
-(`multipart/mixed`, a `manifest` JSON part and an empty `extensions` part).
+(`multipart/mixed`, a `manifest` JSON part and an empty `extensions` part). A phone whose `Accept` names
+`application/expo+json` but not `multipart/mixed` (an Expo development build) gets the manifest as plain JSON.
 
 Normally this is a **development** manifest (the live preview): it starts the project's Metro if
 needed (a few seconds when cold), and `launchAsset.url` is
@@ -900,28 +922,40 @@ needed (a few seconds when cold), and `launchAsset.url` is
 with `extra.expoGo` (`developer`, `debuggerHost`, `packagerOpts.dev`) so Expo Go runs it with Fast
 Refresh. `assets` is empty (assets are fetched from Metro on demand).
 
-If the live preview can't start, it falls back to the last **production** build: presigned S3 URLs
+If the live preview can't start (including when every slot is taken, others are waiting for one, or nobody has the project's page open), it falls back to the last **production** build: presigned S3 URLs
 for that platform's bundle and assets. A rebuild in progress keeps serving the previous build. In
 that case it 404s (plain text, not a manifest) when the project has no build yet, or the build was
 made for the other platform.
 
-Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/live` URL below, and `extra.deviceErrors.url` is the `POST /api/device/[projectId]/errors` URL.
+Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/live` URL below (with `?dev=1` in the development manifest), and `extra.deviceErrors.url` is the `POST /api/device/[projectId]/errors` URL.
+`extra.deviceProject` is the project's id (notifications carry it, so a tap opens the right project), and `extra.tendrilApp`, only on Android and only for an app Expo Go can't run, is the oldest Tendril app version that can.
 404 when the project doesn't exist.
+
+### `GET /api/device/[projectId]/open`
+**Public, unauthenticated.** The HTML page an Android phone's camera opens for an app Expo Go can't run: **Open in Tendril** (an `intent:` link to the manifest above) and **Get the Tendril app**. A phone without the Tendril app comes back with `?missing=1`, which says to get it first. An iPhone is told it needs an Android phone. `404` (plain text) for an unknown project.
+
+### `GET /api/device/tendril-app`
+**Public, unauthenticated.** `302` to a one-hour signed link to the current Tendril app (APK). The address never changes; the file is uploaded with `npm run tendril-app -- --upload <apk>`.
 
 ### `POST /api/device/[projectId]/errors`
 **Auth**: none (Expo Go can't send a login; the project id is the address, like the manifest). Where the phone preview reports an uncaught error. Mounted ahead of the global JSON parser with its own 16 KB limit (`413` above it).
 
-**Request**: `{ "message": "x is not a function", "stack"?: string, "source"?: "global" | "react", "fatal"?: boolean, "platform"?: "ios" | "android" }`. The message is cut to 500 characters and the stack to 4000. Anything else is replaced by a safe default.
+**Request**: `{ "message": "x is not a function", "stack"?: string, "source"?: "global" | "react" | "promise", "fatal"?: boolean, "platform"?: "ios" | "android", "device"?: { "width": 360, "height": 800, "fontScale": 1.3, "osVersion"?: "14", "model"?: "Pixel 7" } }`. The message is cut to 500 characters and the stack to 4000. Anything else is replaced by a safe default; a `device` without a usable size or text scale is dropped (the report is still stored). `"promise"` is a rejection nobody handled. The latest `device` of an error is kept (`device_errors.device`).
 
 **Response**: `204` stored. `400` not an error report (no message). `404` unknown project, or more than 60 reports a minute for it (in memory, per server process). Reports of the same error (same message and same function, not the line, so an edit doesn't make a new one) add to one row's `count`; at most 50 distinct errors are kept per project, the least recently seen going first. The phone sends each distinct error once and at most 20 a session.
+
+### `GET /api/projects/[projectId]/device-phone`
+**Auth**: required; owner only. The phone that has the project open in Expo Go right now (it describes itself when its live socket opens; kept in memory while it stays connected, the most recent one if several), so the preview can offer its size.
+
+**Response 200**: `{ "phone": { "platform": "android", "width": 411, "height": 914, "insets": { "top": 36, "bottom": 24 }, "fontScale": 1.15, "osVersion": "14", "model": "Pixel 8" } | null }`
 
 ### `GET /api/projects/[projectId]/device-errors`
 **Auth**: required; owner only. The project's errors, most recently seen first. An error a fix has changed code for (`fixed_at`) is left out until the phone reports it again, which also keeps its `fixAttempts`.
 
-**Response 200**: `{ "errors": [ { "id": 3, "message": "...", "stack": "..." | null, "source": "global", "fatal": true, "platform": "android", "count": 4, "fixAttempts": 0, "fixNote": null, "firstSeenAt": "2026-12-10T08:00:00.000Z", "lastSeenAt": "2026-12-10T08:05:00.000Z" } ] }`
+**Response 200**: `{ "errors": [ { "id": 3, "message": "...", "stack": "..." | null, "source": "global", "fatal": true, "platform": "android", "device": { "width": 360, "height": 800, "fontScale": 1.3, "osVersion": "14", "model": "Pixel 7" } | null, "count": 4, "fixAttempts": 0, "fixNote": null, "firstSeenAt": "2026-12-10T08:00:00.000Z", "lastSeenAt": "2026-12-10T08:05:00.000Z" } ] }`
 
 ### `POST /api/projects/[projectId]/device-errors/[errorId]/fix`
-**Auth**: required; owner only; origin guard + JSON. "Fix this error": finds the file the error most likely came from (a phone's stack points into the bundle, so it searches the app's source for what the message and stack name), then runs the same repair as `POST /repair` (free, gated by parse/policy/tsc/render). At most 2 tries per error, counted in `fixAttempts`.
+**Auth**: required; owner only; origin guard + JSON. "Fix this error": finds the file the error most likely came from (a phone's stack points into the bundle, so it searches the app's source for what the message and stack name), then runs the same repair as `POST /repair` (free, gated by parse/policy/tsc/render). The repair is told which phone the error came from ("Reported by a phone: 360×800 Android 14, large text."). At most 2 tries per error, counted in `fixAttempts`.
 
 **Response 200**: `{ "fixed": true, "path": "app/error-test.tsx", "code": "...", "screenId"?: "...", "messages": [...] }`, or `{ "fixed": false, "reason": "gave_up" | "not_found" | "stuck" | "no_change", "messages": [...] }`: `gave_up` once 2 tries are used (the model is not called), `not_found` when no file matches (not counted), `stuck` when the agent could not make a change that passes the gates (its explanation is the chat reply), `no_change` when it found nothing to change. `messages` are the two chat messages saved for the outcome (the person's "Fix this error from my phone: …" and the assistant's answer), so they are also there after a reload. `404` unknown error or not the owner's, `409` the agent is busy (not counted), `400` bad id, `500` repair failed.
 
@@ -956,8 +990,11 @@ The server pings every 30 s.
 ### `WS /api/device/[projectId]/live`
 **Public, unauthenticated** WebSocket the phone's device entry connects to. The server sends
 `{"type": "reload"}` when the project's `app.json` or `package.json` changed (a development app
-reloads itself), and `{"type": "build"}` when a newer production build landed (a phone on the
-production fallback shows "Update ready"). Code edits don't go here; they arrive over `/hot`.
+reloads itself), and `{"type": "build", "id": "<build id>", "live": false}` when a newer production build landed (a phone on the
+production fallback shows "Update ready"; so does a development app when `live` is false, meaning its project has no
+live preview running). The app connects with `?have=<newest build id it knows>` (and `&again=1` when it lost an earlier
+connection; `dev=1` marks a development app), and is answered right away with the current build if that is another one, or
+with `reload` if it is a development app that lost Fast Refresh while its project's live preview is running. Code edits don't go here; they arrive over `/hot`.
 
 ---
 
@@ -1366,6 +1403,7 @@ Applied to every export (ZIP, GitHub push, native and web publish). Owner only (
   "bundleId": "com.pranavb.pocketnotes",
   "bundleIdLocked": false,
   "permissions": [{ "id": "photos", "label": "Photo library", "hint": "Pick a photo for your profile." }, { "id": "camera", "label": "Camera", "hint": "Take a photo of your receipt." }],
+  "push": null,
   "readiness": [
     { "id": "privacy", "level": "warn", "message": "No privacy policy URL: both app stores ask for one in the listing." },
     { "id": "permission:camera", "level": "warn", "message": "Camera: explain why the app needs it, ..." }
@@ -1374,6 +1412,17 @@ Applied to every export (ZIP, GitHub push, native and web publish). Owner only (
 ```
 `permissions` lists only what the app's config plugins ask for. `readiness` items are warnings for a build; a store submission is refused while the `privacy`, `icon`, `bundleId` or `deleteAccount` item is present (`deleteAccount` is the one `error`-level item: the app has accounts but no screen calls `deleteAccount`, which Apple 5.1.1(v) rejects). Other source-based warnings: `deadButtons`, `ugcModeration`, `unusedPlugin:<package>`, `missingPlugin:<package>` (`submitBlockers` in `shared/app-project/store-readiness.ts`). `ascAppId` is saved by the first iOS submission.
 
+`push` is `null` unless the app has push rules (`notify` on a collection). Then:
+```json
+{
+  "rules": ["When someone adds to likes, the photo's owner gets “someone liked your photo”."],
+  "packageName": "com.pranavb.photos",
+  "firebaseProject": "photo-share-1a2b",
+  "firebaseProblem": null
+}
+```
+`firebaseProject` comes from the uploaded google-services.json (`null` when none is uploaded). `firebaseProblem` says why the file no longer fits, e.g. the bundle ID changed since the upload. Such an app also gets the readiness warnings `pushBackend` (not connected to Supabase directly) and `pushFirebase` (no fitting Firebase file); neither blocks a submission.
+
 ### `PUT /api/projects/[projectId]/store-settings`
 **Auth**: required. Origin + JSON guard. Omitted fields stay as they are; an empty string clears a text field.
 
@@ -1381,12 +1430,19 @@ Applied to every export (ZIP, GitHub push, native and web publish). Owner only (
 ```json
 { "displayName": "Pocket Notes", "privacyUrl": "https://example.com/privacy", "supportUrl": "", "splashBackground": "#1A1A2E", "permissionText": { "photos": "Pick a cover photo." }, "bundleId": "com.pranavb.notes" }
 ```
-**Response 200**: the updated `StoreSettingsView`. **Error 400** `{ "error": "<message>" }`: a URL that isn't `https://`, a colour that isn't `#RRGGBB`, a name over 30 characters, a permission text over 300 characters, an unknown permission id, or an invalid bundle ID. **Error 409**: the bundle ID is locked (a native build has succeeded) or another project uses it. A refused bundle ID saves nothing.
+`googleServices` (the text of google-services.json, `""` removes it) is sent on its own by the push section. Exports then carry the file and set `expo.android.googleServicesFile`.
+
+**Response 200**: the updated `StoreSettingsView`. **Error 400** `{ "error": "<message>" }`: a URL that isn't `https://`, a colour that isn't `#RRGGBB`, a name over 30 characters, a permission text over 300 characters, an unknown permission id, an invalid bundle ID, or a `googleServices` that isn't google-services.json or has no Android app with the project's package. **Error 409**: the bundle ID is locked (a native build has succeeded) or another project uses it. A refused bundle ID saves nothing.
 
 ### `POST /api/projects/[projectId]/store-settings/icon` and `.../splash`
 **Auth**: required. Origin guard. `multipart/form-data` with one `file` (PNG, at most 5 MB). The icon must be exactly 1024×1024.
 
 **Response 200** `{ "settings": StoreSettingsView, "warning": "This icon has an alpha channel. ..." | null }`: the warning is set for an icon PNG with an alpha channel (the App Store rejects transparent icons; an RGBA file can still be fully opaque, so it isn't refused). **Error 400**: no file, not a PNG, or an icon of the wrong size. **Error 413**: over 5 MB.
+
+### `POST /api/projects/[projectId]/store-settings/test-push`
+**Auth**: required, owner only. Origin guard. No body. Sends "Test from Tendril" through Expo to every phone of the published app (its EAS project) signed in to an app account with the creator's email, then reads Expo's receipts about 5 seconds later.
+
+**Response 200** `{ "sent": 1 }`. **Error 409** `{ "error": "<what to do>" }`: no Android build yet, the app isn't on Supabase directly, the push tables aren't in its database yet, no such phone, or Expo or Firebase refused the push (`InvalidCredentials`: no Firebase key on Expo; `MismatchSenderId`: the key and google-services.json come from different Firebase projects; `DeviceNotRegistered`). **Error 502**: Expo's push service didn't answer.
 
 ---
 

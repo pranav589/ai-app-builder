@@ -8,6 +8,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { CanvasPanel, type InlineEditing } from "./canvas-panel"
 import { ChatPanel } from "./chat-panel"
 import type { BackendConfig } from "@app/shared/app-runtime/app-doc"
+import { homeScreenId } from "@app/shared/manifest/compile"
 import { AppRuntimeProvider } from "./app-runtime"
 import { appFileTree } from "./app-files"
 import { SCREEN_GAP, SCREEN_WIDTH } from "./dummy-data"
@@ -47,6 +48,7 @@ export function WorkspaceShell({
     initialMessages,
     initialScreens: project.screens,
     initialName: project.name,
+    initialDesignDoc: project.designDoc,
     initialThemes: project.themes,
     initialData: project.dataModel,
     initialFiles: project.files ?? {},
@@ -69,9 +71,10 @@ export function WorkspaceShell({
   const ready = agent.backend?.status === "ready" && agent.backend.projectId ? agent.backend : null
   const readyProvider = ready?.provider ?? null
   const readyRef = ready?.projectId ?? null
+  const readyDirect = !!ready?.direct
   const backendConfig = React.useMemo<BackendConfig>(
-    () => (readyProvider && readyRef ? { provider: readyProvider, projectRef: readyRef } : { provider: "local" }),
-    [readyProvider, readyRef]
+    () => (readyProvider && readyRef ? { provider: readyProvider, projectRef: readyRef, ...(readyDirect ? { direct: true as const } : {}) } : { provider: "local" }),
+    [readyProvider, readyRef, readyDirect]
   )
   const files = React.useMemo(
     () => appFileTree({ files: agent.files, screens: agent.screens, backend: backendConfig }),
@@ -113,7 +116,12 @@ export function WorkspaceShell({
   // While building, the preview follows the screen being designed.
   const followId = agent.phase === "generating" ? agent.activeScreenId : null
   const pick = followId ?? previewPick
-  const previewId = nodes.some((s) => s.id === pick) ? pick : (nodes.find((s) => s.state === "ready")?.id ?? nodes[0]?.id ?? null)
+  // With nothing picked, the preview launches the app the way a phone does (app/index.tsx: sign-in for someone signed
+  // out). The first screen in the list may be sign-in, which would look like being signed out on every reload.
+  const home = homeScreenId(agent.files["app/index.tsx"])
+  const picked = nodes.some((s) => s.id === pick)
+  const homeId = nodes.find((s) => s.id === home && s.state === "ready")?.id
+  const previewId = picked ? pick : (homeId ?? nodes.find((s) => s.state === "ready")?.id ?? nodes[0]?.id ?? null)
   const editTarget = nodes.find((s) => s.id === editTargetId) ?? null
 
   const select = React.useCallback((id: string | null) => {
@@ -337,6 +345,7 @@ export function WorkspaceShell({
       appName={agent.name}
       screens={nodes}
       activeId={previewId}
+      launch={!picked && !!homeId}
       onActiveChange={(id) => {
         setPreviewPick(id)
         setSelectedId(id)
@@ -385,7 +394,7 @@ export function WorkspaceShell({
         onRefreshBackend={agent.refreshBackend}
         initialIsPublic={project.isPublic}
         initialPublicSlug={project.publicSlug}
-        initialDesignDoc={project.designDoc}
+        initialDesignDoc={agent.designDoc}
         tab={stageTab}
         onTabChange={setStageTab}
         showTabs={isDesktop}

@@ -35,7 +35,7 @@ export function securityReport(collections: DataCollection[], connected: boolean
     return { name: c.name, read: a.read, create: a.create, update: a.update, delete: a.delete }
   })
   if (!accounts && collections.length) {
-    issues.push({ id: "noAccounts", collection: null, message: "The app has no sign-in, so everyone who has it shares the same data and can change or delete any of it. Fine for a shared board; add accounts if each person should have their own." })
+    issues.push({ id: "noAccounts", collection: null, message: "The app has no sign-in, so everyone who has it, or takes its public key out of it, shares the same data and can change or delete any of it. Fine for a shared board; add accounts if each person should have their own." })
   }
   return { connected, collections: rows, issues }
 }

@@ -34,26 +34,30 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { ChangesView } from "./changes-view"
 import { CodeView } from "./code-view"
-import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./dummy-data"
+import { PREVIEW_MAX_SCALE, PREVIEW_PAD, previewFrameHeight, SCREEN_WIDTH } from "./dummy-data"
 import { useDeviceErrors } from "@/hooks/use-device-errors"
 import { ExpoQrDialog } from "./expo-qr"
 import { AppPreview, useResetAppData } from "./app-preview"
+import { PreviewReminders, type PreviewNotifications } from "./preview-reminders"
 import { PhoneFrame, type DevicePlatform } from "./screen-mock"
+import { DevicePicker } from "./device-picker"
+import { defaultDevice, devicesFor, profileFromPhone, type DeviceProfile } from "@app/shared/preview/devices"
+import { useConnectedPhone } from "@/hooks/use-connected-phone"
 import type { FileNode, ScreenNode } from "./types"
 
 // Scales the fixed-size device to whatever room the panel has.
-function useFitScale(ref: React.RefObject<HTMLDivElement | null>, w: number, h: number, pad = 24) {
+function useFitScale(ref: React.RefObject<HTMLDivElement | null>, w: number, h: number) {
   const [scale, setScale] = React.useState(1)
   React.useEffect(() => {
     const el = ref.current
     if (!el) return
     const ro = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect
-      setScale(Math.max(0.3, Math.min(1.2, (width - pad * 2) / w, (height - pad * 2) / h)))
+      setScale(Math.max(0.3, Math.min(PREVIEW_MAX_SCALE, (width - PREVIEW_PAD * 2) / w, (height - PREVIEW_PAD * 2) / h)))
     })
     ro.observe(el)
     return () => ro.disconnect()
-  }, [ref, w, h, pad])
+  }, [ref, w, h])
   return scale
 }
 
@@ -61,19 +65,29 @@ function DevicePreview({
   screens,
   activeId,
   onActiveChange,
+  launch,
   platform,
+  device,
+  largeText,
   reloadKey,
   appName,
+  onNotifications,
 }: {
   screens: ScreenNode[]
   activeId: string | null
   onActiveChange: (id: string) => void
+  launch: boolean
   platform: DevicePlatform
+  device: DeviceProfile
+  largeText: boolean
   reloadKey: number
   appName: string
+  onNotifications: (notifications: PreviewNotifications | null) => void
 }) {
   const stageRef = React.useRef<HTMLDivElement>(null)
-  const scale = useFitScale(stageRef, SCREEN_WIDTH, SCREEN_HEIGHT)
+  const homeButton = device.platform === "ios" && !device.homeIndicator
+  const frameHeight = previewFrameHeight(device, homeButton)
+  const scale = useFitScale(stageRef, SCREEN_WIDTH, frameHeight)
   const index = Math.max(0, screens.findIndex((s) => s.id === activeId))
   const screen = screens[index]
   // The screen the running app is on, which moves as the user taps around.
@@ -88,17 +102,21 @@ function DevicePreview({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div ref={stageRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
-        <div style={{ width: SCREEN_WIDTH * scale, height: SCREEN_HEIGHT * scale }}>
-          <div className="origin-top-left" style={{ transform: `scale(${scale})`, width: SCREEN_WIDTH, height: SCREEN_HEIGHT }}>
-            <PhoneFrame platform={platform} className="size-full">
+        <div style={{ width: SCREEN_WIDTH * scale, height: frameHeight * scale }}>
+          <div className="origin-top-left" style={{ transform: `scale(${scale})`, width: SCREEN_WIDTH, height: frameHeight }}>
+            <PhoneFrame platform={platform} homeButton={homeButton} className="size-full">
               {screen ? (
-                // A restart or platform switch starts the app fresh.
-                <div key={`${reloadKey}-${platform}`} className="size-full animate-in fade-in-0 duration-300">
+                // A restart, platform or phone switch starts the app fresh.
+                <div key={`${reloadKey}-${device.id}-${largeText}`} className="size-full animate-in fade-in-0 duration-300">
                   <AppPreview
                     rootId={screen.id}
+                    launch={launch}
                     platform={platform}
+                    device={device}
+                    largeText={largeText}
                     appName={appName}
                     onTopChange={setTopId}
+                    onNotifications={onNotifications}
                   />
                 </div>
               ) : (
@@ -156,6 +174,7 @@ export function PreviewPanel({
   screens,
   activeId,
   onActiveChange,
+  launch,
   files,
   jumpTo,
   tab,
@@ -168,6 +187,8 @@ export function PreviewPanel({
   screens: ScreenNode[]
   activeId: string | null
   onActiveChange: (id: string) => void
+  /** Nothing is picked: run the app from its launch route rather than opening activeId directly. */
+  launch: boolean
   files: FileNode[]
   /** Where the Code tab opens (set by the canvas editor's "View in Code tab"). */
   jumpTo: { path: string; line: number; nonce: number } | null
@@ -180,8 +201,15 @@ export function PreviewPanel({
 }) {
   const resetData = useResetAppData()
   const [platform, setPlatform] = React.useState<DevicePlatform>("ios")
+  const [deviceId, setDeviceId] = React.useState<string | null>(null)
+  const [largeText, setLargeText] = React.useState(false)
+  // Switching between iPhone and Android falls back to that platform's usual phone.
+  const connected = useConnectedPhone(projectId)
+  const phone = connected && connected.platform === platform ? profileFromPhone(connected) : null
+  const device = [...(phone ? [phone] : []), ...devicesFor(platform)].find((d) => d.id === deviceId) ?? defaultDevice(platform)
   const [reloadKey, setReloadKey] = React.useState(0)
   const [qrOpen, setQrOpen] = React.useState(false)
+  const [notifications, setNotifications] = React.useState<PreviewNotifications | null>(null)
   const { errors: phoneErrors } = useDeviceErrors(projectId)
   const [copiedUrl, setCopiedUrl] = React.useState(false)
 
@@ -231,9 +259,13 @@ export function PreviewPanel({
           screens={screens}
           activeId={activeId}
           onActiveChange={onActiveChange}
+          launch={launch}
           platform={platform}
+          device={device}
+          largeText={largeText}
           reloadKey={reloadKey}
           appName={appName}
+          onNotifications={setNotifications}
         />
         <div className="flex shrink-0 justify-center px-3 pb-3">
             <div className="flex items-center gap-1">
@@ -324,6 +356,8 @@ export function PreviewPanel({
                   </button>
                 ))}
               </div>
+              <DevicePicker device={device} phone={phone} largeText={largeText} onDevice={setDeviceId} onLargeText={setLargeText} />
+              {notifications && <PreviewReminders {...notifications} />}
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={

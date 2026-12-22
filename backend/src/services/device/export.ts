@@ -14,7 +14,8 @@
 import fs from "node:fs"
 import path from "node:path"
 
-import { withApiClientDeps } from "@/lib/app-project/api-client"
+import { ALL_CLIENT_DEPENDENCIES } from "@/lib/app-backend/clients"
+import { withDependencies } from "@/lib/app-project/api-client"
 import { packageJson } from "@/lib/app-project/templates"
 import { scaffoldFiles } from "@app/shared/app-project/scaffold"
 import type { FileMap } from "@app/shared/verify/types"
@@ -22,6 +23,8 @@ import { assetPluginSource, DEVICE_ASSET_PLUGIN, DEVICE_ENTRY, DEVICE_ERRORS, er
 
 // The backend runs from backend/, but the exports and the shared Expo install live at the repo root (gitignored there).
 export const DEVICE_ROOT = path.resolve(process.cwd(), "..", ".device")
+/** Metro's transform cache, kept here (not in the OS temp dir) so a reboot or tmp cleanup doesn't make the next bundle re-transform React Native and Expo from scratch. */
+export const METRO_CACHE_DIR = path.join(DEVICE_ROOT, "_cache", "metro")
 export const SDK_DEPS_DIR = path.join(DEVICE_ROOT, "_deps", "sdk-58")
 /** scripts/device-preview.ts always starts Metro on this port, so the bundle gate and the QR dialog can both assume it without asking the running process. */
 export const METRO_PORT = 8081
@@ -41,12 +44,12 @@ export class DeviceDepsMissingError extends Error {
 
 /**
  * The shared node_modules every export links to; same dependency list a real export actually ships
- * (including the axios/React Query a connected app adds), so it's never short a package. A package
+ * (including what each backend client adds), so it's never short a package. A package
  * missing here isn't an export error: Metro finds it by walking up to the repo root's node_modules,
  * which brings that copy's own `react` along -- two Reacts in one bundle, and a white screen on launch.
  */
 export function sharedDepsPackageJson(): string {
-  return withApiClientDeps(packageJson("device-preview-shared-deps"))
+  return withDependencies(packageJson("device-preview-shared-deps"), ALL_CLIENT_DEPENDENCIES)
 }
 
 function writeFile(file: string, content: string) {
@@ -78,7 +81,7 @@ function listProjectFiles(dir: string, rel = ""): string[] {
   })
 }
 
-/** The device build's entry (loads the live-reload client, then the app's own router entry) and the live preview's asset plugin. */
+/** The device build's entry (loads the live-reload client, then the app's own router entry). */
 function withDeviceEntry(files: FileMap): FileMap {
   const pkg = files["package.json"]
   if (!pkg) return files
@@ -87,7 +90,6 @@ function withDeviceEntry(files: FileMap): FileMap {
     "package.json": JSON.stringify({ ...JSON.parse(pkg), main: DEVICE_ENTRY }, null, 2) + "\n",
     [DEVICE_ENTRY]: liveEntrySource,
     [DEVICE_ERRORS]: errorReporterSource,
-    [DEVICE_ASSET_PLUGIN]: assetPluginSource,
   }
 }
 
@@ -106,6 +108,10 @@ export function syncExpoProject(projectId: string, files: FileMap, deviceRoot = 
   // crashes the app on launch, after the export itself succeeded.
   const installed = fs.existsSync(path.join(sdkDepsDir, "package.json")) ? fs.readFileSync(path.join(sdkDepsDir, "package.json"), "utf8") : ""
   if (installed !== sharedDepsPackageJson()) throw new DeviceDepsMissingError(true)
+
+  // One copy for all projects: its path is part of Metro's cache keys (metroConfigForDevice).
+  const assetPlugin = path.join(deviceRoot, "_deps", DEVICE_ASSET_PLUGIN)
+  if (!fs.existsSync(assetPlugin) || fs.readFileSync(assetPlugin, "utf8") !== assetPluginSource) writeFile(assetPlugin, assetPluginSource)
 
   // This writes a local dev export, never deployed output; turbopackIgnore
   // stops the build from tracing (and bundling) the whole project just

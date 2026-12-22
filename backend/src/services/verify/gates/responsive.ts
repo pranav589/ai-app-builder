@@ -1,0 +1,239 @@
+// The responsive gate: opens the screens a change touched in a real browser at several phone sizes, and reports what
+// doesn't fit. The jsdom render gate has no layout, so an overflowing card, a clipped title or a button under the
+// status bar passes it; Chromium lays the same preview bundle out for real (the in-page checks are in responsive-measure.ts).
+//
+// The screens are AI-written code, so the page gets no network at all, and nothing from the API process but the messages
+// of the preview bridge. Chromium is its own sandboxed process. When there is no browser (a dev machine without one) or
+// the time budget runs out, the gate steps aside with a warning: it must never fail a build for being unable to look.
+//
+// As with the layout rules, only a problem the edit added blocks: the same check runs on the workspace before the edit
+// and what was already there is let through.
+
+import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core"
+
+import { DEVICES, deviceMetrics, type DeviceProfile } from "@app/shared/preview/devices"
+import { BRIDGE_TAG, type FrameMessage, type HostMessage } from "@app/shared/preview/protocol"
+import type { Diagnostic, GateResult, Workspace } from "@app/shared/verify/types"
+import { activeTheme, compileWorkspace, gateModel, handleHttp, handleRpc, makeSnapshot, pathnameOf, readsParams, sampleIds, screensToCheck, type Snapshot } from "./render-host"
+import { RUNTIME_JS_PATH } from "./render"
+import { MEASURE_SCRIPT } from "./responsive-measure"
+
+// Narrowest first, so a problem is reported at the smallest phone it shows on. There is no plain iPhone 16: the
+// large-text one is the same phone with the same insets and bigger text, so it finds everything the plain one would,
+// and keeping both let the time budget run out before the large-text pass, which is where text wraps and clips.
+const PROFILES = [
+  { device: "android-small", largeText: false },
+  { device: "iphone-se", largeText: false },
+  { device: "iphone-16", largeText: true },
+].map((p) => ({ ...p, profile: DEVICES.find((d) => d.id === p.device) ?? DEVICES[0] }))
+
+const PAGE_URL = "http://verify.invalid/"
+const PAGE_HTML = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><div id="root"></div></body></html>`
+const BUDGET_MS = Number(process.env.RESPONSIVE_BUDGET_MS) || 8000
+const READY_TIMEOUT_MS = 5000
+const SETTLE_MS = 150
+const MOUNT_TIMEOUT_MS = 3000
+const BASE_CACHE_SIZE = 30
+
+export type Issue = { code: "overflow" | "clipped" | "under_bar" | "overlap" | "broken_word"; text: string; other?: string | null; eid: string | null; amount: number; profile: string; screen: string }
+
+/** Off in tests (they must not depend on a browser) and wherever RESPONSIVE_GATE=off. */
+export const responsiveEnabled = () => process.env.RESPONSIVE_GATE !== "off" && !(process.env.NODE_ENV === "test" && process.env.RESPONSIVE_GATE !== "on")
+
+// ---------------------------------------------------------------- browser
+
+let browserPromise: Promise<Browser | null> | null = null
+let retryAfter = 0
+
+async function launch(): Promise<Browser | null> {
+  const executablePath = process.env.CHROMIUM_PATH
+  // CHROMIUM_PATH wins; otherwise Playwright's own Chromium, then an installed Chrome (what a developer machine has).
+  const attempts = executablePath ? [{ executablePath }] : [{}, { channel: "chrome" as const }]
+  for (const options of attempts) {
+    try {
+      return await chromium.launch({ headless: true, ...options })
+    } catch {
+      // Try the next way of finding a browser.
+    }
+  }
+  return null
+}
+
+export function getBrowser(): Promise<Browser | null> {
+  if (Date.now() < retryAfter) return Promise.resolve(null)
+  browserPromise ??= launch().then((b) => {
+    if (!b) {
+      browserPromise = null
+      retryAfter = Date.now() + 60_000
+      return null
+    }
+    b.on("disconnected", () => {
+      browserPromise = null
+    })
+    return b
+  })
+  return browserPromise
+}
+
+// ---------------------------------------------------------------- one phone, one workspace
+
+let runtimeJs: string | undefined
+
+async function post(page: Page, msg: HostMessage) {
+  // Written as a call, not a function: a string that is only a function is never run.
+  await page.evaluate(`window.dispatchEvent(new MessageEvent("message", { data: ${JSON.stringify({ ...msg, __app: BRIDGE_TAG })}, source: window }))`).catch(() => {})
+}
+
+export type Phone = { page: Page; context: BrowserContext; snap: Snapshot; seed: Snapshot; reset: (route: string) => Promise<void> }
+
+/** The preview bundle running the workspace's app in a fresh Chromium context sized like `profile`, ready for a route. Close `context` when done. */
+export async function openPhone(browser: Browser, ws: Workspace, profile: DeviceProfile, largeText: boolean): Promise<Phone> {
+  runtimeJs ??= readFileSync(RUNTIME_JS_PATH, "utf8")
+  const modules = compileWorkspace(ws)
+  const theme = activeTheme(ws)
+  const seed = makeSnapshot(ws)
+  const model = gateModel(ws)
+  const context = await browser.newContext({ viewport: { width: profile.width, height: profile.height }, serviceWorkers: "block" })
+  try {
+    // Nothing leaves the page: a screen's remote photos simply stay empty, as in the render gate. The page itself is
+    // served from a made-up address, since an init script only runs on a real navigation.
+    await context.route("**/*", (r) => (r.request().url() === PAGE_URL ? r.fulfill({ contentType: "text/html", body: PAGE_HTML }) : r.abort()))
+    const page = await context.newPage()
+    const snap: Snapshot = { collections: structuredClone(seed.collections), settings: { ...seed.settings }, user: seed.user }
+    const pushData = () => post(page, { kind: "data", data: { collections: snap.collections, settings: snap.settings, user: snap.user, signedIn: !!snap.user } })
+
+    let ready!: () => void
+    const readyP = new Promise<void>((r) => (ready = r))
+    await page.exposeFunction("__toHost", (m: FrameMessage) => {
+      if (m.kind === "ready") return ready()
+      if (m.kind !== "rpc") return
+      const run = m.method === "http" ? handleHttp(snap, model, m.args) : Promise.resolve().then(() => handleRpc(snap, m.method, m.args))
+      run.then(
+        (result) => {
+          void post(page, { kind: "rpc-result", id: m.id, result: result ?? null })
+          if (/^(db\.|kv\.)/.test(m.method)) void pushData()
+        },
+        (e) => void post(page, { kind: "rpc-result", id: m.id, result: null, error: e instanceof Error ? e.message : String(e) })
+      )
+    })
+    const cfg = { mode: "interactive", route: "/", platform: profile.platform, appName: "Verify", device: deviceMetrics(profile, largeText) }
+    await page.addInitScript(
+      `window.__PREVIEW_CFG__ = ${JSON.stringify(cfg)}; window.addEventListener("message", (e) => { const m = e.data; if (m && m.__app === ${JSON.stringify(BRIDGE_TAG)} && (m.kind === "rpc" || m.kind === "ready")) window.__toHost(m) })`
+    )
+    await page.goto(PAGE_URL)
+    await page.addScriptTag({ content: runtimeJs })
+    await Promise.race([readyP, new Promise((_, reject) => setTimeout(() => reject(new Error("The preview bundle never reported ready.")), READY_TIMEOUT_MS))])
+
+    await post(page, { kind: "modules", modules, planned: [] })
+    await post(page, { kind: "theme", theme, themes: [theme] })
+    await pushData()
+    return { page, context, snap, seed, reset: async (route) => { await post(page, { kind: "reset", route }); await page.waitForSelector('[data-testid="pv-screen-body"]', { timeout: MOUNT_TIMEOUT_MS }).catch(() => {}) } }
+  } catch (e) {
+    await context.close().catch(() => {})
+    throw e
+  }
+}
+
+async function audit(browser: Browser, ws: Workspace, changed: string[] | undefined, deadline: number): Promise<{ issues: Issue[]; skipped: boolean }> {
+  const screens = screensToCheck(ws, changed).sort()
+  const issues: Issue[] = []
+  if (!screens.length) return { issues, skipped: false }
+
+  for (const { profile, largeText } of PROFILES) {
+    if (Date.now() > deadline) return { issues, skipped: true }
+    let phone: Phone | undefined
+    try {
+      phone = await openPhone(browser, ws, profile, largeText)
+      const { page, seed } = phone
+      const name = `${profile.width}pt-wide ${profile.platform === "ios" ? "iPhone" : "Android phone"}${largeText ? " at a large text size" : ""}`
+      for (const screen of screens) {
+        if (Date.now() > deadline) return { issues, skipped: true }
+        const code = ws.files[screen] ?? ""
+        const id = readsParams(code) ? sampleIds(seed.collections, code)[0] : undefined
+        // The first mount compiles and evaluates the whole app; a screen that renders nothing is the render gate's to report.
+        await phone.reset(pathnameOf(screen) + (id ? `?id=${encodeURIComponent(id)}` : ""))
+        await page.waitForTimeout(SETTLE_MS)
+        const found = (await page.evaluate(`(${MEASURE_SCRIPT})(${JSON.stringify({ width: profile.width, height: profile.height, top: profile.insets.top, bottom: profile.insets.bottom })})`)) as { issues: Omit<Issue, "profile" | "screen">[] }
+        for (const i of found.issues) issues.push({ ...i, profile: name, screen })
+      }
+    } catch {
+      // A phone that can't be audited (the bundle failed to load, the page crashed) is skipped; the render gate reports broken screens.
+    } finally {
+      await phone?.context.close().catch(() => {})
+    }
+  }
+  return { issues, skipped: false }
+}
+
+// ---------------------------------------------------------------- the gate
+
+const signature = (i: Issue) => `${i.code}|${i.screen}|${i.text}`
+
+/** The files a layout depends on: a change anywhere else (data, assets) cannot move it. */
+const layoutKey = (ws: Workspace) => {
+  const h = createHash("sha1")
+  for (const p of Object.keys(ws.files).sort()) if (/^(app|components|kit|theme)\//.test(p)) h.update(p).update(ws.files[p])
+  return h.digest("hex")
+}
+const baseCache = new Map<string, Set<string>>()
+
+const describe = (i: Issue): string => {
+  const what = `"${i.text}"`
+  if (i.code === "overflow") return `On a ${i.profile}, ${what} runs ${i.amount}pt past the edge of the screen. Size it from useLayout() or let it shrink (flex: 1, flexShrink: 1, numberOfLines) instead of a fixed width.`
+  if (i.code === "clipped") return `On a ${i.profile}, ${what} is cut off by ${i.amount}pt: its box is too small for the text. Give the box room (minHeight and padding, not a fixed height) or limit the text with numberOfLines.`
+  if (i.code === "overlap") return `On a ${i.profile}, ${what} is ${i.amount}% hidden behind "${i.other ?? "another box"}". Lay the two out one after the other in a column (gap or margin, not a negative margin or absolute position), and do not show the same title twice.`
+  if (i.code === "broken_word") return `On a ${i.profile}, the word "${i.text}" breaks across two lines: its box is too narrow. Give it more width (stack the items, let the row wrap, or use flex: 1 with minWidth) or shrink the text with adjustsFontSizeToFit.`
+  return `On a ${i.profile}, ${what} sits ${i.amount}pt inside the status bar or home indicator area. Screen and ListScreen clear the safe areas; put it inside one, or add the inset from useSafeAreaInsets().`
+}
+
+/** Every problem on every screen at every phone profile, with no budget and no deduping: the eval's baseline, not a build verdict. Null when there is no browser. */
+export async function measureResponsive(ws: Workspace): Promise<{ issues: Issue[]; skipped: boolean } | null> {
+  const browser = await getBrowser()
+  return browser ? audit(browser, ws, undefined, Date.now() + 10 * 60_000) : null
+}
+
+let lock: Promise<unknown> = Promise.resolve()
+
+export function responsiveGate(ws: Workspace, changed?: string[], _key?: string, base?: Workspace): Promise<GateResult> {
+  const next = lock.then(() => check(ws, changed, base))
+  lock = next.catch(() => {})
+  return next
+}
+
+async function check(ws: Workspace, changed: string[] | undefined, base: Workspace | undefined): Promise<GateResult> {
+  const t0 = performance.now()
+  const result = (diagnostics: Diagnostic[]): GateResult => ({ gate: "responsive", ok: !diagnostics.some((d) => d.severity === "error"), ms: performance.now() - t0, diagnostics })
+  const skip = (message: string) => result([{ gate: "responsive", code: "responsive_skipped", severity: "warning", message }])
+
+  if (!responsiveEnabled() || !screensToCheck(ws, changed).length) return result([])
+  const browser = await getBrowser()
+  if (!browser) return skip("No browser is available to check the layout at other phone sizes, so it was not checked.")
+
+  const deadline = Date.now() + BUDGET_MS
+  const now = await audit(browser, ws, changed, deadline)
+  let found = now.issues
+  if (found.length && base) {
+    const key = layoutKey(base)
+    let before = baseCache.get(key)
+    if (!before) {
+      before = new Set((await audit(browser, base, changed, deadline + BUDGET_MS)).issues.map(signature))
+      baseCache.set(key, before)
+      if (baseCache.size > BASE_CACHE_SIZE) baseCache.delete(baseCache.keys().next().value as string)
+    }
+    found = found.filter((i) => !before.has(signature(i)))
+  }
+
+  // One report per problem, at the narrowest phone it shows on.
+  const seen = new Set<string>()
+  const diagnostics: Diagnostic[] = []
+  for (const i of found) {
+    if (seen.has(signature(i))) continue
+    seen.add(signature(i))
+    const [file, line] = (i.eid ?? "").split(":")
+    diagnostics.push({ gate: "responsive", code: `responsive_${i.code}`, severity: "error", file: file || i.screen, line: Number(line) || undefined, message: describe(i) })
+  }
+  if (now.skipped) diagnostics.push({ gate: "responsive", code: "responsive_skipped", severity: "warning", message: "The layout check ran out of time, so not every phone size or screen was checked." })
+  return result(diagnostics)
+}

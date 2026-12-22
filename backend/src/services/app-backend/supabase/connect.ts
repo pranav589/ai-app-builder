@@ -6,7 +6,7 @@ import { ConnectError } from "../types"
 import { connectConfig, SUPABASE_API } from "./config"
 
 // Supabase OAuth: authorize URL, code exchange and token refresh. Access tokens
-// last an hour, so unlike CloudHike the refresh token matters. The signed state
+// last an hour, so the refresh token matters. The signed state
 // that pins a flow to one user and app is ../connect-state.ts.
 
 // PKCE without storing anything: the verifier is a keyed hash of the state, so

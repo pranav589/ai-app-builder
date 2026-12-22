@@ -98,6 +98,8 @@ export type BackendInfo = {
   projectId: string | null
   projectName: string | null
   services: string[]
+  /** False for an app whose calls still go through the builder's server; setting it up again moves it. */
+  direct: boolean
   /** "reconnect" when the provider account must be connected again; otherwise a message for the creator. */
   error: string | null
   connectedAt: string | null
@@ -109,6 +111,8 @@ export type AgentEvent =
   /** `since` (epoch ms) lets the client count elapsed seconds itself; the server only sends a new event when the label changes. */
   | { type: "status"; text: string; since?: number }
   | { type: "project"; name: string }
+  /** The design the first plan follows, picked while the workspace was opening (null: the default design). */
+  | { type: "design"; designDoc: string | null }
   | { type: "message_start"; id: string }
   | { type: "text"; id: string; delta: string }
   | { type: "plan_progress"; screens: string[] }
@@ -133,8 +137,9 @@ export type AgentEvent =
   | { type: "error"; message: string; retryable: boolean; free?: boolean }
   | { type: "busy" }
   /**
-   * What this run cost the user, sent just before `done` (not sent for a free run). `freeRepairs` counts the model
+   * What this run cost the user, sent just before `done` (not sent when there is nothing to report). `freeRepairs` counts the model
    * calls that fixed our own failed drafts and were not charged; absent on events stored before it existed.
+   * `failedWork` says part or all of the run failed and was left out of `used`.
    */
-  | { type: "credits"; used: number; freeRepairs?: number }
+  | { type: "credits"; used: number; freeRepairs?: number; failedWork?: boolean }
   | { type: "done" }

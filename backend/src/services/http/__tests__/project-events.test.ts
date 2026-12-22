@@ -11,7 +11,7 @@ const m = vi.hoisted(() => ({
 vi.mock("postgres", () => ({ default: () => ({ listen: m.listen }) }))
 
 process.env.DIRECT_URL = "postgres://test"
-const { subscribeToProject } = await import("../project-events")
+const { subscribeToProject, publishProjectStatus } = await import("../project-events")
 
 m.listen.mockImplementation((_channel: string, onNotify: typeof m.onNotify, onListen: typeof m.onListen) => {
   m.onNotify = onNotify
@@ -30,6 +30,18 @@ describe("subscribeToProject", () => {
     const offB = subscribeToProject("p2", b)
     notify(JSON.stringify({ table: "builds", projectId: "p1" }))
     expect(a).toHaveBeenCalledWith({ table: "builds" })
+    expect(b).not.toHaveBeenCalled()
+    offA()
+    offB()
+  })
+
+  it("delivers a change published by this process to that project's subscribers", () => {
+    const a = vi.fn()
+    const b = vi.fn()
+    const offA = subscribeToProject("p1", a)
+    const offB = subscribeToProject("p2", b)
+    publishProjectStatus("p1", "device_builds")
+    expect(a).toHaveBeenCalledWith({ table: "device_builds" })
     expect(b).not.toHaveBeenCalled()
     offA()
     offB()

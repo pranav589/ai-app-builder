@@ -17,6 +17,14 @@ const KIT_ROOTS = new Set(["Screen", "ListScreen"])
 // Methods that keep a collection a collection; slice/find/reduce/... end it (a bounded preview, a single record).
 const WHOLE_COLLECTION = new Set(["filter", "sort", "toSorted", "toReversed", "reverse", "concat"])
 
+// A width above this, written as a number, overflows the narrowest phones (320pt).
+const MAX_FIXED_WIDTH = 300
+// What the notch, status bar, home indicator and 44pt tap size look like when copied from one phone as an inset.
+const INSET_NUMBERS = new Set([54, 47, 44, 34])
+const INSET_KEYS = new Set(["paddingTop", "marginTop", "top", "paddingBottom", "marginBottom", "bottom"])
+const numeric = (e: ts.Expression | undefined) => (e && ts.isNumericLiteral(e) ? Number(e.text) : undefined)
+const isPercent = (e: ts.Expression | undefined) => !!e && ts.isStringLiteralLike(e) && e.text.endsWith("%")
+
 const opening = (n: ts.Node): ts.JsxOpeningLikeElement | undefined => (ts.isJsxElement(n) ? n.openingElement : ts.isJsxSelfClosingElement(n) ? n : undefined)
 const tag = (o: ts.JsxOpeningLikeElement) => o.tagName.getText()
 const attr = (o: ts.JsxOpeningLikeElement, name: string) => o.attributes.properties.find((a): a is ts.JsxAttribute => ts.isJsxAttribute(a) && a.name.getText() === name)
@@ -128,6 +136,8 @@ export function layoutViolations(file: string, code: string): Violation[] {
         add(n, "layout_scroll", `A vertical <${name}> inside a screen that already scrolls makes two nested scrolls. Put the content directly in <Screen> (it scrolls), or use <Screen scroll={false}> when this is the only scroller.`)
       if (isScreenFile && name === "StickyCTA" && ![...ancestors(n)].some((p) => ts.isJsxAttribute(p) && p.name.getText() === "footer" && KIT_ROOTS.has(tag(p.parent.parent as ts.JsxOpeningLikeElement))))
         add(n, "layout_footer", `<StickyCTA> is the screen's pinned bottom bar: pass it as the footer of the Screen or ListScreen (<Screen footer={<StickyCTA ... />}>), not as a sibling after it.`)
+      if (isScreenFile && KIT_ROOTS.has(name) && isFalse(attr(o, "padded")) && (name === "ListScreen" || !isFalse(attr(o, "scroll"))))
+        add(n, "layout_padded", `<${name} padded={false}> leaves every section without a screen margin, so the content sits on different edges. Remove it: <Hero rounded={false}> and <HScroll> already reach the screen edges inside the padded screen. (padded={false} is only for a <Screen scroll={false}> that is one full-bleed visual.)`)
       if (isScreenFile && (name === "KeyboardAvoidingView" || name === "SafeAreaView") && !above.some((a) => tag(a) === "Modal"))
         add(n, "layout_keyboard", `<${name}> isn't needed: Screen and ListScreen already handle the safe areas and keep the footer above the keyboard. Remove it and put the content in <Screen>.`)
     }
@@ -137,11 +147,29 @@ export function layoutViolations(file: string, code: string): Violation[] {
       if (root && collections.has(root.text) && cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) && containsJsx(cb.body) && !enclosing(n).some((a) => tag(a) === "HScroll" || (SCROLLERS.has(tag(a)) && !isVertical(a))))
         add(n, "layout_map", `${root.text}.map draws every record of a collection inside a screen that scrolls as one page, so the header scrolls away with the rows. Draw the collection with <ListScreen data={${root.text}} renderItem={...} keyExtractor={...}>; use .slice(0, n) only for a short preview.`)
     }
-    if (isScreenFile && ts.isObjectLiteralExpression(n)) {
+    if (isScreenFile && ts.isCallExpression(n) && n.expression.getText() === "Dimensions.get")
+      add(n, "layout_dimensions", `Dimensions.get reads the window once and never updates. Use useLayout() from "@/kit" (width, size, contentWidth, columns(minTile)).`)
+    if (ts.isObjectLiteralExpression(n)) {
       const props = new Map(n.properties.filter(ts.isPropertyAssignment).map((p) => [p.name.getText().replace(/["']/g, ""), p.initializer] as const))
       const pos = props.get("position")
-      if (pos && ts.isStringLiteralLike(pos) && pos.text === "absolute" && props.has("bottom"))
+      if (isScreenFile && pos && ts.isStringLiteralLike(pos) && pos.text === "absolute" && props.has("bottom"))
         add(n, "layout_absolute", `Nothing in a screen is positioned at the bottom by hand: a floating add button is the Screen's fab prop, a persistent bar its dock prop, a pinned action or composer its footer prop.`)
+      for (const key of ["width", "minWidth"]) {
+        const w = numeric(props.get(key))
+        if (w !== undefined && w > MAX_FIXED_WIDTH)
+          add(n, "layout_fixed_width", `${key}: ${w} is wider than a 320pt phone. Size from useLayout() (contentWidth, columns), use a percentage or flex, or cap it with maxWidth.`)
+      }
+      if (numeric(props.get("fontSize")) !== undefined)
+        add(n, "layout_font_literal", `A fontSize written by hand does not follow the type scale. Use <Text variant="..."> (largeTitle, title, heading, body, callout, caption, label) or spread t.type.<variant> from useTokens().`)
+      if (isScreenFile) {
+        for (const [key, value] of props) {
+          const inset = numeric(value)
+          if (INSET_KEYS.has(key) && inset !== undefined && INSET_NUMBERS.has(inset))
+            add(n, "layout_inset_literal", `${key}: ${inset} looks like a safe-area inset copied from one phone. Screen and ListScreen already clear the status bar and home indicator; for a custom component read useSafeAreaInsets().`)
+        }
+      }
+      if (isPercent(props.get("top")) && isPercent(props.get("height")) && [...ancestors(n)].some((p) => ts.isJsxAttribute(p) && tag(p.parent.parent) === "LinearGradient"))
+        add(n, "layout_scrim_top", `A gradient with both top and height as percentages only paints a band in the middle of its parent. Pin a scrim to the edge it fades from: { position: "absolute", left: 0, right: 0, bottom: 0, height: "60%" }.`)
     }
     ts.forEachChild(n, visit)
   }

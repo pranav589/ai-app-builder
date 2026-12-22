@@ -9,6 +9,9 @@ import { ICONS } from "@app/shared/app-project/icons"
 import { ALLOWED_PACKAGES } from "@app/shared/app-project/project"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { AppPlan, PlanScreen } from "@app/shared/agent/types"
+import type { DataModel } from "@app/shared/app-runtime/data-model-types"
+import { withFittedNotify } from "./push"
+import { matchCollection, screenRecord } from "./screen-record"
 import { applyPatch } from "./schema"
 import type { JsonPatchOp } from "@app/shared/verify/types"
 import type { AppManifest } from "./schema"
@@ -29,21 +32,35 @@ function guessIcon(s: Pick<PlanScreen, "id" | "name" | "icon">): string {
   return (found ?? ICONS[0]).ion
 }
 
-const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
-const singular = (w: string) =>
-  w
-    .replace(/(ies)$/, "y")
-    .replace(/(ses|xes|ches|shes)$/, (m) => m.slice(0, -2))
-    .replace(/s$/, "")
+/** The manifest's collections, made from the data model with every tap target fitted to the screens. */
+function collectionsFrom(data: DataModel, screens: AppManifest["screens"]): AppManifest["collections"] {
+  const collections: AppManifest["collections"] = {}
+  for (const c of withFittedNotify(data, screens).collections) {
+    const fields: AppManifest["collections"][string]["fields"] = {}
+    for (const f of c.fields) fields[f.name] = { type: f.type, label: f.label, options: f.options, ...(f.to ? { to: f.to } : {}), ...(f.onDelete ? { onDelete: f.onDelete } : {}) }
+    collections[c.name] = {
+      label: c.label,
+      fields,
+      seed: c.seed,
+      ...(c.access ? { access: c.access } : {}),
+      ...(c.unique ? { unique: c.unique } : {}),
+      ...(c.derived ? { derived: c.derived } : {}),
+      ...(c.reminder ? { reminder: c.reminder } : {}),
+      ...(c.notify ? { notify: c.notify } : {}),
+    }
+  }
+  return collections
+}
 
-/** Same name/purpose matching lib/agent/prompts.ts routeContracts() uses today, kept only for migrating existing apps; new screens get an explicit `collection` from the planner. */
-function guessCollection(s: PlanScreen, doc: AppDoc): string | undefined {
-  const own = new Set([...words(s.id), ...words(s.name)].map(singular))
-  const about = new Set(words(s.purpose).map(singular))
-  const coll =
-    doc.data?.collections.find((c) => own.has(singular(c.name)) || own.has(singular(c.label))) ??
-    doc.data?.collections.find((c) => about.has(singular(c.name)) || about.has(singular(c.label)))
-  return coll?.name
+/**
+ * A manifest made before 2026-12-22 can lack collections its data model has: a rebuild made a new data model and kept
+ * the manifest's old ones, and the next edit, which reads the data from the manifest, would drop them. Edits change
+ * both together, so differing names only come from that.
+ */
+function withDataCollections(m: AppManifest, data: DataModel | undefined): AppManifest {
+  const names = (xs: string[]) => [...xs].sort().join(",")
+  if (!data || names(Object.keys(m.collections)) === names(data.collections.map((c) => c.name))) return m
+  return { ...m, collections: collectionsFrom(data, m.screens) }
 }
 
 /** Builds a manifest from an existing project's plan and app document. Only screens the plan AND the doc agree exist: a screen the plan once had but that was never actually built (its build failed, or an earlier plan revision dropped it before building) must not become a manifest entry with no file behind it — nav/layout would then point at a route nothing ever wrote. */
@@ -54,7 +71,8 @@ export function fromLegacy(plan: AppPlan, doc: AppDoc): AppManifest {
   const screens: AppManifest["screens"] = {}
   for (const s of builtPlanScreens) {
     const takesId = s.presentation !== "tab" && (s.presentation === "modal" || targeted.has(s.id))
-    const collection = takesId ? guessCollection(s, doc) : undefined
+    // What old screens were written against: the plain name match, without screenRecord's parent rule.
+    const collection = takesId ? matchCollection(s, doc.data?.collections ?? [])?.name : undefined
     screens[s.id] = {
       title: s.name,
       presentation: s.presentation,
@@ -66,33 +84,20 @@ export function fromLegacy(plan: AppPlan, doc: AppDoc): AppManifest {
   const tabs = builtPlanScreens.filter((s) => s.presentation === "tab").map((s) => s.id)
   const initial = tabs[0] ?? builtPlanScreens[0]?.id ?? "home"
 
-  const collections: AppManifest["collections"] = {}
-  for (const c of doc.data?.collections ?? []) {
-    const fields: AppManifest["collections"][string]["fields"] = {}
-    for (const f of c.fields) fields[f.name] = { type: f.type, label: f.label, options: f.options, ...(f.to ? { to: f.to } : {}), ...(f.onDelete ? { onDelete: f.onDelete } : {}) }
-    collections[c.name] = {
-      label: c.label,
-      fields,
-      seed: c.seed,
-      ...(c.access ? { access: c.access } : {}),
-      ...(c.unique ? { unique: c.unique } : {}),
-      ...(c.derived ? { derived: c.derived } : {}),
-    }
-  }
-
   return {
     schemaVersion: 1,
     app: { name: plan.appName, slug: slug(plan.appName) },
     screens,
     navigation: { tabs, initial },
-    collections,
+    collections: doc.data ? collectionsFrom(doc.data, screens) : {},
     allowedPackages: [...ALLOWED_PACKAGES],
   }
 }
 
 /** The project's manifest, migrating lazily (and only in memory; the caller commits it like any other change) the first time something touches a project that doesn't have one yet. */
 export function ensureManifest(doc: AppDoc, plan: AppPlan | null): AppManifest | undefined {
-  return doc.manifest ?? (plan ? fromLegacy(plan, doc) : undefined)
+  if (doc.manifest) return withDataCollections(doc.manifest, doc.data)
+  return plan ? fromLegacy(plan, doc) : undefined
 }
 
 /**
@@ -103,10 +108,14 @@ export function ensureManifest(doc: AppDoc, plan: AppPlan | null): AppManifest |
  * gateway as a fast "additive" patch instead of a full AI-written rebuild
  * (fixes.txt #9, "screen added but not showing").
  */
-function patchForAddedScreens(manifest: AppManifest, referencePlan: AppPlan, added: PlanScreen[]): JsonPatchOp[] {
+function patchForAddedScreens(manifest: AppManifest, referencePlan: AppPlan, added: PlanScreen[], data: DataModel | undefined): JsonPatchOp[] {
   const ops: JsonPatchOp[] = []
+  // The collections the screens are written against: the new data model when a rebuild made one.
+  const collections = data?.collections ?? Object.entries(manifest.collections).map(([name, c]) => ({ name, label: c.label, fields: Object.entries(c.fields).map(([f, d]) => ({ name: f, ...d })) }))
   for (const s of added) {
     const takesId = s.presentation !== "tab" && (s.presentation === "modal" || referencePlan.screens.some((o) => o.navigatesTo.includes(s.id)))
+    // The same record routeContracts tells the screens about, so later edits read what the screens were written for.
+    const record = takesId ? screenRecord(s, collections) : undefined
     ops.push({
       op: "add",
       path: `/screens/${s.id}`,
@@ -115,6 +124,7 @@ function patchForAddedScreens(manifest: AppManifest, referencePlan: AppPlan, add
         presentation: s.presentation,
         ...(takesId ? { params: { id: "string" as const } } : {}),
         ...(s.presentation === "tab" ? { icon: guessIcon(s) } : {}),
+        ...(record ? { collection: record.collection } : {}),
       },
     })
     if (s.presentation === "tab" && !manifest.navigation.tabs.includes(s.id)) ops.push({ op: "add", path: "/navigation/tabs/-", value: s.id })
@@ -125,7 +135,7 @@ function patchForAddedScreens(manifest: AppManifest, referencePlan: AppPlan, add
 export function addedScreensToPatch(manifest: AppManifest, prevPlan: AppPlan, nextPlan: AppPlan): JsonPatchOp[] {
   const prevIds = new Set(prevPlan.screens.map((s) => s.id))
   const added = nextPlan.screens.filter((s) => !prevIds.has(s.id))
-  return patchForAddedScreens(manifest, nextPlan, added)
+  return patchForAddedScreens(manifest, nextPlan, added, undefined)
 }
 
 /** Drops manifest screens that no longer have a matching plan screen (a replan that removed one), and fixes up navigation.tabs/initial accordingly. */
@@ -162,8 +172,10 @@ export function syncManifest(doc: AppDoc, plan: AppPlan): AppManifest {
   const base = doc.manifest ?? fromLegacy(plan, doc)
   const pruned = pruneRemovedScreens(base, plan)
   const added = plan.screens.filter((s) => !pruned.screens[s.id])
-  const next = added.length ? applyPatch(pruned, patchForAddedScreens(pruned, plan, added)).doc ?? pruned : pruned
-  return fixDanglingInitial(next)
+  const next = added.length ? applyPatch(pruned, patchForAddedScreens(pruned, plan, added, doc.data)).doc ?? pruned : pruned
+  // A rebuild may have made a new data model (a plan change that adds comments): the manifest follows it.
+  const collections = doc.data ? collectionsFrom(doc.data, next.screens) : next.collections
+  return fixDanglingInitial(JSON.stringify(collections) === JSON.stringify(next.collections) ? next : { ...next, collections })
 }
 
 /**

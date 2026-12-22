@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm"
 import { db, projects, projectStoreSettings, type ProjectStoreSettingsRow } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
+import { describeNotifyRule } from "@app/shared/app-runtime/notify-rule"
 import type { StoreSettingsUpdate, StoreSettingsView } from "@app/shared/api-types"
 import {
   appJsonPlugins,
@@ -18,6 +19,7 @@ import { ensureAppIdentity, isIdentityLocked, setBundleId } from "../publish/app
 import { getObjectBuffer, putObject, signedDownloadUrl } from "../storage"
 import type { BinaryMap } from "../app-project/zip-export"
 import { applyStoreSettings } from "./apply"
+import { checkGoogleServices, GOOGLE_SERVICES_PATH } from "./firebase"
 
 export class StoreSettingsError extends Error {
   constructor(message: string, public status = 400) {
@@ -48,7 +50,9 @@ async function projectSource(projectId: string) {
   const [project] = await db.select({ previewScreens: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1)
   if (!project) throw new StoreSettingsError("Project not found.", 404)
   const doc = readAppDoc(project.previewScreens)
-  return { files: workspaceFromDoc(doc).files, collections: doc.data?.collections ?? [] }
+  const collections = doc.data?.collections ?? []
+  const pushRules = collections.flatMap((c) => (c.notify ?? []).map((rule) => describeNotifyRule(rule, c.name)))
+  return { files: workspaceFromDoc(doc).files, collections, pushRules, pushDirect: doc.backend.provider === "supabase" && Boolean(doc.backend.direct) }
 }
 
 const projectAppJson = async (projectId: string) => (await projectSource(projectId)).files["app.json"] ?? ""
@@ -62,11 +66,15 @@ const appNameOf = (appJson: string) => {
 }
 
 export async function getStoreSettings(projectId: string, userId: string): Promise<StoreSettingsView> {
-  const { files, collections } = await projectSource(projectId)
+  const { files, collections, pushRules, pushDirect } = await projectSource(projectId)
   const appJson = files["app.json"] ?? ""
   const [row, identity, locked] = await Promise.all([getRow(projectId), ensureAppIdentity(projectId, userId, appJson), isIdentityLocked(projectId)])
   const plugins = appJsonPlugins(appJson)
   const permissionText = row?.permissionText ?? {}
+  const firebase = row?.googleServices ? checkGoogleServices(row.googleServices, identity.androidPackage) : null
+  const push = pushRules.length
+    ? { rules: pushRules, packageName: identity.androidPackage, firebaseProject: firebase?.projectId ?? null, firebaseProblem: firebase?.problem ?? null }
+    : null
   return {
     displayName: row?.displayName ?? null,
     appName: appNameOf(appJson),
@@ -80,7 +88,17 @@ export async function getStoreSettings(projectId: string, userId: string): Promi
     bundleId: identity.iosBundleId,
     bundleIdLocked: locked,
     permissions: permissionsNeeded(plugins).map(({ id, label, hint }) => ({ id, label, hint })),
-    readiness: checkStoreReadiness({ hasIcon: Boolean(row?.iconKey), privacyUrl: row?.privacyUrl ?? null, bundleId: identity.iosBundleId, plugins, permissionText, files, collections }),
+    push,
+    readiness: checkStoreReadiness({
+      hasIcon: Boolean(row?.iconKey),
+      privacyUrl: row?.privacyUrl ?? null,
+      bundleId: identity.iosBundleId,
+      plugins,
+      permissionText,
+      files,
+      collections,
+      push: push ? { firebase: Boolean(firebase && !firebase.problem), direct: pushDirect } : undefined,
+    }),
   }
 }
 
@@ -112,6 +130,15 @@ function cleanPermissionText(input: Record<string, string> | undefined): Record<
   return out
 }
 
+/** "" clears; a file for another package or no Firebase project at all is refused with what to do instead. */
+async function cleanGoogleServices(projectId: string, userId: string, text: string): Promise<string | null> {
+  if (!text.trim()) return null
+  const identity = await ensureAppIdentity(projectId, userId, await projectAppJson(projectId))
+  const { problem } = checkGoogleServices(text, identity.androidPackage)
+  if (problem) throw new StoreSettingsError(problem)
+  return text
+}
+
 export async function updateStoreSettings(projectId: string, userId: string, input: StoreSettingsUpdate): Promise<StoreSettingsView> {
   const displayName = input.displayName === undefined ? undefined : input.displayName.trim() || null
   if (displayName && displayName.length > DISPLAY_NAME_MAX) throw new StoreSettingsError(`Keep the app name to ${DISPLAY_NAME_MAX} characters.`)
@@ -126,7 +153,9 @@ export async function updateStoreSettings(projectId: string, userId: string, inp
   }
   // The bundle ID first: it is the change most likely to be refused, and nothing is saved when it is.
   if (input.bundleId !== undefined) await setBundleId(projectId, userId, input.bundleId.trim(), await projectAppJson(projectId))
-  const defined = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined))
+  // After the bundle ID: the file must name the package the app has once this save is done.
+  const googleServices = input.googleServices === undefined ? undefined : await cleanGoogleServices(projectId, userId, input.googleServices)
+  const defined = Object.fromEntries(Object.entries({ ...patch, googleServices }).filter(([, v]) => v !== undefined))
   if (Object.keys(defined).length) await upsert(projectId, defined)
   return getStoreSettings(projectId, userId)
 }
@@ -167,12 +196,14 @@ export async function storeExportFiles(projectId: string, appJsonText: string): 
     }
   }
   await Promise.all([load(row.iconKey, STORE_ICON_PATH), load(row.splashKey, STORE_SPLASH_PATH)])
+  if (row.googleServices) binaries[GOOGLE_SERVICES_PATH] = Buffer.from(row.googleServices)
   const appJson = applyStoreSettings(appJsonText, {
     displayName: row.displayName,
     hasIcon: STORE_ICON_PATH in binaries,
     hasSplash: STORE_SPLASH_PATH in binaries,
     splashBackground: row.splashBackground,
     permissionText: row.permissionText,
+    hasGoogleServices: Boolean(row.googleServices),
   })
   return { appJson, binaries }
 }

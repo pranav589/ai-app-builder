@@ -11,10 +11,10 @@ describe("scaffoldFiles", () => {
     expect(files["metro.config.js"]).not.toContain("cacheVersion")
   })
 
-  it("includes per-project cacheVersion in metro config when projectId is provided", () => {
+  it("uses the device metro config when projectId is provided", () => {
     const files = scaffoldFiles("p1")
     expect(Object.keys(files).sort()).toEqual([".gitignore", "babel.config.js", "metro.config.js"])
-    expect(files["metro.config.js"]).toContain(`config.cacheVersion = "p1"`)
+    expect(files["metro.config.js"]).toContain(`const projectId = "p1"`)
   })
 })
 

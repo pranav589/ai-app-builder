@@ -23,7 +23,7 @@ vi.mock("../../agent/orchestrator", () => ({ toStoredMessage: (row: unknown) => 
 vi.mock("../../app-backend/app-backend", () => ({ getBackend: m.getBackend, ensureAppKey: m.ensureAppKey, backendInfo: m.backendInfo }))
 vi.mock("../../app-backend/backend.service", () => ({ providerStatuses: m.providerStatuses }))
 vi.mock("../../device/lan", () => ({ lanIPv4Stable: m.lanIPv4Stable }))
-vi.mock("../../app-backend/registry", () => ({ providerFor: () => ({ id: "cloudhike" }) }))
+vi.mock("../../app-backend/registry", () => ({ providerFor: () => ({ id: "supabase" }) }))
 
 const { getWorkspaceData } = await import("../workspace.service")
 
@@ -58,7 +58,7 @@ describe("getWorkspaceData", () => {
   })
 
   it("shows the real connected backend's files -- not the stored local placeholder -- once one is connected", async () => {
-    m.getBackend.mockResolvedValue({ projectId: "p1", provider: "cloudhike", status: "ready", envEnc: "enc", appKey: "key-1" })
+    m.getBackend.mockResolvedValue({ projectId: "p1", provider: "supabase", status: "ready", envEnc: "enc", appKey: "key-1" })
     const result = await getWorkspaceData("u1", "p1")
     // The live code tab must show what the app is actually calling, the same
     // way an export does -- not the on-device Zustand placeholder that's all

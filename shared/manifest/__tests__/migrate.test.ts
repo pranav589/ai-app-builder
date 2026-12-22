@@ -115,6 +115,12 @@ describe("ensureManifest", () => {
     expect(m?.app.name).toBe("Habit Tracker!")
   })
 
+  it("takes back collections a rebuild left out of the manifest, before an edit would drop them from the data", () => {
+    const stale = fromLegacy(plan, doc)
+    const data = { ...doc.data!, collections: [...doc.data!.collections, { name: "notes", label: "Notes", fields: [{ name: "text", type: "text" as const }], seed: [] }] }
+    expect(Object.keys(ensureManifest({ ...doc, data, manifest: stale }, plan)!.collections).sort()).toEqual(["habits", "notes"])
+  })
+
   it("returns undefined when there's neither a manifest nor a plan", () => {
     expect(ensureManifest(doc, null)).toBeUndefined()
   })
@@ -181,6 +187,26 @@ describe("syncManifest", () => {
     expect(m.navigation.tabs).toEqual(["home", "profile"])
     const { diagnostics } = validateManifest(m)
     expect(diagnostics).toEqual([])
+  })
+
+  it("follows a data model the rebuild made anew, with each push tap fitted to the screens", () => {
+    const existing = fromLegacy(plan, doc)
+    const data = {
+      ...doc.data!,
+      collections: [
+        ...doc.data!.collections,
+        { name: "cheers", label: "Cheers", access: "shared" as const, fields: [{ name: "habit", type: "relation" as const, to: "habits" }], seed: [], notify: [{ on: "create" as const, to: ["habit.ownerId"], title: "{actor} cheered you on" }] },
+      ],
+    }
+    const m = syncManifest({ ...doc, data, manifest: existing }, plan)
+    expect(m.collections.cheers.notify).toEqual([{ on: "create", to: ["habit.ownerId"], title: "{actor} cheered you on", opens: "habit-detail", openId: "habit" }])
+  })
+
+  it("records which collection a new screen's id belongs to, the same record the screens are written for", () => {
+    const m = syncManifest({ ...doc, screens: [] }, plan)
+    expect(m.screens["habit-detail"].collection).toBe("habits")
+    expect(m.screens["add-habit"].collection).toBe("habits")
+    expect(m.screens.home.collection).toBeUndefined()
   })
 
   it("returns the manifest unchanged when the plan didn't add or remove screens", () => {

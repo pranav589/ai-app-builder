@@ -24,6 +24,49 @@ export type DataField = {
  */
 export type DerivedField = { count: string } | { exists: string; by: "owner" }
 
+/**
+ * When the phone reminds the person about a record. Every value but `title`, `body` and `opens` names a field.
+ * Either `time` (a string field, "HH:mm" or several separated by commas: repeats daily, or on `days`, a string field of
+ * weekday numbers such as "1,3,5" with 0 = Sunday) or `date` (a date field: fires once, `minutesBefore` it).
+ */
+export type ReminderRule = {
+  time?: string
+  days?: string
+  date?: string
+  /** A number of minutes, or the number field that holds it. */
+  minutesBefore?: number | string
+  /** Boolean field: only while it is true. */
+  on?: string
+  /** Boolean field: not once it is true (done, cancelled). */
+  skip?: string
+  /** Text with the record's fields in braces, e.g. "Time for {name}". Defaults to the record's name. */
+  title?: string
+  body?: string
+  /** Screen opened with the record's id when the notification is tapped. */
+  opens?: string
+}
+
+/**
+ * A push notification the app's database sends when someone else creates or updates a record. The person who did it is
+ * never notified.
+ */
+export type NotifyRule = {
+  on: "create" | "update"
+  /** Who: "ownerId" (the record's creator), or a path over one or two relations that ends in it ("photo.ownerId"). */
+  to: string[]
+  /**
+   * Only when `field` changes (to `becomes`, if given; on create, has that value), and only when it is `mutual`: the
+   * person notified already has such a record about the one acting (both liked each other).
+   */
+  when?: { field?: string; becomes?: string | number | boolean; mutual?: true }
+  /** Text with {actor} (the name of who did it) and the record's own fields in braces. */
+  title: string
+  body?: string
+  /** Screen opened by a tap, with the id in `openId`: "id" (this record, the default) or one of its relation fields. */
+  opens?: string
+  openId?: string
+}
+
 /** Who may do something with a record: anyone, any signed-in end user, only the record's creator, or nobody. */
 export type AccessRule = "public" | "signedIn" | "owner" | "none"
 
@@ -42,6 +85,8 @@ export type DataCollection = {
   /** Field-name sets that must be unique together (a field may also be "ownerId"), e.g. [["post", "ownerId"]] so a user can like a post once. */
   unique?: string[][]
   derived?: Record<string, DerivedField>
+  reminder?: ReminderRule
+  notify?: NotifyRule[]
   /** Closest match from IMAGE_LIBRARY_CATEGORIES, when this collection has an "image" field; hard-filters its seed image lookup. Omitted when nothing fits. */
   category?: string
 }

@@ -15,8 +15,8 @@ export const AUTH_STORE = "stores/useAuthStore.ts"
 /** Apps with a sign-in screen are the ones whose collections carry access rules (generation strips them otherwise). */
 export const hasAccounts = (data: DataModel) => data.collections.some((c) => c.access)
 
-const USER_TYPE = `export type AuthUser = { id: string; name: string; email: string; avatar?: string }`
-const SIGN_UP = `{ name?: string; email: string; password: string }`
+export const USER_TYPE = `export type AuthUser = { id: string; name: string; email: string; avatar?: string }`
+export const SIGN_UP = `{ name?: string; email: string; password: string }`
 
 export function localAuthStore(appSlug: string): string {
   return `import AsyncStorage from "@react-native-async-storage/async-storage"
@@ -66,48 +66,6 @@ export function useAuth() {
     signOut: async () => setUser(null),
     // Nothing is stored anywhere but this device, so deleting the account is signing out of it.
     deleteAccount: async () => setUser(null),
-  }
-}
-`
-}
-
-export function connectedAuthHook(): string {
-  return `import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { api } from "@/lib/api"
-
-${USER_TYPE}
-
-type Session = { token: string; user: AuthUser }
-
-const KEY = ["auth"] as const
-
-export function useAuth() {
-  const qc = useQueryClient()
-  const me = useQuery({ queryKey: KEY, queryFn: () => api.get<AuthUser | null>("/auth/me").then((r) => r.data ?? null) })
-  // Who is signed in changes what every other query returns (their own records, "liked"), so all of it refetches.
-  const settle = (user: AuthUser | null) => {
-    qc.setQueryData(KEY, user)
-    void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== KEY[0] })
-  }
-  const signIn = useMutation({
-    mutationFn: (v: { email: string; password: string }) => api.post<Session>("/auth/sign-in", v).then((r) => r.data.user),
-    onSuccess: settle,
-  })
-  const signUp = useMutation({
-    mutationFn: (v: ${SIGN_UP}) => api.post<Session>("/auth/sign-up", v).then((r) => r.data.user),
-    onSuccess: settle,
-  })
-  const signOut = useMutation({ mutationFn: () => api.post("/auth/sign-out").then(() => undefined), onSuccess: () => settle(null) })
-  // Removes the account and everything it owns on the server, then signs out here.
-  const deleteAccount = useMutation({ mutationFn: () => api.delete("/auth/me").then(() => undefined), onSuccess: () => settle(null) })
-  return {
-    user: me.data ?? null,
-    isLoading: me.isLoading,
-    error: signIn.error ?? signUp.error ?? deleteAccount.error ?? null,
-    signIn: (email: string, password: string) => signIn.mutateAsync({ email, password }),
-    signUp: (values: ${SIGN_UP}) => signUp.mutateAsync(values),
-    signOut: () => signOut.mutateAsync(),
-    deleteAccount: () => deleteAccount.mutateAsync(),
   }
 }
 `

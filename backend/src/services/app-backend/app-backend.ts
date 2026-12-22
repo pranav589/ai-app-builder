@@ -4,16 +4,22 @@ import { and, eq, isNull, sql } from "drizzle-orm"
 import { appBackends, db, projects, type AppBackendRow } from "@/db"
 import { decryptSecret, encryptSecret } from "@/lib/crypto/secret-box"
 import type { BackendInfo } from "@app/shared/agent/types"
-import { DEFAULT_BACKEND_PROVIDER, isBackendProviderId, type BackendProviderId } from "@app/shared/app-backend/providers"
-import type { BackendConfig } from "@app/shared/app-runtime/app-doc"
+import { isBackendProviderId, type BackendProviderId } from "@app/shared/app-backend/providers"
+import type { BackendConfig, BackendLayout } from "@app/shared/app-runtime/app-doc"
 import { AppBackendError, type AppEnv } from "./contract"
 
 // The app_backends row and the app doc's `backend` field: the provider-neutral
 // record of which backend an app runs on. Provider adapters write through these.
 
-export async function getBackend(projectId: string): Promise<AppBackendRow | null> {
+export type BackendRow = AppBackendRow & { provider: BackendProviderId }
+
+/**
+ * The app's backend, or null when it has none. A row naming a provider we no longer offer counts as none, so
+ * nothing downstream has to handle one: the app shows as not connected and can be connected afresh.
+ */
+export async function getBackend(projectId: string): Promise<BackendRow | null> {
   const [row] = await db.select().from(appBackends).where(eq(appBackends.projectId, projectId)).limit(1)
-  return row ?? null
+  return row && isBackendProviderId(row.provider) ? { ...row, provider: row.provider } : null
 }
 
 /** Upserts the row for `provider` and answers the fresh row. */
@@ -45,14 +51,15 @@ export function readEnv(row: AppBackendRow): AppEnv {
 export const sealEnv = (env: AppEnv) => encryptSecret(JSON.stringify(env))
 
 /** The row as the workspace shows it, without credentials. */
-export function backendInfo(row: AppBackendRow | null): BackendInfo | null {
+export function backendInfo(row: BackendRow | null, layout: BackendLayout): BackendInfo | null {
   if (!row) return null
   return {
-    provider: isBackendProviderId(row.provider) ? row.provider : DEFAULT_BACKEND_PROVIDER,
+    provider: row.provider,
     status: row.status,
     projectId: row.externalProjectId,
     projectName: row.externalProjectName,
     services: row.services,
+    direct: !!layout.direct,
     error: row.error,
     connectedAt: row.connectedAt?.toISOString() ?? null,
   }

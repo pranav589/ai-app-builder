@@ -240,7 +240,7 @@ export const providerConnections = pgTable(
     /** Only for providers whose access tokens expire. */
     refreshTokenEnc: text("refresh_token_enc"),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
-    /** Provider-specific, non-secret: e.g. CloudHike's MCP and API URLs. */
+    /** Provider-specific, non-secret values, e.g. the provider's own URLs. */
     meta: jsonb("meta").$type<Record<string, string>>().notNull().default({}),
     /** "active", or "revoked" once the provider rejected the token (the user disconnected the app). */
     status: text("status").notNull().default("active"),
@@ -258,7 +258,7 @@ export const appBackends = pgTable("app_backends", {
   projectId: text("project_id")
     .primaryKey()
     .references(() => projects.id, { onDelete: "cascade" }),
-  provider: text("provider").notNull().default("cloudhike"),
+  provider: text("provider").notNull().default("supabase"),
   status: text("status").$type<BackendStatus>().notNull().default("provisioning"),
   externalProjectId: text("external_project_id"),
   externalProjectName: text("external_project_name"),
@@ -558,6 +558,8 @@ export const projectStoreSettings = pgTable("project_store_settings", {
   ascAppId: text("asc_app_id"),
   /** Keyed by permission id from shared/app-project/store-readiness.ts. */
   permissionText: jsonb("permission_text").$type<Record<string, string>>().notNull().default({}),
+  /** The creator's google-services.json, for push on Android. Not a secret: every installed app carries it. */
+  googleServices: text("google_services"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -664,10 +666,12 @@ export const deviceErrors = pgTable(
     signature: text("signature").notNull(),
     message: text("message").notNull(),
     stack: text("stack"),
-    /** "global" for an uncaught error, "react" for one a React error boundary caught. */
+    /** "global" for an uncaught error, "react" for one a React error boundary caught, "promise" for a rejection nobody handled. */
     source: text("source").notNull(),
     fatal: boolean("fatal").notNull().default(false),
     platform: text("platform"),
+    /** The phone the error was last seen on: window size, text size, system version (shared/preview/device-info.ts). */
+    device: jsonb("device"),
     count: integer("count").notNull().default(1),
     /** How many times "Fix this error" has run for this error; after 2 it stops calling the model. */
     fixAttempts: integer("fix_attempts").notNull().default(0),

@@ -27,14 +27,15 @@ export const MOTION_SOURCE = String.raw`// Platform module: the motion kit. Spri
 // sheets, scroll-linked headers and count-ups, tuned to the app's motion level
 // (motion/level.ts) and to the system reduce-motion setting. Import, never rewrite.
 import * as React from "react"
-import { Pressable, StyleSheet, Text as RNText, View, useWindowDimensions, type DimensionValue, type LayoutChangeEvent, type StyleProp, type TextStyle, type ViewStyle } from "react-native"
+import { Modal, Pressable, StyleSheet, Text as RNText, View, useWindowDimensions, type DimensionValue, type LayoutChangeEvent, type StyleProp, type TextStyle, type ViewStyle } from "react-native"
 import Animated, { Easing, Extrapolation, cancelAnimation, interpolate, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming } from "react-native-reanimated"
 import { scheduleOnRN } from "react-native-worklets"
-import { GestureDetector, GestureStateManager, usePanGesture } from "react-native-gesture-handler"
+import { GestureDetector, GestureHandlerRootView, GestureStateManager, usePanGesture } from "react-native-gesture-handler"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Ionicons } from "@expo/vector-icons"
 import * as Haptics from "expo-haptics"
 import { useTheme, type Theme } from "@/theme"
+import { TYPE, weight } from "@/kit/tokens"
 import { MOTION_LEVEL, type MotionLevel } from "./level"
 
 // #region props
@@ -170,8 +171,28 @@ export function Skeleton({ width = "100%", height = 16, radius, style, ...rest }
   return <Animated.View {...rest} style={[{ width, height, borderRadius: radius ?? t.radius.sm, backgroundColor: t.colors.surfaceAlt }, style, anim]} />
 }
 
+/** What a Hero in a ParallaxScroll header needs from it: pinBack hands over its back action to the button ParallaxScroll keeps on screen while the header scrolls away (it returns the undo), and overlap is how far the sheet below climbs over the header's bottom, which the Hero keeps its text above. */
+export const ParallaxHeaderContext = React.createContext<{ pinBack: (onBack: () => void) => () => void; overlap: number } | null>(null)
+
 export function ParallaxScroll({ header, headerHeight = 300, title, children, ...rest }: ParallaxScrollProps) {
   const t = useTheme()
+  const backRef = React.useRef<(() => void) | null>(null)
+  const [pinned, setPinned] = React.useState(false)
+  const overlap = t.radius.xl
+  const headerContext = React.useMemo(
+    () => ({
+      pinBack: (onBack: () => void) => {
+        backRef.current = onBack
+        setPinned(true)
+        return () => {
+          backRef.current = null
+          setPinned(false)
+        }
+      },
+      overlap,
+    }),
+    [overlap]
+  )
   const m = useMotion()
   const insets = useSafeAreaInsets()
   const { height } = useWindowDimensions()
@@ -226,6 +247,7 @@ export function ParallaxScroll({ header, headerHeight = 300, title, children, ..
   const fadeAt = h - insets.top - 56
   const barAnim = useAnimatedStyle(() => ({ opacity: interpolate(y.get(), [fadeAt - 48, fadeAt], [0, 1], Extrapolation.CLAMP) }), [y, fadeAt])
   return (
+    <ParallaxHeaderContext.Provider value={headerContext}>
     <View {...rest} style={{ flex: 1, backgroundColor: t.colors.background }}>
       <GestureDetector gesture={pan}>
         <Animated.ScrollView onScroll={onScroll} scrollEventThrottle={16} bounces={false} overScrollMode="never" contentContainerStyle={{ minHeight: minContent, paddingBottom: insets.bottom + t.spacing.xl }}>
@@ -239,10 +261,16 @@ export function ParallaxScroll({ header, headerHeight = 300, title, children, ..
       </GestureDetector>
       {title ? (
         <Animated.View style={[{ position: "absolute", top: 0, left: 0, right: 0, paddingTop: insets.top, height: insets.top + 48, alignItems: "center", justifyContent: "center", backgroundColor: t.colors.surface, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.colors.border, pointerEvents: "none" }, barAnim]}>
-          <RNText numberOfLines={1} style={{ color: t.colors.text, fontSize: 17, fontWeight: "600" }}>{title}</RNText>
+          <RNText numberOfLines={1} style={[TYPE.body, { color: t.colors.text, ...weight("body", "600") }]}>{title}</RNText>
         </Animated.View>
       ) : null}
+      {pinned ? (
+        <PressableScale onPress={() => backRef.current?.()} accessibilityLabel="Back" style={{ position: "absolute", top: insets.top + t.spacing.sm, left: t.spacing.md, width: 44, height: 44, borderRadius: 22, backgroundColor: "rgba(255,255,255,0.92)", alignItems: "center", justifyContent: "center" }}>
+          <Ionicons name="chevron-back" size={22} color="#111" />
+        </PressableScale>
+      ) : null}
     </View>
+    </ParallaxHeaderContext.Provider>
   )
 }
 
@@ -283,7 +311,7 @@ export function SwipeRow({ children, actions, ...rest }: SwipeRowProps) {
             style={{ width: ACTION_WIDTH, alignItems: "center", justifyContent: "center", gap: 4, backgroundColor: tone(a) }}
           >
             <Ionicons name={a.icon} size={20} color={t.colors.onPrimary} />
-            <RNText style={{ color: t.colors.onPrimary, fontSize: 12, fontWeight: "600" }}>{a.label}</RNText>
+            <RNText style={[TYPE.label, { color: t.colors.onPrimary }]}>{a.label}</RNText>
           </Pressable>
         ))}
       </View>
@@ -294,14 +322,21 @@ export function SwipeRow({ children, actions, ...rest }: SwipeRowProps) {
   )
 }
 
+// A real Modal, not a view inside the screen: it covers the tab bar and the status bar, and the Android back button closes it. It stays mounted until the exit animation has finished.
+// The navigation bar is left alone: where the app is not edge-to-edge (Expo Go) its inset is 0, so a sheet drawn behind it would put its last row under the gesture bar.
 export function Sheet({ visible, onClose, title, children, ...rest }: SheetProps) {
   const t = useTheme()
   const m = useMotion()
   const insets = useSafeAreaInsets()
   const { height } = useWindowDimensions()
+  const [mounted, setMounted] = React.useState(visible)
   const y = useSharedValue(visible ? 0 : height)
   React.useEffect(() => {
+    if (visible) setMounted(true)
     y.set(visible ? (m.reduced ? 0 : withSpring(0, m.spring)) : withTiming(height, { duration: m.duration }))
+    if (visible) return
+    const id = setTimeout(() => setMounted(false), m.reduced ? 0 : m.duration + 40)
+    return () => clearTimeout(id)
   }, [y, visible, height, m.reduced, m.spring, m.duration])
   // The whole panel drags, but only once a finger moves down past 12pt, so
   // taps on its fields and buttons and upward scrolls still reach them.
@@ -319,20 +354,25 @@ export function Sheet({ visible, onClose, title, children, ...rest }: SheetProps
   const scrim = useAnimatedStyle(() => ({ opacity: interpolate(y.get(), [0, height], [1, 0], Extrapolation.CLAMP) }), [y, height])
   const panel = useAnimatedStyle(() => ({ transform: [{ translateY: y.get() }] }), [y])
   return (
-    <View {...rest} style={[StyleSheet.absoluteFill, { zIndex: 10, pointerEvents: visible ? "box-none" : "none" }]}>
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: t.colors.overlay }, scrim]}>
-        <Pressable accessibilityLabel="Close" style={{ flex: 1 }} onPress={onClose} />
-      </Animated.View>
-      <GestureDetector gesture={drag}>
-        <Animated.View style={[{ position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: height * 0.9, backgroundColor: t.colors.surface, borderTopLeftRadius: t.radius.xl, borderTopRightRadius: t.radius.xl, paddingHorizontal: t.spacing.lg, paddingBottom: insets.bottom + t.spacing.lg, gap: t.spacing.md, boxShadow: "0 -8px 30px rgba(0,0,0,0.12)" }, panel]}>
-          <View style={{ alignItems: "center", paddingTop: t.spacing.sm, paddingBottom: t.spacing.xs, gap: t.spacing.sm }}>
-            <View style={{ width: 36, height: 5, borderRadius: t.radius.pill, backgroundColor: t.colors.border }} />
-            {title ? <RNText style={{ color: t.colors.text, fontSize: 17, fontWeight: "600" }}>{title}</RNText> : null}
-          </View>
-          {children}
-        </Animated.View>
-      </GestureDetector>
-    </View>
+    <Modal transparent animationType="none" visible={mounted} onRequestClose={onClose} statusBarTranslucent>
+      {/* A Modal is its own native window: gestures need their own root inside it. */}
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <View {...rest} style={StyleSheet.absoluteFill}>
+          <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: t.colors.overlay }, scrim]}>
+            <Pressable accessibilityLabel="Close" style={{ flex: 1 }} onPress={onClose} />
+          </Animated.View>
+          <GestureDetector gesture={drag}>
+            <Animated.View style={[{ position: "absolute", left: 0, right: 0, bottom: 0, maxHeight: height * 0.9, backgroundColor: t.colors.surface, borderTopLeftRadius: t.radius.xl, borderTopRightRadius: t.radius.xl, paddingHorizontal: t.spacing.lg, paddingBottom: insets.bottom + t.spacing.lg, gap: t.spacing.md, boxShadow: "0 -8px 30px rgba(0,0,0,0.12)" }, panel]}>
+              <View style={{ alignItems: "center", paddingTop: t.spacing.sm, paddingBottom: t.spacing.xs, gap: t.spacing.sm }}>
+                <View style={{ width: 36, height: 5, borderRadius: t.radius.pill, backgroundColor: t.colors.border }} />
+                {title ? <RNText style={[TYPE.body, { color: t.colors.text, ...weight("body", "600") }]}>{title}</RNText> : null}
+              </View>
+              {children}
+            </Animated.View>
+          </GestureDetector>
+        </View>
+      </GestureHandlerRootView>
+    </Modal>
   )
 }
 
@@ -361,7 +401,7 @@ export function SegmentedTabs({ options, value, onChange, ...rest }: SegmentedTa
           }}
           style={{ flex: 1, paddingVertical: 8, alignItems: "center" }}
         >
-          <RNText style={{ color: o === value ? t.colors.text : t.colors.textMuted, fontSize: 14, fontWeight: "600" }}>{o}</RNText>
+          <RNText style={[TYPE.callout, { color: o === value ? t.colors.text : t.colors.textMuted, ...weight("body", "600") }]}>{o}</RNText>
         </Pressable>
       ))}
     </View>

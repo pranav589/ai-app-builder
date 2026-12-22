@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compileManifest } from "@app/shared/manifest/compile"
+import { compileManifest, homeScreenId } from "@app/shared/manifest/compile"
 import type { AppManifest } from "@app/shared/manifest/schema"
 
 const manifest: AppManifest = {
@@ -56,6 +56,19 @@ describe("compileManifest", () => {
     expect(code).toContain('sf={{ default: "house"')
   })
 
+  it("app/(tabs)/_layout.tsx turns off iOS automatic content insets only, since the kit pads for the safe areas and Android needs its own", () => {
+    const code = out["app/(tabs)/_layout.tsx"]
+    expect(code).toContain('const IOS = Platform.OS === "ios"')
+    expect(code.match(/disableAutomaticContentInsets=\{IOS\}/g)).toHaveLength(2)
+  })
+
+  it("app/(tabs)/_layout.tsx hides the tab bar while the Android keyboard is open", () => {
+    const code = out["app/(tabs)/_layout.tsx"]
+    expect(code).toContain("<NativeTabs hidden={keyboardOpen}")
+    expect(code).toContain('Keyboard.addListener("keyboardDidShow"')
+    expect(code).toContain("if (IOS) return")
+  })
+
   it("app/index.tsx redirects to the initial screen", () => {
     expect(out["app/index.tsx"]).toContain('href="/home"')
   })
@@ -80,13 +93,77 @@ describe("compileManifest", () => {
   })
 })
 
+describe("compileManifest sign-in", () => {
+  const withSignIn: AppManifest = {
+    ...manifest,
+    screens: { ...manifest.screens, "sign-in": { title: "Sign in", presentation: "stack" } },
+    navigation: { tabs: ["home", "profile"], initial: "sign-in" },
+  }
+  const files = { "hooks/useAuth.ts": "", "stores/useAuthStore.ts": "" }
+  const index = (m: AppManifest, opts = {}) => compileManifest(m, { files, ...opts })["app/index.tsx"]
+
+  it("sends a signed-out person to sign-in and a signed-in one into the app, even when sign-in is the initial screen", () => {
+    expect(index(withSignIn)).toContain('const HOME = "/home"')
+    expect(index(withSignIn)).toContain('href={user ? HOME : "/sign-in"}')
+    expect(homeScreenId(index(withSignIn))).toBe("home")
+  })
+
+  it("waits for the stored sign-in only while there is no backend", () => {
+    expect(index(withSignIn)).toContain("useAuthStore.persist.hasHydrated()")
+    expect(index(withSignIn, { queryClientModule: "@/lib/supabase" })).not.toContain("useAuthStore")
+  })
+
+  it("finds a sign-in screen that declares a param", () => {
+    const stray: AppManifest = { ...withSignIn, screens: { ...withSignIn.screens, "sign-in": { title: "Sign in", presentation: "stack", params: { id: "string" } } } }
+    expect(index(stray)).toContain('href={user ? HOME : "/sign-in"}')
+    expect(index(stray)).toContain('const HOME = "/home"')
+  })
+
+  it("checks the sign-in at launch when every screen declares an id param", () => {
+    const id = { id: "string" as const }
+    const stack = (title: string) => ({ title, presentation: "stack" as const, params: id })
+    const all: AppManifest = {
+      ...withSignIn,
+      screens: { "task-detail": stack("Task detail"), tasks: stack("Tasks"), profile: stack("Profile"), "sign-in": stack("Sign in") },
+      navigation: { tabs: [], initial: "sign-in" },
+    }
+    expect(index(all)).toContain('const HOME = "/tasks"')
+    expect(index(all)).toContain('href={user ? HOME : "/sign-in"}')
+  })
+
+  it("doesn't take a screen for sign-in because its name starts like one", () => {
+    const lookalikes: AppManifest = {
+      ...withSignIn,
+      screens: { "author-detail": { title: "Author", presentation: "stack", params: { id: "string" } }, "log-insulin": { title: "Log insulin", presentation: "stack" }, ...withSignIn.screens },
+    }
+    expect(index(lookalikes)).toContain('href={user ? HOME : "/sign-in"}')
+    const { "sign-in": _, ...without } = lookalikes.screens
+    expect(index({ ...lookalikes, screens: without, navigation: { tabs: ["home", "profile"], initial: "home" } })).toContain('href="/home"')
+  })
+
+  it("keeps a welcome screen as the way in", () => {
+    const welcome: AppManifest = {
+      ...withSignIn,
+      screens: { ...withSignIn.screens, welcome: { title: "Welcome", presentation: "stack" } },
+      navigation: { tabs: ["home", "profile"], initial: "welcome" },
+    }
+    expect(index(welcome)).toContain('href={user ? HOME : "/welcome"}')
+  })
+
+  it("only redirects when there is no account hook or no sign-in screen", () => {
+    expect(compileManifest(withSignIn)["app/index.tsx"]).toContain('href="/sign-in"')
+    expect(index(manifest)).toContain('href="/home"')
+    expect(homeScreenId(index(manifest))).toBe("home")
+  })
+})
+
 describe("compileManifest connected", () => {
   it("wraps the root layout in QueryClientProvider, importing from @/lib/api, only when connected", () => {
     const local = compileManifest(manifest)["app/_layout.tsx"]
     expect(local).not.toContain("QueryClientProvider")
     expect(local).not.toContain("@/lib/api")
 
-    const connected = compileManifest(manifest, { connected: true })["app/_layout.tsx"]
+    const connected = compileManifest(manifest, { queryClientModule: "@/lib/api" })["app/_layout.tsx"]
     expect(connected).toContain('import { QueryClientProvider } from "@tanstack/react-query"')
     expect(connected).toContain('import { queryClient } from "@/lib/api"')
     expect(connected).toContain("<QueryClientProvider client={queryClient}>")
@@ -109,5 +186,14 @@ describe("compileManifest determinism", () => {
       screens: { "add-habit": manifest.screens["add-habit"], home: manifest.screens.home, profile: manifest.screens.profile, "habit-detail": manifest.screens["habit-detail"] },
     }
     expect(compileManifest(reordered)).toEqual(compileManifest(manifest))
+  })
+})
+
+describe("compileManifest messages", () => {
+  it("mounts the toaster only in an app that has the module", () => {
+    const layout = compileManifest(manifest, { files: { "toast/index.tsx": "" } })["app/_layout.tsx"]
+    expect(layout).toContain('import { Toaster } from "@/toast"')
+    expect(layout).toContain("<Toaster />")
+    expect(compileManifest(manifest)["app/_layout.tsx"]).not.toContain("Toaster")
   })
 })

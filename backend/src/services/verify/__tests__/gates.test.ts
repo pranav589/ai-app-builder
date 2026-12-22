@@ -75,6 +75,13 @@ describe("policyGate", () => {
     expect(policyGate(ws({ "hooks/useWeather.ts": xhr })).diagnostics.some((d) => d.code === "network")).toBe(true)
   })
 
+  it("flags StyleSheet.absoluteFillObject, which is gone from React Native", () => {
+    const bad = `import { StyleSheet } from "react-native"\nconst s = StyleSheet.create({ rules: { ...StyleSheet.absoluteFillObject } })\nexport default function Home() { return null }`
+    expect(policyGate(ws({ "app/home.tsx": bad })).diagnostics.some((d) => d.code === "removed_api")).toBe(true)
+    const ok = bad.replace("absoluteFillObject", "absoluteFill")
+    expect(policyGate(ws({ "app/home.tsx": ok })).diagnostics.some((d) => d.code === "removed_api")).toBe(false)
+  })
+
   it("flags reaching Function through a constructor chain", () => {
     for (const body of [
       'fetch.constructor("return process")()',
@@ -128,6 +135,32 @@ describe("policyGate", () => {
       expect(same.ok).toBe(true)
       const more = policyGate(ws({ "app/home.tsx": colors(4) }), ["app/home.tsx"], undefined, base)
       expect(more.diagnostics.find((d) => d.code === "literal_color")?.severity).toBe("error")
+    })
+  })
+
+  it("rejects a new import of expo-notifications, but lets a file that had one keep it", () => {
+    const direct = `import * as Notifications from "expo-notifications"\nexport default function Home() {\n  return null\n}`
+    const flagged = (base?: Workspace) => policyGate(ws({ "app/home.tsx": direct }), ["app/home.tsx"], undefined, base).diagnostics.some((d) => d.code === "direct_notifications")
+    expect(flagged()).toBe(true)
+    expect(flagged(ws({ "app/home.tsx": "export default function Home() {\n  return null\n}" }))).toBe(true)
+    expect(flagged(ws({ "app/home.tsx": direct }))).toBe(false)
+  })
+
+  describe("reminder controls that schedule nothing", () => {
+    const screen = (body: string) => `import { Toggle } from "@/kit"\nexport default function Home() {\n  ${body}\n  return <Toggle value={on} label="Daily reminder" onValueChange={setOn} />\n}`
+    const flagged = (files: Record<string, string>, base?: Workspace) => policyGate(ws(files), ["app/home.tsx"], undefined, base).diagnostics.some((d) => d.code === "reminder_not_scheduled")
+
+    it("rejects a new one, and accepts it when the screen or the root layout schedules", () => {
+      expect(flagged({ "app/home.tsx": screen("") })).toBe(true)
+      expect(flagged({ "app/home.tsx": screen("useReminders(\"daily\", [])") })).toBe(false)
+      expect(flagged({ "app/home.tsx": screen(""), "app/_layout.tsx": "useReminders(\"habits\", [])" })).toBe(false)
+      // The module defines the function in every app, so it doesn't count.
+      expect(flagged({ "app/home.tsx": screen(""), "notifications/index.tsx": "export function useReminders(" })).toBe(true)
+    })
+
+    it("leaves a screen that already had it, and toggles about something else, alone", () => {
+      expect(flagged({ "app/home.tsx": screen("") }, ws({ "app/home.tsx": screen("") }))).toBe(false)
+      expect(flagged({ "app/home.tsx": screen("").replace("Daily reminder", "Metric units") })).toBe(false)
     })
   })
 

@@ -4,6 +4,7 @@ import * as React from "react"
 import { AlertTriangle, Wrench, X } from "lucide-react"
 
 import type { DeviceErrorEntry } from "@app/shared/api-types"
+import { describeDevice } from "@app/shared/preview/device-info"
 import { Button } from "@/components/ui/button"
 import { useDeviceErrors } from "@/hooks/use-device-errors"
 
@@ -19,7 +20,8 @@ function ErrorRow({ error, onFix, onDismiss }: { error: DeviceErrorEntry; onFix:
           <span className="block break-words text-sm font-medium">{error.message}</span>
           <span className="block text-xs text-muted-foreground">
             {error.count > 1 ? `${error.count} times` : "Once"}
-            {error.platform ? ` · ${error.platform === "ios" ? "iPhone" : "Android"}` : ""}
+            {error.device ? ` · seen on ${describeDevice(error.platform, error.device)}` : error.platform ? ` · ${error.platform === "ios" ? "iPhone" : "Android"}` : ""}
+            {error.source === "promise" ? " · unhandled promise" : ""}
             {error.fatal ? " · crashed the app" : ""} · last {new Date(error.lastSeenAt).toLocaleTimeString(undefined, { timeStyle: "short" })}
           </span>
         </button>

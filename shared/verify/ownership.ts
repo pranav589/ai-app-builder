@@ -3,13 +3,23 @@
 // gate from this phase on; extended with kit/** in Phase 7 and motion/**
 // (the animation kit) after it.
 
-const PLATFORM_PATHS = new Set(["theme/index.tsx", "theme/themes.json", "lib/backend/index.ts", "data/seed.json", "data/schema.json", "package.json", "app.json", "tsconfig.json"])
+const PLATFORM_PATHS = new Set(["theme/index.tsx", "theme/themes.json", "lib/backend/index.ts", "lib/supabase.ts", "lib/supabase-config.ts", "data/seed.json", "data/schema.json", "package.json", "app.json", "tsconfig.json"])
 
 /** Written by the manifest compiler (Phase 6), never by the AI. Declared now so the gateway already refuses AI writes to them. */
 const COMPILER_PATH = /^app\/_layout\.tsx$|^app\/\([^/)]+\)\/_layout\.tsx$|^app\/index\.tsx$|^lib\/nav\.ts$|^data\/types\.ts$/
 
+/**
+ * The one slice of the platform's kit a project owns: its look. The kit itself stays locked so a fix to it reaches
+ * every app; this is the per-project way to restyle it, and a change to it can change every screen (changesEveryScreen).
+ */
+const PROJECT_KIT_PATH = "kit/style.ts"
+
+/** Whether editing the file can change how any screen looks: the screens that use the kit all have to be checked again. */
+export const changesEveryScreen = (path: string) => path === PROJECT_KIT_PATH
+
 export function isPlatformOwned(path: string): boolean {
-  return PLATFORM_PATHS.has(path) || path.startsWith("kit/") || path.startsWith("motion/") || path.startsWith("animation/") || path.startsWith("fonts/")
+  if (path === PROJECT_KIT_PATH) return false
+  return PLATFORM_PATHS.has(path) || path.startsWith("kit/") || path.startsWith("motion/") || path.startsWith("animation/") || path.startsWith("fonts/") || path.startsWith("toast/") || path.startsWith("notifications/")
 }
 
 export function isCompilerOwned(path: string): boolean {
@@ -19,5 +29,5 @@ export function isCompilerOwned(path: string): boolean {
 /** Screen files under app/ (other than compiler-owned layouts), components/**, lib/**, stores/** except platform/compiler paths. */
 export function isAppOwned(path: string): boolean {
   if (isPlatformOwned(path) || isCompilerOwned(path)) return false
-  return path.startsWith("app/") || path.startsWith("components/") || path.startsWith("hooks/") || path.startsWith("lib/") || path.startsWith("stores/")
+  return path === PROJECT_KIT_PATH || path.startsWith("app/") || path.startsWith("components/") || path.startsWith("hooks/") || path.startsWith("lib/") || path.startsWith("stores/")
 }

@@ -18,6 +18,7 @@ import { slug as slugify } from "@app/shared/app-project/scaffold"
 import { SDK_RUNTIME_VERSION, SDK_VERSION } from "@/lib/device/export"
 import { getObjectJson, getObjectText, signedDownloadUrl } from "@/lib/storage"
 import { DEVICE_ENTRY } from "./live-entry"
+import { TENDRIL_APP } from "./tendril-app"
 
 export type DeviceManifestPlatform = "ios" | "android"
 
@@ -41,6 +42,9 @@ const ASSET_CONTENT_TYPE: Record<string, string> = {
 
 const SIGNED_URL_TTL_SECONDS = 3600
 
+/** A stored build's id, from where its files are (build.ts). */
+export const buildIdOf = (s3Prefix: string) => path.posix.basename(s3Prefix)
+
 function assetKey(assetPath: string): string {
   return assetPath.split(/[\\/]/).pop()!
 }
@@ -58,18 +62,29 @@ function expoClientOf(appJsonText: string): ExpoClient {
 
 /**
  * The fields both manifests share. Expo Go hands expoClient to the running app as
- * Constants.expoConfig, so `deviceLive` tells the device entry (live-entry.ts) where to listen and `deviceErrors`
- * where to report uncaught errors.
+ * Constants.expoConfig, so `deviceLive` tells the device entry (live-entry.ts) where to listen and which build it is, and `deviceErrors`
+ * where to report uncaught errors. `deviceProject` marks the project's notifications, so a tap opens it; `tendrilApp` is the
+ * oldest Tendril app that can run it, for an app Expo Go can't.
  * The scope key is stable across rebuilds, so Expo Go's "recently opened" list treats repeat
  * builds as the same app rather than creating a new entry each time.
  */
-function manifestBase(expoClient: ExpoClient, opts: { projectId: string; projectName: string; liveUrl: string; errorsUrl: string }) {
+function manifestBase(expoClient: ExpoClient, opts: { projectId: string; projectName: string; liveUrl: string; errorsUrl: string; needsTendrilApp: boolean }, build?: string) {
   return {
     id: randomUUID(),
     createdAt: new Date().toISOString(),
     runtimeVersion: SDK_RUNTIME_VERSION,
     metadata: {},
-    expoClient: { ...expoClient, extra: { ...expoClient.extra, deviceLive: { url: opts.liveUrl }, deviceErrors: { url: opts.errorsUrl } } },
+    expoClient: {
+      ...expoClient,
+      extra: {
+        ...expoClient.extra,
+        deviceLive: { url: opts.liveUrl, build },
+        deviceErrors: { url: opts.errorsUrl },
+        deviceProject: opts.projectId,
+        // Push tokens made in the Tendril app belong to its Expo project, not the creator's.
+        ...(opts.needsTendrilApp && { tendrilApp: TENDRIL_APP.version, eas: { projectId: TENDRIL_APP.expoProjectId } }),
+      },
+    },
     scopeKey: `@anonymous/${expoClient.slug ?? slugify(opts.projectName)}-${opts.projectId}`,
   }
 }
@@ -84,7 +99,8 @@ export async function buildDeviceManifest(opts: {
   liveUrl: string
   /** Where the phone reports uncaught errors (POST /api/device/:projectId/errors). */
   errorsUrl: string
-}): Promise<{ contentType: string; body: Buffer; launchHash: string } | null> {
+  needsTendrilApp: boolean
+}): Promise<object | null> {
   const { s3Prefix, platform } = opts
 
   const [metadataText, appJsonText, hashesText, locations] = await Promise.all([
@@ -120,9 +136,8 @@ export async function buildDeviceManifest(opts: {
     ),
   ])
 
-  const launchHash = hashes[bundleRelKey]
-  const { expoClient, scopeKey, ...base } = manifestBase(expoClientOf(appJsonText), opts)
-  const manifest = {
+  const { expoClient, scopeKey, ...base } = manifestBase(expoClientOf(appJsonText), opts, buildIdOf(s3Prefix))
+  return {
     ...base,
     // Not Metro's fixed "bundle": Expo Go caches downloaded assets by key and skips the download
     // when it already has that key, so a fixed key made it run whichever bundle it fetched first
@@ -131,13 +146,11 @@ export async function buildDeviceManifest(opts: {
       key: path.posix.basename(bundleRelKey, path.posix.extname(bundleRelKey)),
       contentType: "application/javascript",
       url: launchAssetUrl,
-      hash: launchHash,
+      hash: hashes[bundleRelKey],
     },
     assets,
     extra: { expoClient, scopeKey },
   }
-
-  return { ...encodeManifestMultipart(manifest), launchHash }
 }
 
 /** Whether the export's app.json turns the React Compiler on, which is one of the bundle's options. */
@@ -177,11 +190,12 @@ export function buildDevDeviceManifest(opts: {
   metroBase: string
   liveUrl: string
   errorsUrl: string
-}): { contentType: string; body: Buffer } {
+  needsTendrilApp: boolean
+}): object {
   const { projectDir, platform, projectId, host, metroBase } = opts
   const client = expoClientOf(fs.readFileSync(path.join(projectDir, "app.json"), "utf8"))
   const { expoClient, scopeKey, ...base } = manifestBase(client, opts)
-  const manifest = {
+  return {
     ...base,
     launchAsset: {
       // Fresh each time, for the same reason the production manifest's key names the content.
@@ -197,10 +211,16 @@ export function buildDevDeviceManifest(opts: {
       scopeKey,
     },
   }
-  return encodeManifestMultipart(manifest)
 }
 
-function encodeManifestMultipart(manifest: unknown): { contentType: string; body: Buffer } {
+/**
+ * A manifest in the form the phone asked for: Expo Go and expo-updates accept multipart, but the launcher of an Expo
+ * development build reads the body as plain JSON.
+ */
+export function encodeManifest(manifest: object, accept: string | undefined): { contentType: string; body: Buffer } {
+  if (accept?.includes("application/expo+json") && !accept.includes("multipart/mixed")) {
+    return { contentType: "application/expo+json", body: Buffer.from(JSON.stringify(manifest)) }
+  }
   const form = new FormData()
   form.append("manifest", JSON.stringify(manifest), { contentType: "application/json" })
   form.append("extensions", JSON.stringify({ assetRequestHeaders: {} }), { contentType: "application/json" })

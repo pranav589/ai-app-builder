@@ -1,7 +1,7 @@
 // A collection query (docs/relational-data-design.md §7): AND-only filters, up to two sort keys,
 // keyset pagination, one level of relation expansion. This file only validates and normalises a
 // request against the data model, so every field, operator and size is checked in one place;
-// running it (SQL for CloudHike) lives with each provider. Pure and import-light: the self-host
+// running it (SQL for Postgres providers) lives with each provider. Pure and import-light: the self-host
 // export copies it beside app-ops.ts.
 
 import type { DataCollection } from "./data-model-types"

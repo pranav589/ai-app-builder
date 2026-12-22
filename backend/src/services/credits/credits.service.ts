@@ -1,6 +1,7 @@
-import { and, count, eq, sql } from "drizzle-orm"
+import { and, count, eq, isNull, notInArray, or, sql } from "drizzle-orm"
 
 import { creditLedger, db, llmUsage, projects, users } from "@/db"
+import type { Waived } from "../usage/context"
 
 /** What a user is charged is the gateway's cost times this, so it also pays for hosting, builds and the repairs we absorb (about 30% of a build's AI cost). */
 const MARGIN = Number(process.env.CREDIT_MARGIN) || 4
@@ -36,12 +37,16 @@ export async function freeRepairCount(runId: string): Promise<number> {
 }
 
 /**
- * Charges the user for a finished run: its model calls' cost times the margin. Safe to call twice for one run
+ * Charges the user for a finished run: its model calls' cost times the margin, leaving out repairs and whatever the
+ * run `waived` because it failed. Safe to call twice for one run
  * (the ledger allows one charge per run). Returns the credits taken, 0 when there was nothing to charge.
  */
-export async function chargeRun(runId: string, projectId: string): Promise<number> {
+export async function chargeRun(runId: string, projectId: string, waived?: Waived): Promise<number> {
+  if (waived?.all) return 0
+  const failed = [...(waived?.screens ?? [])]
+  const delivered = failed.length ? or(isNull(llmUsage.screenId), notInArray(llmUsage.screenId, failed)) : undefined
   const [[{ cost }], [project]] = await Promise.all([
-    db.select({ cost: sql<number>`coalesce(sum(${llmUsage.costInr}), 0)::float8` }).from(llmUsage).where(and(eq(llmUsage.runId, runId), eq(llmUsage.isRepair, false))),
+    db.select({ cost: sql<number>`coalesce(sum(${llmUsage.costInr}), 0)::float8` }).from(llmUsage).where(and(eq(llmUsage.runId, runId), eq(llmUsage.isRepair, false), delivered)),
     db.select({ userId: projects.userId }).from(projects).where(eq(projects.id, projectId)).limit(1),
   ])
   const userId = project?.userId

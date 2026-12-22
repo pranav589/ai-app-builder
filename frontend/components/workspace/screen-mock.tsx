@@ -8,36 +8,43 @@ import type { ScreenState } from "@app/shared/agent/types"
 import type { ElementEdit } from "@app/shared/preview/protocol"
 import { RuntimeFrame, useAppTheme, type FrameHandlers } from "./app-runtime"
 import { DEVICE_HEIGHT, DEVICE_WIDTH } from "./dummy-data"
+import { defaultDevice, deviceMetrics } from "@app/shared/preview/devices"
 
 export type DevicePlatform = "ios" | "android"
 
-/** Scale that fits the 390x844 design into the element. */
-export function useDeviceScale(ref: React.RefObject<HTMLDivElement | null>) {
+/** Scale that fits a device of this size (the default phone unless given one) into the element. */
+export function useDeviceScale(ref: React.RefObject<HTMLDivElement | null>, deviceWidth = DEVICE_WIDTH, deviceHeight = DEVICE_HEIGHT) {
   const [scale, setScale] = React.useState(0)
   React.useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const update = () => setScale(Math.min(el.clientWidth / DEVICE_WIDTH, el.clientHeight / DEVICE_HEIGHT))
+    const update = () => setScale(Math.min(el.clientWidth / deviceWidth, el.clientHeight / deviceHeight))
     update()
     const ro = new ResizeObserver(update)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [ref])
+  }, [ref, deviceWidth, deviceHeight])
   return scale
 }
 
-export function StatusBarOverlay({ platform }: { platform: DevicePlatform }) {
-  const dark = useAppTheme()?.mode === "dark"
+/** The icon colour an app asked for with <StatusBar style>: "light" is white icons, "dark" black, "auto" follows the app theme. */
+export type StatusBarStyle = "auto" | "light" | "dark"
+
+export function StatusBarOverlay({ platform, height = 54, style = "auto" }: { platform: DevicePlatform; height?: number; style?: StatusBarStyle }) {
+  const themeDark = useAppTheme()?.mode === "dark"
+  const dark = style === "auto" ? themeDark : style === "light"
   return (
     <div
       className={cn(
-        "pointer-events-none absolute inset-x-0 top-0 z-30 flex h-[54px] items-center justify-between px-8 text-[15px] font-semibold",
+        "pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between px-8 text-[15px] font-semibold",
         dark ? "text-white/90" : "text-black/80 mix-blend-multiply"
       )}
+      style={{ height }}
     >
       <span>9:41</span>
       {platform === "ios" ? (
-        <span className="h-[34px] w-[120px] rounded-full bg-black" />
+        // A home-button iPhone has no Dynamic Island.
+        height >= 44 ? <span className="h-[34px] w-[120px] rounded-full bg-black" /> : <span />
       ) : (
         <span className="size-[18px] rounded-full bg-black" />
       )}
@@ -148,6 +155,7 @@ export function ScreenView({
             route={`/${id}`}
             mode="static"
             platform={platform}
+            device={{ ...deviceMetrics(defaultDevice(platform)), width: DEVICE_WIDTH, height: DEVICE_HEIGHT }}
             appName={appName}
             handlers={editing?.handlers}
             inspect={!!editing}
@@ -174,25 +182,29 @@ export function ScreenView({
 export function PhoneFrame({
   className,
   platform = "ios",
+  homeButton = false,
   children,
 }: {
   className?: string
   platform?: DevicePlatform
+  /** A phone with a home button (iPhone SE): thick top and bottom bezels and a squarer screen. Its frame is HOME_BUTTON_BEZEL tall in bezels, the others NOTCH_BEZEL. */
+  homeButton?: boolean
   children: React.ReactNode
 }) {
   const theme = useAppTheme()
   return (
     <div
       className={cn(
-        "bg-black p-[7px] shadow-[0_40px_80px_-24px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.12)]",
-        platform === "ios" ? "rounded-[44px]" : "rounded-[30px]",
+        "relative bg-black shadow-[0_40px_80px_-24px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.12)]",
+        homeButton ? "rounded-[36px] px-[7px] py-[26px]" : cn("p-[7px]", platform === "ios" ? "rounded-[44px]" : "rounded-[30px]"),
         className
       )}
     >
+      {homeButton && <span aria-hidden className="absolute bottom-[5px] left-1/2 size-[16px] -translate-x-1/2 rounded-full border border-white/25" />}
       <div
         className={cn(
           "relative size-full overflow-hidden bg-(--surface)",
-          platform === "ios" ? "rounded-[37px]" : "rounded-[23px]"
+          homeButton ? "rounded-[4px]" : platform === "ios" ? "rounded-[37px]" : "rounded-[23px]"
         )}
         // The app's own background, so no workspace color shows at the rounded edges.
         style={theme ? { background: theme.colors.background } : undefined}

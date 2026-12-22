@@ -59,7 +59,7 @@ export async function getWorkspaceData(userId: string, projectId: string) {
     dataModel: doc.data ?? null,
     files,
     backend: doc.backend,
-    backendInfo: backendInfo(backendRow),
+    backendInfo: backendInfo(backendRow, doc.backend),
     backendProviders,
     isPublic: project.isPublic,
     publicSlug: project.publicSlug,

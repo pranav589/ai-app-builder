@@ -1,8 +1,9 @@
 import JSZip from "jszip"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
-import { cloudhikeProvider } from "@/lib/app-backend/cloudhike"
-import { buildExportFileMap, excludeServerFromTsconfig, zipFileMap } from "../zip-export"
+import { supabaseProvider } from "@/lib/app-backend/supabase"
+import { buildExportFileMap, excludeFromTsconfig, zipFileMap } from "../zip-export"
+import { PLATFORM_KIT_FILES } from "../platform-kits"
 import { withBackend } from "../with-backend"
 
 vi.mock("../with-backend", () => ({ withBackend: vi.fn() }))
@@ -14,7 +15,7 @@ const docOf = (files: Record<string, string>, extra: Partial<AppDoc> = {}): AppD
 const notConnected = (files: Record<string, string>) => ({ files, provider: null })
 const connected = (files: Record<string, string>) => ({
   files: { ...files, "lib/backend/index.ts": "remote backend", "tsconfig.json": '{"extends":"expo/tsconfig.base"}' },
-  provider: cloudhikeProvider,
+  provider: supabaseProvider,
 })
 
 beforeEach(() => {
@@ -36,8 +37,14 @@ describe("zip-export", () => {
     expect(result["metro.config.js"]).toBeDefined()
     expect(result[".gitignore"]).toBeDefined()
     expect(result["README.md"]).toContain("# My Cool App")
-    expect(result["README.md"]).not.toContain("CloudHike")
+    expect(result["README.md"]).not.toContain("Supabase")
     expect(Object.keys(result).some((p) => p.startsWith("server/"))).toBe(false)
+  })
+
+  it("ships the current platform files, not the copies stored at the app's last edit", async () => {
+    vi.mocked(withBackend).mockImplementation(async (_id, files) => notConnected(files))
+    const { files: result } = await buildExportFileMap("p1", "My Cool App", docOf({ "app/index.tsx": "x", "kit/index.tsx": "old" }))
+    expect(result["kit/index.tsx"]).toBe(PLATFORM_KIT_FILES["kit/index.tsx"])
   })
 
   it("a connected app's ZIP/GitHub export also gets the self-host server, env templates and README steps", async () => {
@@ -99,15 +106,15 @@ describe("zip-export", () => {
   })
 })
 
-describe("excludeServerFromTsconfig", () => {
+describe("excludeFromTsconfig", () => {
   it("keeps the app's settings and adds the server to exclude", () => {
-    const out = JSON.parse(excludeServerFromTsconfig('{"extends":"expo/tsconfig.base","include":["**/*.ts"]}')!)
+    const out = JSON.parse(excludeFromTsconfig('{"extends":"expo/tsconfig.base","include":["**/*.ts"]}')!)
     expect(out.extends).toBe("expo/tsconfig.base")
     expect(out.exclude).toContain("server")
   })
 
   it("passes through a missing or unreadable tsconfig", () => {
-    expect(excludeServerFromTsconfig(undefined)).toBeUndefined()
-    expect(excludeServerFromTsconfig("not json")).toBe("not json")
+    expect(excludeFromTsconfig(undefined)).toBeUndefined()
+    expect(excludeFromTsconfig("not json")).toBe("not json")
   })
 })

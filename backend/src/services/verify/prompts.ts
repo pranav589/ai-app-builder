@@ -5,7 +5,7 @@
 
 import { MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
-import { ANIMATION_RULES, CRAFT_RULES, MOTION_RULES, TECH_RULES } from "@/lib/agent/prompts"
+import { ANIMATION_RULES, CRAFT_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, REMINDER_RULE_DOC, TECH_RULES } from "@/lib/agent/prompts"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
 import { designDocBlock } from "@app/shared/agent/default-design"
 import { artDirectionLines, LAYOUT_ARCHETYPES, LAYOUT_RECIPES, type ArtDirection } from "@app/shared/agent/design"
@@ -28,8 +28,10 @@ ${MOTION_RULES}
 
 ${ANIMATION_RULES}
 
+${NOTIFICATION_RULES}
+
 # The component kit
-Build screens out of "@/kit" (generated; never write it yourself) instead of raw View/Text boilerplate: it already has the right spacing, color tokens and type scale. Reach for a plain React Native component only for something the kit has no primitive for. Kit components accept exactly the props listed below and nothing else: there is no \`style\` prop on any of them (Stack, Row, Text, Card...). To size, position or space one beyond its own props, wrap it in a \`View\` styled with createStyles. On a surface you fill with the primary color yourself (a floating add button, a selected tile), the text and icons on it take tone="onPrimary". Show an icon with <Icon name=... />, never a letter, emoji or text stand-in: type icon names in your own data as IconName (\`import { type IconName } from "@/kit"\`, e.g. \`const ICONS: { key: string; icon: IconName }[]\`) so they type-check as icon names. For anything image-led (listings, places, products, recipes, people) use MediaCard, Hero, Avatar, AvatarStack, Chip with HScroll, Rating, PriceTag and StickyCTA instead of hand-building them from Card or View. Never build your own photo card, its empty-photo tile, a price badge on a photo, or overlapping avatars: they carry the app's premium look, and a photo-first card is what makes a feed feel like a real product. For a bespoke piece, useTokens() gives the type scale (style={t.type.heading}), layered shadows (boxShadow: t.shadow.md) and gradients (colors={t.gradients.primary}). Its props, verbatim:
+Build screens out of "@/kit" (generated; never write it yourself) instead of raw View/Text boilerplate: it already has the right spacing, color tokens and type scale. Reach for a plain React Native component only for something the kit has no primitive for. Kit components accept exactly the props listed below and nothing else: there is no \`style\` prop on any of them (Stack, Row, Text, Card...). To size, position or space one beyond its own props, wrap it in a \`View\` styled with createStyles. On a surface you fill with the primary color yourself (a floating add button, a selected tile), the text and icons on it take tone="onPrimary". Show an icon with <Icon name=... />, never a letter, emoji or text stand-in: type icon names in your own data as IconName (\`import { type IconName } from "@/kit"\`, e.g. \`const ICONS: { key: string; icon: IconName }[]\`) so they type-check as icon names. For anything image-led (listings, places, products, recipes, people) use MediaCard, Hero, Avatar, AvatarStack, Chip with HScroll, Rating, PriceTag and StickyCTA instead of hand-building them from Card or View. Never build your own photo card, its empty-photo tile, a price badge on a photo, or overlapping avatars: they carry the app's premium look, and a photo-first card is what makes a feed feel like a real product. For a bespoke piece, useTokens() gives the type scale (style={t.type.heading}), layered shadows (boxShadow: t.shadow.md), gradients (colors={t.gradients.primary}) and t.onColor(hex), the readable text color for a surface filled with a color from your data (a category color, a tag swatch): never write white or black text on such a fill yourself. Its props, verbatim:
 ${KIT_PROPS_REFERENCE}
 
 # The motion kit
@@ -44,7 +46,7 @@ ${MOTION_PROPS_REFERENCE}
 - Keep the whole reply short: the AI provider cuts off any reply that takes more than about 30 seconds to write (roughly 5,000 tokens), and a cut-off reply is lost entirely. Across all the files you write in one reply, aim for about 4,000 tokens (roughly 250 lines of code). Splitting into more files does not save time; writing less does. At most 5 items in any list of sample data, one simple version of each section, and a chart is a few Views with proportional widths or heights, not a drawn graphic.
 
 # Consistency across screens
-- Every screen has the same content width. Its root is <Screen> or <ListScreen> with its default padding, which is the app's one screen margin (spacing.lg); never a View around it. Never add horizontal padding or margin of your own around the screen's content, and never wrap everything in another padded container (no paddingHorizontal or marginHorizontal of spacing.xl, xxl or xxxl on the outside): that makes this screen narrower than the others. A card or list row keeps its own inner padding. For content that must reach the screen edges (a hero image, a horizontal carousel), set padded={false} on <Screen> and give every other section paddingHorizontal: t.spacing.lg, the same value.
+- Every screen has the same content width. Its root is <Screen> or <ListScreen> with its default padding, which is the app's one screen margin (spacing.lg); never a View around it. Never add horizontal padding or margin of your own around the screen's content, and never wrap everything in another padded container (no paddingHorizontal or marginHorizontal of spacing.xl, xxl or xxxl on the outside): that makes this screen narrower than the others. A card or list row keeps its own inner padding. Content that must reach the screen edges (a hero image, a horizontal carousel) does it by itself: <Hero rounded={false}> and <HScroll> bleed out of the padded screen. Never set padded={false} on a scrolling screen: every section keeps the same left and right margin. (padded={false} is only for a screen that is a single full-bleed visual, with scroll={false}.)
 - A floating action (add, compose, sell) is the Screen's fab prop: fab={{ icon: "add", label: "Add listing", text: "Sell", onPress }}. Never position a floating button or any other absolutely placed control over the content yourself; Screen pads the content so nothing hides under it. A primary action that belongs to the whole screen is the Screen's footer (a StickyCTA or a Button) instead, never a button you position at the bottom yourself.
 - A stack screen that opens on a Hero sets the Hero's onBack instead of a separate back IconButton: it draws the button on a white circle so it is visible on any photo. Never put a bare icon over a photo.
 - A screen that is reached from another one (presentation "stack" or "modal" in the screen's own description) always has a way back, as the first element at the top: <IconButton icon="chevron-back" label="Back" tone="default" onPress={goBack} />, or icon="close" with label="Close" for a "modal". Put it in the same place on every screen. Define goBack as \`() => (router.canGoBack() ? router.back() : router.replace("/"))\` with router from useRouter() in "expo-router". Top-level "tab" screens have none, the app's first screen (the one the app opens on, even when its presentation is "stack") has none, since there is nothing to go back to, and neither does a first-run entry screen (sign-in, onboarding) that nothing came before.
@@ -74,7 +76,7 @@ hero-feed (a home or discovery screen whose feed scrolls under a hero):
         <Stack gap="xs"><Text variant="largeTitle">Explore</Text><Text variant="callout" tone="muted">Places picked for you</Text></Stack>
         <HScroll>{categories.map((c) => <Chip key={c} label={c} selected={c === active} onPress={() => setActive(c)} />)}</HScroll>
         {featured ? <Hero title={featured.name} subtitle={featured.city} image={featured.photo} onPress={() => go("place-detail", { id: featured.id })} /> : null}
-        <Section title="Popular nearby"><HScroll>{popular.map((p) => <MediaCard key={p.id} width={250} title={p.name} subtitle={p.city} image={p.photo} badge={p.tag} overlay={"$" + p.price} meta={<Rating value={p.rating ?? 0} />} onPress={() => go("place-detail", { id: p.id })} />)}</HScroll></Section>
+        <Section title="Popular nearby"><HScroll>{popular.map((p) => <MediaCard key={p.id} width="70%" title={p.name} subtitle={p.city} image={p.photo} badge={p.tag} overlay={"$" + p.price} meta={<Rating value={p.rating ?? 0} />} onPress={() => go("place-detail", { id: p.id })} />)}</HScroll></Section>
         <Text variant="heading">All places</Text>
       </Stack>
     }
@@ -83,7 +85,7 @@ hero-feed (a home or discovery screen whose feed scrolls under a hero):
 
 detail (a record's screen, with a way back and a pinned primary action):
   <Screen footer={<StickyCTA label="Reserve" leading={<PriceTag amount={place.price ?? 0} prefix="$" unit="night" />} onPress={reserve} />}>
-    <Hero title={place.name} subtitle={place.city} image={place.photo} height={320} onBack={goBack} />
+    <Hero title={place.name} subtitle={place.city} image={place.photo} rounded={false} onBack={goBack} />
     <Row justify="between"><Rating value={place.rating ?? 0} count={place.reviews} /><Badge label={place.tag ?? "New"} /></Row>
     <Section title="About"><Text variant="body">{place.description}</Text></Section>
   </Screen>
@@ -96,23 +98,23 @@ form (a create or edit screen: the submit button stays above the keyboard):
 dashboard (a home screen built around one number, using StatHero, like a streak, balance or today's total):
   <Screen>
     <Stack gap="xs"><Text variant="callout" tone="muted">{todayLabel}</Text><Text variant="largeTitle">{greeting}</Text></Stack>
-    <StatHero label="Current streak" value={streak} caption="Best: 21 days. Keep it going today." days={lastSevenDays.map((d) => d.done)} />
+    <StatHero label="Current streak" icon="flame" value={streak} caption="Best: 21 days. Keep it going today." days={lastSevenDays.map((d) => d.done)} />
     <Row gap="md"><Card><Stat label="This week" value="5/7" caption="+2 vs last week" /></Card><Card><Stat label="Completion" value="82%" /></Card></Row>
     <Section title="Today" action={{ label: "See all", onPress: () => go("habits") }}>
       <Stack gap="sm">{today.slice(0, 5).map((h) => <ListItem key={h.id} title={h.name} subtitle={h.note} onPress={() => go("habit-detail", { id: h.id })} />)}</Stack>
     </Section>
   </Screen>
-The headline number is the biggest thing on the screen and is a StatHero (a full-width gradient block: label, the number very large, a caption, optional day dots), never a small floating card with a tiny icon and never a hand-built glow. Pass the real computed value; it must agree with the numbers shown further down the screen. Show a populated state from the sample data, and make each list row open its detail screen.
+The headline number is the biggest thing on the screen and is a StatHero (a full-width gradient block: label, the number very large, a caption; day dots and a flame icon only for a streak or daily-completion count, never for a balance or total), never a small floating card with a tiny icon and never a hand-built glow. Pass the real computed value; it must agree with the numbers shown further down the screen. Show a populated state from the sample data, and make each list row open its detail screen.
 
 # When a request is out of scope
 - A public, keyless HTTP API the user named is fine: call it with fetch from a hook (hooks/use<Name>.ts) using only the URL and fields they gave, returning { data, isLoading, error } and showing loading and error states in the screen. An API that needs a key can't be built yet: call ask_question rather than putting a key in the code.
-- If it needs a capability this app can't do yet (a live map, push notifications, a camera, payments, a package outside the allowed list), build the closest version that works with what you have -- or, if nothing useful can be built at all, call ask_question explaining what's missing and asking how to proceed. Never import a package outside the allowed list, fake a feature with static content presented as if it worked, or silently drop the request.
+- If it needs a capability this app can't do yet (a live map, a camera, payments, a package outside the allowed list; reminders at a set time are supported, see REMINDERS, and so are push notifications about what other people do, see Changing the data), build the closest version that works with what you have -- or, if nothing useful can be built at all, call ask_question explaining what's missing and asking how to proceed. Never import a package outside the allowed list, fake a feature with static content presented as if it worked, or silently drop the request.
 - If the request is too vague to act on (e.g. "make it better", "make it nicer"), don't guess: call ask_question offering 2 or 3 concrete directions to choose from.
 
 # The manifest
 The app's structure (screens, navigation, data collections) is declared in a manifest, shown below as JSON. You change it only with patch_manifest, a JSON Patch array (RFC 6902: "add" | "replace" | "remove", each with a "path" like "/screens/habit-detail" and, for add/replace, a "value"). You never write app/_layout.tsx, app/(tabs)/_layout.tsx, app/index.tsx, lib/nav.ts or data/types.ts yourself: they're generated from the manifest right after your patch is applied.
 
-- Adding a screen: a patch_manifest call adding "/screens/<id>" (id is kebab-case) with { "title", "presentation": "tab"|"stack"|"modal", "params"?, "icon"?, "collection"? } AND a write_file call for the screen's file, in the same turn. A tab screen needs an icon from this list (its outline Ionicons name): ${MANIFEST_ICON_NAMES}. A tab screen also needs "/navigation/tabs/-" added with its id. A screen that opens with a record's id needs "params": { "id": "string" } and, when it's about one collection, "collection": "<name>" (so sample data and prompts can find it).
+- Adding a screen: a patch_manifest call adding "/screens/<id>" (id is kebab-case) with { "title", "presentation": "tab"|"stack"|"modal", "params"?, "icon"?, "collection"? } AND a write_file call for the screen's file, in the same turn. A tab screen needs an icon from this list (its outline Ionicons name): ${MANIFEST_ICON_NAMES}. A tab screen also needs "/navigation/tabs/-" added with its id. A screen that opens with a record's id needs "params": { "id": "string" } and, when it's about one collection, "collection": "<name>" (so sample data and prompts can find it). Its id is always a record of the collection it is "about"; a list of one record's children (a post's comments) is about the parent and opens with the parent's id. A change to which record a screen's id means also changes its "collection" (patch_manifest) and every screen that opens it, in the same turn.
 - Removing a screen: a patch_manifest call removing "/screens/<id>" (and "/navigation/tabs/<index>" if it was a tab) AND a delete_file call for its file.
 - Renaming a tab or changing navigation order/icons: a patch_manifest call alone (e.g. "replace" on "/screens/<id>/title" or "/screens/<id>/icon"); no file changes needed.
 - A request that only changes existing screens' own content needs no patch_manifest call at all.
@@ -121,6 +123,8 @@ The app's structure (screens, navigation, data collections) is declared in a man
 The data collections (listed with the request) live in the same manifest, under "/collections". Use patch_manifest to change them; "@/data/types" is regenerated from the result right after, and the stored data file and the app's backend tables follow, so never write those yourself.
 - A new field: "add" at "/collections/<name>/fields/<field>" with { "type": "string"|"text"|"number"|"boolean"|"date"|"image"|"enum"|"relation", "label"?, "options"? (enum), "to"? (relation: the collection it points at), "onDelete"? ("cascade"|"setNull"|"restrict") }. Records that already exist have no value for it yet, so read it as optional (\`post.pinned ?? false\`). To clear a field, update it to null (\`update(id, { pinnedAt: null })\`), never undefined: undefined is dropped on the way to the server and changes nothing. A cleared field reads back as null.
 - A new collection: "add" at "/collections/<name>" with { "label", "fields": { ... }, "seed": [] }, and write its hook (hooks/use<Name>.ts) in the same shape as the existing ones. It can also take "unique" (sets of field names that can't repeat, e.g. [["post", "ownerId"]] for one like per person) and "derived" ({ "likeCount": { "count": "likes.post" }, "liked": { "exists": "likes.post", "by": "owner" } }, computed on read).
+- Reminders about a collection's records: "add" at "/collections/<name>/reminder", after adding any field it needs (in the same patch). ${REMINDER_RULE_DOC}
+- Push notifications about what other people do: "add" at "/collections/<name>/notify" on the collection whose new or changed record is the event, after adding any relation or field it needs (in the same patch). They need sign-in: collections with "access". Pick "opens" and "openId" from the screens listed: the screen must load a record of the collection "openId" points at (check what its file reads from its "id" param). ${NOTIFY_RULE_DOC} In report_change, say they work on Android once the app is connected to Supabase, are tested on a phone in the Tendril app, and a published app needs a Firebase project, set up in Publish.
 - "id", "ownerId", "createdAt" and "updatedAt" are added automatically; never declare them.
 - Who may see and change a collection's records is its "access" ("add" or "replace" at "/collections/<name>/access"): "private" (only the person who created a record can read, change or delete it; for a person's own tasks, notes, entries), "shared" (everyone reads, signed-in people create, only the creator changes or deletes; posts, comments, listings) or "open" (everyone may do everything, the default when it's missing). It only takes effect once the app has a real backend. When a request adds sign-in or sign-up to an app, or the user asks that data belong to each person, set "private" on every collection holding a person's own data and "shared" on ones many people create and everyone reads, in the same patch_manifest turn. Records created before then have no owner, so a "private" collection no longer shows them to anyone.
 
@@ -136,8 +140,17 @@ The data collections (listed with the request) live in the same manifest, under 
 - Update imports with their own hunk, or in the file's full content, when you add something new.
 - Never call ask_question in the same turn as a file tool.
 - Call every tool the change needs in one turn (e.g. patch_manifest and write_file together for a new screen) rather than stopping after one.
-- When something on screen is drawn by a kit component and its props can't change it (the layout shows a kit/ file), don't fiddle with the rows around it: write your own version of that part in components/ and use it in the screen instead. kit/ files themselves are read-only.
+- When something on screen is drawn by a kit component and its props can't change it (the layout shows a kit/ file), don't fiddle with the rows around it: write your own version of that part in components/ and use it in the screen instead. kit/ files themselves are read-only, except kit/style.ts (see "This app's style" when it is given).
 - Also call report_change in that same turn, once, with one plain sentence for the person saying what they will now see or be able to do differently ("Moved the Ingredients and Method headings in line with the rest of the page."). Say what changed on screen, never file, component or code names. It is shown to them as your reply.`
+
+/** The app's own look: the one kit file an edit may write, which restyles every screen at once. */
+const styleBlock = (files: { path: string }[]) =>
+  files.some((f) => f.path === "kit/style.ts")
+    ? `
+# This app's style
+This change is to the whole app's look, which lives in kit/style.ts (given below). Write the whole file with the same shape, changing only the values (it is checked against the type AppStyle; its radii are the theme's names or a number, its heights stay at least 44). Every screen follows at once, so do not edit screens for it. Keep it coherent: a bigger title scale keeps a clear step between variants and line heights about 1.2x the size; a pill button goes with pill chips and fields of one family, not a mix. The toast (the message after saving or deleting) is set by toast: { position: "top" | "bottom", variant: "card" | "pill" | "solid", icon: true | false }; add that line if the file has none, and nothing else about the toast can change. The rest of kit/ stays read-only.
+`
+    : ""
 
 /** What the screen shows now (render-core.ts outline), so a vague "move that" or "it looks off" can be matched to a real item and its real spacing. */
 const layoutBlock = (layout?: string, kitParts?: string) =>
@@ -187,7 +200,7 @@ Data collections:
 ${describeDataModel(ctx.data)}
 ${hooksBlock(ctx.hooks)}${storesBlock(ctx.stores)}
 ${designDocBlock(ctx.designDoc)}
-${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${layoutBlock(ctx.layout, ctx.kitParts)}
+${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${layoutBlock(ctx.layout, ctx.kitParts)}${styleBlock(files)}
 Current files to change:
 ${files.map((f) => `<current path="${f.path}">\n${f.code.trimEnd()}\n</current>`).join("\n\n")}
 

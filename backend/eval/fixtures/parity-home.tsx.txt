@@ -1,0 +1,105 @@
+// Parity fixture: one screen that draws every kit component and every look the preview imitates (gradient, scrim,
+// blur, shadow, image crop, icons, status bar). Put it at app/(tabs)/index.tsx of a project, then compare the
+// preview (at the matching phone profile) with a real phone. See docs/parity-checklist.md.
+// It lives in components/ParityHome.tsx and a screen renders <ParityHome />: it positions a scrim by hand, which a screen may not.
+import * as React from "react"
+import { View } from "react-native"
+import { Image } from "expo-image"
+import { LinearGradient } from "expo-linear-gradient"
+import { BlurView } from "expo-blur"
+import { StatusBar } from "expo-status-bar"
+import {
+  Avatar, AvatarStack, Badge, Button, Card, Chip, Divider, EmptyState, Glass, HScroll, Hero, Icon, IconButton, ListItem, MediaCard,
+  Photo, PriceTag, ProgressBar, Rating, Row, Screen, SearchField, Section, Stack, Stat, StatHero, StickyCTA, Text, TextField, TimeField, Toggle, useTokens,
+} from "@/kit"
+
+const PHOTO = "https://picsum.photos/seed/parity/800/600"
+
+export default function ParityHome() {
+  const k = useTokens()
+  const [name, setName] = React.useState("")
+  const [on, setOn] = React.useState(true)
+  const [chip, setChip] = React.useState("All")
+  const [query, setQuery] = React.useState("")
+  const [time, setTime] = React.useState("20:00")
+
+  return (
+    <Screen footer={<StickyCTA label="Reserve" onPress={() => {}} leading={<PriceTag amount={129} prefix="$" unit="night" />} />}>
+      <StatusBar style="auto" />
+      <Hero title="Seaside loft with a very long title that wraps" subtitle="Lisbon, Portugal" image={PHOTO} onBack={() => {}} />
+      <StatHero label="Current streak" icon="flame" value={12} caption="Best: 19 days" days={[true, true, false, true, true, true, false]} />
+
+      <Section title="Type" action={{ label: "See all", onPress: () => {} }}>
+        <Text variant="largeTitle">Large title</Text>
+        <Text variant="title">Title</Text>
+        <Text variant="heading">Heading</Text>
+        <Text variant="body">Body text that is long enough to wrap onto a second line on a narrow phone.</Text>
+        <Text variant="callout" tone="muted">Callout</Text>
+        <Text variant="caption">Caption</Text>
+        <Text variant="label" tone="primary">Label</Text>
+      </Section>
+
+      <Section title="Chips and cards">
+        <HScroll>
+          {["All", "Beach", "City", "Mountain"].map((c) => <Chip key={c} label={c} selected={chip === c} icon="sunny-outline" onPress={() => setChip(c)} />)}
+        </HScroll>
+        <HScroll>
+          <MediaCard width="70%" title="Loft" subtitle="2 beds" image={PHOTO} badge="Guest favourite" overlay="$340" favorite meta={<Rating value={4.8} count={120} />} onToggleFavorite={() => {}} />
+          <MediaCard width="70%" title="No photo yet" subtitle="Gradient tile" icon="home-outline" />
+        </HScroll>
+        <Card variant="elevated"><Text>Elevated</Text></Card>
+        <Card variant="outlined"><Text>Outlined</Text></Card>
+        <Card variant="tinted"><Text>Tinted</Text></Card>
+      </Section>
+
+      <Section title="Controls">
+        <Row gap="sm" wrap>
+          <Button label="Primary" onPress={() => {}} />
+          <Button label="Secondary" variant="secondary" onPress={() => {}} />
+          <Button label="Ghost" variant="ghost" onPress={() => {}} />
+        </Row>
+        <Button label="Delete" variant="danger" icon="trash-outline" fullWidth onPress={() => {}} />
+        <Row gap="md">
+          <IconButton icon="heart-outline" label="Like" onPress={() => {}} />
+          <IconButton icon="share-outline" label="Share" tone="primary" onPress={() => {}} />
+          <Icon name="star" tone="warning" />
+          <Badge label="New" tone="success" />
+          <Badge label="Sold out" tone="danger" />
+        </Row>
+        <SearchField value={query} onChangeText={setQuery} placeholder="Search" />
+        <TextField label="Name" value={name} onChangeText={setName} placeholder="Your name" />
+        <Toggle label="Notifications" description="Remind me the day before" value={on} onValueChange={setOn} />
+        <TimeField label="Reminder time" value={time} onChange={setTime} />
+        <ProgressBar value={0.6} />
+        <Row gap="lg"><Stat label="Nights" value={4} /><Stat label="Total" value="$516" caption="incl. fees" size="lg" /></Row>
+      </Section>
+
+      <Section title="List and people">
+        <ListItem title="Ana Silva" subtitle="Host" leading={<Avatar name="Ana Silva" />} trailing={<Icon name="chevron-forward" tone="muted" />} onPress={() => {}} />
+        <Divider />
+        <Photo uri={PHOTO} style={{ height: 96, borderRadius: 16 }} />
+        <Photo style={{ height: 96, borderRadius: 16 }} icon="restaurant-outline" />
+        <EmptyState title="Nothing here yet" message="Add your first item" icon="star-outline" action={{ label: "Add", onPress: () => {} }} />
+        <AvatarStack people={[{ name: "Ana Silva" }, { name: "Bo Chen" }, { name: "Cy Dube" }, { name: "Di Eze" }, { name: "Ed Fox" }]} max={3} />
+      </Section>
+
+      <Section title="Gradient, blur, shadow, crop">
+        <View style={{ height: 180, borderRadius: 20, overflow: "hidden" }}>
+          <Image source={{ uri: PHOTO }} contentFit="cover" style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
+          <LinearGradient colors={k.gradients.scrim} style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: "60%" }} />
+          <BlurView intensity={40} tint="light" style={{ position: "absolute", left: 12, right: 12, bottom: 12, borderRadius: 14, padding: 12 }}>
+            <Text variant="label">Blur over a photo</Text>
+          </BlurView>
+        </View>
+        <LinearGradient colors={k.gradients.primary} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ height: 96, borderRadius: 20 }} />
+        <Row gap="md">
+          <View style={{ flex: 1, height: 72, borderRadius: 16, backgroundColor: "#fff", boxShadow: k.shadow.sm }} />
+          <View style={{ flex: 1, height: 72, borderRadius: 16, backgroundColor: "#fff", boxShadow: k.shadow.md }} />
+          <View style={{ flex: 1, height: 72, borderRadius: 16, backgroundColor: "#fff", boxShadow: k.shadow.lg }} />
+        </Row>
+        <Glass radius="pill"><Row><Icon name="musical-notes" /><Text>Glass bar</Text></Row></Glass>
+        <Stack gap="xs"><Image source={{ uri: PHOTO }} contentFit="contain" style={{ height: 80, borderRadius: 12 }} /><Text variant="caption">contentFit contain</Text></Stack>
+      </Section>
+    </Screen>
+  )
+}

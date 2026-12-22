@@ -5,8 +5,11 @@ import { AlertTriangle, Check, Copy, Mail, MessageCircle, MoreHorizontal, ScanFa
 import { cn } from "cn"
 
 import { RuntimeFrame, useAppRuntime, type FrameHandlers } from "./app-runtime"
-import { DEVICE_HEIGHT, DEVICE_WIDTH } from "./dummy-data"
-import { HomeIndicator, StatusBarOverlay, useDeviceScale, type DevicePlatform } from "./screen-mock"
+import type { PreviewNotifications, ScheduledReminder } from "./preview-reminders"
+import { allowPermission, isPermissionAllowed } from "./preview-permissions"
+import { AndroidAlert, AndroidBiometric, AndroidSheet } from "./system-ui-android"
+import { HomeIndicator, StatusBarOverlay, useDeviceScale, type DevicePlatform, type StatusBarStyle } from "./screen-mock"
+import { defaultDevice, deviceMetrics, type DeviceProfile } from "@app/shared/preview/devices"
 import type { ElementEdit, SelectedElement } from "@app/shared/preview/protocol"
 
 // The running app inside the preview device: one frame running the whole
@@ -20,16 +23,21 @@ type DialogAction = { label: string; value: string; style?: "cancel" | "destruct
 type Dialog = { title: string; message?: string; actions: DialogAction[]; resolve: (v: string) => void }
 type Toast = { id: number; text: string; tone: "default" | "success" | "error" }
 type Sheet = { kind: "share"; text: string; resolve: (v: boolean) => void } | { kind: "actions"; title: string; actions: DialogAction[]; resolve: (v: string) => void }
-type Banner = { id: number; title: string; body: string }
+type Banner = { id: number; title: string; body: string; notificationId: string }
 
-function useSystemUI(appName: string) {
+function useSystemUI(appId: string, appName: string, platform: DevicePlatform) {
   const [toasts, setToasts] = React.useState<Toast[]>([])
   const [dialog, setDialog] = React.useState<Dialog | null>(null)
   const [sheet, setSheet] = React.useState<Sheet | null>(null)
   const [biometric, setBiometric] = React.useState<"scanning" | "done" | null>(null)
   const [banner, setBanner] = React.useState<Banner | null>(null)
+  const [statusBar, setStatusBar] = React.useState<StatusBarStyle>("auto")
   const seq = React.useRef(0)
-  const granted = React.useRef(new Set<string>())
+  // Null until the app loads its notifications module: most apps never do.
+  const [reminders, setReminders] = React.useState<ScheduledReminder[] | null>(null)
+  const [notificationsAllowed, setNotificationsAllowed] = React.useState(() => isPermissionAllowed(appId, "notifications"))
+  const [permissionsKey, setPermissionsKey] = React.useState(0)
+  const [tappedNotification, setTappedNotification] = React.useState<{ id: string } | null>(null)
 
   const toast = React.useCallback((text: string, tone: Toast["tone"] = "default") => {
     const id = ++seq.current
@@ -43,34 +51,49 @@ function useSystemUI(appName: string) {
     []
   )
 
-  const showBanner = React.useCallback((title: string, body: string) => {
+  const showBanner = React.useCallback((title: string, body: string, notificationId: string) => {
     const id = ++seq.current
-    setBanner({ id, title, body })
+    setBanner({ id, title, body, notificationId })
     setTimeout(() => setBanner((b) => (b?.id === id ? null : b)), 3800)
   }, [])
 
   const permission = React.useCallback(
     async (what: string) => {
-      if (granted.current.has(what)) return true
-      const copy: Record<string, [string, string, string]> = {
+      if (isPermissionAllowed(appId, what)) return true
+      const android = platform === "android"
+      const ios: Record<string, [string, string, string]> = {
         location: [`Allow “${appName}” to use your location?`, "Your location is used to show places and results near you.", "Allow While Using App"],
         notifications: [`“${appName}” Would Like to Send You Notifications`, "Notifications may include alerts, sounds and icon badges.", "Allow"],
         camera: [`“${appName}” Would Like to Access the Camera`, "The camera is used to take photos in the app.", "Allow"],
       }
-      const [title, body, yes] = copy[what] ?? [`Allow “${appName}” to access ${what}?`, "", "Allow"]
-      const v = await ask(title, body, [
-        { label: "Don’t Allow", value: "no", style: "cancel" },
+      // Android's own permission dialogs: a plain question, "While using the app" for location and camera.
+      const droid: Record<string, [string, string, string]> = {
+        location: [`Allow ${appName} to access this device’s location?`, "", "While using the app"],
+        notifications: [`Allow ${appName} to send you notifications?`, "", "Allow"],
+        camera: [`Allow ${appName} to take pictures and record video?`, "", "While using the app"],
+      }
+      const [title, body, yes] = (android ? droid : ios)[what] ?? [`Allow “${appName}” to access ${what}?`, "", "Allow"]
+      const v = await ask(title, body || undefined, [
+        { label: android ? "Don’t allow" : "Don’t Allow", value: "no", style: "cancel" },
         { label: yes, value: "yes" },
       ])
-      if (v === "yes") granted.current.add(what)
+      if (v === "yes") {
+        allowPermission(appId, what)
+        if (what === "notifications") setNotificationsAllowed(true)
+      }
       return v === "yes"
     },
-    [appName, ask]
+    [appId, appName, ask, platform]
   )
 
   const request = React.useCallback(
     async (method: string, args: Record<string, unknown>): Promise<unknown> => {
       const s = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "")
+      if (method === "ui.statusBar") {
+        const style = s("style")
+        setStatusBar(style === "light" || style === "dark" ? style : "auto")
+        return null
+      }
       if (method === "ui.toast") {
         toast(s("text"), (s("tone") as Toast["tone"]) || "default")
         return null
@@ -128,6 +151,8 @@ function useSystemUI(appName: string) {
         }
         case "permission":
           return permission(arg)
+        case "permissionStatus":
+          return isPermissionAllowed(appId, arg)
         case "location": {
           if (!(await permission("location"))) return null
           return new Promise<{ latitude: number; longitude: number; label: string }>((resolve) => {
@@ -140,11 +165,12 @@ function useSystemUI(appName: string) {
             )
           })
         }
-        case "notify": {
-          if (!(await permission("notifications"))) return false
-          setTimeout(() => showBanner(s("text") || appName, arg || "Here’s your reminder."), 1600)
+        case "notify":
+          showBanner(s("text") || appName, arg, s("id"))
           return true
-        }
+        case "scheduled":
+          setReminders((Array.isArray(args.items) ? args.items : []) as ScheduledReminder[])
+          return null
         case "call":
         case "email":
         case "link": {
@@ -162,7 +188,7 @@ function useSystemUI(appName: string) {
           return null
       }
     },
-    [appName, ask, permission, showBanner, toast]
+    [appId, appName, ask, permission, showBanner, toast]
   )
 
   const ui = (
@@ -184,11 +210,30 @@ function useSystemUI(appName: string) {
         } else if (sheet?.kind === "share" && v !== "cancel") toast("Shared", "success")
       }}
       biometric={biometric}
+      platform={platform}
       banner={banner}
+      onBanner={() => {
+        if (banner) setTappedNotification({ id: banner.notificationId })
+        setBanner(null)
+      }}
       appName={appName}
     />
   )
-  return { request, toast, ui }
+  const notifications = React.useMemo<PreviewNotifications | null>(
+    () =>
+      reminders && {
+        reminders,
+        allowed: notificationsAllowed,
+        allow: () => {
+          allowPermission(appId, "notifications")
+          setNotificationsAllowed(true)
+          setPermissionsKey((k) => k + 1)
+        },
+        show: (r) => showBanner(r.title, r.body, r.id),
+      },
+    [appId, reminders, notificationsAllowed, showBanner]
+  )
+  return { request, toast, ui, statusBar, notifications, tappedNotification, permissionsKey }
 }
 
 function SystemOverlay({
@@ -199,7 +244,9 @@ function SystemOverlay({
   onSheet,
   biometric,
   banner,
+  onBanner,
   appName,
+  platform,
 }: {
   toasts: Toast[]
   dialog: Dialog | null
@@ -208,17 +255,20 @@ function SystemOverlay({
   onSheet: (v: string) => void
   biometric: "scanning" | "done" | null
   banner: Banner | null
+  onBanner: () => void
   appName: string
+  platform: DevicePlatform
 }) {
   const { theme } = useAppRuntime()
   const dark = theme?.mode === "dark"
   const glass = dark ? "bg-[#2c2c2e]/95 text-white" : "bg-white/95 text-[#111]"
+  const android = platform === "android"
   return (
     <>
       {/* Notification banner */}
       {banner && (
         <div key={banner.id} className="absolute inset-x-3 top-[52px] z-50 animate-in slide-in-from-top-6 fade-in-0 duration-300">
-          <div className={cn("flex gap-3 rounded-[22px] p-3.5 shadow-xl backdrop-blur-xl", glass)}>
+          <button type="button" onClick={onBanner} className={cn("flex w-full gap-3 rounded-[22px] p-3.5 text-left shadow-xl backdrop-blur-xl", glass)}>
             <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-(--app-primary) text-sm font-semibold text-(--app-on-primary)">
               {appName.slice(0, 1).toUpperCase()}
             </span>
@@ -229,7 +279,7 @@ function SystemOverlay({
               </span>
               <span className="line-clamp-2 opacity-80">{banner.body}</span>
             </span>
-          </div>
+          </button>
         </div>
       )}
 
@@ -252,7 +302,8 @@ function SystemOverlay({
       </div>
 
       {/* Alert */}
-      {dialog && (
+      {dialog && android && <AndroidAlert title={dialog.title} message={dialog.message} actions={dialog.actions} dark={dark} onChoose={onDialog} />}
+      {dialog && !android && (
         <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/35 animate-in fade-in-0 duration-150">
           <div role="alertdialog" aria-label={dialog.title} className={cn("w-[270px] overflow-hidden rounded-[14px] text-center backdrop-blur-xl animate-in zoom-in-110 fade-in-0 duration-200", glass)}>
             <div className="px-4 pt-5 pb-4">
@@ -280,7 +331,8 @@ function SystemOverlay({
       )}
 
       {/* Share / action sheets */}
-      {sheet && (
+      {sheet && android && <AndroidSheet share={sheet.kind === "share" ? sheet.text : undefined} title={sheet.kind === "actions" ? sheet.title : undefined} actions={sheet.kind === "actions" ? sheet.actions : undefined} appName={appName} dark={dark} onChoose={onSheet} />}
+      {sheet && !android && (
         <div className="absolute inset-0 z-50 flex flex-col justify-end bg-black/35 animate-in fade-in-0 duration-150" onClick={() => onSheet("cancel")}>
           <div className="space-y-2 px-2 pb-[34px] animate-in slide-in-from-bottom-10 duration-300" onClick={(e) => e.stopPropagation()}>
             {sheet.kind === "share" ? (
@@ -336,8 +388,9 @@ function SystemOverlay({
         </div>
       )}
 
-      {/* Face ID */}
-      {biometric && (
+      {/* Face ID, or the Android fingerprint prompt */}
+      {biometric && android && <AndroidBiometric state={biometric} dark={dark} />}
+      {biometric && !android && (
         <div className="absolute inset-0 z-50 flex items-center justify-center animate-in fade-in-0 duration-150">
           <div className={cn("flex size-[150px] flex-col items-center justify-center gap-3 rounded-[28px] backdrop-blur-xl", glass)}>
             {biometric === "scanning" ? (
@@ -357,7 +410,10 @@ function SystemOverlay({
 
 export function AppPreview({
   rootId,
+  launch,
   platform,
+  device = defaultDevice(platform),
+  largeText = false,
   appName,
   restartKey,
   onTopChange,
@@ -365,9 +421,16 @@ export function AppPreview({
   inspect,
   edit,
   onSelectElement,
+  onNotifications,
 }: {
   rootId: string | null
+  /** Start where the app itself starts (app/index.tsx) instead of on rootId. */
+  launch?: boolean
   platform: DevicePlatform
+  /** The phone to pretend to be (the platform's usual one when omitted). Fixed while mounted: remount (key) to switch. */
+  device?: DeviceProfile
+  /** The phone's large-text setting, scaling the app's text. Fixed while mounted too. */
+  largeText?: boolean
   appName: string
   /** Changing it restarts the app on rootId. */
   restartKey?: unknown
@@ -377,11 +440,18 @@ export function AppPreview({
   inspect?: boolean
   edit?: ElementEdit | null
   onSelectElement?: (el: SelectedElement) => void
+  /** What the app has scheduled, for a panel outside the phone; null while the app doesn't use notifications. */
+  onNotifications?: (notifications: PreviewNotifications | null) => void
 }) {
-  const { theme } = useAppRuntime()
+  const { appId, theme } = useAppRuntime()
   const ref = React.useRef<HTMLDivElement>(null)
-  const scale = useDeviceScale(ref)
-  const system = useSystemUI(appName)
+  const scale = useDeviceScale(ref, device.width, device.height)
+  const system = useSystemUI(appId, appName, platform)
+  const { notifications } = system
+  React.useEffect(() => {
+    onNotifications?.(notifications)
+  }, [notifications, onNotifications])
+  const metrics = React.useMemo(() => deviceMetrics(device, largeText), [device, largeText])
   const colors = theme?.colors ?? null
 
   const handlers: FrameHandlers = React.useMemo(
@@ -404,8 +474,8 @@ export function AppPreview({
       <div
         className="absolute top-1/2 left-1/2 origin-center overflow-hidden"
         style={{
-          width: DEVICE_WIDTH,
-          height: DEVICE_HEIGHT,
+          width: device.width,
+          height: device.height,
           transform: `translate(-50%, -50%) scale(${scale})`,
           visibility: scale ? "visible" : "hidden",
           background: colors?.background,
@@ -413,23 +483,26 @@ export function AppPreview({
       >
         {rootId ? (
           <RuntimeFrame
-            route={`/${rootId}`}
+            route={launch ? "/" : `/${rootId}`}
             mode="interactive"
             platform={platform}
+            device={metrics}
             appName={appName}
             handlers={handlers}
             resetKey={restartKey}
+            tappedNotification={system.tappedNotification}
+            permissionsKey={system.permissionsKey}
             inspect={inspect}
             edit={edit}
             className="absolute inset-0 size-full border-0 bg-transparent"
-            style={{ width: DEVICE_WIDTH, height: DEVICE_HEIGHT }}
+            style={{ width: device.width, height: device.height }}
           />
         ) : (
           <div className="flex size-full items-center justify-center p-10 text-center text-base text-muted-foreground">Nothing to run yet</div>
         )}
         {system.ui}
-        <StatusBarOverlay platform={platform} />
-        <HomeIndicator />
+        <StatusBarOverlay platform={platform} height={device.insets.top} style={system.statusBar} />
+        {device.homeIndicator && <HomeIndicator />}
       </div>
     </div>
   )

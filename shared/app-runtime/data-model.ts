@@ -6,10 +6,12 @@
 import { isImageLibraryCategory } from "@app/shared/image-library/categories"
 
 import { parseAccessSetting } from "./access"
+import { parseNotifyRules } from "./notify-rule"
+import { parseReminderRule } from "./reminder-rule"
 
-import type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete } from "./data-model-types"
+import type { DataCollection, DataField, DataModel, DerivedField, FieldType, NotifyRule, OnDelete, ReminderRule } from "./data-model-types"
 
-export type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete }
+export type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete, ReminderRule }
 
 const FIELD_TYPES: FieldType[] = ["string", "text", "number", "boolean", "date", "image", "enum", "relation"]
 const ON_DELETE: OnDelete[] = ["cascade", "setNull", "restrict"]
@@ -67,7 +69,7 @@ export function withSeeds(model: DataModel, raw: unknown): DataModel {
 }
 
 /**
- * Makes a model's relations, unique sets and derived fields consistent, quietly dropping what can't be:
+ * Makes a model's relations, unique sets, derived fields and notify rules consistent, quietly dropping what can't be:
  * a relation to a missing collection (or to itself, or one that closes a cycle) becomes a plain string,
  * a seed value pointing at a record the parent's seed doesn't have is cleared, and a unique set or derived
  * field that names something missing is removed. The AI's output is never trusted to be consistent.
@@ -116,8 +118,9 @@ export function repairRelations(input: DataCollection[]): DataCollection[] {
         .filter(([name, d]) => /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(name) && !fieldNames.has(name) && !SYSTEM_FIELDS.includes(name) && validDerived(cols, c.name, d))
         .slice(0, MAX_DERIVED)
     )
-    const { unique: _u, derived: _d, ...rest } = c
-    return { ...rest, seed, ...(unique.length ? { unique } : {}), ...(Object.keys(derived).length ? { derived } : {}) }
+    const notify = parseNotifyRules(c.notify, c, cols)
+    const { unique: _u, derived: _d, notify: _n, ...rest } = c
+    return { ...rest, seed, ...(unique.length ? { unique } : {}), ...(Object.keys(derived).length ? { derived } : {}), ...(notify.length ? { notify } : {}) }
   })
 }
 
@@ -138,7 +141,8 @@ function validDerived(cols: DataCollection[], owner: string, d: unknown): d is D
 /** A short stable hash of the parts of a model that decide a backend's tables (fields, relations, unique sets), so a change to any of them, and nothing else, triggers a schema sync. */
 export function modelSchemaHash(m: DataModel): string {
   const structure = m.collections.map((c) => [c.name, c.fields.map((f) => [f.name, f.type, f.to ?? "", f.onDelete ?? ""]), c.unique ?? []])
-  const text = JSON.stringify(structure)
+  // The marker changes when the tables themselves must change for an unchanged model, so connected apps sync once more.
+  const text = JSON.stringify(["rls", structure])
   let h = 0x811c9dc5
   for (let i = 0; i < text.length; i++) {
     h ^= text.charCodeAt(i)
@@ -177,6 +181,7 @@ export function normalizeDataModel(raw: unknown, hash: string): DataModel {
     const seed = normalizeSeed(name, col.seed)
     const category = isImageLibraryCategory(col.category) ? col.category : undefined
     const access = parseAccessSetting(col.access)
+    const reminder = parseReminderRule(col.reminder, fields)
     collections.push({
       name,
       label: typeof col.label === "string" ? col.label.slice(0, 40) : name,
@@ -184,6 +189,8 @@ export function normalizeDataModel(raw: unknown, hash: string): DataModel {
       seed,
       ...(category ? { category } : {}),
       ...(access ? { access } : {}),
+      ...(reminder ? { reminder } : {}),
+      ...(Array.isArray(col.notify) ? { notify: col.notify as NotifyRule[] } : {}),
       ...(Array.isArray(col.unique) ? { unique: col.unique as string[][] } : {}),
       ...(col.derived && typeof col.derived === "object" && !Array.isArray(col.derived) ? { derived: col.derived as Record<string, DerivedField> } : {}),
     })
@@ -289,7 +296,7 @@ export function describeDataModel(m: DataModel) {
       const fields = c.fields.map((f) => `${f.name}:${f.type}${f.options?.length ? `(${f.options.join("|")})` : f.to ? `(${f.to})` : ""}`).join(", ")
       const derived = Object.keys(c.derived ?? {}).join(", ")
       const sample = c.seed[0] ? JSON.stringify(c.seed[0]).slice(0, 260) : "{}"
-      return `- "${c.name}" (${c.label}, ${c.seed.length} seed records). Fields: id, ${fields}, createdAt${derived ? `. Computed (read-only): ${derived}` : ""}. Example: ${sample}`
+      return `- "${c.name}" (${c.label}, ${c.seed.length} seed records). Fields: id, ${fields}, createdAt${derived ? `. Computed (read-only): ${derived}` : ""}${c.reminder ? `. Reminders: scheduled by the app itself from ${JSON.stringify(c.reminder)}` : ""}. Example: ${sample}`
     })
     .join("\n")
 }

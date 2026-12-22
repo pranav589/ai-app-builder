@@ -2,6 +2,7 @@
 // shims read from (theme, data, compiled modules).
 
 import { BRIDGE_TAG, type FrameConfig, type FrameMessage, type HostMessage, type PlannedRoute, type RuntimeSnapshot } from "@app/shared/preview/protocol"
+import { defaultDevice, deviceMetrics } from "@app/shared/preview/devices"
 import type { AppTheme } from "@app/shared/app-runtime/theme"
 
 declare global {
@@ -10,7 +11,9 @@ declare global {
   }
 }
 
-export const config: FrameConfig = window.__PREVIEW_CFG__ ?? { mode: "interactive", route: "/", platform: "ios", appName: "App" }
+const given: Partial<FrameConfig> = window.__PREVIEW_CFG__ ?? {}
+// The backend's render gate builds its own config, without a device: it gets the platform's usual phone.
+export const config: FrameConfig = { mode: "interactive", route: "/", platform: "ios", appName: "App", ...given, device: given.device ?? deviceMetrics(defaultDevice(given.platform ?? "ios")) }
 
 export function post(msg: FrameMessage) {
   try {
@@ -75,6 +78,10 @@ const FALLBACK_THEME: AppTheme = {
 
 export const themeStore = createStore<{ theme: AppTheme; themes: AppTheme[] }>({ theme: FALLBACK_THEME, themes: [FALLBACK_THEME] })
 export const dataStore = createStore<RuntimeSnapshot>({ collections: {}, settings: {}, user: null, signedIn: false })
+let arrived: () => void
+/** Resolves with the first snapshot from the host: before it, what the app stored earlier isn't known yet. */
+export const dataArrived = new Promise<void>((resolve) => (arrived = resolve))
+
 export const moduleStore = createStore<{ modules: Record<string, string>; planned: PlannedRoute[]; version: number }>({
   modules: {},
   planned: [],
@@ -86,6 +93,8 @@ type Handlers = {
   inspect?: (enabled: boolean) => void
   deselect?: () => void
   selectParent?: () => void
+  openNotification?: (id: string) => void
+  permissionsChanged?: () => void
   applyEdit?: (edit: Extract<HostMessage, { kind: "apply-edit" }>["edit"]) => void
 }
 export const handlers: Handlers = {}
@@ -108,6 +117,7 @@ window.addEventListener("message", (e) => {
       break
     case "data":
       dataStore.set(m.data)
+      arrived()
       break
     case "modules":
       moduleStore.set({ modules: m.modules, planned: m.planned, version: moduleStore.get().version + 1 })
@@ -126,6 +136,12 @@ window.addEventListener("message", (e) => {
       break
     case "select-parent":
       handlers.selectParent?.()
+      break
+    case "open-notification":
+      handlers.openNotification?.(m.id)
+      break
+    case "permissions-changed":
+      handlers.permissionsChanged?.()
       break
   }
 })

@@ -4,7 +4,7 @@ import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { AuthDialog } from "@/components/auth/auth-dialog"
-import { apiClient } from "@/lib/api-client"
+import { apiClient, getApiErrorStatus } from "@/lib/api-client"
 
 export type AuthUser = {
   id: string
@@ -49,6 +49,30 @@ function initAuth(): Promise<InitResult> {
   return initPromise
 }
 
+/**
+ * Sends a signed-in visitor to the landing page once their session has ended, checked when a request is
+ * refused and when the tab is returned to. A 401 alone is not proof (an expired GitHub link answers one
+ * too), and a failed check is not either: only the server saying "no user" counts.
+ */
+function useLeaveOnExpiry(signedIn: boolean) {
+  React.useEffect(() => {
+    if (!signedIn) return
+    const check = async () => {
+      const res = await apiClient.get<{ user?: AuthUser | null }>("/api/auth/session").catch(() => null)
+      if (res && !res.data.user) window.location.replace("/")
+    }
+    const interceptor = apiClient.interceptors.response.use(undefined, (error: unknown) => {
+      if (getApiErrorStatus(error) === 401) void check()
+      return Promise.reject(error)
+    })
+    window.addEventListener("focus", check)
+    return () => {
+      apiClient.interceptors.response.eject(interceptor)
+      window.removeEventListener("focus", check)
+    }
+  }, [signedIn])
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient()
   const [dialogOpen, setDialogOpen] = React.useState(false)
@@ -69,15 +93,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     mutationFn: async () => {
       await apiClient.post("/api/auth/sign-out", {})
     },
-    onSuccess: () => {
-      queryClient.setQueryData<InitResult>(["auth-session"], { user: null })
-    },
   })
 
+  // A full load rather than a route change, so nothing of the signed-in session stays in memory.
   const signOut = React.useCallback(async () => {
     await signOutMutation.mutateAsync().catch(() => undefined)
-    queryClient.setQueryData<InitResult>(["auth-session"], { user: null })
-  }, [signOutMutation, queryClient])
+    window.location.replace("/")
+  }, [signOutMutation])
+
+  useLeaveOnExpiry(Boolean(user))
 
   const refreshUser = React.useCallback(async () => {
     const next = await fetchSession()

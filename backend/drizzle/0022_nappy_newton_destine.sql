@@ -1,0 +1,1 @@
+ALTER TABLE "project_store_settings" ADD COLUMN "google_services" text;
