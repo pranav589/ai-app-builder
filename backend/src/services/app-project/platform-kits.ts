@@ -5,12 +5,14 @@
 // reaches every project the same way.
 
 import { FONTS_PATH, fontsSource } from "@app/shared/app-project/fonts"
+import { PUSH_PATH } from "@app/shared/app-project/notifications"
 import { ANIMATION_PATH, ANIMATION_SOURCE } from "./animation"
 import { KIT_PATH, KIT_SOURCE } from "./kit"
 import { MEDIA_PATH, MEDIA_SOURCE } from "./kit-media"
 import { STYLE_PATH, STYLE_SOURCE } from "./kit-style"
 import { TOKENS_PATH, TOKENS_SOURCE } from "./kit-tokens"
 import { NOTIFICATIONS_PATH, NOTIFICATIONS_SOURCE } from "./notifications"
+import { PUSH_SOURCE } from "./push"
 import { MOTION_LEVEL_PATH, MOTION_PATH, MOTION_SOURCE, motionLevelSource } from "./motion"
 import { themeDevice } from "./templates"
 import { TOAST_PATH, TOAST_SOURCE } from "./toast"
@@ -24,6 +26,7 @@ export const PLATFORM_KIT_FILES: Record<string, string> = {
   [ANIMATION_PATH]: ANIMATION_SOURCE,
   [TOAST_PATH]: TOAST_SOURCE,
   [NOTIFICATIONS_PATH]: NOTIFICATIONS_SOURCE,
+  [PUSH_PATH]: PUSH_SOURCE,
 }
 
 const THEME_PATH = "theme/index.tsx"

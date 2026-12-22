@@ -6,7 +6,7 @@ import { SIGN_UP, USER_TYPE } from "../../../app-project/auth-layer"
 import { hookMessages, rollback } from "../../../app-project/hook-messages"
 import { effectiveFields } from "../../postgres-data/data"
 import type { HookShape } from "../../app-client"
-import { directTableName } from "../schema-sql"
+import { directTableName } from "../table-names"
 
 const PAGE = 30
 
@@ -138,9 +138,10 @@ export function ${one}(id: string | undefined) {
   const q = useQuery({
     queryKey: [...KEY, "one", id],
     enabled: !!id,
-    queryFn: async () => (check(await supabase.from(TABLE).select(SELECT).eq("id", id!).maybeSingle()) ?? undefined) as unknown as ${type} | undefined,
+    // React Query refuses undefined as a result, so a record that isn't there is null until it reaches the screen.
+    queryFn: async () => (check(await supabase.from(TABLE).select(SELECT).eq("id", id!).maybeSingle()) ?? null) as unknown as ${type} | null,
   })
-  return { item: q.data, isLoading: q.isLoading, error: q.error }
+  return { item: q.data ?? undefined, isLoading: q.isLoading, error: q.error }
 }
 `
 }

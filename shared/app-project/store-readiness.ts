@@ -124,8 +124,12 @@ export function checkStoreReadiness(input: {
   permissionText: Record<string, string>
   files: Record<string, string>
   collections: DataCollection[]
+  /** Present when the app sends push notifications. */
+  push?: { firebase: boolean; direct: boolean }
 }): ReadinessItem[] {
   const items: ReadinessItem[] = []
+  if (input.push && !input.push.direct) items.push({ id: "pushBackend", level: "warn", message: "Push notifications are sent by the app's own Supabase: connect it to Supabase directly, or no pushes go out." })
+  if (input.push && !input.push.firebase) items.push({ id: "pushFirebase", level: "warn", message: "Push notifications: upload google-services.json from Firebase (below), or the Android app gets no pushes." })
   if (!input.hasIcon) items.push({ id: "icon", level: "warn", message: "No app icon yet: the build will use Expo's default icon." })
   if (!input.privacyUrl) items.push({ id: "privacy", level: "warn", message: "No privacy policy URL: both app stores ask for one in the listing." })
   if (isPlaceholderBundleId(input.bundleId)) items.push({ id: "bundleId", level: "warn", message: `The bundle ID ${input.bundleId} is a placeholder: choose your own before the first build.` })

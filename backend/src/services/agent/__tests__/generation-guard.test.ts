@@ -67,7 +67,7 @@ describe("withAccountFeaturesIfSignIn", () => {
   const plan = (...screens: ReturnType<typeof screen>[]) => ({ screens }) as unknown as AppPlan
   const data: DataModel = {
     collections: [
-      { name: "posts", label: "Posts", fields: [], seed: [], access: "shared", unique: [["ownerId"]], derived: { n: { count: "likes.post" } } },
+      { name: "posts", label: "Posts", fields: [], seed: [], access: "shared", unique: [["ownerId"]], derived: { n: { count: "likes.post" } }, notify: [{ on: "update", to: ["ownerId"], title: "x" }] },
       { name: "catalog", label: "Catalog", fields: [], seed: [] },
     ],
     settings: {},
@@ -82,7 +82,7 @@ describe("withAccountFeaturesIfSignIn", () => {
 
   it("drops them when nothing in the plan lets anyone sign in, so the app can still create its own records", () => {
     const out = withAccountFeaturesIfSignIn(plan(screen("feed", "Feed"), screen("profile", "Profile")), data)
-    expect(out.collections.every((c) => !("access" in c) && !("derived" in c) && !("unique" in c))).toBe(true)
+    expect(out.collections.every((c) => !("access" in c) && !("derived" in c) && !("unique" in c) && !("notify" in c))).toBe(true)
     expect(out.collections.map((c) => c.name)).toEqual(["posts", "catalog"])
   })
 })

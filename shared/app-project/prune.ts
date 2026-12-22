@@ -21,11 +21,15 @@
 // false negative that breaks the build, so they're left alone.
 
 import { ANIMATION_MODULE, ANIMATION_PACKAGES, ANIMATION_PATH } from "@app/shared/animation/catalog"
-import { NOTIFICATIONS_MODULE, NOTIFICATIONS_PATH } from "./notifications"
+import { NOTIFICATIONS_MODULE, NOTIFICATIONS_PATH, PUSH_MODULE, PUSH_PATH } from "./notifications"
 import { importsOf, isCodeFile, type ProjectFiles } from "./project"
 
-/** Packages generated screens opt into individually, each tied to one capability. `version` is what a new use adds. */
-const OPTIONAL_PACKAGES: Record<string, { version?: string; plugin?: string }> = {
+/**
+ * Packages generated screens opt into individually, each tied to one capability. `version` is what a new use adds.
+ * `needsTendrilApp`: doesn't (fully) work in Expo Go, so a phone preview opens in the Tendril app, which has every
+ * package and plugin here built in. Adding or updating a native one means a new Tendril app (services/device/tendril-app.ts).
+ */
+const OPTIONAL_PACKAGES: Record<string, { version?: string; plugin?: string; needsTendrilApp?: boolean }> = {
   // Versions from Expo SDK 58's bundledNativeModules.json.
   "expo-symbols": { version: "~58.0.5" },
   "expo-glass-effect": { version: "~58.0.5" },
@@ -37,6 +41,8 @@ const OPTIONAL_PACKAGES: Record<string, { version?: string; plugin?: string }> =
   "expo-location": { version: "~58.0.22", plugin: "expo-location" },
   "expo-local-authentication": { version: "~58.0.3", plugin: "expo-local-authentication" },
   "expo-notifications": { version: "~58.1.9", plugin: "expo-notifications" },
+  // Playing on in the background needs a service Expo Go doesn't have.
+  "expo-audio": { version: "~58.0.12", plugin: "expo-audio", needsTendrilApp: true },
   "expo-clipboard": { version: "~58.0.4" },
   "expo-sharing": { version: "~58.0.23" },
   // A font package is required only by the app's generated fonts module (fonts/index.ts), so only the chosen pairing's survive.
@@ -63,10 +69,14 @@ export const OPTIONAL_PACKAGE_VERSIONS: Record<string, string> = Object.fromEntr
   Object.entries(OPTIONAL_PACKAGES).flatMap(([name, { version }]) => (version ? [[name, version]] : []))
 )
 
+/** The build plugins of every optional package. */
+export const OPTIONAL_PLUGINS = Object.values(OPTIONAL_PACKAGES).flatMap(({ plugin }) => (plugin ? [plugin] : []))
+
 /** Platform modules that ship only when app code imports them. */
 const OPTIONAL_MODULES = [
   { module: ANIMATION_MODULE, path: ANIMATION_PATH, packages: Object.keys(ANIMATION_PACKAGES) },
   { module: NOTIFICATIONS_MODULE, path: NOTIFICATIONS_PATH, packages: ["expo-notifications"] },
+  { module: PUSH_MODULE, path: PUSH_PATH, packages: ["expo-notifications"] },
 ]
 
 function packageRoot(spec: string): string {
@@ -91,6 +101,12 @@ export function usedPackageRoots(files: ProjectFiles): Set<string> {
     }
   }
   return out
+}
+
+/** Whether an Android phone must open the app in the Tendril app instead of Expo Go. */
+export function needsTendrilApp(files: ProjectFiles): boolean {
+  // Expo Go has expo-notifications, but on Android it can't receive a push.
+  return usesModule(files, PUSH_MODULE) || [...usedPackageRoots(files)].some((name) => OPTIONAL_PACKAGES[name]?.needsTendrilApp)
 }
 
 type PackageJsonShape = { dependencies?: Record<string, string>; [key: string]: unknown }

@@ -1,5 +1,6 @@
+import { SUPABASE_MODULE } from "@app/shared/app-backend/providers"
 import type { AppClient } from "../../app-client"
-import { directTableName } from "../schema-sql"
+import { directTableName } from "../table-names"
 import { CLIENT_SOURCE, configSource, SUPABASE_CONFIG_PATH, SUPABASE_PATH } from "./files"
 import { authHook, collectionHook } from "./hooks"
 
@@ -11,8 +12,8 @@ const guide = (prefix: string) => `- Use "supabase" and "check" from "@/lib/supa
 
 /** `prefix` is the table-name prefix of an app moved from the proxied layout ("" for a new one). */
 export const supabaseClient = (prefix: string): AppClient => ({
-  queryClientModule: "@/lib/supabase",
-  modules: ["@/lib/supabase", "@supabase/supabase-js"],
+  queryClientModule: SUPABASE_MODULE,
+  modules: [SUPABASE_MODULE, "@supabase/supabase-js"],
   paths: [SUPABASE_PATH, SUPABASE_CONFIG_PATH],
   dependencies: { "@supabase/supabase-js": "^2.120.1", "@tanstack/react-query": "^5.108.0" },
   files: ({ config }) => ({ [SUPABASE_PATH]: CLIENT_SOURCE, [SUPABASE_CONFIG_PATH]: configSource(config.SUPABASE_URL, config.SUPABASE_PUBLISHABLE_KEY) }),

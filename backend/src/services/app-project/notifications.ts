@@ -36,6 +36,8 @@ const CHANNEL = "reminders"
 const MAX_PENDING = 60
 // Expo Go keeps one install for every project, so ids name the app.
 const PREFIX = (Constants.expoConfig?.slug ?? "app") + ":"
+// The Tendril app also holds every project: a tap has to open the one the notification came from. Unset in a published app.
+const project = Constants.expoConfig?.extra?.deviceProject
 
 // Without this the phone shows nothing while the app is open.
 Notifications.setNotificationHandler({
@@ -72,7 +74,7 @@ async function refresh() {
 async function ensureChannel() {
   if (Platform.OS !== "android") return
   try {
-    await Notifications.setNotificationChannelAsync(CHANNEL, { name: "Reminders", importance: Notifications.AndroidImportance.HIGH })
+    await Notifications.setNotificationChannelAsync(CHANNEL, { name: "Notifications", importance: Notifications.AndroidImportance.HIGH })
   } catch (e) {
     warn("could not create the channel", e)
   }
@@ -94,9 +96,9 @@ async function request(): Promise<boolean> {
   }
   // Once notifications are blocked the phone answers "no" without asking, and a switch would just flip back for no visible reason.
   if (status !== "granted" && Date.now() - started < NO_PROMPT_MS) {
-    // Expo Go holds the permission for every app opened in it.
-    const holder = Constants.executionEnvironment === "storeClient" ? "Expo Go" : "this app"
-    Alert.alert("Notifications are off", "Your phone is blocking notifications from " + holder + ". Allow them in Settings to get reminders.", [
+    // Expo Go and the Tendril app hold the permission for every project opened in them.
+    const holder = project ? "the app you are previewing in" : "this app"
+    Alert.alert("Notifications are off", "Your phone is blocking notifications from " + holder + ". Allow them in Settings to get them.", [
       { text: "Not now", style: "cancel" },
       { text: "Open Settings", onPress: openSettings },
     ])
@@ -117,10 +119,24 @@ async function ensurePermission(): Promise<boolean> {
 
 export function useNotificationPermission(): NotificationPermission {
   const current = useSyncExternalStore(subscribe, read, read)
+  const foreground = useForegroundCount()
+  // Coming back to the app: Settings may have changed it.
   useEffect(() => {
     void refresh()
-  }, [])
+  }, [foreground])
   return { status: current, request, openSettings }
+}
+
+/** How often the app has come back to the screen since this mounted. */
+export function useForegroundCount(): number {
+  const [count, setCount] = useState(0)
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") setCount((n) => n + 1)
+    })
+    return () => sub.remove()
+  }, [])
+  return count
 }
 
 // ------------------------------------------------------------ scheduling
@@ -208,7 +224,7 @@ async function sync(group: string, reminders: Reminder[], partial: boolean) {
     try {
       await Notifications.scheduleNotificationAsync({
         identifier: w.identifier,
-        content: { title: w.title, body: w.body, data: { group, id: w.id.split("#")[0], sig: w.sig } },
+        content: { title: w.title, body: w.body, data: { group, id: w.id.split("#")[0], sig: w.sig, project } },
         trigger: w.trigger,
       })
     } catch (e) {
@@ -238,7 +254,7 @@ export async function scheduleNotice(id: string, { title, body = "", seconds = 0
     await ensureChannel()
     await Notifications.scheduleNotificationAsync({
       identifier: NOTICE + id,
-      content: { title, body },
+      content: { title, body, data: { project } },
       trigger: seconds >= 1 ? { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: Math.round(seconds), channelId: CHANNEL } : { channelId: CHANNEL },
     })
   })
@@ -254,23 +270,14 @@ const opened = new Set<string>()
 export function useReminders(group: string, reminders: Reminder[], options: ReminderOptions = {}): void {
   const { loading = false, partial = false, onOpen } = options
   const permission = useNotificationPermission().status
-  const [foreground, setForeground] = useState(0)
+  // Reminders that fired meanwhile leave room for more.
+  const foreground = useForegroundCount()
   const wanted = JSON.stringify(reminders)
   const onOpenRef = useRef(onOpen)
 
   useEffect(() => {
     onOpenRef.current = onOpen
   })
-
-  // Coming back to the app: Settings may have changed the permission, and fired reminders leave room for more.
-  useEffect(() => {
-    const sub = AppState.addEventListener("change", (state) => {
-      if (state !== "active") return
-      void refresh()
-      setForeground((n) => n + 1)
-    })
-    return () => sub.remove()
-  }, [])
 
   // Someone who just set a reminder expects it to fire, whether or not the screen asked. What was there when the app
   // opened (sample records) or arrived with another page isn't their doing, so it never prompts.

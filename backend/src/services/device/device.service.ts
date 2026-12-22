@@ -2,6 +2,7 @@ import path from "node:path"
 import { and, eq } from "drizzle-orm"
 import { db, deviceBuilds, projects } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
+import { needsTendrilApp } from "@app/shared/app-project/prune"
 import { DEVICE_ROOT, DeviceDepsMissingError, syncExpoProject } from "./export"
 import { deviceLaneStatus, MetroPortBusyError, startDeviceLane, stopDeviceLane } from "./lane"
 import { cancelDeviceBuild, isDeviceBuildRunning, startDeviceBuild } from "./build"
@@ -10,6 +11,7 @@ import { devPhoneHost, notifyPhones, type PhoneMessage } from "./phones"
 import { joinQueue, nextInLine, queuePosition, type Waiter } from "./queue"
 import { lanIPv4 } from "./lan"
 import { buildDeviceManifest, buildIdOf, buildDevDeviceManifest, devBundleUrl, usesReactCompiler, type DeviceManifestPlatform } from "./manifest"
+import { openInTendrilLink } from "./tendril-app"
 import type { BuildPlatform } from "@app/shared/api-types"
 import { withBackend } from "@/lib/app-project/with-backend"
 import { isProjectOpen, publishProjectStatus } from "../http/project-events"
@@ -23,9 +25,9 @@ export function publicDeviceHost(reqHost?: string, backendPort = 4000): string {
 }
 
 /** Where a phone reaches this server over HTTP and over the live socket: plain on the LAN in dev, TLS in production. */
-function publicDeviceOrigin(reqHost?: string) {
+function publicDeviceOrigin(reqHost?: string, backendPort?: number) {
   const secure = process.env.NODE_ENV === "production"
-  const host = publicDeviceHost(reqHost)
+  const host = publicDeviceHost(reqHost, backendPort)
   return { http: `${secure ? "https" : "http"}://${host}`, ws: `${secure ? "wss" : "ws"}://${host}` }
 }
 
@@ -110,7 +112,9 @@ export async function getDeviceBuildStatus(userId: string, projectId: string, re
   const waiting = { ...(position && { queuePosition: position }), ...(wasReleased(projectId) && { released: true }), ...(preparing.length && { preparing }) }
   // A warm live preview is what the manifest route serves first, so its QR is good before any build is ready.
   const liveUrl = isWarm(projectId) ? `exp://${host}/api/device/${projectId}/manifest` : null
-  if (!build) return liveUrl ? { status: "none" as const, live: true, manifestUrl: liveUrl } : { status: "none" as const, ...waiting }
+  // An app Expo Go can't run: an Android phone scans a page that opens (or gets) the Tendril app instead.
+  const tendrilApp = opensInTendrilApp(project.previewScreens) && { tendrilAppUrl: `${publicDeviceOrigin(reqHost, backendPort).http}/api/device/${projectId}/open` }
+  if (!build) return liveUrl ? { status: "none" as const, live: true, manifestUrl: liveUrl, ...tendrilApp } : { status: "none" as const, ...waiting, ...tendrilApp }
 
   // A row left "building" by a server restart has no process to finish it.
   const orphaned = build.status === "building" && !isDeviceBuildRunning(projectId)
@@ -124,6 +128,7 @@ export async function getDeviceBuildStatus(userId: string, projectId: string, re
     live: isLive(projectId),
     manifestUrl: liveUrl ?? (build.status === "ready" ? `exp://${host}/api/device/${projectId}/manifest` : null),
     ...waiting,
+    ...tendrilApp,
   }
 }
 
@@ -160,6 +165,8 @@ setInterval(admitWaiting, 5000).unref()
 
 /** Nothing can run on a phone until a screen has been built: there are no app files to bundle before that. */
 const hasReadyScreen = (previewScreens: unknown) => readAppDoc(previewScreens).screens.some((s) => s.state === "ready")
+
+const opensInTendrilApp = (previewScreens: unknown) => needsTendrilApp(workspaceFromDoc(readAppDoc(previewScreens)).files)
 
 /** The files a device export of the stored doc ships. */
 const storedFiles = (previewScreens: unknown) => withCurrentPlatform(workspaceFromDoc(readAppDoc(previewScreens))).files
@@ -423,16 +430,18 @@ export async function catchUpMessage(projectId: string, phone: { have: string; d
 
 /** The live preview's development manifest, or the last production build's when the live preview can't start. */
 export async function getPublicDeviceManifest(projectId: string, platform: DeviceManifestPlatform, reqHost?: string) {
-  const [project] = await db.select({ id: projects.id, name: projects.name }).from(projects).where(eq(projects.id, projectId)).limit(1)
+  const [project] = await db.select({ id: projects.id, name: projects.name, previewScreens: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1)
   if (!project) return null
 
   const origin = publicDeviceOrigin(reqHost)
   const liveUrl = `${origin.ws}/api/device/${projectId}/live`
   const errorsUrl = `${origin.http}/api/device/${projectId}/errors`
+  // There is no Tendril app for iPhone yet: Expo Go there runs what it can.
+  const tendrilApp = platform === "android" && opensInTendrilApp(project.previewScreens)
   try {
     const { dir } = await livePreviewForPhone(projectId, origin)
-    const manifest = buildDevDeviceManifest({ projectDir: dir, platform, projectId, projectName: project.name, host: publicDeviceHost(reqHost), metroBase: metroBase(origin, projectId), liveUrl: `${liveUrl}?dev=1`, errorsUrl })
-    return { ...manifest, live: true }
+    const manifest = buildDevDeviceManifest({ projectDir: dir, platform, projectId, projectName: project.name, host: publicDeviceHost(reqHost), metroBase: metroBase(origin, projectId), liveUrl: `${liveUrl}?dev=1`, errorsUrl, needsTendrilApp: tendrilApp })
+    return { manifest, live: true }
   } catch (e) {
     if (e instanceof LivePreviewUnavailableError) logTiming(projectId, "device-live unavailable", 0, "serving the last build")
     else console.error("live device preview unavailable, serving the last build", projectId, e)
@@ -444,8 +453,16 @@ export async function getPublicDeviceManifest(projectId: string, platform: Devic
   // so a phone opening mid-build gets the last good app instead of "not found".
   const servable = build?.status === "ready" || build?.status === "building"
   if (!build || !servable || !build.s3Prefix || build.platform !== platform) return null
-  const manifest = await buildDeviceManifest({ s3Prefix: build.s3Prefix, platform, projectId: project.id, projectName: project.name, liveUrl, errorsUrl })
-  return manifest && { ...manifest, live: false }
+  const manifest = await buildDeviceManifest({ s3Prefix: build.s3Prefix, platform, projectId: project.id, projectName: project.name, liveUrl, errorsUrl, needsTendrilApp: tendrilApp })
+  return manifest && { manifest, live: false }
+}
+
+/** What the page behind the Tendril app's QR code needs, or null for an unknown project. */
+export async function getOpenPage(projectId: string, reqHost?: string) {
+  const [project] = await db.select({ name: projects.name }).from(projects).where(eq(projects.id, projectId)).limit(1)
+  if (!project) return null
+  const base = `${publicDeviceOrigin(reqHost).http}/api/device`
+  return { name: project.name, openUrl: openInTendrilLink(`${base}/${projectId}/manifest`, `${base}/${projectId}/open?missing=1`), downloadUrl: `${base}/tendril-app` }
 }
 
 export async function stopDeviceBuild(userId: string, projectId: string, reqHost?: string) {

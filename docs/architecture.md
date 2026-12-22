@@ -293,6 +293,20 @@ Key properties of this flow:
     watches that directory. A build uploads only files whose hash changed since the previous build
     (`locations.json` beside `hashes.json`, read by `manifest.ts`). Builds are never deleted, which this relies on.
   - Metro processes and sockets live in one process, like agent runs.
+- **Apps Expo Go can't run open in the Tendril app.** Expo Go's native side is fixed: push on Android, audio that plays on in
+  the background and similar aren't in it. The Tendril app ("Tendril Preview", Android only for now) is one Expo development build with
+  every optional native package built in, shared by all projects; it loads the same manifest, Metro and stored build.
+  - **One list decides.** `OPTIONAL_PACKAGES` in `shared/app-project/prune.ts` marks the packages that need it, and everything asks
+    `needsTendrilApp(files)`. Every other app stays on Expo Go.
+  - **Its versions come from that same list** (`services/device/tendril-app.ts`, `backend/scripts/tendril-app.ts`), so the native side
+    matches what projects are bundled with. A native change or an Expo upgrade means raising `TENDRIL_APP.version`, building and
+    uploading the app, and only then deploying the server, which asks phones for that version.
+  - **The QR code is a web page** (`GET /api/device/:id/open`), so one scan works whether or not the app is installed.
+  - **Wrong or old app**: the manifest carries the version needed, and the device entry shows a message instead of loading code whose native
+    parts are missing.
+  - **Expo's launcher is patched** (`backend/tendril-app/patches/`): it opened a stored build before expo-updates was ready, lost a tapped
+    notification when Android had closed the app, and had a home screen for developers. Check the patch on every Expo upgrade.
+  - **Notifications carry their project** (`extra.deviceProject`), so a tap opens the project it came from (`backend/tendril-app/plugin.js`).
 
 ---
 
@@ -535,6 +549,58 @@ run by schema sync and shipped in exports.
   uploads only files whose first bytes are a real image or PDF, since a shared record could name any file on the phone.
 - When a session ends or the user changes, the app drops everything it had loaded.
 - Deleting an account needs the secret key, so it is the one Edge Function (`delete-account`).
+
+### Push notifications
+
+A collection's `notify` rules (`shared/app-runtime/notify-rule.ts`) say who hears about a new or changed record: "tell
+`photo.ownerId` that {actor} liked their photo". `app-backend/supabase/push-sql.ts` adds them to the generated SQL as one
+trigger per collection, so the app's own database sends them and they work without Tendril. Apps still on the proxied
+layout get none.
+
+- Only the triggers send. A client can register (`app_push_register`) and unregister (`app_push_unregister`) a phone whose token it has,
+  and can't read tokens, read the log or send a message.
+- `pg_net` posts to Expo's push service after the save is committed. Any error in a trigger becomes a database warning,
+  so a push never fails a save.
+- The person acting is never notified. Undoing and redoing a like, or the same status change, tells someone once an hour;
+  each person receives at most 100 pushes an hour and causes at most 200 (`app_push_log`, kept for a day).
+- Messages are grouped by Expo project, because Expo refuses a mixed request. Phones Expo reports as gone are forgotten at
+  the next send.
+- `pg_net` sends each request once. At the next push the app sends, a request that got no answer, a 429 or a 5xx is sent
+  once more if it is under 15 minutes old; anything else that failed becomes a database warning. There is no scheduler,
+  so in a quiet app a failed push is simply lost. A real queue (Supabase Queues, `pgmq` + `pg_cron`) waits for fan-out
+  to many people.
+- A rule's text can only use fields the person notified may read.
+
+In the app, `shared/manifest/push.ts` adds `<PushNotifications />` to the root layout of a connected app with rules, and
+`notifications/push.ts` (source in `app-project/push.ts`, dropped like `@/animation` when unused) does the rest:
+
+- Signing in registers the phone and signing out unregisters it, retried later if there was no connection. Unregistering
+  needs only the token, because the session is already gone by then.
+- Permission is asked for a second after the person first saves something, never when the app opens.
+- A tap opens the screen the rule names; a push can't open any other. It waits until the app has left `app/index.tsx`,
+  whose redirect would replace that screen. In a phone preview the tap is also kept for 15 seconds, because coming back
+  from the background reloads the app there (to get Fast Refresh back) and the reloaded app opens it again.
+- It needs an Expo project id (`extra.eas.projectId`), which push tokens belong to. The phone preview's manifest supplies
+  the Tendril app's, so testing needs no Firebase; the browser preview has none, so nothing runs there.
+- Expo Go can't receive pushes on Android, so `needsTendrilApp` is true for these apps.
+
+A published Android app sends its pushes through the creator's own Firebase project. The publish dialog's Store tab
+(`push-setup.tsx`) lists the rules in plain words and walks through it. The creator uploads google-services.json, which
+is checked against the app's package and stored on `project_store_settings`. Exports then carry the file and set
+`android.googleServicesFile`, which changes the native hash, so the creator is told a new build is needed. The matching
+Firebase key goes to Expo directly, so Tendril never holds it. **Send test push** (`store/test-push.ts`) finds the
+creator's phones in the app's database (the published app's Expo project, the app account with the creator's email),
+sends from Tendril's server and reads Expo's receipt, so a missing or mismatched key shows as a plain message.
+
+The AI adds rules itself (`NOTIFY_RULE_DOC` in `agent/prompts.ts`): in a new app's data model, only when the plan has a
+sign-in screen (`withAccountFeaturesIfSignIn` drops them otherwise), and in an edit as a manifest patch at
+`/collections/<name>/notify`. The data model is chosen before the screens exist, so the first manifest
+and every compile fit each rule to the screens (`fitNotifyToScreens` in `shared/manifest/push.ts`): a tap's id is pointed
+at the relation that leads to the named screen's collection, a rule with no tap opens the detail screen of what the
+person told owns (`photo.ownerId` opens the photo), and a tap that fits nothing is dropped. The data model (which the
+triggers come from) and the root layout (which opens taps) get the same fitted rules. A rebuild that makes a new data
+model (a plan change adding comments) also replaces the manifest's collections (`syncManifest`), and a manifest that
+lacks collections its data model has is repaired when it is next loaded (`ensureManifest`). A push request routes as `structure`, not `integration`.
 
 Apps without sign-in have `public` rules: anyone holding the app's public key can read and change their data.
 

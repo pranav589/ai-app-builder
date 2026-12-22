@@ -89,6 +89,7 @@ projectsRouter.get("/:projectId/store-settings", requireUser, requireProjectOwne
 projectsRouter.put("/:projectId/store-settings", requireUser, requireTrustedOriginJson, requireProjectOwner, storeController.putSettings)
 projectsRouter.post("/:projectId/store-settings/icon", requireUser, requireTrustedOrigin, requireProjectOwner, storeImage, storeController.uploadImage("icon"))
 projectsRouter.post("/:projectId/store-settings/splash", requireUser, requireTrustedOrigin, requireProjectOwner, storeImage, storeController.uploadImage("splash"))
+projectsRouter.post("/:projectId/store-settings/test-push", requireUser, requireTrustedOrigin, requireProjectOwner, storeController.testPush)
 projectsRouter.post("/:projectId/builds/:buildId/retry", requireUser, requireTrustedOriginJson, publishController.retryProjectBuild)
 projectsRouter.post("/:projectId/builds/:buildId/stop", requireUser, requireTrustedOriginJson, requireProjectOwner, publishController.stopProjectBuild)
 projectsRouter.get("/:projectId/publish/web", requireUser, requireProjectOwner, publishController.getWebDeploy)

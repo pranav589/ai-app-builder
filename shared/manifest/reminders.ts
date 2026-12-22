@@ -5,15 +5,24 @@ import { NOTIFICATIONS_MODULE, NOTIFICATIONS_PATH } from "@app/shared/app-projec
 import type { FileMap } from "@app/shared/verify/types"
 import type { AppManifest } from "./schema"
 
-/** The screen a tapped reminder opens: the one the rule names, or the one about this collection (by its declaration, else its name: habits -> habit-detail), if a record's id is all it takes. */
-function targetScreen(m: AppManifest, collection: string, named: string | undefined): string | undefined {
-  const takesOnlyId = (id: string) => m.screens[id]?.params?.id === "string" && Object.keys(m.screens[id].params ?? {}).length === 1
-  if (named) return takesOnlyId(named) ? named : undefined
+const takesOnlyId = (screens: AppManifest["screens"], id: string) => screens[id]?.params?.id === "string" && Object.keys(screens[id].params ?? {}).length === 1
+
+/** The screen about one record of a collection: declared for it, else named after it (habits -> habit-detail), taking only its id. */
+export function detailScreenFor(screens: AppManifest["screens"], collection: string): string | undefined {
   const one = collectionTypeName(collection).replace(/(?<!^)([A-Z])/g, "-$1").toLowerCase()
-  const candidates = Object.keys(m.screens).sort().filter(takesOnlyId)
-  const declared = candidates.filter((id) => m.screens[id].collection === collection)
-  const about = declared.length ? declared : candidates.filter((id) => !m.screens[id].collection && (id === one || id.startsWith(`${one}-`)))
-  return about.find((id) => m.screens[id].presentation !== "modal") ?? about[0]
+  const candidates = Object.keys(screens).sort().filter((id) => takesOnlyId(screens, id))
+  const named = (id: string) => id === one || id.startsWith(`${one}-`)
+  // A list of one record's children ("comments", about a post) is declared for it too: the screen named for it shows the record itself.
+  const declared = candidates.filter((id) => screens[id].collection === collection)
+  const declaredNamed = declared.filter(named)
+  const about = declaredNamed.length ? declaredNamed : declared.length ? declared : candidates.filter((id) => !screens[id].collection && named(id))
+  return about.find((id) => screens[id].presentation !== "modal") ?? about[0]
+}
+
+/** The screen a tapped reminder opens: the one the rule names, or the one about this collection, if a record's id is all it takes. */
+function targetScreen(m: AppManifest, collection: string, named: string | undefined): string | undefined {
+  if (named) return takesOnlyId(m.screens, named) ? named : undefined
+  return detailScreenFor(m.screens, collection)
 }
 
 /** An app file that schedules this group itself (written before the layout did, or on purpose) keeps doing so: two would undo each other. */

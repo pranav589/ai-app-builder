@@ -1,0 +1,48 @@
+// The Tendril app (services/device/tendril-app.ts), which phones use for projects Expo Go can't run.
+//   npm run tendril-app                     writes the Expo project to .device/tendril-app (or --out <dir>) and installs it
+//   npm run tendril-app -- --build          also builds it on Expo, in the tendril-app organization (needs the eas CLI, signed in)
+//   npm run tendril-app -- --upload <apk>   makes a build the one people download (raise TENDRIL_APP.version first)
+import { execFileSync } from "node:child_process"
+import fs from "node:fs"
+import path from "node:path"
+import { parseArgs } from "node:util"
+
+import { DEVICE_ROOT } from "@/lib/device/export"
+import { TENDRIL_APP, tendrilAppConfig, tendrilAppKey } from "@/lib/device/tendril-app"
+import { putObject } from "@/lib/storage"
+
+const SOURCE_DIR = path.resolve(process.cwd(), "tendril-app")
+
+function generate(dir: string) {
+  if (!fs.existsSync(path.join(SOURCE_DIR, "google-services.json")))
+    throw new Error(`Put google-services.json in ${SOURCE_DIR} first: Firebase console > Tendril's project > Android app ${TENDRIL_APP.package}.`)
+  fs.mkdirSync(dir, { recursive: true })
+  fs.cpSync(SOURCE_DIR, dir, { recursive: true })
+  for (const [file, content] of Object.entries(tendrilAppConfig())) fs.writeFileSync(path.join(dir, file), content)
+  execFileSync("npm", ["install"], { cwd: dir, stdio: "inherit", shell: process.platform === "win32" })
+  console.log(`\nTendril app ${TENDRIL_APP.version} is in ${dir}`)
+}
+
+function build(dir: string) {
+  // The folder is inside this repo: left to itself EAS uploads the whole repo, without the folder (.device is ignored).
+  const env = { ...process.env, EAS_NO_VCS: "1", EAS_PROJECT_ROOT: dir }
+  execFileSync("eas", ["build", "--platform", "android", "--profile", "preview", "--non-interactive", "--no-wait"], { cwd: dir, env, stdio: "inherit", shell: process.platform === "win32" })
+}
+
+async function upload(apk: string) {
+  await putObject(tendrilAppKey(), fs.readFileSync(apk), "application/vnd.android.package-archive")
+  console.log(`Uploaded as ${tendrilAppKey()}; GET /api/device/tendril-app serves it.`)
+}
+
+const { values } = parseArgs({ options: { out: { type: "string" }, build: { type: "boolean" }, upload: { type: "string" } } })
+try {
+  if (values.upload) await upload(values.upload)
+  else {
+    const dir = path.resolve(values.out ?? path.join(DEVICE_ROOT, "tendril-app"))
+    generate(dir)
+    if (values.build) build(dir)
+  }
+} catch (e) {
+  console.error(e instanceof Error ? e.message : e)
+  process.exitCode = 1
+}

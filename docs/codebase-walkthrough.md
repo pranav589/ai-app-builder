@@ -274,7 +274,8 @@ flowchart TD
 | File | Role |
 |---|---|
 | `shared/manifest/schema.ts` | Zod schema for `AppManifest` — screens, navigation, collections, with ownership awareness |
-| `shared/manifest/migrate.ts` | `fromLegacy` / `ensureManifest` / `syncManifest` — builds/refreshes a manifest from the older `AppPlan` + `AppDoc` shape |
+| `shared/manifest/migrate.ts` | `fromLegacy` / `ensureManifest` / `syncManifest` — builds/refreshes a manifest from the older `AppPlan` + `AppDoc` shape; a rebuild's new data model replaces the manifest's collections, and `ensureManifest` repairs a manifest missing some |
+| `shared/manifest/screen-record.ts` | `screenRecord`: which record a screen is opened with (a list of a post's comments takes the post's id), shared by `routeContracts` (what screens are written against) and the manifest's screen `collection` (what edits read) |
 | `shared/manifest/compile.ts` | `compileManifest` — deterministically **generates** `app/_layout.tsx`, the tabs layout, `app/index.tsx`, `lib/nav.ts`, `data/types.ts` from the manifest. In an app with sign-in, `app/index.tsx` sends a signed-out person to sign-in and a signed-in one into the app; the workspace preview launches there (`homeScreenId` reads the home screen back for the canvas highlight). This output is never AI-written. |
 | `lib/app-project/kit.ts` | `@/kit` — the typed component library the AI is steered toward: `Screen`, `ListScreen`, `SearchField`, `Stack`, `Text`, `Button`, `Card`, etc. |
 | `lib/app-project/motion.ts` | `@/motion` — the motion kit (`Reveal`, `Stagger`, `PressableScale`, `AnimatedNumber`, `Skeleton`, `ParallaxScroll`, `SwipeRow`, `Sheet`, `SegmentedTabs`, `useMotion`) and the per-project `motion/level.ts` file |
@@ -498,6 +499,15 @@ up on it within about a second, and the app keeps its state:
    is the fallback the manifest serves if the live preview can't start; a phone running it gets an
    "Update ready" alert when a newer one lands and must reopen the project (see `docs/architecture.md`).
 
+**Apps Expo Go can't run.** An app using a native feature Expo Go lacks (marked in `shared/app-project/prune.ts`) opens
+in the **Tendril app** on Android instead. The dialog says so and its QR code opens a web page with **Open in Tendril** and
+**Get the Tendril app**. Live updates work the same there. Opened in Expo Go, or in a Tendril app that is too old, the app shows
+what to install instead of crashing. On an iPhone such an app still opens in Expo Go, without those features.
+
+To release a new Tendril app: raise `TENDRIL_APP.version`, run `npm run tendril-app -- --build` (builds
+on Expo, from `.device/tendril-app`), download the APK, then `npm run tendril-app -- --upload <apk>`, and deploy the
+server last.
+
 **Files involved**:
 
 | File | Role |
@@ -517,6 +527,8 @@ up on it within about a second, and the app keeps its state:
 | `lib/device/device.service.ts` | `refreshDeviceBuild` (debounced: sync into the live Metro, or a full build), starting/warming the live preview, the manifest serving rules (live first, build as fallback) |
 | `lib/device/build.ts` | Runs `expo export` for the one platform picked in the dialog (iPhone/Android, stored in `device_builds.platform`) and uploads its output to S3 in parallel, gzipping the JS bundle — only files whose hash changed since the previous build (`locations.json` maps the rest to where they already are); logs prepare/export/upload timings and how many files were reused; tracks status in the `device_builds` table. `warmDeviceExport` runs one throwaway export after a project's first build so its first QR code isn't a cold export Only `DEVICE_EXPORT_CONCURRENCY` exports (default 1) run at once across all projects (`limiter.ts`); later builds stay "building" until their turn, and Stop on a waiting build just skips it. With too little free memory an export waits up to 2 minutes (then runs anyway); one killed from outside fails with "The server was busy". Metro and exports run at lower CPU priority and, on Linux, `oom_score_adj` 800 (`deprioritize` in `child-env.ts`), so the kernel kills them before the API. |
 | `lib/device/manifest.ts` | Builds the Expo Updates protocol manifests Expo Go opens: the development one for the live preview, and the production one (presigned S3 URLs) for a ready build |
+| `lib/device/tendril-app.ts`, `backend/scripts/tendril-app.ts`, `backend/tendril-app/` | The Tendril app, for apps Expo Go can't run (`needsTendrilApp` in `shared/app-project/prune.ts`): its version, package and generated config, the script that writes it out to be built and uploads the result, and its own files (icons, the Android plugin, the patch to Expo's launcher with Tendril's home screen). `google-services.json` there ties it to Tendril's Firebase project |
+| `lib/device/open-page.ts` | The page behind the Tendril app's QR code: open the project, or get the app first |
 | `backend/src/routes/projects.routes.ts`, `controllers/device.controller.ts` | Authenticated `GET` / `POST` / `DELETE /api/projects/:id/device-build` (status, start for `android` or `ios`, stop), and `POST .../device-build/live` (resume a live preview that made way) |
 | `backend/src/routes/device.routes.ts`, `controllers/device.controller.ts` | **Public, unauthenticated**: `GET /api/device/:id/manifest` (what Expo Go actually fetches) and `GET /api/device/:id/metro/*` (the live preview's bundle and assets). The WebSockets `/hot` and `/api/device/:id/live` are attached to the HTTP server in `lib/device/live-socket.ts` |
 | `components/workspace/expo-qr.tsx` | The "Test on your phone" dialog: triggers a build, follows its status over SSE (`useProjectStatusStream`), renders the QR once the manifest URL is available and the chosen phone type isn't in `preparing` (still compiling): the live preview's first bundle being built (the backend publishes a `device_builds` event on the status stream when that happens, since no build row changes) or the production build being ready. While the project waits in line (polling every 10 s) the QR opens the last production build, and a note gives the position, or a **Resume** button when its live preview made way for another project; that build shows an "Update ready" alert for every newer one. The fallback `expo export` waits (up to 90 s) for a starting live preview to finish its first bundle, and Metro's transform cache lives in `.device/_cache/metro` (`METRO_CACHE_DIR`, via `EXPO_METRO_CACHE_OUTPUT_DIR`) so it survives reboots |
@@ -553,6 +565,8 @@ version. After that the app talks only to the creator's project.
 | `app-backend/client-config.ts` | The public values written into an app's client |
 | `app-backend/supabase/client/` | Supabase's `AppClient`: `lib/supabase.ts`, its config and the hook templates |
 | `app-backend/supabase/schema-sql.ts`, `sync.ts` | Data model -> tables, grants, policies, computed fields; applying it and seeding |
+| `app-backend/supabase/push-sql.ts`, `shared/app-runtime/notify-rule.ts` | A collection's `notify` rules: checked, then compiled into triggers that send push notifications from the app's own database |
+| `app-project/push.ts`, `shared/manifest/push.ts` | The app's side of push: links the phone to who is signed in, asks for permission, opens the screen a tapped push names; `fitNotifyToScreens` fixes a fresh app's tap targets to the screens it has |
 | `app-backend/supabase/delete-account.ts` | The Edge Function that removes a user and their files |
 | `app-backend/supabase/export-files.ts` | The `supabase/` folder and README section an export gets |
 | `app-backend/supabase/{connect,management,provision,public-config}.ts` | OAuth, the Management API, setup steps, public values |
@@ -730,6 +744,7 @@ sequenceDiagram
 | `lib/store/store-settings.service.ts`, `lib/store/apply.ts`, `controllers/store.controller.ts` | Store settings (Store tab): read/save name, URLs, splash colour, permission texts and bundle ID; validate and store the icon (1024×1024 PNG, warns on an alpha channel) and splash; `storeExportFiles` + `applyStoreSettings` apply them to every export |
 | `shared/app-project/store-readiness.ts` | Permission catalogue (permission → config plugin option), PNG header reader, bundle-ID rules, and `checkStoreReadiness` (the list shown on the Store tab and summarised on the Mobile tab). Besides the settings it reads the project's files and collections (L2.4): accounts without a delete-account call (blocks submission), empty `onPress` handlers, user-generated content with no report/block, and permission plugins declared but unused or used but undeclared |
 | `components/workspace/store-settings-panel.tsx`, `hooks/use-store-settings.ts` | The Store tab of the publish dialog and the Mobile tab's "things to set" note |
+| `lib/store/firebase.ts`, `lib/store/test-push.ts`, `components/workspace/push-setup.tsx` | Push for a published Android app: check the uploaded google-services.json against the app's package, ship it in exports, and send a test push to the creator's phone with Firebase errors in plain words |
 | `lib/publish/github-secrets.ts` | Libsodium `crypto_box_seal` encryption for GitHub Actions repository secrets |
 | `lib/publish/webhook-auth.ts` | `readSignedReport` (parse a workflow report, load its row, check the signature against the row's project) and Stripe-style HMAC-SHA256 signature generation and verification for publish webhooks, keyed per project: `projectWebhookSecret(projectId)` derives the key from the server's `PUBLISH_WEBHOOK_SECRET`, and `dispatch.ts` stores that derived key (never the server secret) in the builder's repo |
 | `lib/publish/expo-connect.ts` | Personal Access Token validation via Expo GraphQL API, AES-GCM encryption, and connection management |

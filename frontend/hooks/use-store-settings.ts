@@ -40,3 +40,10 @@ export function useUploadStoreImage(projectId: string, kind: "icon" | "splash") 
     onSuccess: ({ settings }) => queryClient.setQueryData(key(projectId), settings),
   })
 }
+
+/** A push to the creator's own phone running the published app; the error says what to fix. */
+export function useTestPush(projectId: string) {
+  return useMutation({
+    mutationFn: async () => (await apiClient.post<{ sent: number }>(`/api/projects/${projectId}/store-settings/test-push`)).data,
+  })
+}

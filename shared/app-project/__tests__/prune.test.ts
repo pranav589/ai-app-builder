@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { pruneProject, usedPackageRoots } from "../prune"
+import { needsTendrilApp, pruneProject, usedPackageRoots } from "../prune"
 
 const BASE_PACKAGE_JSON = JSON.stringify(
   {
@@ -44,6 +44,13 @@ describe("usedPackageRoots", () => {
   it("infers expo-symbols from NativeTabs, since its md icons need it natively with no JS import", () => {
     const files = { "app/(tabs)/_layout.tsx": `import { NativeTabs } from "expo-router/native-tabs"\n` }
     expect(usedPackageRoots(files)).toEqual(new Set(["expo-router", "expo-symbols"]))
+  })
+})
+
+describe("needsTendrilApp", () => {
+  it("is only for an app using something Expo Go can't run", () => {
+    expect(needsTendrilApp({ "app/home.tsx": `import * as Notifications from "expo-notifications"\n` })).toBe(false)
+    expect(needsTendrilApp({ "app/home.tsx": `import { useAudioPlayer } from "expo-audio"\n` })).toBe(true)
   })
 })
 

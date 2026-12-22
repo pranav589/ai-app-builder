@@ -82,6 +82,13 @@ describe("checkStoreReadiness", () => {
     const items = checkStoreReadiness({ ...ready, files, plugins: ["expo-image-picker"], permissionText: { photos: "Pick a profile photo." } })
     expect(items.map((i) => i.id)).toEqual(["permission:camera"])
   })
+
+  it("for an app with push, asks for a direct Supabase backend and the Firebase file, and never blocks a submission", () => {
+    expect(checkStoreReadiness({ ...ready, push: { firebase: true, direct: true } })).toEqual([])
+    const items = checkStoreReadiness({ ...ready, push: { firebase: false, direct: false } })
+    expect(items.map((i) => i.id)).toEqual(["pushBackend", "pushFirebase"])
+    expect(submitBlockers(items)).toEqual([])
+  })
 })
 
 describe("source checks", () => {

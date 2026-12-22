@@ -14,6 +14,7 @@ import { ICONS } from "@app/shared/app-project/icons"
 import { screenHref } from "@app/shared/app-project/project"
 import { generateDataTypes, repairRelations, type DataCollection, type DataModel } from "@app/shared/app-runtime/data-model"
 import type { FileMap } from "@app/shared/verify/types"
+import { pushSource, withFittedNotify } from "./push"
 import { remindersSource } from "./reminders"
 import type { AppManifest, ManifestScreen } from "./schema"
 
@@ -73,11 +74,16 @@ export function useParams<S extends ScreenId>(_screen: S): ScreenParams[S] exten
 
 // ---------------------------------------------------------------- app/_layout.tsx, app/(tabs)/_layout.tsx, app/index.tsx
 
-function rootLayoutFile(m: AppManifest, queryClientModule: string | undefined, toasts: boolean, reminders: ReturnType<typeof remindersSource>): string {
+/** What a feature adds to the root layout. */
+type LayoutPart = NonNullable<ReturnType<typeof remindersSource>>
+
+function rootLayoutFile(m: AppManifest, queryClientModule: string | undefined, toasts: boolean, parts: LayoutPart[]): string {
   const modals = Object.keys(m.screens)
     .filter((id) => m.screens[id].presentation === "modal")
     .sort()
-  const stack = `<RootStack />${reminders?.elements ?? ""}`
+  const stack = `<RootStack />${parts.map((p) => p.elements).join("")}`
+  // Two parts may need the same hook.
+  const imports = [...new Set(parts.flatMap((p) => p.imports.split("\n").filter(Boolean)))].map((line) => `${line}\n`).join("")
   // GestureHandlerRootView: on a device, gesture-handler only recognizes
   // gestures (@/motion's SwipeRow and Sheet, app code's usePanGesture) under
   // one, and a production bundle ignores them silently without it.
@@ -109,9 +115,9 @@ import { Appearance } from "react-native"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
 import { SafeAreaProvider } from "react-native-safe-area-context"
 import { ThemeProvider, useTheme } from "@/theme"
-${queryClientModule ? `import { QueryClientProvider } from "@tanstack/react-query"\nimport { queryClient } from "${queryClientModule}"\n` : ""}${toasts ? `import { Toaster } from "@/toast"\n` : ""}${reminders?.imports ?? ""}
+${queryClientModule ? `import { QueryClientProvider } from "@tanstack/react-query"\nimport { queryClient } from "${queryClientModule}"\n` : ""}${toasts ? `import { Toaster } from "@/toast"\n` : ""}${imports}
 ${stackComponent}
-${reminders ? `${reminders.components}\n` : ""}export default function RootLayout() {
+${parts.map((p) => `${p.components}\n`).join("")}export default function RootLayout() {
   return (
     <ThemeProvider>
       <SafeAreaProvider>
@@ -240,6 +246,7 @@ const toCollection = (name: string, c: AppManifest["collections"][string], field
   ...(c.unique ? { unique: c.unique } : {}),
   ...(c.derived ? { derived: c.derived } : {}),
   ...(c.reminder ? { reminder: c.reminder } : {}),
+  ...(c.notify ? { notify: c.notify } : {}),
 })
 
 function toDataModel(m: AppManifest): DataModel {
@@ -265,7 +272,8 @@ export function dataFromManifest(prev: DataModel | undefined, m: AppManifest): D
     const col = toCollection(name, c, Object.entries(c.fields))
     return { ...col, seed: old ? old.seed : col.seed, ...(old?.category ? { category: old.category } : {}) }
   })
-  return { collections: repairRelations(collections), settings: prev?.settings ?? {}, user: prev?.user ?? { name: "", email: "" }, hash: prev?.hash ?? "" }
+  // An edit's rule may name no tap: the database sends what the root layout opens (pushSource fits them the same way).
+  return withFittedNotify({ collections: repairRelations(collections), settings: prev?.settings ?? {}, user: prev?.user ?? { name: "", email: "" }, hash: prev?.hash ?? "" }, m.screens)
 }
 
 // ---------------------------------------------------------------- entry point
@@ -281,8 +289,10 @@ type CompileOptions = {
 export const COMPILER_PATHS = ["app/_layout.tsx", "app/(tabs)/_layout.tsx", "app/index.tsx", "lib/nav.ts", "data/types.ts"]
 
 export function compileManifest(m: AppManifest, opts: CompileOptions = {}): FileMap {
+  const files = opts.files ?? {}
+  const parts = [remindersSource(m, files), pushSource(m, files, opts.queryClientModule)].filter((p) => p !== undefined)
   const out: FileMap = {
-    "app/_layout.tsx": rootLayoutFile(m, opts.queryClientModule, opts.files?.["toast/index.tsx"] !== undefined, remindersSource(m, opts.files ?? {})),
+    "app/_layout.tsx": rootLayoutFile(m, opts.queryClientModule, files["toast/index.tsx"] !== undefined, parts),
     "app/index.tsx": indexFile(m, opts),
     "lib/nav.ts": navFile(m),
     "data/types.ts": generateDataTypes(toDataModel(m)),

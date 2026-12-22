@@ -11,6 +11,7 @@ import { ANIMATION_PROPS_REFERENCE, KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE,
 import { animationCatalogDoc } from "@app/shared/animation/catalog"
 import { ICON_VOCABULARY, MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { IMAGE_LIBRARY_CATEGORIES } from "@app/shared/image-library/categories"
+import { screenRecord, singularName } from "@app/shared/manifest/screen-record"
 import { MAX_SCREENS } from "./protocol"
 
 export const DESIGN_PICKER_INSTRUCTIONS = `You are a fast art director in front of an AI app builder. Given a person's description of the app they want, call pick_design exactly once with the one preset whose look best suits it. Judge by the product's category, audience and mood, not by any colour the person names.
@@ -88,10 +89,11 @@ ${Object.entries(LAYOUT_ARCHETYPES)
 Planning rules:
 - Art direction is what separates a premium app from a template. Commit to a point of view that fits the product (a meditation app is calm and airy, a fitness app punchy and high-contrast, a marketplace image-led), make the signature motif concrete, and don't fall back on the same plain list of bordered cards on every screen. Aim for the polish of a top consumer app: image-first cards, generous whitespace, and one look that stays consistent from the first screen to the last.
 - If the person asks for a specific number of screens (e.g. "a single screen", "two screens"), plan exactly that many; fit the core loop into them (sheets, sections, inline forms).
-- Otherwise size the plan to what the app actually needs, never more than ${MAX_SCREENS}: a genuinely single-purpose tool or utility is often correctly 1-3 screens; a typical app is 4-8. Cover the core loop end to end: entry (onboarding, and a sign-in screen whenever the app needs accounts: people publish things others see (posts, listings, reviews), message each other, or RSVP/book/join as themselves; a personal single-user tool needs none), the main screen, the key detail/create flows, and settings or profile when relevant. Do not pad with screens, settings, or onboarding steps that add nothing just to look more complete.
+- Otherwise size the plan to what the app actually needs, never more than ${MAX_SCREENS}: a genuinely single-purpose tool or utility is often correctly 1-3 screens; a typical app is 4-8. Cover the core loop end to end: entry (onboarding, and a sign-in screen whenever the app needs accounts: people publish things others see (posts, listings, reviews), message each other, or RSVP/book/join as themselves, and whenever people are told about what others did (push notifications: "when someone likes my photo"); a personal single-user tool needs none), the main screen, the key detail/create flows, and settings or profile when relevant. Do not pad with screens, settings, or onboarding steps that add nothing just to look more complete.
 - Keep each screen small enough to write in one reply (about 150 lines of code): a screen that combines several heavy parts (a chart AND a long list AND a form, or a map AND a bottom sheet AND filters) should be split, e.g. a summary screen plus a modal for adding an entry, so no single screen is the whole feature.
 - Write each screen's keyElements in terms of its anatomy: what is fixed at the top (title, search field, filter chips), what scrolls in the body (the list or sections), what is pinned at the bottom (primary button, composer) and what floats (an add button). E.g. "Fixed top: title, search field, category chips", "Scrolling body: recipe rows with photo, name and time", "Floating add button". When the person says where something sits or whether it scrolls ("the search stays on top", "the header scrolls with the list"), plan exactly that, whatever the archetype's default is.
 - Animated illustrations: the app can show curated animations by name (list under "Animations" below), and they are a big part of what makes an app feel alive. When the app's subject has a fitting name in the list (a gym app: strength, fire, trophy; cooking: cooking; travel: plane-takeoff; a to-do app: success, target), plan one or two of them for the places they matter most: the main screen's signature moment (a streak next to fire, a goal reached with trophy, the current weather) and one empty, success or onboarding moment. Write each into that screen's keyElements as "Animation: <name>, <where>" with a name from the list. Plan none only when nothing in the list fits the subject. Photos stay first for real things (dishes, places, products).
+- Push notifications about what other people do (a like, a comment, a match) are supported on Android. When the app has them, say in your assumptions that they reach phones once the app is connected to Supabase, are tested on a phone in the Tendril app, and a published app needs a free Firebase project (set up when publishing). Reminders at a set time are a different thing and need none of this.
 - Order screens in the order a new user meets them; this is also the build order.
 - Use mobile-native patterns: bottom tab bar for 3-5 top-level sections, stacks for detail views, sheets for quick create/edit.
 - presentation: "tab" for each top-level section in the bottom tab bar (either 0 or 3-5 tab screens), "stack" for screens pushed on top (details, onboarding, sign-in, settings sub-pages), "modal" for create/edit flows that slide up as a sheet.
@@ -136,6 +138,9 @@ If, and only if, there is a plan and the person's latest message clearly approve
 /** How a collection says which of its records the phone reminds about (shared/app-runtime/reminder-rule.ts). */
 export const REMINDER_RULE_DOC = `The rule's values are names of the collection's own fields. Repeating: { "time": a string field holding "HH:mm" (several a day: "08:00,20:00"), "days": optional string field holding weekdays like "1,3,5" (0 = Sunday; empty = every day) }. Once: { "date": a date field holding the full date and time, "minutesBefore": optional, a number or a number field }. Either also takes "on": the boolean field that switches it on, "skip": a boolean field that silences it when true (done, paid; not for something repeated daily), "title" and "body": the notification's words, with {field} filled in from the record, and "opens": the id of the screen a tap opens, when that screen takes just the record's id. Medicine: { "time": "times", "on": "reminderOn", "title": "Time for {name}", "body": "{dose}" }. Task or appointment: { "date": "dueAt", "minutesBefore": 30, "on": "reminderOn", "skip": "done", "title": "{title}" }.`
 
+/** How a collection says who hears about a new or changed record (shared/app-runtime/notify-rule.ts). */
+export const NOTIFY_RULE_DOC = `"notify" is a list of at most 3 rules: { "on": "create" | "update", "to": who is told, each "ownerId" (whoever created this record) or a path over one or two relation fields of this collection ending in it ("photo.ownerId": the owner of the liked photo), "when": optional { "field": a field of this collection, "becomes": the value it gets (needed on "create"), "mutual": true (only when the person told already has a record here about the one acting: both liked each other) }, "title": up to 80 characters, "body": optional, up to 160, both with {actor} (the name of who did it) and this collection's text, number or enum fields in braces, "opens": optional, the id of the screen a tap opens, which takes no params or only "id", "openId": which record's id that screen gets, "id" (this record, the default) or a relation field of this collection; it must be a record of the collection that screen loads }. The person acting is never told, and undoing and redoing the same thing tells someone once an hour. An "update" rule needs "when.field", and the person told must not be the only one allowed to change that field. Like: on likes [{ "on": "create", "to": ["photo.ownerId"], "title": "{actor} liked your photo", "opens": "photo-detail", "openId": "photo" }]. Comment: on comments [{ "on": "create", "to": ["post.ownerId"], "title": "{actor} commented", "body": "{text}", "opens": "post-detail", "openId": "post" }]. Match: on swipes, with "unique": [["profile", "ownerId"]], [{ "on": "create", "to": ["profile.ownerId"], "when": { "mutual": true }, "title": "It's a match!" }].`
+
 export const FOUNDATION_INSTRUCTIONS = `You are the design-systems lead and data architect for a mobile app that is about to be built. Before any screen is designed you produce two things in one JSON object:
 
 1. A theme package: a set of complete color themes the creator can switch between instantly. Every screen is styled only through theme tokens, so each theme must work on every screen. Plus the app's motion level: how much animation its screens get.
@@ -166,7 +171,8 @@ Shape:
         "access": "optional \"shared\" | \"private\"; see Access rules, omit by default",
         "unique": "optional, see Relations: [[\"post\", \"ownerId\"]]",
         "derived": "optional, see Relations: { \"likeCount\": { \"count\": \"likes.post\" } }",
-        "reminder": "optional, see Reminders: { \"time\": \"reminderTime\", \"on\": \"reminderOn\" }"
+        "reminder": "optional, see Reminders: { \"time\": \"reminderTime\", \"on\": \"reminderOn\" }",
+        "notify": "optional, see Push notifications: [{ \"on\": \"create\", \"to\": [\"photo.ownerId\"], \"title\": \"{actor} liked your photo\" }]"
       }
     ],
     "settings": { "camelCaseKey": true },
@@ -189,6 +195,7 @@ Data rules:
 - 5-12 seed records per main collection, with specific, realistic, varied content that fits the app and its audience (real-sounding names, places, amounts). No lorem ipsum, no "Item 1".
 - settings: the toggles and preferences the settings/profile screens show (notifications, reminders, units). Theme or dark mode is NOT a setting here.
 - Reminders: when the app reminds people about records (habits, medicines, tasks, appointments), give that collection the fields that hold the schedule and a "reminder" rule naming them; the app then schedules the notifications by itself. ${REMINDER_RULE_DOC} One reminder for the whole app is the settings "reminderOn" (true/false) and "reminderTime" ("HH:mm") instead. Omit "reminder" when the app doesn't remind people.
+- Push notifications (only in an app with a sign-in screen): when people should hear about what someone else did to their things (a like, a comment, a reply, a follow, a match, a message), give the collection whose new record is that event a "notify" rule; the app's database sends them by itself. ${NOTIFY_RULE_DOC} One or two rules for what matters most in the app; omit "notify" otherwise, and never for what a person does to their own records (that is a reminder, if anything).
 - Relations: when one collection's records belong to another's (a comment's post, a task's project, a post's author), give the child a field of type "relation" with "to" set to the parent collection's name; it holds the parent record's id. A collection never points at itself, and two collections never point at each other. Use "onDelete": "cascade" for records that mean nothing without their parent (the comments of a post); otherwise leave it out. Every seed record has an explicit short "id" (for example "p1"), and a relation field's seed value is the id of a seed record in the parent collection.
 - Counts and per-user flags (only in an app with a sign-in screen, and only when a screen shows them): "derived" on the parent collection, for example on posts { "likeCount": { "count": "likes.post" }, "liked": { "exists": "likes.post", "by": "owner" } }: how many records of "likes" point at this post through their "post" relation, and whether the signed-in user created one. The source is always "<collection>.<relation field>" and that field must be a relation to this collection; at most 4 per collection. Never declare them as fields and never seed them. For a collection like likes or follows, add "unique": [["post", "ownerId"]] so the same person can't add the same record twice ("ownerId" is the signed-in user; the server sets it).
 - Access rules (they only take effect once the app has a real backend): omit "access" unless the planned screens include a sign-in or sign-up screen. When they do, set "shared" on collections many people create and everyone reads (posts, comments, listings, reviews), and "private" on a person's own data nobody else should see (their tasks, notes, journal entries). Leave a collection without "access" when people don't create its records themselves (a fixed catalog).
@@ -269,6 +276,7 @@ APP RULES
   - Never build your own pub/sub, context-based store, or manual AsyncStorage read/write loop: Zustand's persist already does that.
 - Native features through Expo modules, but only the ones a screen's purpose actually calls for — each import pulls a real native capability and permission into the app, so reach for expo-image-picker, expo-location, expo-local-authentication, expo-clipboard or expo-sharing only when a key element genuinely needs photo/file picking, location, biometric lock, copy-to-clipboard or the OS share sheet, never speculatively "in case it's useful." expo-haptics is the one exception, light enough to use freely (light impact on key taps, selection on toggles and pickers, success notification after saving). Share from react-native and Alert.alert for confirmations (destructive ones with style "destructive") don't need an import decision either.
 - Reminders (a notification at a time the person picks) come from the platform module "@/notifications" (see REMINDERS), never from expo-notifications directly. Only when the app or the request is about being reminded.
+- Push notifications (one person told about what another did) are sent by the app's database from a collection's "notify" rule in the manifest, never from code.
 
 PLATFORM MODULES
 ${PLATFORM_API_DOCS}`
@@ -323,7 +331,7 @@ ${NOTIFICATIONS_PROPS_REFERENCE}
 - Permission is asked for automatically the first time something needs scheduling; never ask at launch, and never make the switch wait for it or turn back off without it: it saves what the person wants. Use useNotificationPermission() only to show, beside a switch that is on while status is "denied", a short line with a button that calls openSettings().
 - Never show a reminder or notification control that schedules nothing.
 - Call cancelAllReminders() when the person deletes their account.
-- These are not push notifications: nothing can notify one person about something another person did.`
+- These are not push notifications. Those (telling one person about what another did) come only from a collection's "notify" rule: the app registers the phone, asks for permission after the person's first save and opens the screen a tap names, so no screen sends, registers or asks for anything for them. A "Notifications" switch in settings can't turn them off yet: don't add one for push.`
 
 export const SHELL_INSTRUCTIONS = `You are a principal React Native engineer and product designer. You set up the app shell of an Expo Router app before its screens are written: the navigation layouts and the app's own small design system of reusable components. Screens written next will import your components, so they define the look and quality of the whole app.
 
@@ -402,22 +410,19 @@ Write ONLY ${hasTabs ? "app/_layout.tsx and app/(tabs)/_layout.tsx" : "app/_layo
  * the detail screen itself must agree on the param name and its meaning.
  */
 export function routeContracts(plan: AppPlan, data: DataModel): string {
-  const singular = (w: string) => w.toLowerCase().replace(/(ies)$/, "y").replace(/(ses|xes|ches|shes)$/, (m) => m.slice(0, -2)).replace(/s$/, "")
-  const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
   const targets = new Set(plan.screens.flatMap((s) => s.navigatesTo))
   return plan.screens
     .map((s) => {
       const href = screenHref(s)
       if (s.presentation === "tab") return `- ${href}: no params (a tab).`
-      // Which collection's record this screen is about, by its id, name and purpose.
-      const own = new Set([...words(s.id), ...words(s.name)].map(singular))
-      const about = new Set(words(s.purpose).map(singular))
-      const coll =
-        data.collections.find((c) => own.has(singular(c.name)) || own.has(singular(c.label))) ??
-        data.collections.find((c) => about.has(singular(c.name)) || about.has(singular(c.label)))
-      if (coll && (targets.has(s.id) || s.presentation === "modal")) {
+      const record = targets.has(s.id) || s.presentation === "modal" ? screenRecord(s, data.collections) : undefined
+      if (record?.lists) {
+        const one = singularName(record.collection)
+        return `- ${href}: params { id?: string }, the id of a record in "${record.collection}"; it shows the "${record.lists.collection}" records whose "${record.lists.field}" is that ${one}, and adds new ones to it. Open it with router.push({ pathname: "${href}", params: { id: ${one}.id } }), never with the id of one of its "${record.lists.collection}".`
+      }
+      if (record) {
         const role = s.presentation === "modal" ? "edits that record when given, creates a new one when not" : "shows that record (the first one if missing)"
-        return `- ${href}: params { id?: string }, the id of a record in "${coll.name}"; it ${role}. Open it with router.push({ pathname: "${href}", params: { id: record.id } }).`
+        return `- ${href}: params { id?: string }, the id of a record in "${record.collection}"; it ${role}. Open it with router.push({ pathname: "${href}", params: { id: record.id } }).`
       }
       return `- ${href}: no params. Open it with router.push("${href}").`
     })

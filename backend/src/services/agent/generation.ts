@@ -18,6 +18,7 @@ import { appClientFor } from "@/lib/app-backend/clients"
 import { withDependencies } from "@/lib/app-project/api-client"
 import { compileManifest } from "@app/shared/manifest/compile"
 import { syncManifest } from "@app/shared/manifest/migrate"
+import { withFittedNotify } from "@app/shared/manifest/push"
 import { coderAdapter } from "@/lib/verify/coder"
 import { MAX_REPAIRS, runChange, type ModelAdapter } from "@/lib/verify/run"
 import { verifiedNewScreenPrompt } from "@/lib/verify/prompts"
@@ -509,6 +510,8 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   }
   let platform = platformFor(themes)
   const manifest = syncManifest({ ...doc, data }, plan)
+  // The app's database sends pushes from the data model, the root layout opens them from the manifest: same taps.
+  data = withFittedNotify(data, manifest.screens)
   // The data layer (a hook per collection, with a store behind it until a backend is connected) is written from the
   // data model, so every screen below is told the same hooks. A new app gets all of them; an app that has some gets
   // the missing ones; an older app that reads its stores directly keeps doing so.
@@ -532,7 +535,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // every screen's verdict waits for them (the render gate runs screens
   // against the seed data), so no screen is ever checked against examples only.
   const seedsLanded = seeded.then((full) => {
-    data = full
+    data = withFittedNotify(full, manifest.screens)
     platform = platformFor(themes)
     files = { ...platform, ...shellFiles, ...generated, ...sideFiles }
     run.emit({ type: "foundation", themes, data })

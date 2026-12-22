@@ -37,7 +37,7 @@ export function QrPattern({ text, className }: { text: string; className?: strin
 }
 
 type BuildStatus = "none" | "building" | "ready" | "failed"
-type Build = { status: BuildStatus; platform?: BuildPlatform; error?: string | null; stale?: boolean; live?: boolean; manifestUrl?: string | null; /** Place in line for a live preview (1 = next). */ queuePosition?: number; /** The live preview made way for another project while this one was idle. */ released?: boolean; /** Phone types whose app the starting live preview is still compiling. */ preparing?: BuildPlatform[] }
+type Build = { status: BuildStatus; platform?: BuildPlatform; error?: string | null; stale?: boolean; live?: boolean; manifestUrl?: string | null; /** Set for an app Expo Go can't run: the page an Android phone scans to open it in the Tendril app. */ tendrilAppUrl?: string; /** Place in line for a live preview (1 = next). */ queuePosition?: number; /** The live preview made way for another project while this one was idle. */ released?: boolean; /** Phone types whose app the starting live preview is still compiling. */ preparing?: BuildPlatform[] }
 
 /** While the app compiles: the status stream announces it, this covers a missed event. */
 const PREPARING_POLL_MS = 3_000
@@ -55,7 +55,8 @@ const ordinal = (n: number) => {
  * build status (pushed over SSE) while the dialog is open, and triggers a build (`expo export` + S3 upload,
  * lib/device/build.ts). The QR encodes the public manifest route
  * (app/api/device/[projectId]/manifest), which Expo Go opens directly -- confirmed on a
- * real phone with no Metro process running (docs/verified-code-plan.md, Phase 10b).
+ * real phone with no Metro process running (docs/verified-code-plan.md, Phase 10b). An app Expo Go can't
+ * run gets the open page instead (tendrilAppUrl), which opens or installs the Tendril app.
  */
 function useDeviceBuild(projectId: string, active: boolean) {
   const endpoint = `/api/projects/${projectId}/device-build`
@@ -136,7 +137,10 @@ export function ExpoQrDialog({
   // A live preview serves either platform; a finished build holds only the one it was made for.
   // Scanning before the app is compiled leaves the phone on a blank screen, so there is no QR until it is.
   const preparing = Boolean(build.preparing?.includes(platform))
-  const url = !preparing && build.manifestUrl && (build.live || (build.status === "ready" && build.platform === platform)) ? build.manifestUrl : null
+  const ready = !preparing && build.manifestUrl && (build.live || (build.status === "ready" && build.platform === platform))
+  const tendrilApp = platform === "android" && Boolean(build.tendrilAppUrl)
+  const url = ready ? (tendrilApp ? build.tendrilAppUrl : build.manifestUrl) : null
+  const previewApp = tendrilApp ? "the Tendril app" : "Expo Go"
   // No live preview for now: the last build is shown instead, so nobody has to wait to see their app.
   const waiting = !build.live && Boolean(build.queuePosition || build.released)
   const [copied, setCopied] = React.useState(false)
@@ -159,15 +163,20 @@ export function ExpoQrDialog({
     return () => clearTimeout(t)
   }, [copied])
 
+  const openSteps = tendrilApp
+    ? [
+        `Point your phone's camera at the QR code${url ? "" : " once it's ready"} and open the link.`,
+        'The first time, tap "Get the Tendril app" and install it. Then tap "Open in Tendril".',
+      ]
+    : ["Install Expo Go from the App Store or Google Play.", `Open Expo Go, tap "Enter URL manually", and paste the link ${url ? "below" : "once it's ready"}.`]
   const steps = url
     ? [
-        "Install Expo Go from the App Store or Google Play.",
-        'Open Expo Go, tap "Enter URL manually", and paste the link below.',
+        ...openSteps,
         build.live
           ? "Made changes? They show up on your phone by themselves."
           : waiting
             ? "Made changes? A message on your phone tells you when they're ready. Then close the app and open it again."
-            : "Made changes? If your phone doesn't update by itself, it tells you when they are ready. Then close it and reopen it from Expo Go.",
+            : `Made changes? If your phone doesn't update by itself, it tells you when they are ready. Then close it and reopen it from ${previewApp}.`,
       ]
     : [
         preparing
@@ -175,8 +184,7 @@ export function ExpoQrDialog({
           : building
           ? "Your phone build is starting now. The first one takes a little while."
           : "Press \"Build for phone\" to make a QR code. The first build takes a little while.",
-        "Install Expo Go from the App Store or Google Play.",
-        'Open Expo Go, tap "Enter URL manually", and paste the link once it\'s ready.',
+        ...openSteps,
       ]
   const otherPlatformBuilt = build.status === "ready" && build.platform !== platform
   const overlay = preparing ? "Preparing your preview..." : building ? "Building..." : otherPlatformBuilt ? "Not built for this phone" : build.status === "failed" ? "Couldn't build" : "Not built yet"
@@ -187,7 +195,7 @@ export function ExpoQrDialog({
       <DialogContent className="flex max-h-[80vh] min-w-0 flex-col gap-5 overflow-hidden p-5 sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Test on your phone</DialogTitle>
-          <DialogDescription>Build this app and open it in Expo Go on a real device.</DialogDescription>
+          <DialogDescription>Build this app and open it in {previewApp} on a real device.</DialogDescription>
         </DialogHeader>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto">
@@ -233,6 +241,14 @@ export function ExpoQrDialog({
             ))}
           </ol>
         </div>
+
+        {build.tendrilAppUrl && (
+          <p className="text-xs text-muted-foreground">
+            {tendrilApp
+              ? "This app uses features Expo Go can't run, so it opens in the Tendril app, a free preview app you install once."
+              : "Some features of this app don't work in Expo Go. Test them on an Android phone, with the Tendril app."}
+          </p>
+        )}
 
         {build.live && (
           <p className="rounded-(--r-md) border border-border bg-muted/50 p-3 text-xs text-muted-foreground">

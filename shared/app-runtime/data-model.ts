@@ -6,9 +6,10 @@
 import { isImageLibraryCategory } from "@app/shared/image-library/categories"
 
 import { parseAccessSetting } from "./access"
+import { parseNotifyRules } from "./notify-rule"
 import { parseReminderRule } from "./reminder-rule"
 
-import type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete, ReminderRule } from "./data-model-types"
+import type { DataCollection, DataField, DataModel, DerivedField, FieldType, NotifyRule, OnDelete, ReminderRule } from "./data-model-types"
 
 export type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete, ReminderRule }
 
@@ -68,7 +69,7 @@ export function withSeeds(model: DataModel, raw: unknown): DataModel {
 }
 
 /**
- * Makes a model's relations, unique sets and derived fields consistent, quietly dropping what can't be:
+ * Makes a model's relations, unique sets, derived fields and notify rules consistent, quietly dropping what can't be:
  * a relation to a missing collection (or to itself, or one that closes a cycle) becomes a plain string,
  * a seed value pointing at a record the parent's seed doesn't have is cleared, and a unique set or derived
  * field that names something missing is removed. The AI's output is never trusted to be consistent.
@@ -117,8 +118,9 @@ export function repairRelations(input: DataCollection[]): DataCollection[] {
         .filter(([name, d]) => /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(name) && !fieldNames.has(name) && !SYSTEM_FIELDS.includes(name) && validDerived(cols, c.name, d))
         .slice(0, MAX_DERIVED)
     )
-    const { unique: _u, derived: _d, ...rest } = c
-    return { ...rest, seed, ...(unique.length ? { unique } : {}), ...(Object.keys(derived).length ? { derived } : {}) }
+    const notify = parseNotifyRules(c.notify, c, cols)
+    const { unique: _u, derived: _d, notify: _n, ...rest } = c
+    return { ...rest, seed, ...(unique.length ? { unique } : {}), ...(Object.keys(derived).length ? { derived } : {}), ...(notify.length ? { notify } : {}) }
   })
 }
 
@@ -188,6 +190,7 @@ export function normalizeDataModel(raw: unknown, hash: string): DataModel {
       ...(category ? { category } : {}),
       ...(access ? { access } : {}),
       ...(reminder ? { reminder } : {}),
+      ...(Array.isArray(col.notify) ? { notify: col.notify as NotifyRule[] } : {}),
       ...(Array.isArray(col.unique) ? { unique: col.unique as string[][] } : {}),
       ...(col.derived && typeof col.derived === "object" && !Array.isArray(col.derived) ? { derived: col.derived as Record<string, DerivedField> } : {}),
     })

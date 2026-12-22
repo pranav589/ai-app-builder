@@ -884,6 +884,8 @@ When every live preview slot is taken, the project waits in line and the body al
 
 `preparing` (`["android", "ios"]`, or the one left) lists the phone types a starting live preview hasn't compiled the app for yet; the dialog shows no QR for them, even when `manifestUrl` is set, and polls every 3 s. Absent otherwise.
 
+`tendrilAppUrl` is set (whatever the status) for an app Expo Go can't run: the `GET /api/device/[projectId]/open` page below. The dialog puts it in the Android QR code instead of `manifestUrl`, once there is something to open. Absent for every other app.
+
 ### `POST /api/projects/[projectId]/device-build/live`
 Asks for the live preview again after it was `released`: starts it, or joins the line. No body.
 
@@ -911,7 +913,8 @@ above (usually `{"status": "building"}` on the first response) -- follow `GET` (
 **Public, unauthenticated.** What the QR code / "Enter URL manually" link in Expo Go actually
 opens (`exp://<host>/api/device/[projectId]/manifest`). Reads the `expo-platform` request header
 (`ios` or `android`, defaulting to `android`) and returns an Expo Updates protocol manifest
-(`multipart/mixed`, a `manifest` JSON part and an empty `extensions` part).
+(`multipart/mixed`, a `manifest` JSON part and an empty `extensions` part). A phone whose `Accept` names
+`application/expo+json` but not `multipart/mixed` (an Expo development build) gets the manifest as plain JSON.
 
 Normally this is a **development** manifest (the live preview): it starts the project's Metro if
 needed (a few seconds when cold), and `launchAsset.url` is
@@ -925,7 +928,14 @@ that case it 404s (plain text, not a manifest) when the project has no build yet
 made for the other platform.
 
 Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/live` URL below (with `?dev=1` in the development manifest), and `extra.deviceErrors.url` is the `POST /api/device/[projectId]/errors` URL.
+`extra.deviceProject` is the project's id (notifications carry it, so a tap opens the right project), and `extra.tendrilApp`, only on Android and only for an app Expo Go can't run, is the oldest Tendril app version that can.
 404 when the project doesn't exist.
+
+### `GET /api/device/[projectId]/open`
+**Public, unauthenticated.** The HTML page an Android phone's camera opens for an app Expo Go can't run: **Open in Tendril** (an `intent:` link to the manifest above) and **Get the Tendril app**. A phone without the Tendril app comes back with `?missing=1`, which says to get it first. An iPhone is told it needs an Android phone. `404` (plain text) for an unknown project.
+
+### `GET /api/device/tendril-app`
+**Public, unauthenticated.** `302` to a one-hour signed link to the current Tendril app (APK). The address never changes; the file is uploaded with `npm run tendril-app -- --upload <apk>`.
 
 ### `POST /api/device/[projectId]/errors`
 **Auth**: none (Expo Go can't send a login; the project id is the address, like the manifest). Where the phone preview reports an uncaught error. Mounted ahead of the global JSON parser with its own 16 KB limit (`413` above it).
@@ -1393,6 +1403,7 @@ Applied to every export (ZIP, GitHub push, native and web publish). Owner only (
   "bundleId": "com.pranavb.pocketnotes",
   "bundleIdLocked": false,
   "permissions": [{ "id": "photos", "label": "Photo library", "hint": "Pick a photo for your profile." }, { "id": "camera", "label": "Camera", "hint": "Take a photo of your receipt." }],
+  "push": null,
   "readiness": [
     { "id": "privacy", "level": "warn", "message": "No privacy policy URL: both app stores ask for one in the listing." },
     { "id": "permission:camera", "level": "warn", "message": "Camera: explain why the app needs it, ..." }
@@ -1401,6 +1412,17 @@ Applied to every export (ZIP, GitHub push, native and web publish). Owner only (
 ```
 `permissions` lists only what the app's config plugins ask for. `readiness` items are warnings for a build; a store submission is refused while the `privacy`, `icon`, `bundleId` or `deleteAccount` item is present (`deleteAccount` is the one `error`-level item: the app has accounts but no screen calls `deleteAccount`, which Apple 5.1.1(v) rejects). Other source-based warnings: `deadButtons`, `ugcModeration`, `unusedPlugin:<package>`, `missingPlugin:<package>` (`submitBlockers` in `shared/app-project/store-readiness.ts`). `ascAppId` is saved by the first iOS submission.
 
+`push` is `null` unless the app has push rules (`notify` on a collection). Then:
+```json
+{
+  "rules": ["When someone adds to likes, the photo's owner gets “someone liked your photo”."],
+  "packageName": "com.pranavb.photos",
+  "firebaseProject": "photo-share-1a2b",
+  "firebaseProblem": null
+}
+```
+`firebaseProject` comes from the uploaded google-services.json (`null` when none is uploaded). `firebaseProblem` says why the file no longer fits, e.g. the bundle ID changed since the upload. Such an app also gets the readiness warnings `pushBackend` (not connected to Supabase directly) and `pushFirebase` (no fitting Firebase file); neither blocks a submission.
+
 ### `PUT /api/projects/[projectId]/store-settings`
 **Auth**: required. Origin + JSON guard. Omitted fields stay as they are; an empty string clears a text field.
 
@@ -1408,12 +1430,19 @@ Applied to every export (ZIP, GitHub push, native and web publish). Owner only (
 ```json
 { "displayName": "Pocket Notes", "privacyUrl": "https://example.com/privacy", "supportUrl": "", "splashBackground": "#1A1A2E", "permissionText": { "photos": "Pick a cover photo." }, "bundleId": "com.pranavb.notes" }
 ```
-**Response 200**: the updated `StoreSettingsView`. **Error 400** `{ "error": "<message>" }`: a URL that isn't `https://`, a colour that isn't `#RRGGBB`, a name over 30 characters, a permission text over 300 characters, an unknown permission id, or an invalid bundle ID. **Error 409**: the bundle ID is locked (a native build has succeeded) or another project uses it. A refused bundle ID saves nothing.
+`googleServices` (the text of google-services.json, `""` removes it) is sent on its own by the push section. Exports then carry the file and set `expo.android.googleServicesFile`.
+
+**Response 200**: the updated `StoreSettingsView`. **Error 400** `{ "error": "<message>" }`: a URL that isn't `https://`, a colour that isn't `#RRGGBB`, a name over 30 characters, a permission text over 300 characters, an unknown permission id, an invalid bundle ID, or a `googleServices` that isn't google-services.json or has no Android app with the project's package. **Error 409**: the bundle ID is locked (a native build has succeeded) or another project uses it. A refused bundle ID saves nothing.
 
 ### `POST /api/projects/[projectId]/store-settings/icon` and `.../splash`
 **Auth**: required. Origin guard. `multipart/form-data` with one `file` (PNG, at most 5 MB). The icon must be exactly 1024×1024.
 
 **Response 200** `{ "settings": StoreSettingsView, "warning": "This icon has an alpha channel. ..." | null }`: the warning is set for an icon PNG with an alpha channel (the App Store rejects transparent icons; an RGBA file can still be fully opaque, so it isn't refused). **Error 400**: no file, not a PNG, or an icon of the wrong size. **Error 413**: over 5 MB.
+
+### `POST /api/projects/[projectId]/store-settings/test-push`
+**Auth**: required, owner only. Origin guard. No body. Sends "Test from Tendril" through Expo to every phone of the published app (its EAS project) signed in to an app account with the creator's email, then reads Expo's receipts about 5 seconds later.
+
+**Response 200** `{ "sent": 1 }`. **Error 409** `{ "error": "<what to do>" }`: no Android build yet, the app isn't on Supabase directly, the push tables aren't in its database yet, no such phone, or Expo or Firebase refused the push (`InvalidCredentials`: no Firebase key on Expo; `MismatchSenderId`: the key and google-services.json come from different Firebase projects; `DeviceNotRegistered`). **Error 502**: Expo's push service didn't answer.
 
 ---
 

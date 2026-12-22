@@ -1,6 +1,7 @@
 import JSZip from "jszip"
 import type { FileMap } from "@app/shared/verify/types"
 import { readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
+import { withCurrentPlatform } from "@/lib/agent/verify-glue"
 import { workspaceFromDoc } from "@/lib/verify/workspace"
 import { readmeFile, scaffoldFiles } from "@app/shared/app-project/scaffold"
 import { withBackend, type WithBackend } from "./with-backend"
@@ -36,8 +37,10 @@ export function assertProjectBuilt(previewScreens: unknown) {
  * README that explains both.
  */
 export async function buildExportFileMap(projectId: string, projectName: string, doc: AppDoc, opts: { selfHost?: boolean } = {}): Promise<ExportBundle> {
-  const { files } = workspaceFromDoc(doc)
-  assertAppBuilt(files)
+  const stored = workspaceFromDoc(doc)
+  assertAppBuilt(stored.files)
+  // Without this a fix to a platform file would only reach the app after its next edit.
+  const { files } = withCurrentPlatform(stored)
   const backend = await withBackend(projectId, files)
   const extra = opts.selfHost ? backendExport(backend, doc) : null
   const exported: FileMap = { ...backend.files, ...scaffoldFiles(null), "README.md": readmeFile(projectName, extra?.readme ?? "") }

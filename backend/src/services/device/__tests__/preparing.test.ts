@@ -1,11 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest"
 
-const m = vi.hoisted(() => ({ live: false, bundles: [] as (() => void)[] }))
+const m = vi.hoisted(() => ({ live: false, bundles: [] as (() => void)[], files: {} as Record<string, string> }))
 vi.mock("@/db", async (orig) => ({
   ...(await orig<typeof import("@/db")>()),
   db: {
     select: (cols?: object) => ({
-      from: () => ({ where: () => ({ limit: async () => (cols ? [{ currentVersion: 1, previewScreens: { v: 2, screens: [{ id: "a", state: "ready" }] } }] : []) }) }),
+      from: () => ({ where: () => ({ limit: async () => (cols ? [{ currentVersion: 1, previewScreens: { v: 2, screens: [{ id: "a", state: "ready" }], files: m.files } }] : []) }) }),
     }),
   },
 }))
@@ -47,4 +47,11 @@ it("says which phones a starting live preview hasn't compiled for yet, until it 
   expect(await preparing()).toEqual(["ios"])
   m.bundles[1]()
   await vi.waitFor(async () => expect(await preparing()).toBeUndefined())
+})
+
+it("sends only an app Expo Go can't run to the Tendril app", async () => {
+  const url = async () => ((await getDeviceBuildStatus("u1", "p1")) as { tendrilAppUrl?: string }).tendrilAppUrl
+  expect(await url()).toBeUndefined()
+  m.files = { "components/player.tsx": `import { useAudioPlayer } from "expo-audio"\n` }
+  expect(await url()).toMatch(/^http:\/\/.+\/api\/device\/p1\/open$/)
 })

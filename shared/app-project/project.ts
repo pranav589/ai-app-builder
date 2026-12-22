@@ -142,8 +142,33 @@ export function projectExports(files: ProjectFiles): ProjectExports {
   return out
 }
 
+/**
+ * An import appended by an earlier autoImport stays in the file when a later
+ * repair edit adds the same import properly; Metro rejects a name declared
+ * twice, so the later duplicate goes. Keeps the line count.
+ */
+function dropRepeatedImports(code: string): string {
+  const seen = new Set<string>()
+  return code.replace(/(;[ \t]*)?import\s*\{([^}]*)\}\s*from\s*(["'][^"']+["'])/g, (whole, lead: string | undefined, inner: string, mod: string) => {
+    const names = inner.split(",").map((s) => s.trim()).filter(Boolean)
+    const fresh = names.filter((n) => {
+      const bound = n.split(/\s+as\s+/).pop() as string
+      if (seen.has(bound)) return false
+      seen.add(bound)
+      return true
+    })
+    if (fresh.length === names.length) return whole
+    const kept = fresh.length ? `${lead ?? ""}import { ${fresh.join(", ")} } from ${mod}` : ""
+    return kept + "\n".repeat((whole.match(/\n/g) ?? []).length)
+  })
+}
+
 /** Adds imports for names a file uses but never imports or declares: well-known APIs and the project's own exports. */
 export function autoImport(code: string, local: ProjectExports = {}): string {
+  return addMissingImports(dropRepeatedImports(code), local)
+}
+
+function addMissingImports(code: string, local: ProjectExports): string {
   const importLines = code.match(/^\s*import[\s\S]*?from\s*["'][^"']+["'];?\s*$|^\s*import\s*["'][^"']+["'];?\s*$/gm) ?? []
   const imported = new Set<string>()
   for (const line of importLines) {

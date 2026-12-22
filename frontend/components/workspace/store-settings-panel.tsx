@@ -13,6 +13,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { useStoreSettings, useUpdateStoreSettings, useUploadStoreImage } from "@/hooks/use-store-settings"
 import { getApiErrorMessage } from "@/lib/api-client"
+import { PushSetup } from "./push-setup"
 
 /** The "before you build for the stores" list, shown on the Store tab and summarised on the Mobile tab. */
 export function ReadinessList({ items }: { items: StoreSettingsView["readiness"] }) {
@@ -94,6 +95,7 @@ export function StoreSettingsPanel({ projectId }: { projectId: string }) {
         </section>
         <ImageUpload projectId={projectId} kind="icon" url={settings.data.iconUrl} label="App icon" help="A 1024×1024 PNG with no transparency." />
         <ImageUpload projectId={projectId} kind="splash" url={settings.data.splashUrl} label="Splash image" help="A PNG shown centred while the app starts." />
+        {settings.data.push && <PushSetup projectId={projectId} push={settings.data.push} />}
       </div>
     </div>
   )
