@@ -37,7 +37,7 @@ export function QrPattern({ text, className }: { text: string; className?: strin
 }
 
 type BuildStatus = "none" | "building" | "ready" | "failed"
-type Build = { status: BuildStatus; platform?: BuildPlatform; error?: string | null; stale?: boolean; live?: boolean; manifestUrl?: string | null; /** Set for an app Expo Go can't run: the page an Android phone scans to open it in the Tendril app. */ tendrilAppUrl?: string; /** Place in line for a live preview (1 = next). */ queuePosition?: number; /** The live preview made way for another project while this one was idle. */ released?: boolean; /** Phone types whose app the starting live preview is still compiling. */ preparing?: BuildPlatform[] }
+type Build = { status: BuildStatus; platform?: BuildPlatform; error?: string | null; stale?: boolean; live?: boolean; manifestUrl?: string | null; /** Set for an app Expo Go can't run: the page an Android phone scans to open it in the Tendril app. */ tendrilAppUrl?: string; /** Added packages with native code no preview app has: the phone runs the app without them. */ storeOnly?: string[]; /** Place in line for a live preview (1 = next). */ queuePosition?: number; /** The live preview made way for another project while this one was idle. */ released?: boolean; /** Phone types whose app the starting live preview is still compiling. */ preparing?: BuildPlatform[] }
 
 /** While the app compiles: the status stream announces it, this covers a missed event. */
 const PREPARING_POLL_MS = 3_000
@@ -241,6 +241,13 @@ export function ExpoQrDialog({
             ))}
           </ol>
         </div>
+
+        {build.storeOnly?.length ? (
+          <p className="rounded-(--r-md) border border-border bg-muted/50 p-3 text-xs text-muted-foreground" role="status">
+            <span className="font-medium text-foreground">{build.storeOnly.join(", ")} won&apos;t work in this preview.</span> It needs native code that neither
+            Expo Go nor the Tendril app has, so the app runs here without it. It works in a store build, which Publish makes.
+          </p>
+        ) : null}
 
         {build.tendrilAppUrl && (
           <p className="text-xs text-muted-foreground">

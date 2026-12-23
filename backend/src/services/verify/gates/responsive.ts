@@ -16,6 +16,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { DEVICES, deviceMetrics, type DeviceProfile } from "@app/shared/preview/devices"
 import { BRIDGE_TAG, type FrameMessage, type HostMessage } from "@app/shared/preview/protocol"
 import type { Diagnostic, GateResult, Workspace } from "@app/shared/verify/types"
+import { withPackageModules } from "../../packages/packages.service"
 import { activeTheme, compileWorkspace, gateModel, handleHttp, handleRpc, makeSnapshot, pathnameOf, readsParams, sampleIds, screensToCheck, type Snapshot } from "./render-host"
 import { RUNTIME_JS_PATH } from "./render"
 import { MEASURE_SCRIPT } from "./responsive-measure"
@@ -91,7 +92,7 @@ export type Phone = { page: Page; context: BrowserContext; snap: Snapshot; seed:
 /** The preview bundle running the workspace's app in a fresh Chromium context sized like `profile`, ready for a route. Close `context` when done. */
 export async function openPhone(browser: Browser, ws: Workspace, profile: DeviceProfile, largeText: boolean): Promise<Phone> {
   runtimeJs ??= readFileSync(RUNTIME_JS_PATH, "utf8")
-  const modules = compileWorkspace(ws)
+  const modules = compileWorkspace(await withPackageModules(ws))
   const theme = activeTheme(ws)
   const seed = makeSnapshot(ws)
   const model = gateModel(ws)

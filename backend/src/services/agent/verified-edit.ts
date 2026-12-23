@@ -97,6 +97,7 @@ export async function runVerifiedEdit(
       apiSamples,
       layout: screenLayout,
       kitParts: kitPartsBehind(screenLayout, w),
+      packages: doc.packages,
     })
   const prompt = buildPrompt(ws, layout)
 

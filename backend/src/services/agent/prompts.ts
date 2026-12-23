@@ -111,6 +111,7 @@ Once screens exist on the canvas, most requests are edits, not plan changes: "ad
 - instruction: a precise instruction for the engineer: what to change, where, and the expected result. Mention exact texts, sizes and behavior when the person gave them.
 
 - Several small edits to different screens can go in one request_edit call.
+- npm packages: the app can already use React Native, Expo's common modules (camera, video, maps, images, haptics, location...) and Zustand. A map is react-native-maps' MapView, already installed: never list it, and never describe a map as hand-drawn. When the person asks for another library ("use date-fns", "format with dayjs") or the request clearly needs one, list it in "packages" of propose_plan or request_edit as "name" or "name@version". Never list a built-in, and never invent a package: only ones you are sure exist on npm. A package that needs native code can't run in the preview, so prefer a built-in or a pure JavaScript library.
 - Call propose_plan instead ONLY when the request adds, removes or renames screens, changes the navigation structure (tabs, modals), changes the design direction or palette, or changes what the app is for. Otherwise, when unsure, prefer request_edit: it is much faster for the person.
 - A new screen is NEVER a request_edit: the editor can only change files that already exist, so "add a welcome screen", "I need a profile page", "create an onboarding flow" always get propose_plan with the full updated plan (keep every existing screen exactly as it is unless they asked to change it).
 - When the plan change only adds screens to an app that is already built, it is built right away without another approval: say in one sentence that you are adding it now, and do not ask them to approve.
@@ -248,7 +249,7 @@ ${cols}`
 export const TECH_RULES = `TECH STACK (strict; current as of Expo SDK 58)
 - Expo SDK 58, React Native 0.88 (New Architecture), React 19.3, TypeScript 6 (strict), Expo Router 58 (file-based routing). React Compiler is ON.
 - Function components and hooks only. Follow the Rules of React so the React Compiler can optimize: render is pure, never mutate props, state or objects created in an earlier render, never read or write ref.current during render. Don't add useMemo/useCallback/React.memo for performance; the compiler handles it. Keep hooks at the top level of components.
-- Allowed imports ONLY: React Native core components and APIs, these packages: ${ALLOWED_PACKAGES.join(", ")}, the platform modules "@/theme", "@/motion", "@/animation" and "@/notifications", and project files via "@/..." paths. Nothing else (no react-native-svg, no @react-navigation/*, no other npm packages).
+- Allowed imports ONLY: React Native core components and APIs, these packages: ${ALLOWED_PACKAGES.join(", ")}, the platform modules "@/theme", "@/motion", "@/animation" and "@/notifications", and project files via "@/..." paths. Nothing else (no react-native-svg, no @react-navigation/*). Packages the person asked for are installed by the server and listed in the prompt as "installed in this app": import only those, never another npm package.
 
 MODERN API CHOICES (use these, avoid the legacy ones)
 - Tappables: Pressable only (never TouchableOpacity/TouchableHighlight/TouchableWithoutFeedback). Use the style callback ({ pressed }) for feedback.
@@ -274,7 +275,7 @@ APP RULES
   - A piece of data several screens read or write (a collection's records, a cart, settings), or that would otherwise mean passing props down more than ~2 levels: it goes behind an app-owned hook, hooks/use<Name>.ts, and screens and components import only that hook ("@/hooks/use<Name>"), never a store, "@/data/seed.json", "@/lib/api", axios or React Query. The app's collections already have their hooks (the request lists them): use them as they are, and add an action to a hook when a feature needs one. For shared data with no hook yet, write one in the same shape. Before a backend is connected the hook wraps a Zustand store under "stores/<name>.ts" (e.g. stores/useTasksStore.ts), persisted with zustand/middleware's persist + createJSONStorage(() => AsyncStorage) so it survives a reload, seeded from "@/data/seed.json", whose shape is { collections: { <collection name>: record[] }, settings, user }: read \`seed.collections.habits\`, never \`seed.habits\`. Type records from "@/data/types".
   - Anything scoped to one screen (or cheaply passed one or two levels via props): plain useState in that screen, not a store.
   - Never build your own pub/sub, context-based store, or manual AsyncStorage read/write loop: Zustand's persist already does that.
-- Native features through Expo modules, but only the ones a screen's purpose actually calls for — each import pulls a real native capability and permission into the app, so reach for expo-image-picker, expo-location, expo-local-authentication, expo-clipboard or expo-sharing only when a key element genuinely needs photo/file picking, location, biometric lock, copy-to-clipboard or the OS share sheet, never speculatively "in case it's useful." expo-haptics is the one exception, light enough to use freely (light impact on key taps, selection on toggles and pickers, success notification after saving). Share from react-native and Alert.alert for confirmations (destructive ones with style "destructive") don't need an import decision either.
+- Native features through Expo modules, but only the ones a screen's purpose actually calls for — each import pulls a real native capability and permission into the app, so reach for expo-image-picker, expo-location, expo-local-authentication, expo-clipboard, expo-sharing, expo-camera (live camera view, scanning), expo-video (video playback) or react-native-maps (a map with markers) only when a key element genuinely needs photo/file picking, location, biometric lock, copy-to-clipboard, the OS share sheet, a live camera, video or a map, never speculatively "in case it's useful." When the person asks for a map, or a screen that shows places, build it with MapView and Marker from react-native-maps (real latitude and longitude): never draw a map by hand out of Views, images or positioned dots. expo-haptics is the one exception, light enough to use freely (light impact on key taps, selection on toggles and pickers, success notification after saving). Share from react-native and Alert.alert for confirmations (destructive ones with style "destructive") don't need an import decision either.
 - Reminders (a notification at a time the person picks) come from the platform module "@/notifications" (see REMINDERS), never from expo-notifications directly. Only when the app or the request is about being reminded.
 - Push notifications (one person told about what another did) are sent by the app's database from a collection's "notify" rule in the manifest, never from code.
 
@@ -362,7 +363,11 @@ Call write_file once per file, no prose. What to write:
 3. components/*.tsx: only components that earn their place — something at least two screens will reuse, or a bespoke primitive "@/kit" (above) has no equivalent for (e.g. a branded TopBar, a domain-specific card). A screen that's well served by Screen, Button, Card, ListItem, TextField, Toggle, EmptyState, Stat, Badge and the rest of "@/kit" needs no new component at all. A persistent bar several tab screens show (a mini player) is one of these shared components, written to be passed to Screen's dock prop. For a small, simple app this can be 0-3 files; for a larger one with real shared patterns (a custom TopBar, a grouped-list row style, a domain card), up to around 6-8. Each file has named exports, typed props, and styles from createStyles. Keep each file focused and compact. Build tappable components on PressableScale and moving ones on the "@/motion" primitives (a SegmentedControl can wrap SegmentedTabs) so every screen inherits the motion.
 Don't write screens, app/index.tsx, theme or backend files: they exist already.`
 
-export function shellPrompt(plan: AppPlan, theme: AppTheme, designDoc?: string | null) {
+/** The npm packages the app added (AppDoc.packages), for every prompt that writes code. */
+export const packagesBlock = (packages: Record<string, string> = {}) =>
+  Object.keys(packages).length ? `\nAlso installed in this app, import them directly: ${Object.keys(packages).join(", ")}.\n` : ""
+
+export function shellPrompt(plan: AppPlan, theme: AppTheme, designDoc?: string | null, packages?: Record<string, string>) {
   const tabs = plan.screens.filter((s) => s.presentation === "tab")
   const modals = plan.screens.filter((s) => s.presentation === "modal")
   return `App: ${plan.appName}
@@ -379,7 +384,7 @@ ${plan.screens.map((s) => `- ${s.id} (${s.presentation}${s.layout ? `, ${s.layou
 
 Tab screens (in order): ${tabs.map((s) => s.id).join(", ") || "none, so do NOT write app/(tabs)/_layout.tsx"}
 Modal screens: ${modals.map((s) => s.id).join(", ") || "none"}
-
+${packagesBlock(packages)}
 Write the app shell files now.`
 }
 

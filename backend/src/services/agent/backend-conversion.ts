@@ -100,7 +100,7 @@ export async function convertBackend(run: LiveRun | null, projectId: string, pre
   let message: string | undefined
   if (targets.length) {
     say(run, direction === "connect" ? "Switching the app's screens to the connected backend" : "Switching the app's screens back to local storage")
-    const ws: Workspace = { files, manifest: doc.manifest, queryClientModule: to?.queryClientModule }
+    const ws: Workspace = { files, manifest: doc.manifest, queryClientModule: to?.queryClientModule, packages: doc.packages }
     const targetFiles = targets.map((path) => ({ path, code: files[path] }))
     const platform = platformVersions(targets, data, to ?? "local", projectId)
     const prompt = conversionPrompt(to, targetFiles, data, Object.entries(platform).map(([path, code]) => ({ path, code })))

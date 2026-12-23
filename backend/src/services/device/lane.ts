@@ -15,6 +15,7 @@ import fs from "node:fs"
 import path from "node:path"
 
 import { withBackend } from "@/lib/app-project/with-backend"
+import { withPackageFiles } from "@/lib/packages/packages.service"
 import { DEVICE_ROOT, exportExpoProject, METRO_PORT, readDeviceLaneState } from "@/lib/device/export"
 import { lanIPv4Stable } from "@/lib/device/lan"
 import { expoChildEnv } from "./child-env"
@@ -120,7 +121,7 @@ export async function startDeviceLane(projectId: string, files: FileMap): Promis
   if (await portIsTaken()) throw new MetroPortBusyError()
   g.__deviceLaneFailure = null
 
-  const { files: appFiles } = await withBackend(projectId, files)
+  const appFiles = await withPackageFiles((await withBackend(projectId, files)).files)
   const outDir = exportExpoProject(projectId, appFiles)
 
   // Outside the export dir (so Metro's file watcher never sees it), and

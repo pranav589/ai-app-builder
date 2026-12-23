@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { autoImport, checkFile, fixLibImports, fixSeedAccess, screenPath } from "@app/shared/app-project/project"
+import { autoImport, checkFile, fixLibImports, fixSeedAccess, isAllowedImport, screenPath } from "@app/shared/app-project/project"
 
 describe("screenPath", () => {
   it("puts tab screens in the (tabs) group", () => {
@@ -184,3 +184,17 @@ describe("checkFile", () => {
     expect(checkFile("app/home.tsx", code, files)).toEqual([])
   })
 })
+
+describe("isAllowedImport", () => {
+  it("allows built-in packages and an added package with any subpath, nothing else", () => {
+    const added = { "date-fns": "4.1.0", "@scope/pkg": "1.0.0" }
+    expect(isAllowedImport("zustand")).toBe(true)
+    expect(isAllowedImport("date-fns")).toBe(false)
+    expect(isAllowedImport("date-fns", added)).toBe(true)
+    expect(isAllowedImport("date-fns/format", added)).toBe(true)
+    expect(isAllowedImport("@scope/pkg/deep/file", added)).toBe(true)
+    expect(isAllowedImport("@scope/other", added)).toBe(false)
+    expect(isAllowedImport("lodash", added)).toBe(false)
+  })
+})
+

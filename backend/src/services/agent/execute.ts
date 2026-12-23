@@ -3,6 +3,8 @@ import { and, desc, eq } from "drizzle-orm"
 import { db, messages, projects } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { AgentConfigError } from "./config"
+import { addRequestedPackages } from "./add-packages"
+import { packagesInMessage } from "./package-mentions"
 import { latestPlan, NEW_SCREEN_NUDGE, routeMessage, runGeneration, runPlanning, runVerifiedEdit, setPhase } from "./orchestrator"
 import { claimRun, createEventSink, finishRun, holdRun, type RunInput } from "./run-store"
 import { asksForFullRebuild, asksForRetry, failedScreens } from "./retry-screens"
@@ -70,6 +72,8 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
       // about, exactly as if this didn't run.
       // "Retry" after a build that lost screens is a build, whatever the planner would make of it: the screens
       // that failed are known, and leaving it to the model to call a tool once left the chat saying "rebuilding" with nothing rebuilt.
+      // A package the person named outright (a link, an install command) is added whichever way the message is handled.
+      await step("packages", () => addMentionedPackages(run, projectId))
       let handled: boolean
       if (await step("retry-check", () => retryRequested(projectId))) {
         await step("generation", () => runGeneration(run, projectId))
@@ -148,8 +152,18 @@ async function retryRequested(projectId: string): Promise<boolean> {
   return (await latestPlan(projectId)) !== null
 }
 
+/** Adds the packages the latest message names, once the app exists (before that, the plan carries them). */
+async function addMentionedPackages(run: LiveRun, projectId: string) {
+  const [last] = await db.select({ sender: messages.sender, text: messages.text }).from(messages).where(eq(messages.projectId, projectId)).orderBy(desc(messages.createdAt)).limit(1)
+  if (last?.sender !== "user") return
+  const [project] = await db.select({ previewScreens: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1)
+  if (!readAppDoc(project?.previewScreens).screens.some((s) => s.state === "ready")) return
+  await addRequestedPackages(run, projectId, packagesInMessage(last.text))
+}
+
 /** Sends an edit through the change gateway. */
 async function dispatchEdit(run: LiveRun, projectId: string, edit: EditRequest, opts: { escalate?: boolean } = {}) {
+  await addRequestedPackages(run, projectId, edit.packages)
   return runVerifiedEdit(run, projectId, edit, opts)
 }
 

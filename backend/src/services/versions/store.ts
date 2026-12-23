@@ -33,7 +33,7 @@ export async function commitSnapshot(projectId: string, doc: AppDoc, opts: Commi
   // the client can re-emit its files -- the live code tab is built from that
   // stream, not a fresh read of this commit, so without this it would show
   // the pre-prune files until the project is reopened.
-  if (doc.files) doc = { ...doc, files: pruneProject(doc.files, projectFilesFromDoc(doc)) }
+  if (doc.files) doc = { ...doc, files: pruneProject(doc.files, projectFilesFromDoc(doc), doc.packages) }
   const rows = await db.execute<{ version: number }>(commitStatement(projectId, doc, opts))
   if (!rows[0]) throw new Error("project not found")
   return { version: rows[0].version, doc }

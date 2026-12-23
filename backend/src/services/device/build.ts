@@ -21,6 +21,7 @@ import { and, eq } from "drizzle-orm"
 
 import { db, deviceBuilds } from "@/db"
 import { withBackend } from "@/lib/app-project/with-backend"
+import { withPackageFiles } from "@/lib/packages/packages.service"
 import { DEVICE_ROOT, DeviceDepsMissingError, exportExpoProject } from "@/lib/device/export"
 import { isLive, isWarm } from "./hot"
 import { notifyPhones } from "./phones"
@@ -199,7 +200,7 @@ async function runBuild(projectId: string, files: FileMap, currentVersion: numbe
 
   try {
     const t0 = Date.now()
-    const projectDir = exportExpoProject(projectId, (await withBackend(projectId, files)).files)
+    const projectDir = exportExpoProject(projectId, await withPackageFiles((await withBackend(projectId, files)).files))
     fs.rmSync(outDir, { force: true, recursive: true })
     const tPrepared = Date.now()
 

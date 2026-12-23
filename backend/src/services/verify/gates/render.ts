@@ -16,6 +16,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 import type { GateResult, Workspace } from "@app/shared/verify/types"
+import { withPackageModules } from "../../packages/packages.service"
 import { BACKEND_ROOT } from "./backend-root"
 import type { OutlineReply, RenderJob, RenderReply } from "./render-worker"
 
@@ -122,7 +123,7 @@ const queued = (job: Job) => {
 
 export async function renderGate(ws: Workspace, changed?: string[]): Promise<GateResult> {
   const t0 = performance.now()
-  const reply = await queued({ ws, changed })
+  const reply = await queued({ ws: await withPackageModules(ws), changed })
   if (typeof reply === "object" && "result" in reply) return reply.result
   return {
     gate: "render",
@@ -134,7 +135,7 @@ export async function renderGate(ws: Workspace, changed?: string[]): Promise<Gat
 
 /** The text, spacing and source line of what a screen shows (see outlineInWindow). Empty when it can't be read: the editor works without it. */
 export async function describeScreenLayout(ws: Workspace, screenPath: string): Promise<string> {
-  const reply = await queued({ outline: { ws, screenPath } })
+  const reply = await queued({ outline: { ws: await withPackageModules(ws), screenPath } })
   return typeof reply === "object" && "outline" in reply ? reply.outline : ""
 }
 

@@ -7,6 +7,7 @@ import { policyGate } from "./gates/policy"
 import { typecheckGate } from "./gates/typecheck"
 import { renderGate } from "./gates/render"
 import { responsiveGate } from "./gates/responsive"
+import { restorePackages } from "../packages/packages.service"
 import { logTiming } from "../timing"
 
 export type Verdict = {
@@ -40,6 +41,8 @@ const GATES: Gate[] = [parseGate, policyGate, typecheckGate, renderGate, respons
  * invalidate it). Omit it only for one-off checks (tests, a single eval task).
  */
 export async function verifyWorkspace(ws: Workspace, changed?: string[], key?: string, base?: Workspace, extraGates: Gate[] = []): Promise<Verdict> {
+  // The type check reads the packages' files from the server's cache, so they must be there before any gate runs.
+  await restorePackages(ws.packages)
   const results: GateResult[] = []
   for (const gate of [...GATES, ...extraGates]) {
     const r = await gate(ws, changed, key, base)

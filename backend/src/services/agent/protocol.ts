@@ -41,6 +41,8 @@ const screenSchema = z.object({
 })
 
 export const MAX_SCREENS = 10
+/** Packages one plan or edit may add; each is an install on this server. */
+export const MAX_PACKAGES = 5
 
 export const planSchema = z.object({
   appName: z.string().min(1).max(60),
@@ -74,6 +76,7 @@ export const planSchema = z.object({
     }),
   navigation: z.string().catch(""),
   screens: z.array(screenSchema).min(1),
+  packages: z.array(z.string()).max(MAX_PACKAGES).optional().catch(undefined),
 })
 
 /** Validates a plan, filling gaps and giving every screen a unique stable id. */
@@ -124,6 +127,8 @@ export type EditRequest = {
   /** Screen ids and/or project file paths to change. */
   targets: string[]
   instruction: string
+  /** npm packages the change needs beyond the built-in ones, as "name" or "name@version". */
+  packages?: string[]
 }
 
 export function parseEditTag(raw: string): EditRequest | null {

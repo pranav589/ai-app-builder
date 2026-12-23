@@ -726,6 +726,11 @@ writing a plain Expo app would:
 
 **Relations, uniqueness, derived values, queries.** A data-model field can be `type: "relation"` (`to`: the
 collection whose record id it holds; `onDelete`: `cascade`, `setNull` (default) or `restrict`). In the database
+**Added npm packages.** Beyond `ALLOWED_PACKAGES`, a project can add npm packages (`AppDoc.packages`, exact versions). They are installed once into a shared cache
+(`.device/_pkgs`, `--ignore-scripts`, no shell), checked by the same gates through `paths` into that cache, pre-bundled with esbuild for the web preview, the render checks
+and the phone (`_packages/<spec>.js`, resolved by one fixed Metro resolver), and kept in `package.json` by `pruneProject` for as long as a file imports them. A package with
+native code can't run in any preview app: such an app has no phone preview, but its store build installs the package. See `docs/codebase-walkthrough.md` section 15b.
+
 that is a real foreign key (added `NOT VALID`, so rows from before it existed can't block it; every new write
 is checked), tables are created parents-first and seeded parents-first, and a collection may declare `unique`
 sets (a unique index, e.g. `[["post", "ownerId"]]` so a person likes a post once). Declared `derived` fields

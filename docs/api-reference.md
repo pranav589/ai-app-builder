@@ -809,6 +809,18 @@ OAuth callback, the URL registered with the provider. **Always a redirect.**
 
 ---
 
+## Packages
+
+### `GET /api/packages/bundle?name=<pkg>&version=<x.y.z>&spec=<import>`
+
+Public (no cookie): the preview's code for one import of an npm package a project added (`spec` is the package or a subpath of it,
+e.g. `date-fns/format`), as a CommonJS bundle with React and the platform's packages left out. Serves only packages already
+installed in the server's cache; it never installs. `Cache-Control: public, max-age=31536000, immutable`.
+
+- `200` `application/javascript`: the bundle. For a package with native code (Expo Go's or a store-only one), a stand-in module instead (components render their children, calls do nothing), because the browser has no native code, so the preview still opens.
+- `400` `{ "error": "Name, exact version and a specifier of that package are required." }`: bad name, a version that isn't exact, or a `spec` outside the package.
+- `404` `{ "error": "That package isn't available for the preview." }`: not in the cache, or it couldn't be bundled.
+
 ## Device preview
 
 ### `GET /api/projects/[projectId]/device`

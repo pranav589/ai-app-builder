@@ -27,6 +27,7 @@ import { toolCallsToFileMap, type ToolCallLog } from "@/lib/verify/tools"
 import { commitSnapshot } from "@/lib/versions/store"
 import { getAgents, heartbeat, runWithTools } from "./agents"
 import { regenOutcome, screenSideFiles, storedSideFiles, withAccountFeaturesIfSignIn } from "./generation-guard"
+import { addRequestedPackages } from "./add-packages"
 import { latestPlan, loadProject, saveDoc, saveMessage, saveScreens, setPhase, userMessagesText } from "./history"
 import { gatewayFailedIds } from "./retry-screens"
 import { fillSeedImages } from "./seed-images"
@@ -142,10 +143,10 @@ const MAX_FIXES = 2
  * Missing imports that can be inferred (well-known APIs, the project's own
  * components) are added first, with no AI round trip.
  */
-function inspectFile(path: string, code: string, files: ProjectFiles): { code: string; problems: string[] } {
+function inspectFile(path: string, code: string, files: ProjectFiles, packages?: Record<string, string>): { code: string; problems: string[] } {
   const exports = projectExports(files)
   const fixed = autoImport(code, exports)
-  const problems = checkFile(path, fixed, files)
+  const problems = checkFile(path, fixed, files, { packages })
   if (!problems.some((p) => p.startsWith("Syntax error"))) {
     const missing = undefinedNames(path, fixed)
     if (missing.length) {
@@ -175,11 +176,12 @@ async function checkAndFix(
   files: ProjectFiles,
   label: string,
   reported: string[] = [],
-  extra?: (code: string) => Promise<string[]>
+  extra?: (code: string) => Promise<string[]>,
+  packages?: Record<string, string>
 ): Promise<{ code: string; problems: string[] }> {
   const { fixer } = getAgents()
   const inspect = async (candidate: string) => {
-    const r = inspectFile(path, candidate, files)
+    const r = inspectFile(path, candidate, files, packages)
     return { code: r.code, problems: [...r.problems, ...(extra ? await extra(r.code) : [])] }
   }
   let { code: current, problems } = await inspect(code)
@@ -303,6 +305,7 @@ async function buildShell(
   platform: ProjectFiles,
   plannedPaths: string[],
   designDoc: string | null,
+  packages: Record<string, string> | undefined,
   keep?: { components: ProjectFiles; layouts: ProjectFiles }
 ): Promise<ProjectFiles> {
   const templates = templateShell(plan)
@@ -310,7 +313,7 @@ async function buildShell(
   const hb = heartbeat(run, () => (keep ? "Updating navigation" : "Setting up navigation and components"))
   let toolCalls: ToolCallLog = []
   try {
-    ;({ toolCalls } = await withUsageContext({ step: "shell" }, () => runWithTools(shell, keep ? layoutsPrompt(plan, theme, keep.layouts, keep.components, designDoc) : shellPrompt(plan, theme, designDoc))))
+    ;({ toolCalls } = await withUsageContext({ step: "shell" }, () => runWithTools(shell, keep ? layoutsPrompt(plan, theme, keep.layouts, keep.components, designDoc) : shellPrompt(plan, theme, designDoc, packages))))
   } catch (e) {
     console.warn("shell generation failed", e instanceof Error ? e.message : e)
   } finally {
@@ -327,7 +330,7 @@ async function buildShell(
   // Each file is checked (and repaired if needed) independently, so in parallel.
   const checked = await Promise.all(
     Object.entries(generated).map(async ([path, code]) => {
-      const r = await checkAndFix(run, path, code, all, path.replace(/^components\//, ""))
+      const r = await checkAndFix(run, path, code, all, path.replace(/^components\//, ""), [], undefined, packages)
       if (blocking(r.problems).length) {
         console.warn("dropping shell file", path, r.problems)
         return null
@@ -346,17 +349,17 @@ async function buildShell(
  * `t.shadow.sm`, when shadows live in useTokens()) crashed every screen that used it. Fixed like any shell file, or
  * dropped, as buildShell does, so no screen is built on it.
  */
-export async function typecheckComponents(run: LiveRun, projectKey: string, shell: ProjectFiles, files: ProjectFiles): Promise<ProjectFiles> {
+export async function typecheckComponents(run: LiveRun, projectKey: string, shell: ProjectFiles, files: ProjectFiles, packages?: Record<string, string>): Promise<ProjectFiles> {
   const paths = Object.keys(shell).filter((p) => p.startsWith("components/") && /\.tsx?$/.test(p))
   if (!paths.length) return shell
   const errorsIn = (r: Awaited<ReturnType<typeof typecheckGate>>, path: string) =>
     r.diagnostics.filter((d) => d.severity === "error" && d.file === path).map((d) => `Type error at line ${d.line} (${d.code}): ${d.message}`)
-  const first = await typecheckGate({ files }, paths, projectKey)
+  const first = await typecheckGate({ files, packages }, paths, projectKey)
   const out = { ...shell }
   for (const path of paths) {
     if (!errorsIn(first, path).length) continue
-    const recheck = async (code: string) => errorsIn(await typecheckGate({ files: { ...files, [path]: code } }, [path], projectKey), path)
-    const r = await checkAndFix(run, path, shell[path], files, path.replace(/^components\//, ""), [], recheck)
+    const recheck = async (code: string) => errorsIn(await typecheckGate({ files: { ...files, [path]: code }, packages }, [path], projectKey), path)
+    const r = await checkAndFix(run, path, shell[path], files, path.replace(/^components\//, ""), [], recheck, packages)
     if (blocking(r.problems).length) {
       console.warn("dropping shell component", path, r.problems)
       delete out[path]
@@ -377,6 +380,7 @@ const SCREEN_CONCURRENCY =Math.max(1, Math.min(6, Number(process.env.AI_SCREEN_C
 export async function runGeneration(run: LiveRun, projectId: string) {
   const plan = await latestPlan(projectId)
   if (!plan) throw new Error("There is no plan to build yet.")
+  await addRequestedPackages(run, projectId, plan.packages)
   const project = await loadProject(projectId)
   // Started now so the request overlaps the foundation work; every screen build then reads the same samples. The API can have
   // come in any message, and one the person was already told is broken (and moved on from) is left out.
@@ -459,6 +463,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
           { ...platformFiles(plan, { themes: [designTheme], activeId: designTheme.id, hash: "" }, doc.data ?? emptyDataModel()), ...PLATFORM_KIT_FILES },
           screens.map((s) => s.path!),
           project.designDoc,
+          doc.packages,
           // Same design: keep the components (screens are built on them) and redo only the layouts.
           keepComponents
             ? { components: oldComponents, layouts: Object.fromEntries(Object.entries(doc.files ?? {}).filter(([p]) => LAYOUT_PATH.test(p))) }
@@ -525,7 +530,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   const generated = compileManifest(manifest, { queryClientModule: client?.queryClientModule, files: { ...platform, ...sideFiles } })
   let files: ProjectFiles = { ...platform, ...shellBuilt, ...generated, ...sideFiles }
   // Kept components were checked when they were written.
-  const shellFiles = keepComponents ? shellBuilt : await typecheckComponents(run, projectId, shellBuilt, files)
+  const shellFiles = keepComponents ? shellBuilt : await typecheckComponents(run, projectId, shellBuilt, files, doc.packages)
   files = { ...platform, ...shellFiles, ...generated, ...sideFiles }
   await saveDoc(projectId, { ...doc, screens, themes, data, files, manifest, shellHash: sHash, componentsHash: cHash })
   run.emit({ type: "files", files })
@@ -621,6 +626,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         motion: themes.motion ?? "subtle",
         design: plan.design,
         designDoc: project.designDoc,
+        packages: doc.packages,
         apiSamples: await apiSamples,
       })
       const model: ModelAdapter = async (turns, onDelta) => {
@@ -629,7 +635,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         allFiles["data/seed.json"] = files["data/seed.json"]
         return reply
       }
-      const result = await runChange({ files: allFiles }, prompt, model, {
+      const result = await runChange({ files: allFiles, packages: doc.packages }, prompt, model, {
         debugFail: verifyDebugFail(),
         projectKey: projectId,
         onDelta: (delta) => {

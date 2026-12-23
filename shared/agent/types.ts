@@ -49,6 +49,8 @@ export type AppPlan = {
   design: DesignDirection
   navigation: string
   screens: PlanScreen[]
+  /** npm packages beyond the built-in ones that the app needs, as "name" or "name@version" (installed before the build). */
+  packages?: string[]
 }
 
 /** Project lifecycle, stored in projects.status. */

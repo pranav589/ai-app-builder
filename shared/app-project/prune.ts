@@ -22,7 +22,8 @@
 
 import { ANIMATION_MODULE, ANIMATION_PACKAGES, ANIMATION_PATH } from "@app/shared/animation/catalog"
 import { NOTIFICATIONS_MODULE, NOTIFICATIONS_PATH, PUSH_MODULE, PUSH_PATH } from "./notifications"
-import { importsOf, isCodeFile, type ProjectFiles } from "./project"
+import { ALLOWED_PACKAGES, importsOf, isCodeFile, packageRoot, type ProjectFiles } from "./project"
+import { EXPO_GO_PACKAGES } from "./native-catalog"
 
 /**
  * Packages generated screens opt into individually, each tied to one capability. `version` is what a new use adds.
@@ -43,6 +44,10 @@ const OPTIONAL_PACKAGES: Record<string, { version?: string; plugin?: string; nee
   "expo-notifications": { version: "~58.1.9", plugin: "expo-notifications" },
   // Playing on in the background needs a service Expo Go doesn't have.
   "expo-audio": { version: "~58.0.12", plugin: "expo-audio", needsTendrilApp: true },
+  "expo-camera": { version: "~58.0.14", plugin: "expo-camera" },
+  "expo-video": { version: "~58.0.14", plugin: "expo-video" },
+  // Expo Go ships the map view; a store build on Android also needs a Google Maps key in app.json.
+  "react-native-maps": { version: "1.29.11" },
   "expo-clipboard": { version: "~58.0.4" },
   "expo-sharing": { version: "~58.0.23" },
   // A font package is required only by the app's generated fonts module (fonts/index.ts), so only the chosen pairing's survive.
@@ -79,9 +84,55 @@ const OPTIONAL_MODULES = [
   { module: PUSH_MODULE, path: PUSH_PATH, packages: ["expo-notifications"] },
 ]
 
-function packageRoot(spec: string): string {
-  const parts = spec.split("/")
-  return spec.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]
+/** Native packages every preview app has whatever a project adds: the platform itself. */
+const PLATFORM_PACKAGES = ["expo", "expo-modules-core", "react-native"]
+
+/** Where an added package's native code runs: nowhere needed ("js"), Expo Go's own copy ("expo-go"), or only a store build ("store"). */
+export type PackageRuntime = "js" | "expo-go" | "store"
+
+/**
+ * `nativePackages`: every package with native code in what installing `name` brought in (itself and its dependencies).
+ * What every preview app has (the platform, the built-in packages, Expo Go's catalog) doesn't count against it.
+ * A package of the catalog itself runs for real: the phone's Metro finds it in the shared install, which holds the catalog
+ * and nothing else. Any other package with no native code of its own is bundled with those packages left outside.
+ */
+export function runtimeOf(name: string, nativePackages: string[]): PackageRuntime {
+  if (!nativePackages.length) return "js"
+  const covered = (n: string) => n in EXPO_GO_PACKAGES || ALLOWED_PACKAGES.includes(n) || n in OPTIONAL_PACKAGES || PLATFORM_PACKAGES.includes(n)
+  if (!nativePackages.every(covered)) return "store"
+  if (!nativePackages.includes(name)) return "js"
+  return name in EXPO_GO_PACKAGES ? "expo-go" : "store"
+}
+
+/**
+ * Every import of an added package (beyond ALLOWED_PACKAGES and the optional ones an app gets built in) in `files`, with the version its package.json pins. The
+ * stored package.json is the one source both the browser and the server read, so a package added mid-session needs no
+ * extra message to reach the preview. `packages` (the app document's) comes first: a change being checked imports a package
+ * before saving it has rewritten package.json.
+ */
+export function addedImports(files: ProjectFiles, packages: Record<string, string> = {}): { spec: string; name: string; version: string }[] {
+  let dependencies: Record<string, string> = {}
+  try {
+    dependencies = (JSON.parse(files["package.json"] ?? "{}") as { dependencies?: Record<string, string> }).dependencies ?? {}
+  } catch {
+    // An unreadable package.json leaves only the document's packages.
+  }
+  const found = new Map<string, { spec: string; name: string; version: string }>()
+  for (const [path, code] of Object.entries(files)) {
+    if (!isCodeFile(path)) continue
+    for (const spec of importsOf(code)) {
+      if (spec.startsWith(".") || spec.startsWith("@/") || ALLOWED_PACKAGES.includes(spec)) continue
+      const name = packageRoot(spec)
+      if (name in OPTIONAL_PACKAGES) continue
+      const version = packages[name] ?? dependencies[name]
+      if (version) found.set(spec, { spec, name, version })
+    }
+  }
+  // A catalog package an added package needs (react-native-svg for a QR code library) is loaded though no app file imports it.
+  for (const [name, version] of Object.entries({ ...dependencies, ...packages })) {
+    if (name in EXPO_GO_PACKAGES && ![...found.values()].some((f) => f.name === name)) found.set(name, { spec: name, name, version })
+  }
+  return [...found.values()]
 }
 
 /** Every bare package name (not a relative or "@/" project import) imported anywhere in `files`. */
@@ -119,7 +170,7 @@ function usesModule(files: ProjectFiles, module: string): boolean {
   )
 }
 
-function pruneDependencies(source: string, used: Set<string>): string {
+function pruneDependencies(source: string, used: Set<string>, added: Record<string, string>): string {
   let pkg: PackageJsonShape
   try {
     pkg = JSON.parse(source) as PackageJsonShape
@@ -131,6 +182,12 @@ function pruneDependencies(source: string, used: Set<string>): string {
   for (const [name, { version }] of Object.entries(OPTIONAL_PACKAGES)) {
     if (!used.has(name)) delete dependencies[name]
     else if (version) dependencies[name] ??= version
+  }
+  // The project's own added packages (AppDoc.packages): the same rule, with the version recorded when it was added.
+  for (const [name, version] of Object.entries(added)) {
+    // A catalog package stays: an added package may need it without any app file importing it.
+    if (used.has(name) || name in EXPO_GO_PACKAGES) dependencies[name] ??= version
+    else delete dependencies[name]
   }
   return JSON.stringify({ ...pkg, dependencies }, null, 2) + "\n"
 }
@@ -164,9 +221,10 @@ function pruneAppJsonPlugins(source: string, used: Set<string>): string {
  * plugins the project actually uses. `usage` defaults to `files` itself, but
  * callers that track screens separately from the rest of the project (the
  * builder's AppDoc splits them) pass the full merged project as `usage` while
- * `files` stays just the subset holding package.json/app.json.
+ * `files` stays just the subset holding package.json/app.json. `added` is the
+ * project's own added packages (AppDoc.packages), kept only while something imports them (the catalog's stay).
  */
-export function pruneProject(files: ProjectFiles, usage: ProjectFiles = files): ProjectFiles {
+export function pruneProject(files: ProjectFiles, usage: ProjectFiles = files, added: Record<string, string> = {}): ProjectFiles {
   const out = { ...files }
   const imported = { ...usage }
   const modulePackages: string[] = []
@@ -180,7 +238,7 @@ export function pruneProject(files: ProjectFiles, usage: ProjectFiles = files): 
   }
   const used = usedPackageRoots(imported)
   for (const name of modulePackages) used.add(name)
-  if (out["package.json"]) out["package.json"] = pruneDependencies(out["package.json"], used)
+  if (out["package.json"]) out["package.json"] = pruneDependencies(out["package.json"], used, added)
   if (out["app.json"]) out["app.json"] = pruneAppJsonPlugins(out["app.json"], used)
   return out
 }

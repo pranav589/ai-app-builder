@@ -134,7 +134,7 @@ export function compileWorkspace(ws: Workspace): Record<string, string> {
       // A file that doesn't compile is caught by the parse gate already; skip it here.
     }
   }
-  return compiled
+  return { ...compiled, ...ws.packageModules }
 }
 
 // ---------------------------------------------------------------- routes to check

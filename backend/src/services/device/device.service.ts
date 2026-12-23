@@ -14,6 +14,8 @@ import { buildDeviceManifest, buildIdOf, buildDevDeviceManifest, devBundleUrl, u
 import { openInTendrilLink } from "./tendril-app"
 import type { BuildPlatform } from "@app/shared/api-types"
 import { withBackend } from "@/lib/app-project/with-backend"
+import { storeOnlyPackages } from "@/lib/packages/location"
+import { withPackageFiles } from "@/lib/packages/packages.service"
 import { isProjectOpen, publishProjectStatus } from "../http/project-events"
 import { logTiming } from "@/lib/timing"
 import { workspaceFromDoc } from "../verify/workspace"
@@ -100,6 +102,10 @@ export async function getDeviceBuildStatus(userId: string, projectId: string, re
 
   const [build] = await db.select().from(deviceBuilds).where(eq(deviceBuilds.projectId, projectId)).limit(1)
 
+  // Packages with native code no preview app has: the phone runs a stand-in for them (withPackageFiles), the dialog says so.
+  const storeOnly = storeOnlyPackages(storedFiles(project.previewScreens))
+  const native = storeOnly.length ? { storeOnly } : {}
+
   const host = publicDeviceHost(reqHost, backendPort)
   // The dialog showing this is open, so a scan is likely next. Started even with no build yet: the live preview is
   // what a scan opens, and it is usually ready long before the first production build is. With no slot free it waits in
@@ -114,7 +120,7 @@ export async function getDeviceBuildStatus(userId: string, projectId: string, re
   const liveUrl = isWarm(projectId) ? `exp://${host}/api/device/${projectId}/manifest` : null
   // An app Expo Go can't run: an Android phone scans a page that opens (or gets) the Tendril app instead.
   const tendrilApp = opensInTendrilApp(project.previewScreens) && { tendrilAppUrl: `${publicDeviceOrigin(reqHost, backendPort).http}/api/device/${projectId}/open` }
-  if (!build) return liveUrl ? { status: "none" as const, live: true, manifestUrl: liveUrl, ...tendrilApp } : { status: "none" as const, ...waiting, ...tendrilApp }
+  if (!build) return liveUrl ? { status: "none" as const, live: true, manifestUrl: liveUrl, ...tendrilApp, ...native } : { status: "none" as const, ...waiting, ...tendrilApp, ...native }
 
   // A row left "building" by a server restart has no process to finish it.
   const orphaned = build.status === "building" && !isDeviceBuildRunning(projectId)
@@ -129,6 +135,7 @@ export async function getDeviceBuildStatus(userId: string, projectId: string, re
     manifestUrl: liveUrl ?? (build.status === "ready" ? `exp://${host}/api/device/${projectId}/manifest` : null),
     ...waiting,
     ...tendrilApp,
+    ...native,
   }
 }
 
@@ -203,7 +210,7 @@ function syncStored(projectId: string): Promise<{ changed: string[] }> {
     const [project] = await db.select({ previewScreens: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1)
     if (!project) throw Object.assign(new Error("Project not found."), { status: 404 })
     const { files } = await withBackend(projectId, storedFiles(project.previewScreens))
-    return syncExpoProject(projectId, files)
+    return syncExpoProject(projectId, await withPackageFiles(files))
   })
   const settled = run.catch(() => {}).then(() => {
     if (syncs.get(projectId) === settled) syncs.delete(projectId)

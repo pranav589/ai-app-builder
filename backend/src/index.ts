@@ -18,6 +18,7 @@ import { deviceReportRouter, deviceRouter, packagerStatusRouter } from "./routes
 import { attachLiveSockets } from "./services/device/live-socket"
 import { imagekitRouter } from "./routes/imagekit.routes"
 import { publicRouter } from "./routes/public.routes"
+import { packagesRouter } from "./routes/packages.routes"
 import { creditsRouter } from "./routes/credits.routes"
 import { paymentsWebhookRouter } from "./routes/payments.routes"
 import { storeCredentialsRouter } from "./routes/store-credentials.routes"
@@ -92,6 +93,7 @@ app.use("/api/device", deviceRouter)
 app.use(packagerStatusRouter)
 app.use("/api/imagekit", imagekitRouter)
 app.use("/api/public", publicRouter)
+app.use("/api/packages", packagesRouter)
 app.use("/api/credits", creditsRouter)
 app.use("/api/store-credentials", storeCredentialsRouter)
 

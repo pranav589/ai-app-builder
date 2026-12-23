@@ -15,6 +15,7 @@ import fs from "node:fs"
 import path from "node:path"
 
 import { ALL_CLIENT_DEPENDENCIES } from "@/lib/app-backend/clients"
+import { EXPO_GO_PACKAGES } from "@app/shared/app-project/native-catalog"
 import { withDependencies } from "@/lib/app-project/api-client"
 import { packageJson } from "@/lib/app-project/templates"
 import { scaffoldFiles } from "@app/shared/app-project/scaffold"
@@ -49,7 +50,10 @@ export class DeviceDepsMissingError extends Error {
  * which brings that copy's own `react` along -- two Reacts in one bundle, and a white screen on launch.
  */
 export function sharedDepsPackageJson(): string {
-  return withDependencies(packageJson("device-preview-shared-deps"), ALL_CLIENT_DEPENDENCIES)
+  const base = packageJson("device-preview-shared-deps")
+  // The packages Expo Go carries (shared/app-project/native-catalog.ts) are here too, so a project that adds one finds the real module.
+  const catalog = Object.fromEntries(Object.entries(EXPO_GO_PACKAGES).filter(([name]) => !(name in (JSON.parse(base).dependencies ?? {}))))
+  return withDependencies(base, { ...catalog, ...ALL_CLIENT_DEPENDENCIES })
 }
 
 function writeFile(file: string, content: string) {
