@@ -18,6 +18,7 @@ import { isPhoneMetroPath, proxyToMetro } from "../services/device/metro-proxy"
 import { encodeManifest, type DeviceManifestPlatform } from "../services/device/manifest"
 import { openPageHtml } from "../services/device/open-page"
 import { tendrilAppDownloadUrl } from "../services/device/tendril-app"
+import { getShellManifest as shellManifest } from "../services/device/tendril-shell"
 
 function parsePlatform(req: Request): DeviceManifestPlatform {
   const header = String(req.headers["expo-platform"] || req.headers["exponent-platform"] || "").toLowerCase()
@@ -104,6 +105,25 @@ export async function postDeviceBuild(req: Request, res: Response, next: NextFun
       return
     }
     res.json(result)
+  } catch (err) {
+    next(err)
+  }
+}
+
+/** The Tendril app's home screen, at an address that never changes. */
+export async function getShellManifest(req: Request, res: Response, next: NextFunction) {
+  try {
+    const manifest = await shellManifest()
+    if (!manifest) {
+      res.status(404).send("Not found.")
+      return
+    }
+    const { contentType, body } = encodeManifest(manifest, req.headers.accept)
+    res.setHeader("expo-protocol-version", "0")
+    res.setHeader("expo-sfv-version", "0")
+    res.setHeader("cache-control", "private, max-age=0")
+    res.setHeader("content-type", contentType)
+    res.send(body)
   } catch (err) {
     next(err)
   }

@@ -1,5 +1,5 @@
 // The Tendril app's own Android changes that a config plugin can make; the ones inside Expo's launcher are in patches/.
-const { withGradleProperties, withMainActivity } = require("expo/config-plugins")
+const { AndroidConfig, withAndroidManifest, withGradleProperties, withMainActivity } = require("expo/config-plugins")
 
 // One install holds every project, so a tapped notification becomes the link that opens the project it came from
 // (`project` in its data: the notifications module adds it), unless that one is already on screen.
@@ -53,9 +53,23 @@ module.exports = (config) => {
     c.modResults.contents = replaceOnce(code, "super.onCreate(null)", "intent?.let {\n      openItsProject(it)\n      deliverKeptTap(it)\n    }\n    super.onCreate(null)")
     return c
   })
-  // Compressed native code: the download is about half the size.
+  // Where the home screen is (the patched launcher opens it first), from app.json so the build decides it.
+  config = withAndroidManifest(config, (c) => {
+    AndroidConfig.Manifest.addMetaDataItemToMainApplication(AndroidConfig.Manifest.getMainApplicationOrThrow(c.modResults), "TENDRIL_SHELL_URL", c.extra.tendrilShellUrl)
+    return c
+  })
   return withGradleProperties(config, (c) => {
-    c.modResults = [...c.modResults.filter((p) => p.key !== "expo.useLegacyPackaging"), { type: "property", key: "expo.useLegacyPackaging", value: "true" }]
+    const set = {
+      // Compressed native code: the download is about half the size.
+      "expo.useLegacyPackaging": "true",
+      // With the whole native catalog the build outgrew the Expo worker: the Gradle daemon was killed mid-compile. One module at
+      // a time and a capped Kotlin daemon keep it inside the worker's memory; it only makes the build slower.
+      "org.gradle.parallel": "false",
+      "org.gradle.workers.max": "2",
+      "org.gradle.jvmargs": "-Xmx3g -XX:MaxMetaspaceSize=768m -XX:+HeapDumpOnOutOfMemoryError",
+      "kotlin.daemon.jvmargs": "-Xmx2g",
+    }
+    c.modResults = [...c.modResults.filter((p) => !(p.key in set)), ...Object.entries(set).map(([key, value]) => ({ type: "property", key, value }))]
     return c
   })
 }

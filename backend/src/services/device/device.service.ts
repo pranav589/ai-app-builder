@@ -2,7 +2,7 @@ import path from "node:path"
 import { and, eq } from "drizzle-orm"
 import { db, deviceBuilds, projects } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
-import { needsTendrilApp } from "@app/shared/app-project/prune"
+import { tendrilAppNeeded } from "@app/shared/app-project/prune"
 import { DEVICE_ROOT, DeviceDepsMissingError, syncExpoProject } from "./export"
 import { deviceLaneStatus, MetroPortBusyError, startDeviceLane, stopDeviceLane } from "./lane"
 import { cancelDeviceBuild, isDeviceBuildRunning, startDeviceBuild } from "./build"
@@ -173,7 +173,11 @@ setInterval(admitWaiting, 5000).unref()
 /** Nothing can run on a phone until a screen has been built: there are no app files to bundle before that. */
 const hasReadyScreen = (previewScreens: unknown) => readAppDoc(previewScreens).screens.some((s) => s.state === "ready")
 
-const opensInTendrilApp = (previewScreens: unknown) => needsTendrilApp(workspaceFromDoc(readAppDoc(previewScreens)).files)
+const tendrilAppFor = (previewScreens: unknown) => {
+  const { files, packages } = workspaceFromDoc(readAppDoc(previewScreens))
+  return tendrilAppNeeded(files, packages)
+}
+const opensInTendrilApp = (previewScreens: unknown) => tendrilAppFor(previewScreens) > 0
 
 /** The files a device export of the stored doc ships. */
 const storedFiles = (previewScreens: unknown) => withCurrentPlatform(workspaceFromDoc(readAppDoc(previewScreens))).files
@@ -187,7 +191,8 @@ const isStale = (projectId: string, build: { builtVersion: number | null }, proj
 function buildStoredProject(projectId: string, userId: string, project: { currentVersion: number; previewScreens: unknown }, platform: BuildPlatform) {
   // A running build read the files before this; it doesn't count (startDeviceBuild does nothing then).
   if (!isDeviceBuildRunning(projectId)) changedInPlace.delete(projectId)
-  return startDeviceBuild({ projectId, userId, currentVersion: project.currentVersion, platform, files: storedFiles(project.previewScreens) })
+  const files = storedFiles(project.previewScreens)
+  return startDeviceBuild({ projectId, userId, currentVersion: project.currentVersion, platform, files })
 }
 
 /** Projects this process already started a first build for (once is enough: after that the row exists). */
@@ -444,10 +449,10 @@ export async function getPublicDeviceManifest(projectId: string, platform: Devic
   const liveUrl = `${origin.ws}/api/device/${projectId}/live`
   const errorsUrl = `${origin.http}/api/device/${projectId}/errors`
   // There is no Tendril app for iPhone yet: Expo Go there runs what it can.
-  const tendrilApp = platform === "android" && opensInTendrilApp(project.previewScreens)
+  const tendrilApp = platform === "android" ? tendrilAppFor(project.previewScreens) : 0
   try {
     const { dir } = await livePreviewForPhone(projectId, origin)
-    const manifest = buildDevDeviceManifest({ projectDir: dir, platform, projectId, projectName: project.name, host: publicDeviceHost(reqHost), metroBase: metroBase(origin, projectId), liveUrl: `${liveUrl}?dev=1`, errorsUrl, needsTendrilApp: tendrilApp })
+    const manifest = buildDevDeviceManifest({ projectDir: dir, platform, projectId, projectName: project.name, host: publicDeviceHost(reqHost), metroBase: metroBase(origin, projectId), liveUrl: `${liveUrl}?dev=1`, errorsUrl, tendrilApp })
     return { manifest, live: true }
   } catch (e) {
     if (e instanceof LivePreviewUnavailableError) logTiming(projectId, "device-live unavailable", 0, "serving the last build")
@@ -460,7 +465,7 @@ export async function getPublicDeviceManifest(projectId: string, platform: Devic
   // so a phone opening mid-build gets the last good app instead of "not found".
   const servable = build?.status === "ready" || build?.status === "building"
   if (!build || !servable || !build.s3Prefix || build.platform !== platform) return null
-  const manifest = await buildDeviceManifest({ s3Prefix: build.s3Prefix, platform, projectId: project.id, projectName: project.name, liveUrl, errorsUrl, needsTendrilApp: tendrilApp })
+  const manifest = await buildDeviceManifest({ s3Prefix: build.s3Prefix, platform, projectId: project.id, projectName: project.name, liveUrl, errorsUrl, tendrilApp })
   return manifest && { manifest, live: false }
 }
 

@@ -509,6 +509,10 @@ To release a new Tendril app: raise `TENDRIL_APP.version`, run `npm run tendril-
 on Expo, from `.device/tendril-app`), download the APK, then `npm run tendril-app -- --upload <apk>`, and deploy the
 server last.
 
+Since version 3 the app's home screen is a JavaScript app, the **shell** (`backend/tendril-shell/`: recent projects, QR scanner with `expo-camera`, settings). `npm run tendril-app -- --publish-shell` exports it and stores it (`services/device/tendril-shell.ts`, upload code shared with project builds in `build.ts`), and `GET /api/device/tendril-shell/manifest` serves it, so changing it needs no new APK. The app opens it on every start: the patched launcher's native home (`TendrilHome` in `patches/`) loads the address in the `TENDRIL_SHELL_URL` manifest entry (set from `extra.tendrilShellUrl` in `app.json` by `plugin.js`; `TENDRIL_SHELL_URL` in the environment picks another server), and is what stays when it can't be reached (scan, recent projects). The shell reaches the native side only through the local module `TendrilHost` (`backend/tendril-app/modules/tendril-host/`: `open(url)`, `goHome()`, `recentApps()`, `clearRecentApps()`). In a project, the back button returns to the shell once the router has nowhere left to go back to (`live-entry.ts`).
+
+Since version 2 the Tendril app also carries the whole native catalog (`EXPO_GO_PACKAGES`, `shared/app-project/native-catalog.ts`) except `@shopify/react-native-skia` (its C++ build ran Expo's worker out of memory, so a project using it shows the stand-in in the Tendril app and runs for real in Expo Go), plus the config plugins in `CATALOG_PLUGINS`, so a package that runs in Expo Go runs here too. `tendrilAppNeeded(files, packages)` (`prune.ts`) gives the oldest Tendril app a project can run on, and it goes into the manifest as `extra.tendrilApp`: 1 for the app as it was, `CATALOG_SINCE` (2) when the project uses a catalog package. A phone with an older app gets the update message. The APK can live in a bucket of its own (`RELEASES_*` in `.env`, `putRelease` and `signedReleaseUrl` in `services/storage.ts`) because the app now outgrows the 50 MB an object may be on Supabase.
+
 **Files involved**:
 
 | File | Role |
@@ -973,10 +977,6 @@ flowchart TD
 
 ---
 
-## 16. Model usage metering
-
-**What it does**: records what every AI call cost, so spend can be looked at per project, per run, per build step and per screen.
-
 ## 15b. Installing npm packages in generated apps
 
 Generated apps may import `ALLOWED_PACKAGES` (`shared/app-project/project.ts`) and any npm package the project has added.
@@ -1012,6 +1012,10 @@ into the cache, `@types` second (`packages/location.ts` `typeLookup`), and its s
   the QR dialog shows the QR with a note that those packages won't work there. One that Expo Go carries (`runtime: "expo-go"`) runs for real on the phone and needs no note. A store build (Publish) installs the real package from `package.json`.
 
 Curated native packages (camera, video, maps) are different: they are in the template and pruned like the other `OPTIONAL_PACKAGES`, so they need no install.
+
+## 16. Model usage metering
+
+**What it does**: records what every AI call cost, so spend can be looked at per project, per run, per build step and per screen.
 
 **How it works**: every model call that succeeds writes one row to `llm_usage`: input, output, cached and reasoning tokens, the cost the AI gateway reports (in INR, with its input and output parts), the agent's name, the model and the latency. The agents SDK drops the gateway's `cost` field, so the code reads the raw usage itself, from the reply for non-streaming calls and from the last stream chunk for streaming ones. Which run, project, step and screen a call belongs to is carried in an `AsyncLocalStorage` context (`withUsageContext`), so the adapters that make the calls never need those ids passed in, and parallel screens each keep their own. Recording is fire-and-forget and never throws, so metering can't slow or fail a build; a call that errors returns no usage and is not recorded. The table has no foreign keys, so history outlives a deleted project, and per-run views group by `run_id` because finished `agent_runs` rows are pruned after two days.
 

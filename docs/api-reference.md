@@ -946,6 +946,9 @@ Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/l
 ### `GET /api/device/[projectId]/open`
 **Public, unauthenticated.** The HTML page an Android phone's camera opens for an app Expo Go can't run: **Open in Tendril** (an `intent:` link to the manifest above) and **Get the Tendril app**. A phone without the Tendril app comes back with `?missing=1`, which says to get it first. An iPhone is told it needs an Android phone. `404` (plain text) for an unknown project.
 
+### `GET /api/device/tendril-shell/manifest`
+**Public, unauthenticated.** The manifest of the Tendril app's home screen (an Expo Router app from `backend/tendril-shell/`, published with `npm run tendril-app -- --publish-shell`): the same Expo Updates manifest a project gets, for Android, with no live-preview or error-report addresses. The installed app opens it on every start. `404` before the first publish.
+
 ### `GET /api/device/tendril-app`
 **Public, unauthenticated.** `302` to a one-hour signed link to the current Tendril app (APK). The address never changes; the file is uploaded with `npm run tendril-app -- --upload <apk>`.
 

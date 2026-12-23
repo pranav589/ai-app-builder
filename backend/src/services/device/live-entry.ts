@@ -21,7 +21,7 @@ export const DEVICE_ERRORS = "device-errors.js"
 export const liveEntrySource = `import Constants from "expo-constants"
 import { isRunningInExpoGo, registerRootComponent, requireOptionalNativeModule } from "expo"
 import { createElement } from "react"
-import { Alert, AppState, DevSettings, Dimensions, PixelRatio, Platform, Text, View } from "react-native"
+import { Alert, AppState, BackHandler, DevSettings, Dimensions, PixelRatio, Platform, Text, View } from "react-native"
 import { initialWindowMetrics } from "react-native-safe-area-context"
 // First, so the handlers are in place before the app's own code runs.
 import "./${DEVICE_ERRORS}"
@@ -39,6 +39,16 @@ if (needed && (inExpoGo || tooOld)) {
     createElement(View, { style: { flex: 1, justifyContent: "center", padding: 32, gap: 12, backgroundColor: "#ffffff" } }, createElement(Text, { style: { fontSize: 22, fontWeight: "600", color: "#1c1c1c" } }, title), createElement(Text, { style: { fontSize: 16, lineHeight: 24, color: "#5f5e5b" } }, body))
   )
 } else require("expo-router/entry")
+
+// In the Tendril app the back button leaves a project for the home screen once the router has nowhere left to go back to:
+// the router's own listener is registered later, so it is asked first. The home screen is where back exits.
+const tendrilHost = requireOptionalNativeModule("TendrilHost")
+if (tendrilHost && Constants.expoConfig?.extra?.deviceProject !== "tendril-shell") {
+  BackHandler.addEventListener("hardwareBackPress", () => {
+    tendrilHost.goHome()
+    return true
+  })
+}
 
 const live = Constants.expoConfig?.extra?.deviceLive
 // The newest build this app contains or has already announced. Sent on every connect, so the server can answer with one

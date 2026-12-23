@@ -57,4 +57,7 @@ export const EXPO_GO_PACKAGES: Record<string, string> = {
  * The catalog packages that also run in the web preview, from their own web build (react-native-web). The browser has no
  * native code, so every other one shows a placeholder there. Kept short on purpose: a package listed here must really work.
  */
+/** The Tendril app that first carried the catalog; an older one shows a stand-in for those packages. */
+export const CATALOG_SINCE = 2
+
 export const WEB_PACKAGES = ["react-native-svg"]

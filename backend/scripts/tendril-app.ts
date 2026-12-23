@@ -2,6 +2,7 @@
 //   npm run tendril-app                     writes the Expo project to .device/tendril-app (or --out <dir>) and installs it
 //   npm run tendril-app -- --build          also builds it on Expo, in the tendril-app organization (needs the eas CLI, signed in)
 //   npm run tendril-app -- --upload <apk>   makes a build the one people download (raise TENDRIL_APP.version first)
+//   npm run tendril-app -- --publish-shell  makes tendril-shell/ the home screen of every installed Tendril app (no new APK)
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
@@ -9,7 +10,8 @@ import { parseArgs } from "node:util"
 
 import { DEVICE_ROOT } from "@/lib/device/export"
 import { TENDRIL_APP, tendrilAppConfig, tendrilAppKey } from "@/lib/device/tendril-app"
-import { putObject } from "@/lib/storage"
+import { putRelease } from "@/lib/storage"
+import { publishShell } from "@/lib/device/tendril-shell"
 
 const SOURCE_DIR = path.resolve(process.cwd(), "tendril-app")
 
@@ -20,7 +22,7 @@ function generate(dir: string) {
   fs.cpSync(SOURCE_DIR, dir, { recursive: true })
   for (const [file, content] of Object.entries(tendrilAppConfig())) fs.writeFileSync(path.join(dir, file), content)
   execFileSync("npm", ["install"], { cwd: dir, stdio: "inherit", shell: process.platform === "win32" })
-  console.log(`\nTendril app ${TENDRIL_APP.version} is in ${dir}`)
+  console.log(`\nTendril app ${TENDRIL_APP.version} is in ${dir}\nIts home screen is loaded from ${JSON.parse(fs.readFileSync(path.join(dir, "app.json"), "utf8")).expo.extra.tendrilShellUrl}`)
 }
 
 function build(dir: string) {
@@ -30,13 +32,14 @@ function build(dir: string) {
 }
 
 async function upload(apk: string) {
-  await putObject(tendrilAppKey(), fs.readFileSync(apk), "application/vnd.android.package-archive")
+  await putRelease(tendrilAppKey(), fs.readFileSync(apk), "application/vnd.android.package-archive")
   console.log(`Uploaded as ${tendrilAppKey()}; GET /api/device/tendril-app serves it.`)
 }
 
-const { values } = parseArgs({ options: { out: { type: "string" }, build: { type: "boolean" }, upload: { type: "string" } } })
+const { values } = parseArgs({ options: { out: { type: "string" }, build: { type: "boolean" }, upload: { type: "string" }, "publish-shell": { type: "boolean" } } })
 try {
   if (values.upload) await upload(values.upload)
+  else if (values["publish-shell"]) console.log(`Published the home screen at ${await publishShell()}; GET /api/device/tendril-shell/manifest serves it.`)
   else {
     const dir = path.resolve(values.out ?? path.join(DEVICE_ROOT, "tendril-app"))
     generate(dir)

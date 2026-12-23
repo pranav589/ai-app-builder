@@ -23,7 +23,7 @@
 import { ANIMATION_MODULE, ANIMATION_PACKAGES, ANIMATION_PATH } from "@app/shared/animation/catalog"
 import { NOTIFICATIONS_MODULE, NOTIFICATIONS_PATH, PUSH_MODULE, PUSH_PATH } from "./notifications"
 import { ALLOWED_PACKAGES, importsOf, isCodeFile, packageRoot, type ProjectFiles } from "./project"
-import { EXPO_GO_PACKAGES } from "./native-catalog"
+import { CATALOG_SINCE, EXPO_GO_PACKAGES } from "./native-catalog"
 
 /**
  * Packages generated screens opt into individually, each tied to one capability. `version` is what a new use adds.
@@ -158,6 +158,13 @@ export function usedPackageRoots(files: ProjectFiles): Set<string> {
 export function needsTendrilApp(files: ProjectFiles): boolean {
   // Expo Go has expo-notifications, but on Android it can't receive a push.
   return usesModule(files, PUSH_MODULE) || [...usedPackageRoots(files)].some((name) => OPTIONAL_PACKAGES[name]?.needsTendrilApp)
+}
+
+/** The oldest Tendril app that can run the project, or 0 when it opens in Expo Go. */
+export function tendrilAppNeeded(files: ProjectFiles, packages: Record<string, string> = {}): number {
+  if (!needsTendrilApp(files)) return 0
+  // addedImports leaves out what every Tendril app has, so a catalog package that remains needs the newer one.
+  return addedImports(files, packages).some(({ name }) => name in EXPO_GO_PACKAGES) ? CATALOG_SINCE : 1
 }
 
 type PackageJsonShape = { dependencies?: Record<string, string>; [key: string]: unknown }

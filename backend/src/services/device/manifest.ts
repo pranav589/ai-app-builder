@@ -64,11 +64,11 @@ function expoClientOf(appJsonText: string): ExpoClient {
  * The fields both manifests share. Expo Go hands expoClient to the running app as
  * Constants.expoConfig, so `deviceLive` tells the device entry (live-entry.ts) where to listen and which build it is, and `deviceErrors`
  * where to report uncaught errors. `deviceProject` marks the project's notifications, so a tap opens it; `tendrilApp` is the
- * oldest Tendril app that can run it, for an app Expo Go can't.
+ * oldest Tendril app that can run it (0 for Expo Go).
  * The scope key is stable across rebuilds, so Expo Go's "recently opened" list treats repeat
  * builds as the same app rather than creating a new entry each time.
  */
-function manifestBase(expoClient: ExpoClient, opts: { projectId: string; projectName: string; liveUrl: string; errorsUrl: string; needsTendrilApp: boolean }, build?: string) {
+function manifestBase(expoClient: ExpoClient, opts: { projectId: string; projectName: string; liveUrl: string; errorsUrl: string; tendrilApp: number }, build?: string) {
   return {
     id: randomUUID(),
     createdAt: new Date().toISOString(),
@@ -82,7 +82,7 @@ function manifestBase(expoClient: ExpoClient, opts: { projectId: string; project
         deviceErrors: { url: opts.errorsUrl },
         deviceProject: opts.projectId,
         // Push tokens made in the Tendril app belong to its Expo project, not the creator's.
-        ...(opts.needsTendrilApp && { tendrilApp: TENDRIL_APP.version, eas: { projectId: TENDRIL_APP.expoProjectId } }),
+        ...(opts.tendrilApp > 0 && { tendrilApp: opts.tendrilApp, eas: { projectId: TENDRIL_APP.expoProjectId } }),
       },
     },
     scopeKey: `@anonymous/${expoClient.slug ?? slugify(opts.projectName)}-${opts.projectId}`,
@@ -99,7 +99,7 @@ export async function buildDeviceManifest(opts: {
   liveUrl: string
   /** Where the phone reports uncaught errors (POST /api/device/:projectId/errors). */
   errorsUrl: string
-  needsTendrilApp: boolean
+  tendrilApp: number
 }): Promise<object | null> {
   const { s3Prefix, platform } = opts
 
@@ -190,7 +190,7 @@ export function buildDevDeviceManifest(opts: {
   metroBase: string
   liveUrl: string
   errorsUrl: string
-  needsTendrilApp: boolean
+  tendrilApp: number
 }): object {
   const { projectDir, platform, projectId, host, metroBase } = opts
   const client = expoClientOf(fs.readFileSync(path.join(projectDir, "app.json"), "utf8"))

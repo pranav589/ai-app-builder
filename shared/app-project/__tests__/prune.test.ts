@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { addedImports, needsTendrilApp, pruneProject, usedPackageRoots } from "../prune"
+import { addedImports, needsTendrilApp, pruneProject, tendrilAppNeeded, usedPackageRoots } from "../prune"
 
 const BASE_PACKAGE_JSON = JSON.stringify(
   {
@@ -51,6 +51,17 @@ describe("needsTendrilApp", () => {
   it("is only for an app using something Expo Go can't run", () => {
     expect(needsTendrilApp({ "app/home.tsx": `import * as Notifications from "expo-notifications"\n` })).toBe(false)
     expect(needsTendrilApp({ "app/home.tsx": `import { useAudioPlayer } from "expo-audio"\n` })).toBe(true)
+  })
+})
+
+describe("tendrilAppNeeded", () => {
+  const audio = `import { useAudioPlayer } from "expo-audio"\nimport Contacts from "expo-contacts"\n`
+  it("is 0 for an app Expo Go runs, whatever it imports", () => {
+    expect(tendrilAppNeeded({ "app/home.tsx": `import * as Contacts from "expo-contacts"\n` }, { "expo-contacts": "~58.0.7" })).toBe(0)
+  })
+  it("is 1 for the Tendril app as it was, and 2 once the app uses a catalog package it first carried", () => {
+    expect(tendrilAppNeeded({ "app/home.tsx": `import { useAudioPlayer } from "expo-audio"\n` })).toBe(1)
+    expect(tendrilAppNeeded({ "app/home.tsx": audio }, { "expo-contacts": "~58.0.7" })).toBe(2)
   })
 })
 

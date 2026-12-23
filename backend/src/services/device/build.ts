@@ -113,7 +113,7 @@ async function waitForHeadroom(isCurrent: () => boolean) {
   while (!hasHeadroom() && isCurrent() && Date.now() - t0 < HEADROOM_WAIT_MS) await new Promise((r) => setTimeout(r, HEADROOM_POLL_MS))
 }
 
-function runExportCli(cwd: string, outDir: string, platform: BuildPlatform, run: Run): Promise<void> {
+export function runExportCli(cwd: string, outDir: string, platform: BuildPlatform, run: Run = {}): Promise<void> {
   return new Promise((resolve, reject) => {
     const env = expoChildEnv() // no CI: it would change how Expo builds
     // Run expo's CLI through node directly: skips `npx`'s package lookup on every build, and with
@@ -179,6 +179,47 @@ export async function startDeviceBuild(opts: {
   })
 }
 
+type Uploads = { hashes: Record<string, string>; locations: Record<string, string> }
+
+/**
+ * Uploads an `expo export` (and the project's app.json) under `s3Prefix`, sending only what differs from `prev`.
+ * The Expo Updates protocol requires each asset's (and the bundle's) base64url SHA-256 hash for integrity verification;
+ * Expo Go silently drops an asset it can't verify rather than erroring, which looked like "icons just don't show up" with
+ * this omitted. Computed once here (the bytes are already in hand for upload) and stored alongside instead of re-hashing
+ * on every manifest request.
+ */
+export async function uploadExport(outDir: string, projectDir: string, s3Prefix: string, prev: Uploads = { hashes: {}, locations: {} }) {
+  const hashes: Record<string, string> = {}
+  // Where each file is stored: under this build's prefix, or (unchanged) wherever an earlier build put it.
+  const locations: Record<string, string> = {}
+  let reused = 0
+  await mapConcurrent(listFilesRecursive(outDir), UPLOAD_CONCURRENCY, async (rel) => {
+    const relKey = rel.split(path.sep).join("/")
+    const buf = await fs.promises.readFile(path.join(outDir, rel))
+    hashes[relKey] = createHash("sha256").update(buf).digest("base64url")
+    // The manifest route reads metadata.json from this build's own prefix.
+    if (relKey !== "metadata.json" && prev.hashes[relKey] === hashes[relKey] && prev.locations[relKey]) {
+      locations[relKey] = prev.locations[relKey]
+      reused++
+      return
+    }
+    locations[relKey] = s3Prefix + relKey
+    // The JS bundle is the bulk of the upload and compresses several-fold; the hash above stays
+    // over the raw bytes since that is what the phone checks after decoding Content-Encoding.
+    if (path.extname(rel) === ".js") await putObject(s3Prefix + relKey, await gzipAsync(buf), contentTypeFor(rel), "gzip")
+    else await putObject(s3Prefix + relKey, buf, contentTypeFor(rel))
+  })
+  // app.json isn't part of `expo export`'s own output (only the bundle/assets/metadata are),
+  // but the manifest route needs it for extra.expoClient -- upload it alongside under the
+  // same prefix instead of duplicating app config into Postgres.
+  await putObject(s3Prefix + "app.json", fs.readFileSync(path.join(projectDir, "app.json")), "application/json")
+  await Promise.all([
+    putObject(s3Prefix + "hashes.json", Buffer.from(JSON.stringify(hashes)), "application/json"),
+    putObject(s3Prefix + "locations.json", Buffer.from(JSON.stringify(locations)), "application/json"),
+  ])
+  return { hashes, reused }
+}
+
 /**
  * Where the previous build of this project put each file, with its hash, so
  * this build re-uploads only what changed (usually just the JS bundle; fonts
@@ -186,7 +227,7 @@ export async function startDeviceBuild(opts: {
  * those objects stay valid; a cleanup added later must keep every key a newer
  * build's locations.json still points to.
  */
-async function previousUploads(projectId: string): Promise<{ hashes: Record<string, string>; locations: Record<string, string> }> {
+async function previousUploads(projectId: string): Promise<Uploads> {
   const [row] = await db.select({ s3Prefix: deviceBuilds.s3Prefix }).from(deviceBuilds).where(eq(deviceBuilds.projectId, projectId)).limit(1)
   const prefix = row?.s3Prefix
   if (!prefix) return { hashes: {}, locations: {} }
@@ -218,39 +259,7 @@ async function runBuild(projectId: string, files: FileMap, currentVersion: numbe
     const prev = await prevP
 
     const s3Prefix = `device/${projectId}/${buildId}/` // buildIdOf (manifest.ts) reads the id back
-    // The Expo Updates protocol requires each asset's (and the bundle's) base64url SHA-256 hash
-    // for integrity verification; Expo Go silently drops an asset it can't verify rather than
-    // erroring, which looked like "icons just don't show up" with this omitted. Computed once
-    // here (the bytes are already in hand for upload) and stored alongside instead of re-hashing
-    // on every manifest request.
-    const hashes: Record<string, string> = {}
-    // Where each file is stored: under this build's prefix, or (unchanged) wherever an earlier build put it.
-    const locations: Record<string, string> = {}
-    let reused = 0
-    await mapConcurrent(listFilesRecursive(outDir), UPLOAD_CONCURRENCY, async (rel) => {
-      const relKey = rel.split(path.sep).join("/")
-      const buf = await fs.promises.readFile(path.join(outDir, rel))
-      hashes[relKey] = createHash("sha256").update(buf).digest("base64url")
-      // The manifest route reads metadata.json from this build's own prefix.
-      if (relKey !== "metadata.json" && prev.hashes[relKey] === hashes[relKey] && prev.locations[relKey]) {
-        locations[relKey] = prev.locations[relKey]
-        reused++
-        return
-      }
-      locations[relKey] = s3Prefix + relKey
-      // The JS bundle is the bulk of the upload and compresses several-fold; the hash above stays
-      // over the raw bytes since that is what the phone checks after decoding Content-Encoding.
-      if (path.extname(rel) === ".js") await putObject(s3Prefix + relKey, await gzipAsync(buf), contentTypeFor(rel), "gzip")
-      else await putObject(s3Prefix + relKey, buf, contentTypeFor(rel))
-    })
-    // app.json isn't part of `expo export`'s own output (only the bundle/assets/metadata are),
-    // but the manifest route needs it for extra.expoClient -- upload it alongside under the
-    // same prefix instead of duplicating app config into Postgres.
-    await putObject(s3Prefix + "app.json", fs.readFileSync(path.join(projectDir, "app.json")), "application/json")
-    await Promise.all([
-      putObject(s3Prefix + "hashes.json", Buffer.from(JSON.stringify(hashes)), "application/json"),
-      putObject(s3Prefix + "locations.json", Buffer.from(JSON.stringify(locations)), "application/json"),
-    ])
+    const { hashes, reused } = await uploadExport(outDir, projectDir, s3Prefix, prev)
     logTiming(projectId, `device-build ${platform}`, Date.now() - t0, `prepare=${tPrepared - t0}ms export=${tExported - tPrepared}ms upload=${Date.now() - tExported}ms reused=${reused}/${Object.keys(hashes).length}`)
 
     if (runs.get(projectId) !== run) return

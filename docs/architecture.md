@@ -301,6 +301,8 @@ Key properties of this flow:
   - **Its versions come from that same list** (`services/device/tendril-app.ts`, `backend/scripts/tendril-app.ts`), so the native side
     matches what projects are bundled with. A native change or an Expo upgrade means raising `TENDRIL_APP.version`, building and
     uploading the app, and only then deploying the server, which asks phones for that version.
+  - **It carries the native catalog too** (`EXPO_GO_PACKAGES`, since version 2), so catalog packages run for real there. The manifest asks for the oldest app that has what the project uses (`tendrilAppNeeded`: 1, or 2 with a catalog package). The APK is stored through `RELEASES_*` when set, a bucket separate from the app files, since Supabase objects stop at 50 MB.
+  - **Its home screen is a JavaScript app too** (version 3): `backend/tendril-shell/` is exported and stored like a project but at a fixed address (`/api/device/tendril-shell/manifest`), and the patched launcher opens it on every start, so scanner, history and settings change without a new APK. It talks to the native side only through the small `TendrilHost` module. The old native home stays as the fallback when the address can't be reached.
   - **The QR code is a web page** (`GET /api/device/:id/open`), so one scan works whether or not the app is installed.
   - **Wrong or old app**: the manifest carries the version needed, and the device entry shows a message instead of loading code whose native
     parts are missing.
@@ -724,13 +726,13 @@ writing a plain Expo app would:
   `package.json` by default (`lib/app-project/templates.ts` `packageJson()`), since local state
   always needs it.
 
-**Relations, uniqueness, derived values, queries.** A data-model field can be `type: "relation"` (`to`: the
-collection whose record id it holds; `onDelete`: `cascade`, `setNull` (default) or `restrict`). In the database
 **Added npm packages.** Beyond `ALLOWED_PACKAGES`, a project can add npm packages (`AppDoc.packages`, exact versions). They are installed once into a shared cache
 (`.device/_pkgs`, `--ignore-scripts`, no shell), checked by the same gates through `paths` into that cache, pre-bundled with esbuild for the web preview, the render checks
 and the phone (`_packages/<spec>.js`, resolved by one fixed Metro resolver), and kept in `package.json` by `pruneProject` for as long as a file imports them. A package with
 native code can't run in any preview app: such an app has no phone preview, but its store build installs the package. See `docs/codebase-walkthrough.md` section 15b.
 
+**Relations, uniqueness, derived values, queries.** A data-model field can be `type: "relation"` (`to`: the
+collection whose record id it holds; `onDelete`: `cascade`, `setNull` (default) or `restrict`). In the database
 that is a real foreign key (added `NOT VALID`, so rows from before it existed can't block it; every new write
 is checked), tables are created parents-first and seeded parents-first, and a collection may declare `unique`
 sets (a unique index, e.g. `[["post", "ownerId"]]` so a person likes a post once). Declared `derived` fields
