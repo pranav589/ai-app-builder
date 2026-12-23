@@ -11,7 +11,6 @@ import type { FileMap } from "@app/shared/verify/types"
 import { runExportCli, uploadExport } from "./build"
 import { DEVICE_ROOT, exportExpoProject } from "./export"
 import { buildDeviceManifest } from "./manifest"
-import { TENDRIL_APP } from "./tendril-app"
 
 export const SHELL_PROJECT = "tendril-shell"
 const SHELL_DIR = path.resolve(process.cwd(), "tendril-shell")
@@ -31,6 +30,12 @@ function sourceFiles(dir: string, rel = ""): FileMap {
 }
 
 /** The shell as an Expo project: its sources plus the package.json, app.json and tsconfig every project has. */
+/**
+ * The oldest Tendril app the home screen runs on (it needs TendrilHost and the patched launcher). Older apps show the update
+ * screen instead, so raise it only for something the home screen cannot do without: newer features check for themselves.
+ */
+const SHELL_NEEDS_APP = 3
+
 export function shellFiles(): FileMap {
   return {
     ...sourceFiles(SHELL_DIR),
@@ -62,7 +67,7 @@ export async function publishShell(): Promise<string> {
 export async function getShellManifest(): Promise<object | null> {
   const latest = await getObjectJson<{ prefix: string }>(LATEST_KEY)
   if (!latest) return null
-  const manifest = await buildDeviceManifest({ s3Prefix: latest.prefix, platform: "android", projectId: SHELL_PROJECT, projectName: "Tendril", liveUrl: "", errorsUrl: "", tendrilApp: TENDRIL_APP.version })
+  const manifest = await buildDeviceManifest({ s3Prefix: latest.prefix, platform: "android", projectId: SHELL_PROJECT, projectName: "Tendril", liveUrl: "", errorsUrl: "", tendrilApp: SHELL_NEEDS_APP })
   if (!manifest) return null
   // There is no live preview or error list behind the shell: leaving these out keeps its entry from connecting to an empty address.
   const { expoClient } = (manifest as { extra: { expoClient: { extra: Record<string, unknown> } } }).extra

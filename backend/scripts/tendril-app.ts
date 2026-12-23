@@ -4,12 +4,13 @@
 //   npm run tendril-app -- --upload <apk>   makes a build the one people download (raise TENDRIL_APP.version first)
 //   npm run tendril-app -- --publish-shell  makes tendril-shell/ the home screen of every installed Tendril app (no new APK)
 import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { parseArgs } from "node:util"
 
 import { DEVICE_ROOT } from "@/lib/device/export"
-import { TENDRIL_APP, tendrilAppConfig, tendrilAppKey } from "@/lib/device/tendril-app"
+import { TENDRIL_APP, tendrilAppConfig, tendrilAppKey, tendrilAppMetaKey } from "@/lib/device/tendril-app"
 import { putRelease } from "@/lib/storage"
 import { publishShell } from "@/lib/device/tendril-shell"
 
@@ -32,8 +33,10 @@ function build(dir: string) {
 }
 
 async function upload(apk: string) {
-  await putRelease(tendrilAppKey(), fs.readFileSync(apk), "application/vnd.android.package-archive")
-  console.log(`Uploaded as ${tendrilAppKey()}; GET /api/device/tendril-app serves it.`)
+  const bytes = fs.readFileSync(apk)
+  await putRelease(tendrilAppKey(), bytes, "application/vnd.android.package-archive")
+  await putRelease(tendrilAppMetaKey(), Buffer.from(JSON.stringify({ sha256: createHash("sha256").update(bytes).digest("hex") })), "application/json")
+  console.log(`Uploaded as ${tendrilAppKey()}; GET /api/device/tendril-app serves it, and /latest tells installed apps to update.`)
 }
 
 const { values } = parseArgs({ options: { out: { type: "string" }, build: { type: "boolean" }, upload: { type: "string" }, "publish-shell": { type: "boolean" } } })

@@ -55,6 +55,8 @@ module.exports = (config) => {
   })
   // Where the home screen is (the patched launcher opens it first), from app.json so the build decides it.
   config = withAndroidManifest(config, (c) => {
+    // The app updates itself (TendrilHost.installUpdate); Android also keeps a per-app switch the person turns on.
+    AndroidConfig.Permissions.ensurePermission(c.modResults, "android.permission.REQUEST_INSTALL_PACKAGES")
     AndroidConfig.Manifest.addMetaDataItemToMainApplication(AndroidConfig.Manifest.getMainApplicationOrThrow(c.modResults), "TENDRIL_SHELL_URL", c.extra.tendrilShellUrl)
     return c
   })

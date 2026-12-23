@@ -303,6 +303,7 @@ Key properties of this flow:
     uploading the app, and only then deploying the server, which asks phones for that version.
   - **It carries the native catalog too** (`EXPO_GO_PACKAGES`, since version 2), so catalog packages run for real there. The manifest asks for the oldest app that has what the project uses (`tendrilAppNeeded`: 1, or 2 with a catalog package). The APK is stored through `RELEASES_*` when set, a bucket separate from the app files, since Supabase objects stop at 50 MB.
   - **Its home screen is a JavaScript app too** (version 3): `backend/tendril-shell/` is exported and stored like a project but at a fixed address (`/api/device/tendril-shell/manifest`), and the patched launcher opens it on every start, so scanner, history and settings change without a new APK. It talks to the native side only through the small `TendrilHost` module. The old native home stays as the fallback when the address can't be reached.
+  - **It updates itself** (version 4): the shell asks `/api/device/tendril-app/latest` and `TendrilHost.installUpdate` downloads the APK, checks its SHA-256 and passes it to Android's `PackageInstaller`; the person confirms once. Apps older than 4 are reinstalled from the link in the QR dialog.
   - **The QR code is a web page** (`GET /api/device/:id/open`), so one scan works whether or not the app is installed.
   - **Wrong or old app**: the manifest carries the version needed, and the device entry shows a message instead of loading code whose native
     parts are missing.

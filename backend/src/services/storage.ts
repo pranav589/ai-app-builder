@@ -65,6 +65,17 @@ export async function putRelease(key: string, body: Buffer, contentType: string)
   await releases.s3.send(new PutObjectCommand({ Bucket: releases.Bucket, Key: key, Body: body, ContentType: contentType }));
 }
 
+/** A file in the releases bucket, or null when there is none. */
+export async function getRelease(key: string): Promise<Buffer | null> {
+  try {
+    const out = await releases.s3.send(new GetObjectCommand({ Bucket: releases.Bucket, Key: key }));
+    return Buffer.from(await out.Body!.transformToByteArray());
+  } catch (err) {
+    if ((err as { name?: string }).name === "NoSuchKey") return null;
+    throw err;
+  }
+}
+
 export function signedReleaseUrl(key: string, expiresInSeconds = 3600) {
   return getSignedUrl(releases.s3, new GetObjectCommand({ Bucket: releases.Bucket, Key: key }), { expiresIn: expiresInSeconds });
 }

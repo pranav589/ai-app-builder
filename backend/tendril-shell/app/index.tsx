@@ -3,6 +3,7 @@ import { useCallback, useState } from "react"
 import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 
+import { UpdateCard } from "@/components/update-card"
 import { host, type Recent } from "@/lib/host"
 import { useColors } from "@/lib/theme"
 
@@ -49,6 +50,7 @@ export default function Home() {
         </Pressable>
       </View>
       <Text style={[styles.hint, { color: colors.muted }]}>In Tendril, open your project and choose Open on your phone. Then scan the QR code.</Text>
+      <UpdateCard />
       <Pressable accessibilityRole="button" onPress={() => router.push("/scan")} style={[styles.scan, { backgroundColor: colors.accent }]}>
         <Text style={[styles.scanLabel, { color: colors.onAccent }]}>Scan QR code</Text>
       </Pressable>

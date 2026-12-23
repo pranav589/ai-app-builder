@@ -8,6 +8,11 @@ type Host = {
   goHome(): Promise<void>
   recentApps(): Recent[]
   clearRecentApps(): void
+  shellUrl(): string | null
+  canInstallUpdates(): boolean
+  openInstallSettings(): void
+  installUpdate(url: string, sha256: string): Promise<void>
+  addListener(event: "updateFailed", listener: (e: { message: string }) => void): { remove(): void }
 }
 
 /** Missing in Expo Go, where the shell can be looked at but nothing opens. */

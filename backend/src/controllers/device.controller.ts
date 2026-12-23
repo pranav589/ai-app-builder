@@ -17,7 +17,7 @@ import { logTiming } from "@/lib/timing"
 import { isPhoneMetroPath, proxyToMetro } from "../services/device/metro-proxy"
 import { encodeManifest, type DeviceManifestPlatform } from "../services/device/manifest"
 import { openPageHtml } from "../services/device/open-page"
-import { tendrilAppDownloadUrl } from "../services/device/tendril-app"
+import { tendrilAppDownloadUrl, tendrilAppLatest } from "../services/device/tendril-app"
 import { getShellManifest as shellManifest } from "../services/device/tendril-shell"
 
 function parsePlatform(req: Request): DeviceManifestPlatform {
@@ -171,6 +171,21 @@ export async function getTendrilApp(_req: Request, res: Response, next: NextFunc
   try {
     res.setHeader("cache-control", "no-store")
     res.redirect(await tendrilAppDownloadUrl())
+  } catch (err) {
+    next(err)
+  }
+}
+
+/** What an installed Tendril app downloads to update itself. */
+export async function getTendrilAppLatest(_req: Request, res: Response, next: NextFunction) {
+  try {
+    res.setHeader("cache-control", "no-store")
+    const latest = await tendrilAppLatest()
+    if (!latest) {
+      res.status(404).json({ error: "No Tendril app build is uploaded for this version yet." })
+      return
+    }
+    res.json(latest)
   } catch (err) {
     next(err)
   }

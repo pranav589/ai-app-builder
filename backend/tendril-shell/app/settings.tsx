@@ -4,6 +4,7 @@ import { useRouter } from "expo-router"
 import { Alert, Pressable, StyleSheet, Text, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 
+import { UpdateCard } from "@/components/update-card"
 import { host } from "@/lib/host"
 import { useColors } from "@/lib/theme"
 
@@ -35,6 +36,7 @@ export default function Settings() {
         <Text style={[styles.label, { color: colors.muted }]}>Home screen</Text>
         <Text style={[styles.value, { color: colors.text }]}>{Constants.expoConfig?.version ?? "-"}</Text>
       </View>
+      <UpdateCard always />
       <Pressable accessibilityRole="button" onPress={clearHistory} style={[styles.card, { backgroundColor: colors.card }]}>
         <Text style={[styles.value, { color: colors.text }]}>Clear recent projects</Text>
       </Pressable>

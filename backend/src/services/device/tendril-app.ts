@@ -3,7 +3,7 @@
 // projects are bundled with, so both come from the same list: the template, the optional packages and the native catalog. scripts/tendril-app.ts writes it out to be built.
 
 import { packageJson } from "@/lib/app-project/templates"
-import { signedReleaseUrl } from "@/lib/storage"
+import { getRelease, signedReleaseUrl } from "@/lib/storage"
 import { EXPO_GO_PACKAGES } from "@app/shared/app-project/native-catalog"
 import { OPTIONAL_PLUGINS } from "@app/shared/app-project/prune"
 import { SDK_RUNTIME_VERSION } from "./export"
@@ -13,7 +13,7 @@ export const TENDRIL_APP = {
    * Raise with every change to its native side (a package, plugin, patch or the Expo SDK). Projects then ask people to
    * update, so build and upload that version before the server asking for it is deployed.
    */
-  version: 3,
+  version: 4,
   package: "in.co.tendril.preview",
   scheme: "tendril",
   expoProjectId: "be14eaeb-f63d-4a36-a715-f4be16421c76",
@@ -93,6 +93,16 @@ export function tendrilAppConfig(): Record<string, string> {
 export const tendrilAppKey = () => `tendril-app/tendril-preview-${TENDRIL_APP.version}.apk`
 
 export const tendrilAppDownloadUrl = () => signedReleaseUrl(tendrilAppKey())
+
+/** Next to the build: its SHA-256, which scripts/tendril-app.ts writes on upload and the phone checks before it installs. */
+export const tendrilAppMetaKey = () => tendrilAppKey().replace(/\.apk$/, ".json")
+
+/** What an installed app needs to update itself to the version projects ask for, or null before that build is uploaded. */
+export async function tendrilAppLatest(): Promise<{ version: number; sha256: string; url: string } | null> {
+  const meta = await getRelease(tendrilAppMetaKey())
+  if (!meta) return null
+  return { version: TENDRIL_APP.version, sha256: (JSON.parse(meta.toString()) as { sha256: string }).sha256, url: await tendrilAppDownloadUrl() }
+}
 
 /** A link that opens a project in the Tendril app, or `fallbackUrl` on a phone without it. An intent: link, so Android starts our app and no other. */
 export function openInTendrilLink(manifestUrl: string, fallbackUrl: string): string {

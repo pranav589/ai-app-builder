@@ -952,6 +952,12 @@ Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/l
 ### `GET /api/device/tendril-app`
 **Public, unauthenticated.** `302` to a one-hour signed link to the current Tendril app (APK). The address never changes; the file is uploaded with `npm run tendril-app -- --upload <apk>`.
 
+### `GET /api/device/tendril-app/latest`
+**Public, unauthenticated.** What an installed Tendril app downloads to update itself (version 4 and later): the build projects ask for (`TENDRIL_APP.version`), the same file `GET /api/device/tendril-app` serves, and the SHA-256 that `--upload` wrote next to it. The app checks the hash before it hands the file to Android's installer.
+
+- `200` `{ "version": 4, "url": "<one-hour signed link>", "sha256": "<hex>" }`
+- `404` `{ "error": "No Tendril app build is uploaded for this version yet." }`: that build has no checksum file yet.
+
 ### `POST /api/device/[projectId]/errors`
 **Auth**: none (Expo Go can't send a login; the project id is the address, like the manifest). Where the phone preview reports an uncaught error. Mounted ahead of the global JSON parser with its own 16 KB limit (`413` above it).
 
