@@ -4,6 +4,7 @@
 
 import type { AddedPackage } from "@/lib/packages/location"
 import { addPackage } from "@/lib/packages/packages.service"
+import { queueNativePackage } from "@/lib/native-releases/requests"
 import { commitSnapshot } from "@/lib/versions/store"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { id, loadProject, saveMessage } from "./history"
@@ -52,6 +53,8 @@ export async function addRequestedPackages(run: LiveRun, projectId: string, requ
       else failed.push(dependency.error)
     }
   }
+  // A native package no Tendril app has yet is queued, so a later Tendril app can carry it.
+  await Promise.all(added.filter((a) => a.runtime === "store").map((a) => queueNativePackage(a.name, a.version)))
   if (added.length) {
     const project = await loadProject(projectId)
     const doc = readAppDoc(project.previewScreens)

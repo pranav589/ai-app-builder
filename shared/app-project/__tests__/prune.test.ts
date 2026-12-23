@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { addedImports, needsTendrilApp, pruneProject, tendrilAppNeeded, usedPackageRoots } from "../prune"
+import { addedImports, needsTendrilApp, pruneProject, runtimeOf, tendrilAppNeeded, usedPackageRoots } from "../prune"
 
 const BASE_PACKAGE_JSON = JSON.stringify(
   {
@@ -268,5 +268,21 @@ describe("a catalog package an added package needs", () => {
     const out = JSON.parse(pruneProject(files, files, { "react-native-qrcode-svg": "6.3.15", "react-native-svg": "15.16.0" })["package.json"]).dependencies
     expect(out["react-native-svg"]).toBe("15.16.0")
     expect(out["react-native-qrcode-svg"]).toBeUndefined()
+  })
+})
+
+describe("released packages", () => {
+  const released = { "toastify-react-native": { version: "7.0.0", since: 6 } }
+  const files = { "app/index.tsx": `import { toast } from "toastify-react-native"\nexport default () => null` }
+  const packages = { "toastify-react-native": "7.0.0" }
+
+  it("treats a released native package as covered by the Tendril app", () => {
+    expect(runtimeOf("toastify-react-native", ["toastify-react-native"])).toBe("store")
+    expect(runtimeOf("toastify-react-native", ["toastify-react-native"], released)).toBe("tendril")
+  })
+
+  it("asks for the app version that carries the package", () => {
+    expect(tendrilAppNeeded(files, packages)).toBe(0)
+    expect(tendrilAppNeeded(files, packages, released)).toBe(6)
   })
 })

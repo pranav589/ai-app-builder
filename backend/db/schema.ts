@@ -351,6 +351,25 @@ export const imageJobs = pgTable(
 export type ImageJobRow = typeof imageJobs.$inferSelect;
 export type NewImageJobRow = typeof imageJobs.$inferInsert;
 
+// Native packages people asked for that no Tendril app carries yet. A package is queued once, however many ask; once approved
+// it goes into the next Tendril app build, and "released" rows (with the app version that has them) extend the native catalog.
+export const nativePackageRequests = pgTable("native_package_requests", {
+  name: text("name").primaryKey(),
+  version: text("version").notNull(),
+  // pending (waiting for a person) | approved | building | released | rejected
+  status: text("status").notNull().default("pending"),
+  // What kept it from being approved on its own, shown to the person who decides.
+  reasons: text("reasons").array().notNull().default([]),
+  requestCount: integer("request_count").notNull().default(1),
+  // The Tendril app version that carries it: set when a build is started for it, and it counts as released once that build is uploaded.
+  since: integer("since"),
+  releasedAt: timestamp("released_at", { withTimezone: true }),
+  firstRequestedAt: timestamp("first_requested_at", { withTimezone: true }).defaultNow().notNull(),
+  lastRequestedAt: timestamp("last_requested_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type NativePackageRequestRow = typeof nativePackageRequests.$inferSelect;
+
 // ---------------------------------------------------------------- GitHub export
 export const githubConnections = pgTable("github_connections", {
   userId: text("user_id")

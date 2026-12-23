@@ -6,6 +6,7 @@ import { packageJson } from "@/lib/app-project/templates"
 import { getRelease, signedReleaseUrl } from "@/lib/storage"
 import { EXPO_GO_PACKAGES } from "@app/shared/app-project/native-catalog"
 import { OPTIONAL_PLUGINS } from "@app/shared/app-project/prune"
+import { releasedPackages } from "@/lib/native-releases/catalog"
 import { SDK_RUNTIME_VERSION } from "./export"
 
 export const TENDRIL_APP = {
@@ -18,6 +19,12 @@ export const TENDRIL_APP = {
   scheme: "tendril",
   expoProjectId: "be14eaeb-f63d-4a36-a715-f4be16421c76",
 }
+
+/**
+ * The version of the newest Tendril app: the constant, or a release made since (services/native-releases), whichever is
+ * higher. A build started for a release is generated with that release's version, so the two always agree.
+ */
+export const tendrilAppVersion = () => Math.max(TENDRIL_APP.version, ...Object.values(releasedPackages()).map((p) => p.since))
 
 /** The home screen's manifest, which the app opens on every start (services/device/tendril-shell.ts). A build for another server sets TENDRIL_SHELL_URL. */
 const shellUrl = () => process.env.TENDRIL_SHELL_URL ?? "https://api.tendril.co.in/api/device/tendril-shell/manifest"
@@ -37,7 +44,10 @@ const CATALOG_PLUGINS = ["expo-calendar", "expo-contacts", "expo-media-library",
 /** The version the patches in backend/tendril-app/patches/ are made for: they are checked again on every Expo upgrade. */
 const LAUNCHER_VERSION = "58.1.1"
 
-const catalogForTendril = () => Object.fromEntries(Object.entries(EXPO_GO_PACKAGES).filter(([name]) => !NOT_IN_TENDRIL.includes(name)))
+const catalogForTendril = () => ({
+  ...Object.fromEntries(Object.entries(EXPO_GO_PACKAGES).filter(([name]) => !NOT_IN_TENDRIL.includes(name))),
+  ...Object.fromEntries(Object.entries(releasedPackages()).map(([name, { version }]) => [name, version])),
+})
 
 const json = (v: unknown) => JSON.stringify(v, null, 2) + "\n"
 
@@ -58,7 +68,7 @@ export function tendrilAppConfig(): Record<string, string> {
         slug: "tendril-preview",
         owner: "tendril-app",
         scheme: TENDRIL_APP.scheme,
-        version: `${TENDRIL_APP.version}.0.0`,
+        version: `${tendrilAppVersion()}.0.0`,
         orientation: "default",
         userInterfaceStyle: "automatic",
         icon: "./icon.png",
@@ -67,7 +77,7 @@ export function tendrilAppConfig(): Record<string, string> {
         updates: { url: "https://updates.invalid/manifest" },
         android: {
           package: TENDRIL_APP.package,
-          versionCode: TENDRIL_APP.version,
+          versionCode: tendrilAppVersion(),
           adaptiveIcon: { foregroundImage: "./adaptive-icon.png", backgroundColor: "#1c1c1c" },
           googleServicesFile: "./google-services.json",
         },
@@ -90,7 +100,7 @@ export function tendrilAppConfig(): Record<string, string> {
 }
 
 /** Where a build is stored (scripts/tendril-app.ts uploads it there). */
-export const tendrilAppKey = () => `tendril-app/tendril-preview-${TENDRIL_APP.version}.apk`
+export const tendrilAppKey = () => `tendril-app/tendril-preview-${tendrilAppVersion()}.apk`
 
 export const tendrilAppDownloadUrl = () => signedReleaseUrl(tendrilAppKey())
 
@@ -101,7 +111,7 @@ export const tendrilAppMetaKey = () => tendrilAppKey().replace(/\.apk$/, ".json"
 export async function tendrilAppLatest(): Promise<{ version: number; sha256: string; url: string } | null> {
   const meta = await getRelease(tendrilAppMetaKey())
   if (!meta) return null
-  return { version: TENDRIL_APP.version, sha256: (JSON.parse(meta.toString()) as { sha256: string }).sha256, url: await tendrilAppDownloadUrl() }
+  return { version: tendrilAppVersion(), sha256: (JSON.parse(meta.toString()) as { sha256: string }).sha256, url: await tendrilAppDownloadUrl() }
 }
 
 /** A link that opens a project in the Tendril app, or `fallbackUrl` on a phone without it. An intent: link, so Android starts our app and no other. */

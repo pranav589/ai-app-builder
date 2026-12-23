@@ -60,4 +60,7 @@ export const EXPO_GO_PACKAGES: Record<string, string> = {
 /** The Tendril app that first carried the catalog; an older one shows a stand-in for those packages. */
 export const CATALOG_SINCE = 2
 
+/** Native packages added to the Tendril app after the catalog: the version it carries and the Tendril app version that first has it. */
+export type ReleasedPackages = Record<string, { version: string; since: number }>
+
 export const WEB_PACKAGES = ["react-native-svg"]

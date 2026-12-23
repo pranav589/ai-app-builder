@@ -1,0 +1,90 @@
+# Builds a new Tendril app that carries the native packages approved since the last one (backend/src/services/native-releases),
+# checks that it starts, uploads it for installed apps to update to, and reports back. Started by the server through a
+# repository_dispatch event; the payload holds the version (since) and every released package with its version (packages).
+#
+# Secrets: EXPO_TOKEN, GOOGLE_SERVICES_JSON_BASE64, RELEASES_ENDPOINT / _REGION / _BUCKET / _ACCESS_KEY_ID / _SECRET_ACCESS_KEY,
+# TENDRIL_API_URL (e.g. https://api.tendril.co.in), NATIVE_RELEASE_SECRET (same value as the server's).
+name: Tendril app release
+
+on:
+  repository_dispatch:
+    types: [tendril-app-release]
+
+concurrency: tendril-app-release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # The payload goes through env, never straight into a script.
+      SINCE: ${{ github.event.client_payload.since }}
+      TENDRIL_RELEASED_PACKAGES: ${{ github.event.client_payload.packages }}
+      RELEASES_ENDPOINT: ${{ secrets.RELEASES_ENDPOINT }}
+      RELEASES_REGION: ${{ secrets.RELEASES_REGION }}
+      RELEASES_BUCKET: ${{ secrets.RELEASES_BUCKET }}
+      RELEASES_ACCESS_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY_ID }}
+      RELEASES_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_SECRET_ACCESS_KEY }}
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Write the Tendril app
+        working-directory: backend
+        run: |
+          touch .env # the script is started with --env-file=.env; everything it needs is in the environment here
+          echo "${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}" | base64 -d > tendril-app/google-services.json
+          npm run tendril-app -- --out "$RUNNER_TEMP/tendril-app"
+
+      # EAS signs with the key every earlier Tendril app was signed with, which Android needs to accept the update.
+      - name: Build on Expo
+        working-directory: ${{ runner.temp }}/tendril-app
+        env:
+          EAS_NO_VCS: "1"
+          EAS_PROJECT_ROOT: ${{ runner.temp }}/tendril-app
+        run: |
+          npx --yes eas-cli build --platform android --profile preview --non-interactive --wait --json > "$RUNNER_TEMP/build.json"
+          curl -fL "$(jq -r '.[0].artifacts.buildUrl' "$RUNNER_TEMP/build.json")" -o "$RUNNER_TEMP/tendril.apk"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+      # An app that crashes on start would be installed on every phone, so it must open and stay up first.
+      - name: Start it on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: |
+            adb install -r "$RUNNER_TEMP/tendril.apk"
+            adb logcat -c
+            adb shell monkey -p in.co.tendril.preview -c android.intent.category.LAUNCHER 1
+            sleep 45
+            adb shell pidof in.co.tendril.preview
+            ! adb logcat -d -b crash | grep -q "in.co.tendril.preview"
+
+      - name: Upload for installed apps to update to
+        working-directory: backend
+        run: npm run tendril-app -- --upload "$RUNNER_TEMP/tendril.apk"
+
+  report:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tell the server how it went
+        env:
+          OK: ${{ needs.build.result == 'success' }}
+          SINCE: ${{ github.event.client_payload.since }}
+          SECRET: ${{ secrets.NATIVE_RELEASE_SECRET }}
+        run: |
+          curl -fsS -X POST "${{ secrets.TENDRIL_API_URL }}/api/native-releases/callback" \
+            -H "Authorization: Bearer $SECRET" -H "Content-Type: application/json" \
+            -d "{\"since\": $SINCE, \"ok\": $OK}"

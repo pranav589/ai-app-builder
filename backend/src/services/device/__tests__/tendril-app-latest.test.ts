@@ -25,3 +25,17 @@ it("offers nothing until that build is uploaded", async () => {
 it("keeps the checksum file next to the build", () => {
   expect(tendrilAppMetaKey()).toBe(tendrilAppKey().replace(/\.apk$/, ".json"))
 })
+
+it("builds the app for the newest release, with its packages and its version", async () => {
+  const { setReleasedPackages } = await import("@/lib/native-releases/catalog")
+  setReleasedPackages({ "toastify-react-native": { version: "7.0.0", since: TENDRIL_APP.version + 1 } })
+  try {
+    const { tendrilAppConfig, tendrilAppVersion } = await import("../tendril-app")
+    expect(tendrilAppVersion()).toBe(TENDRIL_APP.version + 1)
+    expect(JSON.parse(tendrilAppConfig()["package.json"]).dependencies["toastify-react-native"]).toBe("7.0.0")
+    expect(JSON.parse(tendrilAppConfig()["app.json"]).expo.android.versionCode).toBe(TENDRIL_APP.version + 1)
+    expect(tendrilAppKey()).toContain(`-${TENDRIL_APP.version + 1}.apk`)
+  } finally {
+    setReleasedPackages({})
+  }
+})

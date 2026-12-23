@@ -23,7 +23,7 @@
 import { ANIMATION_MODULE, ANIMATION_PACKAGES, ANIMATION_PATH } from "@app/shared/animation/catalog"
 import { NOTIFICATIONS_MODULE, NOTIFICATIONS_PATH, PUSH_MODULE, PUSH_PATH } from "./notifications"
 import { ALLOWED_PACKAGES, importsOf, isCodeFile, packageRoot, type ProjectFiles } from "./project"
-import { CATALOG_SINCE, EXPO_GO_PACKAGES } from "./native-catalog"
+import { CATALOG_SINCE, EXPO_GO_PACKAGES, type ReleasedPackages } from "./native-catalog"
 
 /**
  * Packages generated screens opt into individually, each tied to one capability. `version` is what a new use adds.
@@ -87,8 +87,8 @@ const OPTIONAL_MODULES = [
 /** Native packages every preview app has whatever a project adds: the platform itself. */
 const PLATFORM_PACKAGES = ["expo", "expo-modules-core", "react-native"]
 
-/** Where an added package's native code runs: nowhere needed ("js"), Expo Go's own copy ("expo-go"), or only a store build ("store"). */
-export type PackageRuntime = "js" | "expo-go" | "store"
+/** Where an added package's native code runs: nowhere needed ("js"), Expo Go's own copy ("expo-go"), a Tendril app built for it ("tendril"), or only a store build ("store"). */
+export type PackageRuntime = "js" | "expo-go" | "tendril" | "store"
 
 /**
  * `nativePackages`: every package with native code in what installing `name` brought in (itself and its dependencies).
@@ -96,12 +96,13 @@ export type PackageRuntime = "js" | "expo-go" | "store"
  * A package of the catalog itself runs for real: the phone's Metro finds it in the shared install, which holds the catalog
  * and nothing else. Any other package with no native code of its own is bundled with those packages left outside.
  */
-export function runtimeOf(name: string, nativePackages: string[]): PackageRuntime {
+export function runtimeOf(name: string, nativePackages: string[], released: ReleasedPackages = {}): PackageRuntime {
   if (!nativePackages.length) return "js"
-  const covered = (n: string) => n in EXPO_GO_PACKAGES || ALLOWED_PACKAGES.includes(n) || n in OPTIONAL_PACKAGES || PLATFORM_PACKAGES.includes(n)
+  const covered = (n: string) => n in EXPO_GO_PACKAGES || n in released || ALLOWED_PACKAGES.includes(n) || n in OPTIONAL_PACKAGES || PLATFORM_PACKAGES.includes(n)
   if (!nativePackages.every(covered)) return "store"
   if (!nativePackages.includes(name)) return "js"
-  return name in EXPO_GO_PACKAGES ? "expo-go" : "store"
+  if (name in EXPO_GO_PACKAGES) return "expo-go"
+  return name in released ? "tendril" : "store"
 }
 
 /**
@@ -161,10 +162,13 @@ export function needsTendrilApp(files: ProjectFiles): boolean {
 }
 
 /** The oldest Tendril app that can run the project, or 0 when it opens in Expo Go. */
-export function tendrilAppNeeded(files: ProjectFiles, packages: Record<string, string> = {}): number {
-  if (!needsTendrilApp(files)) return 0
+export function tendrilAppNeeded(files: ProjectFiles, packages: Record<string, string> = {}, released: ReleasedPackages = {}): number {
+  const imports = addedImports(files, packages)
+  // Expo Go never has a released package, so using one needs the app that was built for it even when nothing else does.
+  const releasedSince = Math.max(0, ...imports.map(({ name }) => released[name]?.since ?? 0))
+  if (!needsTendrilApp(files)) return releasedSince
   // addedImports leaves out what every Tendril app has, so a catalog package that remains needs the newer one.
-  return addedImports(files, packages).some(({ name }) => name in EXPO_GO_PACKAGES) ? CATALOG_SINCE : 1
+  return Math.max(releasedSince, imports.some(({ name }) => name in EXPO_GO_PACKAGES) ? CATALOG_SINCE : 1)
 }
 
 type PackageJsonShape = { dependencies?: Record<string, string>; [key: string]: unknown }

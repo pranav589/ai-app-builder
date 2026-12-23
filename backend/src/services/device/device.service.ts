@@ -10,6 +10,7 @@ import { clearReleased, ensureMetro, hasRoomFor, isFollowed, isLive, isWarm, Liv
 import { devPhoneHost, notifyPhones, type PhoneMessage } from "./phones"
 import { joinQueue, nextInLine, queuePosition, type Waiter } from "./queue"
 import { lanIPv4 } from "./lan"
+import { releasedPackages } from "@/lib/native-releases/catalog"
 import { buildDeviceManifest, buildIdOf, buildDevDeviceManifest, devBundleUrl, usesReactCompiler, type DeviceManifestPlatform } from "./manifest"
 import { openInTendrilLink } from "./tendril-app"
 import type { BuildPlatform } from "@app/shared/api-types"
@@ -175,7 +176,7 @@ const hasReadyScreen = (previewScreens: unknown) => readAppDoc(previewScreens).s
 
 const tendrilAppFor = (previewScreens: unknown) => {
   const { files, packages } = workspaceFromDoc(readAppDoc(previewScreens))
-  return tendrilAppNeeded(files, packages)
+  return tendrilAppNeeded(files, packages, releasedPackages())
 }
 const opensInTendrilApp = (previewScreens: unknown) => tendrilAppFor(previewScreens) > 0
 

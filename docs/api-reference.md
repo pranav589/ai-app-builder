@@ -1843,6 +1843,26 @@ Called by `.github/scripts/report-submit.js` when the submit workflow ends. Same
 
 ---
 
+## Native package releases
+
+Native packages that no Tendril app has yet (see the Tendril release section of the walkthrough). Admin routes need a signed-in user whose email is in the server's `ADMIN_EMAILS` (comma-separated); anyone else gets `403`.
+
+### `GET /api/native-releases`
+**Auth**: admin. Every queued package, oldest first.
+
+**Response 200**: `{ "requests": [ { "name": "toastify-react-native", "version": "7.0.0", "status": "pending", "reasons": ["only 400 weekly downloads"], "requestCount": 3, "since": null, "releasedAt": null, "firstRequestedAt": "...", "lastRequestedAt": "..." } ] }`. `status` is `pending` (the gate wants a person's decision; `reasons` says why), `approved`, `building`, `released` or `rejected`.
+
+### `POST /api/native-releases/decision`
+**Auth**: admin. **Request**: `{ "name": "toastify-react-native", "decision": "approved" | "rejected" }`. **Response**: `200` `{ "ok": true }`; `400` bad body; `404` no such package, or it is already in a build or released.
+
+### `POST /api/native-releases/dispatch`
+**Auth**: admin. Starts the Tendril app build now (otherwise the server starts one at most once a day) for every approved package. **Response 200**: `{ "started": true }`, or `false` when nothing is approved or a build is already running. `500` when `GITHUB_RELEASE_TOKEN` / `GITHUB_RELEASE_REPO` are not set or GitHub refuses.
+
+### `POST /api/native-releases/callback`
+**Auth**: `Authorization: Bearer <NATIVE_RELEASE_SECRET>`, sent by `.github/workflows/tendril-app.yml`. **Request**: `{ "since": 6, "ok": true }`. A success makes the build's packages part of the catalog (`released`); a failure puts them back to `approved`. **Errors**: `400` bad body, `401` wrong secret.
+
+---
+
 ## Expo Connect
 
 ### `POST /api/expo/connect`

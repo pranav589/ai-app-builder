@@ -2,6 +2,8 @@
 //   npm run tendril-app                     writes the Expo project to .device/tendril-app (or --out <dir>) and installs it
 //   npm run tendril-app -- --build          also builds it on Expo, in the tendril-app organization (needs the eas CLI, signed in)
 //   npm run tendril-app -- --upload <apk>   makes a build the one people download (raise TENDRIL_APP.version first)
+//   TENDRIL_RELEASED_PACKAGES='{"pkg":{"version":"1.0.0","since":6}}' adds those packages (and their version) to what is written or uploaded:
+//                                           how the release workflow builds the app an approved native package rides in (services/native-releases)
 //   npm run tendril-app -- --publish-shell  makes tendril-shell/ the home screen of every installed Tendril app (no new APK)
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -9,8 +11,10 @@ import fs from "node:fs"
 import path from "node:path"
 import { parseArgs } from "node:util"
 
+import type { ReleasedPackages } from "@app/shared/app-project/native-catalog"
 import { DEVICE_ROOT } from "@/lib/device/export"
-import { TENDRIL_APP, tendrilAppConfig, tendrilAppKey, tendrilAppMetaKey } from "@/lib/device/tendril-app"
+import { setReleasedPackages } from "@/lib/native-releases/catalog"
+import { TENDRIL_APP, tendrilAppConfig, tendrilAppKey, tendrilAppMetaKey, tendrilAppVersion } from "@/lib/device/tendril-app"
 import { putRelease } from "@/lib/storage"
 import { publishShell } from "@/lib/device/tendril-shell"
 
@@ -23,7 +27,7 @@ function generate(dir: string) {
   fs.cpSync(SOURCE_DIR, dir, { recursive: true })
   for (const [file, content] of Object.entries(tendrilAppConfig())) fs.writeFileSync(path.join(dir, file), content)
   execFileSync("npm", ["install"], { cwd: dir, stdio: "inherit", shell: process.platform === "win32" })
-  console.log(`\nTendril app ${TENDRIL_APP.version} is in ${dir}\nIts home screen is loaded from ${JSON.parse(fs.readFileSync(path.join(dir, "app.json"), "utf8")).expo.extra.tendrilShellUrl}`)
+  console.log(`\nTendril app ${tendrilAppVersion()} is in ${dir}\nIts home screen is loaded from ${JSON.parse(fs.readFileSync(path.join(dir, "app.json"), "utf8")).expo.extra.tendrilShellUrl}`)
 }
 
 function build(dir: string) {
@@ -38,6 +42,8 @@ async function upload(apk: string) {
   await putRelease(tendrilAppMetaKey(), Buffer.from(JSON.stringify({ sha256: createHash("sha256").update(bytes).digest("hex") })), "application/json")
   console.log(`Uploaded as ${tendrilAppKey()}; GET /api/device/tendril-app serves it, and /latest tells installed apps to update.`)
 }
+
+if (process.env.TENDRIL_RELEASED_PACKAGES) setReleasedPackages(JSON.parse(process.env.TENDRIL_RELEASED_PACKAGES) as ReleasedPackages)
 
 const { values } = parseArgs({ options: { out: { type: "string" }, build: { type: "boolean" }, upload: { type: "string" }, "publish-shell": { type: "boolean" } } })
 try {

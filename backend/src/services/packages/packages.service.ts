@@ -9,6 +9,7 @@ import { ALLOWED_PACKAGES, PACKAGE_FILES_DIR, packageModuleKey } from "@app/shar
 import type { FileMap, Workspace } from "@app/shared/verify/types"
 import { EXPO_GO_PACKAGES, WEB_PACKAGES } from "@app/shared/app-project/native-catalog"
 import { addedImports, OPTIONAL_PACKAGE_VERSIONS, runtimeOf } from "@app/shared/app-project/prune"
+import { releasedPackages } from "@/lib/native-releases/catalog"
 import { bundleSpecifier } from "./bundle"
 import { guardedLoader, NATIVE_STUB } from "./native-stub"
 import { folderSize, nativePackages, shipsTypes, stubDeclaration, typesPackageName } from "./inspect"
@@ -38,8 +39,8 @@ export async function addPackage(request: string, root = packagesRoot()): Promis
   if (ALLOWED_PACKAGES.includes(name) || name in OPTIONAL_PACKAGE_VERSIONS) return { error: `"${name}" is already built in: import it directly.` }
 
   fs.mkdirSync(root, { recursive: true })
-  // Expo Go has one version of its own packages, so that's the one a project gets, whatever it asked for.
-  const version = await resolveVersion(name, EXPO_GO_PACKAGES[name] ?? range, root)
+  // Expo Go and the Tendril app each have one version of their own packages, so that's the one a project gets, whatever it asked for.
+  const version = await resolveVersion(name, EXPO_GO_PACKAGES[name] ?? releasedPackages()[name]?.version ?? range, root)
   if (!version) return { error: `"${name}" ${range === "latest" ? "" : `${range} `}was not found on npm.` }
 
   return installVersion(name, version, root)
@@ -66,7 +67,7 @@ async function install(name: string, version: string, dir: string): Promise<AddR
     fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "package-cache", private: true }))
     await installPackages(dir, [`${name}@${version}`])
     if (folderSize(dir) > MAX_INSTALL_BYTES) throw new Error(`${name} is larger than ${MAX_INSTALL_BYTES / 1024 / 1024} MB.`)
-    const runtime = runtimeOf(name, nativePackages(dir))
+    const runtime = runtimeOf(name, nativePackages(dir), releasedPackages())
     // The preview and a phone's Metro load a bundle, so a pure-JS package that can't be bundled can't be previewed either.
     const requires = runtime === "js" ? (await bundleSpecifier(name, dir)).requires : []
     await ensureTypes(dir, name)
@@ -133,7 +134,7 @@ async function phoneModule(name: string, version: string, spec: string): Promise
   const meta = await restorePackage(name, version)
   if (!meta) return null
   if (meta.runtime === "js") return previewBundle(name, version, spec)
-  return meta.runtime === "expo-go" ? guardedLoader(spec) : NATIVE_STUB
+  return meta.runtime === "expo-go" || meta.runtime === "tendril" ? guardedLoader(spec) : NATIVE_STUB
 }
 
 const bundles = new Map<string, string>()

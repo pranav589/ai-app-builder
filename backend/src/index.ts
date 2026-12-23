@@ -19,6 +19,9 @@ import { attachLiveSockets } from "./services/device/live-socket"
 import { imagekitRouter } from "./routes/imagekit.routes"
 import { publicRouter } from "./routes/public.routes"
 import { packagesRouter } from "./routes/packages.routes"
+import { nativeReleasesRouter } from "./routes/native-releases.routes"
+import { refreshReleased } from "./services/native-releases/releases"
+import { startReleaseScheduler } from "./services/native-releases/dispatch"
 import { creditsRouter } from "./routes/credits.routes"
 import { paymentsWebhookRouter } from "./routes/payments.routes"
 import { storeCredentialsRouter } from "./routes/store-credentials.routes"
@@ -94,6 +97,7 @@ app.use(packagerStatusRouter)
 app.use("/api/imagekit", imagekitRouter)
 app.use("/api/public", publicRouter)
 app.use("/api/packages", packagesRouter)
+app.use("/api/native-releases", nativeReleasesRouter)
 app.use("/api/credits", creditsRouter)
 app.use("/api/store-credentials", storeCredentialsRouter)
 
@@ -113,6 +117,9 @@ if (process.env.NODE_ENV !== "test") {
     startMemoryWatch()
     // Generates the seed photos builds queued (services/image-jobs); resumes whatever a restart interrupted.
     startImageWorker()
+    // The native packages added to the Tendril app since the built-in catalog, and the daily build for newly approved ones.
+    refreshReleased().catch((e) => console.error("loading released native packages failed", e))
+    startReleaseScheduler()
     failOrphanedQueuedRuns()
       .then((n) => n && console.warn(`failed ${n} agent run(s) left queued by a previous server`))
       .catch((e) => console.error("clearing orphaned agent runs failed", e))
