@@ -14,7 +14,7 @@ export const TENDRIL_APP = {
    * Raise with every change to its native side (a package, plugin, patch or the Expo SDK). Projects then ask people to
    * update, so build and upload that version before the server asking for it is deployed.
    */
-  version: 4,
+  version: 5,
   package: "in.co.tendril.preview",
   scheme: "tendril",
   expoProjectId: "be14eaeb-f63d-4a36-a715-f4be16421c76",
@@ -40,7 +40,7 @@ const OWN_PACKAGES = { "expo-dev-client": "~58.0.23", "expo-updates": "~58.0.24"
  * needs it gets the guarded loader's stand-in here, and runs for real in Expo Go.
  */
 const NOT_IN_TENDRIL = ["@shopify/react-native-skia"]
-const CATALOG_PLUGINS = ["expo-calendar", "expo-contacts", "expo-media-library", "expo-sensors", "expo-brightness"]
+const CATALOG_PLUGINS = ["expo-calendar", "expo-contacts", "expo-media-library", "expo-sensors", "expo-brightness", "react-native-ble-plx"]
 /** The version the patches in backend/tendril-app/patches/ are made for: they are checked again on every Expo upgrade. */
 const LAUNCHER_VERSION = "58.1.1"
 

@@ -6,9 +6,11 @@ import { build, type PluginBuild } from "esbuild"
 
 import { EXPO_GO_PACKAGES } from "@app/shared/app-project/native-catalog"
 import { ALLOWED_PACKAGES, packageRoot } from "@app/shared/app-project/project"
+import { releasedPackages } from "@/lib/native-releases/catalog"
 
-// The catalog stays outside too: its native code is Expo Go's own, so a package built on react-native-svg gets the app's copy.
-const EXTERNAL = [...ALLOWED_PACKAGES, ...Object.keys(EXPO_GO_PACKAGES)]
+// The catalog stays outside too: its native code is the app's own, so a package built on react-native-svg gets the app's copy.
+// So do the packages added to the Tendril app since (vector-icons, under toastify-react-native).
+const provided = () => ({ ...EXPO_GO_PACKAGES, ...releasedPackages() })
 
 // react-native-svg's web build asks for React Native's asset registry, which only serves image assets the browser build never uses.
 const assetRegistryStub = {
@@ -37,10 +39,10 @@ export async function bundleSpecifier(spec: string, root: string, web = false): 
     ...(web && { resolveExtensions: [".web.tsx", ".web.ts", ".web.js", ".tsx", ".ts", ".js", ".jsx", ".json"], plugins: [assetRegistryStub] }),
     mainFields: ["react-native", "browser", "module", "main"],
     conditions: ["react-native", "browser", "import", "default"],
-    external: EXTERNAL.filter((p) => packageRoot(p) !== packageRoot(spec)),
+    external: [...ALLOWED_PACKAGES, ...Object.keys(provided())].filter((p) => packageRoot(p) !== packageRoot(spec)),
     metafile: true,
     logLevel: "silent",
   })
   const left = Object.values(result.metafile.outputs).flatMap((o) => o.imports.filter((i) => i.external).map((i) => packageRoot(i.path)))
-  return { code: result.outputFiles[0].text, requires: [...new Set(left.filter((n) => n in EXPO_GO_PACKAGES))] }
+  return { code: result.outputFiles[0].text, requires: [...new Set(left.filter((n) => n in provided()))] }
 }

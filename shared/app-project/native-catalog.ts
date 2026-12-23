@@ -63,4 +63,21 @@ export const CATALOG_SINCE = 2
 /** Native packages added to the Tendril app after the catalog: the version it carries and the Tendril app version that first has it. */
 export type ReleasedPackages = Record<string, { version: string; since: number }>
 
+/**
+ * Popular community libraries every Tendril app from version 5 carries, checked against React Native 0.88 and the New
+ * Architecture. They behave like released packages (below): a project that imports one asks for that app, and an older app
+ * shows a stand-in. The Nitro modules are what vision-camera and mmkv are built on. react-native-vector-icons is here
+ * because many libraries (toastify-react-native among them) use it; its fonts are copied in by plugin.js. Camera permissions
+ * come from expo-camera's plugin, Bluetooth's from ble-plx's.
+ */
+export const COMMUNITY_PACKAGES: ReleasedPackages = {
+  "react-native-vision-camera": { version: "5.2.5", since: 5 },
+  "react-native-nitro-image": { version: "0.15.2", since: 5 },
+  "react-native-nitro-modules": { version: "0.37.2", since: 5 },
+  "react-native-mmkv": { version: "4.3.2", since: 5 },
+  "react-native-ble-plx": { version: "3.5.1", since: 5 },
+  "react-native-image-crop-picker": { version: "0.52.0", since: 5 },
+  "react-native-vector-icons": { version: "10.3.0", since: 5 },
+}
+
 export const WEB_PACKAGES = ["react-native-svg"]

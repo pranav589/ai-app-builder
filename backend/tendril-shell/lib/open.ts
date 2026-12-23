@@ -7,8 +7,8 @@ import { canSelfUpdate, installedBuild } from "./update"
 async function neededBuild(url: string): Promise<number> {
   try {
     const response = await fetch(url, { headers: { Accept: "application/expo+json", "Expo-Platform": "android" } })
-    const manifest = (await response.json()) as { expoClient?: { extra?: { tendrilApp?: number } } }
-    return manifest.expoClient?.extra?.tendrilApp ?? 0
+    const manifest = (await response.json()) as { extra?: { expoClient?: { extra?: { tendrilApp?: number } } } }
+    return manifest.extra?.expoClient?.extra?.tendrilApp ?? 0
   } catch {
     return 0
   }

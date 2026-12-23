@@ -1,5 +1,5 @@
 // The Tendril app's own Android changes that a config plugin can make; the ones inside Expo's launcher are in patches/.
-const { AndroidConfig, withAndroidManifest, withGradleProperties, withMainActivity } = require("expo/config-plugins")
+const { AndroidConfig, withAndroidManifest, withAppBuildGradle, withGradleProperties, withMainActivity } = require("expo/config-plugins")
 
 // One install holds every project, so a tapped notification becomes the link that opens the project it came from
 // (`project` in its data: the notifications module adds it), unless that one is already on screen.
@@ -51,6 +51,12 @@ module.exports = (config) => {
   config = withMainActivity(config, (c) => {
     let code = replaceOnce(c.modResults.contents, "super.onCreate(null)\n  }\n", `super.onCreate(null)\n  }\n${METHODS.replace("SCHEME", c.scheme)}`)
     c.modResults.contents = replaceOnce(code, "super.onCreate(null)", "intent?.let {\n      openItsProject(it)\n      deliverKeptTap(it)\n    }\n    super.onCreate(null)")
+    return c
+  })
+  // react-native-vector-icons draws from font files that its own gradle script copies into the app.
+  config = withAppBuildGradle(config, (c) => {
+    const fonts = 'apply from: "../../node_modules/react-native-vector-icons/fonts.gradle"'
+    if (!c.modResults.contents.includes(fonts)) c.modResults.contents += `\n${fonts}\n`
     return c
   })
   // Where the home screen is (the patched launcher opens it first), from app.json so the build decides it.

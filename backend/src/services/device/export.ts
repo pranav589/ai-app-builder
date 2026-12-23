@@ -16,6 +16,7 @@ import path from "node:path"
 
 import { ALL_CLIENT_DEPENDENCIES } from "@/lib/app-backend/clients"
 import { EXPO_GO_PACKAGES } from "@app/shared/app-project/native-catalog"
+import { releasedPackages } from "@/lib/native-releases/catalog"
 import { withDependencies } from "@/lib/app-project/api-client"
 import { packageJson } from "@/lib/app-project/templates"
 import { scaffoldFiles } from "@app/shared/app-project/scaffold"
@@ -53,7 +54,9 @@ export function sharedDepsPackageJson(): string {
   const base = packageJson("device-preview-shared-deps")
   // The packages Expo Go carries (shared/app-project/native-catalog.ts) are here too, so a project that adds one finds the real module.
   const catalog = Object.fromEntries(Object.entries(EXPO_GO_PACKAGES).filter(([name]) => !(name in (JSON.parse(base).dependencies ?? {}))))
-  return withDependencies(base, { ...catalog, ...ALL_CLIENT_DEPENDENCIES })
+  // What the Tendril app was given since the catalog (community libraries, released packages) is here too, for the same reason.
+  const added = Object.fromEntries(Object.entries(releasedPackages()).map(([name, { version }]) => [name, version]))
+  return withDependencies(base, { ...catalog, ...added, ...ALL_CLIENT_DEPENDENCIES })
 }
 
 function writeFile(file: string, content: string) {

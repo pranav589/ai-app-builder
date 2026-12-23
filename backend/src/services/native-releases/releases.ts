@@ -8,6 +8,7 @@ import type { ReleasedPackages } from "@app/shared/app-project/native-catalog"
 import { cacheDirOf } from "@/lib/packages/location"
 import { saveMessage } from "@/lib/agent/history"
 import { setReleasedPackages } from "./catalog"
+import { installReleased, recordInstalled } from "./shared-deps"
 
 const asReleased = (rows: NativePackageRequestRow[]): ReleasedPackages =>
   Object.fromEntries(rows.flatMap((r) => (r.since ? [[r.name, { version: r.version, since: r.since }]] : [])))
@@ -60,7 +61,10 @@ export async function finishBuild(since: number, ok: boolean): Promise<void> {
     return
   }
   const rows = await db.update(nativePackageRequests).set({ status: "released", releasedAt: new Date() }).where(building).returning()
+  // Installed before the catalog names them, then recorded after: exports compare the install with the catalog, and mustn't see them apart.
+  await installReleased(asReleased(rows)).catch((e) => console.error("installing released packages for phone previews failed", e))
   await refreshReleased()
+  recordInstalled()
   // A package cached as store-only is classified again the next time a project needs it, now as covered by the Tendril app.
   for (const r of rows) fs.rmSync(cacheDirOf(r.name, r.version), { recursive: true, force: true })
   await Promise.all(rows.map(tellProjects))

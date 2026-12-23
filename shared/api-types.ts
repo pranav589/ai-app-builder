@@ -377,3 +377,18 @@ export type GithubPullResult =
   /** The repo moved on, but only files Tendril doesn't pull (config, docs, CI) changed. */
   | { status: "no_app_changes"; skipped: string[] }
   | { status: "pulled"; version: number; changed: string[]; skipped: string[] }
+
+/** A native package people asked for that no Tendril app has yet, as GET /api/native-releases lists it. */
+export interface NativePackageRequestEntry {
+  name: string
+  version: string
+  /** pending: the gate wants a person's decision; building: in a Tendril app build that has started. */
+  status: "pending" | "approved" | "building" | "released" | "rejected"
+  /** Why the gate didn't approve it on its own. */
+  reasons: string[]
+  requestCount: number
+  /** The Tendril app version that carries it, once a build has started for it. */
+  since: number | null
+  firstRequestedAt: string
+  lastRequestedAt: string
+}

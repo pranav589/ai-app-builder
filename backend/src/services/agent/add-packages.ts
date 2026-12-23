@@ -18,9 +18,11 @@ const tried = new WeakMap<LiveRun, Set<string>>()
 function reportText(added: AddedPackage[], failed: string[]): string {
   const store = added.filter((a) => a.runtime === "store").map((a) => a.name)
   const goes = added.filter((a) => a.runtime === "expo-go").map((a) => `${a.name}@${a.version}`)
+  const tendril = added.filter((a) => a.runtime === "tendril").map((a) => a.name)
   const lines = [
     ...failed,
     ...(goes.length ? [`${list(goes)} runs on your phone in Expo Go, which has that exact version. Its web preview is a placeholder unless the package has a web build.`] : []),
+    ...(tendril.length ? [`${list(tendril)} runs on your phone in the Tendril app (it asks you to update first if yours is older). Its web preview is a placeholder.`] : []),
     ...(store.length ? [`${list(store)} needs native code, so it only works in a store build. The previews run the app without it.`] : []),
   ]
   return lines.join("\n")

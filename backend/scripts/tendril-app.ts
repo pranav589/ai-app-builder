@@ -11,9 +11,8 @@ import fs from "node:fs"
 import path from "node:path"
 import { parseArgs } from "node:util"
 
-import type { ReleasedPackages } from "@app/shared/app-project/native-catalog"
 import { DEVICE_ROOT } from "@/lib/device/export"
-import { setReleasedPackages } from "@/lib/native-releases/catalog"
+import { loadReleasedFromEnv } from "@/lib/native-releases/catalog"
 import { TENDRIL_APP, tendrilAppConfig, tendrilAppKey, tendrilAppMetaKey, tendrilAppVersion } from "@/lib/device/tendril-app"
 import { putRelease } from "@/lib/storage"
 import { publishShell } from "@/lib/device/tendril-shell"
@@ -45,7 +44,7 @@ async function upload(apk: string) {
   console.log(`Uploaded as ${tendrilAppKey()}; GET /api/device/tendril-app serves it, and /latest tells installed apps to update.`)
 }
 
-if (process.env.TENDRIL_RELEASED_PACKAGES) setReleasedPackages(JSON.parse(process.env.TENDRIL_RELEASED_PACKAGES) as ReleasedPackages)
+loadReleasedFromEnv()
 
 const { values } = parseArgs({ options: { out: { type: "string" }, build: { type: "boolean" }, upload: { type: "string" }, "publish-shell": { type: "boolean" } } })
 try {

@@ -56,19 +56,19 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
 
-      # An app that crashes on start would be installed on every phone, so it must open and stay up first.
-      - name: Start it on an emulator
+      # A project that imports every package added since the catalog, opened in the new app on an emulator: the app must start,
+      # and each package must load in it (a package missing its native side, or a build that crashes, fails here and nothing is uploaded).
+      - name: Make a project that imports the new packages
+        working-directory: backend
+        run: npm run probe-project -- "$RUNNER_TEMP/probe" --released
+
+      - name: Open it in the new app on an emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
-          script: |
-            adb install -r "$RUNNER_TEMP/tendril.apk"
-            adb logcat -c
-            adb shell monkey -p in.co.tendril.preview -c android.intent.category.LAUNCHER 1
-            sleep 45
-            adb shell pidof in.co.tendril.preview
-            ! adb logcat -d -b crash | grep -q "in.co.tendril.preview"
+          working-directory: backend
+          script: scripts/probe-emulator.sh "$RUNNER_TEMP/tendril.apk" "$RUNNER_TEMP/probe"
 
       - name: Upload for installed apps to update to
         working-directory: backend

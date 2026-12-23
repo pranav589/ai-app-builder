@@ -3,7 +3,9 @@ import path from "node:path"
 import { describe, expect, it } from "vitest"
 
 import { EXPO_GO_PACKAGES } from "@app/shared/app-project/native-catalog"
-import { runtimeOf } from "@app/shared/app-project/prune"
+import { runtimeOf, tendrilAppNeeded } from "@app/shared/app-project/prune"
+import { releasedPackages } from "@/lib/native-releases/catalog"
+import { tendrilAppConfig } from "@/lib/device/tendril-app"
 import { guardedLoader, NATIVE_STUB } from "../native-stub"
 
 describe("the Expo Go catalog", () => {
@@ -106,5 +108,24 @@ describe("the stand-in inside real React", () => {
     const result = stub.Toast.show("Nice work!", { duration: 1 })
     expect(result.then).toBeUndefined()
     expect(typeof result.id).toBe("function")
+  })
+})
+
+describe("the community libraries", () => {
+  it("run in the Tendril app, together with the Nitro modules they are built on", () => {
+    const released = releasedPackages()
+    expect(runtimeOf("react-native-mmkv", ["react-native-mmkv", "react-native-nitro-modules"], released)).toBe("tendril")
+    expect(runtimeOf("react-native-mmkv", ["react-native-mmkv", "react-native-nitro-modules"])).toBe("store")
+  })
+
+  it("make a project ask for the app that has them", () => {
+    const files = { "app/index.tsx": `import { MMKV } from "react-native-mmkv"\nexport default () => null` }
+    expect(tendrilAppNeeded(files, { "react-native-mmkv": "4.3.2" }, releasedPackages())).toBe(5)
+  })
+
+  it("are in the app, with the Bluetooth plugin", () => {
+    const config = tendrilAppConfig()
+    expect(JSON.parse(config["package.json"]).dependencies["react-native-vision-camera"]).toBe("5.2.5")
+    expect(JSON.parse(config["app.json"]).expo.plugins).toContain("react-native-ble-plx")
   })
 })

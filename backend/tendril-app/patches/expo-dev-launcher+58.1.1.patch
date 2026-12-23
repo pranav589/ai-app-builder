@@ -132,7 +132,7 @@ index 0000000..e2a4702
 +
 +  AppLoadingErrorDialog(
 +    rememberAppLoadingErrorDialogState(viewModel.state, viewModel::onAction),
-+    currentError = "Open the project in Tendril on your computer, then try again."
++    currentError = "Tendril could not load. Check your internet connection, then open the app again."
 +  )
 +
 +  DefaultScreenContainer {
