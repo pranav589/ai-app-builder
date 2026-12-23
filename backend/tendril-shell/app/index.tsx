@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context"
 
 import { UpdateCard } from "@/components/update-card"
 import { host, type Recent } from "@/lib/host"
+import { openProject } from "@/lib/open"
 import { useColors } from "@/lib/theme"
 
 const nameOf = (app: Recent) => app.name ?? app.url.match(/\/api\/device\/([^/]+)/)?.[1] ?? app.url
@@ -33,12 +34,13 @@ export default function Home() {
   function open(app: Recent) {
     // Stays up until the project replaces this screen.
     setOpening(true)
-    try {
-      host?.open(app.url)
-    } catch {
-      Alert.alert("This app couldn't be opened", "Open the project in Tendril on your computer, then try again.")
-      setOpening(false)
-    }
+    openProject(app.url, () => router.push("/settings")).then(
+      (opened) => !opened && setOpening(false),
+      () => {
+        Alert.alert("This app couldn't be opened", "Open the project in Tendril on your computer, then try again.")
+        setOpening(false)
+      }
+    )
   }
 
   return (

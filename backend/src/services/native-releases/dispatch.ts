@@ -1,11 +1,13 @@
 // Starts a Tendril app build on GitHub Actions (.github/workflows/tendril-app.yml) for the approved packages. The workflow
 // builds and uploads the app, then calls POST /api/native-releases/callback.
 
-import { startBuild, finishBuild } from "./releases"
+import { failStaleBuilds, finishBuild, lastBuildStartedAt, startBuild } from "./releases"
 import { tendrilAppVersion } from "@/lib/device/tendril-app"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const CHECK_EVERY_MS = 60 * 60 * 1000
+/** A build takes about 20 minutes; one with no report after this has died. */
+const STALE_BUILD_MS = 3 * 60 * 60 * 1000
 
 export const dispatchConfigured = () => Boolean(process.env.GITHUB_RELEASE_TOKEN && process.env.GITHUB_RELEASE_REPO)
 
@@ -26,16 +28,20 @@ export async function dispatchRelease(): Promise<boolean> {
   return true
 }
 
-/** At most one build a day: a package asked for in the morning and another in the evening ride the same app. */
-let lastDispatchAt = 0
+/**
+ * What the hourly check does: gives up on a build that never reported, and starts one if the last was over a day ago.
+ * A package asked for in the morning and another in the evening ride the same app. The pace comes from the database,
+ * so a restart doesn't start a second build the same day.
+ */
+export async function releaseTick(now = Date.now()): Promise<void> {
+  await failStaleBuilds(STALE_BUILD_MS)
+  const last = await lastBuildStartedAt()
+  if (last && now - last.getTime() < DAY_MS) return
+  await dispatchRelease()
+}
+
 export function startReleaseScheduler() {
   if (!dispatchConfigured()) return
-  const run = () => {
-    if (Date.now() - lastDispatchAt < DAY_MS) return
-    dispatchRelease().then(
-      (started) => started && (lastDispatchAt = Date.now()),
-      (e) => console.error("starting a Tendril app release failed", e)
-    )
-  }
+  const run = () => releaseTick().catch((e) => console.error("the Tendril app release check failed", e))
   setInterval(run, CHECK_EVERY_MS).unref()
 }

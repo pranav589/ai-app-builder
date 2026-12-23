@@ -2,10 +2,11 @@
 // build was started for it, at version `since`) -> released (that build is uploaded, so the catalog now has the package).
 
 import fs from "node:fs"
-import { and, asc, eq, inArray } from "drizzle-orm"
-import { db, nativePackageRequests, type NativePackageRequestRow } from "@/db"
+import { and, asc, desc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm"
+import { db, nativePackageRequests, projects, type NativePackageRequestRow } from "@/db"
 import type { ReleasedPackages } from "@app/shared/app-project/native-catalog"
 import { cacheDirOf } from "@/lib/packages/location"
+import { saveMessage } from "@/lib/agent/history"
 import { setReleasedPackages } from "./catalog"
 
 const asReleased = (rows: NativePackageRequestRow[]): ReleasedPackages =>
@@ -45,7 +46,7 @@ export async function startBuild(since: number): Promise<ReleaseBuild | null> {
   if (!approved.length) return null
   await db
     .update(nativePackageRequests)
-    .set({ status: "building", since })
+    .set({ status: "building", since, buildStartedAt: new Date() })
     .where(inArray(nativePackageRequests.name, approved.map((r) => r.name)))
   const released = await refreshReleased()
   return { since, packages: { ...released, ...asReleased(approved.map((r) => ({ ...r, since }))) } }
@@ -62,4 +63,29 @@ export async function finishBuild(since: number, ok: boolean): Promise<void> {
   await refreshReleased()
   // A package cached as store-only is classified again the next time a project needs it, now as covered by the Tendril app.
   for (const r of rows) fs.rmSync(cacheDirOf(r.name, r.version), { recursive: true, force: true })
+  await Promise.all(rows.map(tellProjects))
+}
+
+/** Projects that use the package are told in their chat that it now runs on a phone. */
+async function tellProjects({ name }: NativePackageRequestRow): Promise<void> {
+  const using = await db.select({ id: projects.id }).from(projects).where(sql`${projects.previewScreens} -> 'packages' ? ${name}`)
+  const text = `${name} now runs on your phone in the Tendril app. Tendril updates itself, so open the project again.`
+  await Promise.all(using.map((p) => saveMessage(p.id, { sender: "assistant", kind: "standard", text }).catch((e) => console.warn("telling a project about a release failed", e))))
+}
+
+/** When the newest build was started, or null before any; one build a day is started from it. */
+export async function lastBuildStartedAt(): Promise<Date | null> {
+  const [row] = await db.select({ at: nativePackageRequests.buildStartedAt }).from(nativePackageRequests).where(isNotNull(nativePackageRequests.buildStartedAt)).orderBy(desc(nativePackageRequests.buildStartedAt)).limit(1)
+  return row?.at ?? null
+}
+
+/** A build whose workflow never reported back (it died, or was cancelled) is given up on, so the next one can start. */
+export async function failStaleBuilds(olderThanMs: number): Promise<number> {
+  const stale = await db
+    .select({ since: nativePackageRequests.since })
+    .from(nativePackageRequests)
+    .where(and(eq(nativePackageRequests.status, "building"), lt(nativePackageRequests.buildStartedAt, new Date(Date.now() - olderThanMs))))
+  const versions = [...new Set(stale.flatMap((r) => (r.since ? [r.since] : [])))]
+  for (const since of versions) await finishBuild(since, false)
+  return versions.length
 }

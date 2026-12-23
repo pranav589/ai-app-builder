@@ -4,7 +4,8 @@ import { useRef } from "react"
 import { Alert, Linking, Pressable, StyleSheet, Text, View } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 
-import { host, projectUrl } from "@/lib/host"
+import { projectUrl } from "@/lib/host"
+import { openProject } from "@/lib/open"
 import { useColors } from "@/lib/theme"
 
 export default function Scan() {
@@ -23,11 +24,14 @@ export default function Scan() {
       Alert.alert("That isn't a Tendril QR code", "Scan the QR code in Tendril's Open on your phone dialog.", [{ text: "OK", onPress: () => (handled.current = false) }])
       return
     }
-    try {
-      host?.open(url)
-    } catch {
-      Alert.alert("This app couldn't be opened", "Open the project in Tendril on your computer, then scan its QR code again.", [{ text: "OK", onPress: () => (handled.current = false) }])
-    }
+    openProject(url, () => router.replace("/settings")).then(
+      (opened) => {
+        if (!opened) handled.current = false
+      },
+      () => {
+        Alert.alert("This app couldn't be opened", "Open the project in Tendril on your computer, then scan its QR code again.", [{ text: "OK", onPress: () => (handled.current = false) }])
+      }
+    )
   }
 
   if (!permission?.granted) {

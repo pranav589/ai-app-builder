@@ -364,6 +364,8 @@ export const nativePackageRequests = pgTable("native_package_requests", {
   // The Tendril app version that carries it: set when a build is started for it, and it counts as released once that build is uploaded.
   since: integer("since"),
   releasedAt: timestamp("released_at", { withTimezone: true }),
+  // When a build was last started for it, kept after a failure: it paces the daily build and times out one that never reports.
+  buildStartedAt: timestamp("build_started_at", { withTimezone: true }),
   firstRequestedAt: timestamp("first_requested_at", { withTimezone: true }).defaultNow().notNull(),
   lastRequestedAt: timestamp("last_requested_at", { withTimezone: true }).defaultNow().notNull(),
 });

@@ -6,6 +6,9 @@ import { host } from "./host"
 
 const application = requireOptionalNativeModule<{ nativeBuildVersion?: string }>("ExpoApplication")
 
+/** The build number of this app, 0 where it can't be read (Expo Go). */
+export const installedBuild = Number(application?.nativeBuildVersion ?? 0)
+
 type Latest = { version: number; sha256: string; url: string }
 export type UpdateStatus = "checking" | "current" | "available" | "downloading" | "confirm" | "unavailable"
 
@@ -23,7 +26,6 @@ export function useAppUpdate() {
   const [latest, setLatest] = useState<Latest | null>(null)
   const [status, setStatus] = useState<UpdateStatus>("checking")
   const [error, setError] = useState<string | null>(null)
-  const installed = Number(application?.nativeBuildVersion ?? 0)
 
   const check = useCallback(async () => {
     const shellUrl = host?.shellUrl()
@@ -32,11 +34,11 @@ export function useAppUpdate() {
     try {
       const found = await fetchLatest(shellUrl)
       setLatest(found)
-      setStatus(found && found.version > installed ? "available" : "current")
+      setStatus(found && found.version > installedBuild ? "available" : "current")
     } catch {
       setStatus("unavailable")
     }
-  }, [installed])
+  }, [])
 
   const start = useCallback(async () => {
     if (!host || !latest) return
