@@ -24,6 +24,8 @@ function generate(dir: string) {
   if (!fs.existsSync(path.join(SOURCE_DIR, "google-services.json")))
     throw new Error(`Put google-services.json in ${SOURCE_DIR} first: Firebase console > Tendril's project > Android app ${TENDRIL_APP.package}.`)
   fs.mkdirSync(dir, { recursive: true })
+  // EAS skips its own prebuild when an android/ folder exists, and builds that stale one (a local build left one behind: Gradle then failed with "Projects for build ':' have not been registered yet").
+  fs.rmSync(path.join(dir, "android"), { recursive: true, force: true })
   fs.cpSync(SOURCE_DIR, dir, { recursive: true })
   for (const [file, content] of Object.entries(tendrilAppConfig())) fs.writeFileSync(path.join(dir, file), content)
   execFileSync("npm", ["install"], { cwd: dir, stdio: "inherit", shell: process.platform === "win32" })
