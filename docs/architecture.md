@@ -218,6 +218,9 @@ Key properties of this flow:
   of it. No Redis: the `agent_runs` table is the queue. A restart keeps the runs still waiting (nothing has
   been spent on them) and the next server starts them; runs that were already executing are ended with
   Retry, as before. A queued run older than 15 minutes is not started and expires.
+  The `[mem]` line `ops/memory-watch.ts` logs each minute carries the queue (runs running and waiting) and
+  verify load (running, finished per minute, p90 and max time): sustained waiting runs or a verify p90 far above
+  ~10 s are the signal to raise the caps on a bigger box or add a second worker.
 - **Progress streams over SSE**, backed by an `agent_events` table rather than a raw
   in-memory stream, so a client reconnect (or a page it opens from a second tab)
   can resume mid-run. With the inline runner, a flush wakes the SSE follower in-process
@@ -994,7 +997,7 @@ mechanisms create tables, split by `drizzle.config.ts` `tablesFilter`:
   empty database, but `drizzle.config.ts` `tablesFilter` leaves them out of `drizzle-kit generate`,
   so a future change to either table needs hand-written SQL in `db/sql/` (as the two `projects`
   column files above did), not `npm run db:generate`.
-- **Retention.** Finished `agent_runs` rows are pruned after two days (`KEEP_FINISHED_S` in `run-store.ts`; their `agent_events` go with them by `on delete cascade`), which is why per-run cost views group `llm_usage` by `run_id` instead.
+- **Retention.** Finished `agent_runs` rows are pruned after two days by an hourly sweep across all projects (`pruneFinishedRuns`, started by `agent/dispatcher.ts`; `KEEP_FINISHED_S` in `run-store.ts`; their `agent_events` go with them by `on delete cascade`), which is why per-run cost views group `llm_usage` by `run_id` instead.
 
 ---
 

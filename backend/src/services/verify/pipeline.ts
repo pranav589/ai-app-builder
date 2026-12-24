@@ -51,16 +51,35 @@ export async function verifyWorkspace(ws: Workspace, changed?: string[], key?: s
   return { ok: true, ws, changed: changed ?? [], results }
 }
 
+let verifying = 0
+let finishedMs: number[] = []
+
+/**
+ * Verifies running now, and how long those finished since the last call took (the memory watch logs it each
+ * minute). A check that waits for a gate slot takes longer, so a p90 well above the usual ~10 s means checks queue.
+ */
+export function takeVerifyLoad() {
+  const ms = finishedMs.sort((a, b) => a - b)
+  finishedMs = []
+  return { running: verifying, finished: ms.length, p90Ms: Math.round(ms[Math.ceil(ms.length * 0.9) - 1] ?? 0), maxMs: Math.round(ms.at(-1) ?? 0) }
+}
+
 // No lock here: the heavy gates (tsc, render, responsive) each bound their own concurrency (gates/concurrency.ts), so
 // one change can be type-checked while another renders. A single lock around all of them serialized every user's checks.
 export async function verifyChange(base: Workspace, cs: ChangeSet, key?: string, extraGates?: Gate[]): Promise<Verdict> {
   const t0 = performance.now()
-  const applied = applyChangeSet(base, cs)
-  if (!applied.ws) {
-    const gate = applied.diagnostics[0]?.gate ?? "policy"
-    return { ok: false, changed: applied.changed, failedAt: gate, results: [{ gate, ok: false, ms: performance.now() - t0, diagnostics: applied.diagnostics }] }
+  verifying++
+  try {
+    const applied = applyChangeSet(base, cs)
+    if (!applied.ws) {
+      const gate = applied.diagnostics[0]?.gate ?? "policy"
+      return { ok: false, changed: applied.changed, failedAt: gate, results: [{ gate, ok: false, ms: performance.now() - t0, diagnostics: applied.diagnostics }] }
+    }
+    return await verifyWorkspace(applied.ws, applied.changed, key, base, extraGates)
+  } finally {
+    verifying--
+    finishedMs.push(performance.now() - t0)
   }
-  return verifyWorkspace(applied.ws, applied.changed, key, base, extraGates)
 }
 
 /** Blocking diagnostics as text, for the repair prompt and for logs. */

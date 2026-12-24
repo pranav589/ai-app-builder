@@ -76,19 +76,23 @@ export async function activeRun(projectId: string): Promise<AgentRunRow | null> 
 }
 
 /**
+ * Deletes finished runs older than KEEP_FINISHED_S, with their events (cascade), across every project. Pruning only
+ * when a project starts its next run kept the logs of every project nobody opened again: in production that was
+ * nearly all of agent_events.
+ */
+export async function pruneFinishedRuns(): Promise<number> {
+  const rows = await db
+    .delete(agentRuns)
+    .where(and(inArray(agentRuns.status, FINISHED), lt(agentRuns.createdAt, sql`now() - make_interval(secs => ${KEEP_FINISHED_S})`)))
+    .returning({ id: agentRuns.id })
+  return rows.length
+}
+
+/**
  * Takes the project's single run slot. Returns null when another run is
- * active. Dead runs are cleared first, and old finished runs pruned.
+ * active. Dead runs are cleared first.
  */
 export async function openRun(projectId: string, kind: "agent" | "repair" | "canvas-edit", input?: RunInput): Promise<AgentRunRow | null> {
-  db.delete(agentRuns)
-    .where(
-      and(
-        eq(agentRuns.projectId, projectId),
-        inArray(agentRuns.status, FINISHED),
-        lt(agentRuns.createdAt, sql`now() - make_interval(secs => ${KEEP_FINISHED_S})`)
-      )
-    )
-    .catch((e) => console.error("pruning agent runs failed", e))
   const insert = async () => {
     try {
       const [row] = await db
@@ -128,6 +132,12 @@ export async function claimQueuedRuns(limit: number): Promise<AgentRunRow[]> {
     .set({ status: "running", startedAt: sql`now()`, heartbeatAt: sql`now()`, attempts: sql`${agentRuns.attempts} + 1` })
     .where(and(inArray(agentRuns.id, next), eq(agentRuns.status, "queued")))
     .returning()
+}
+
+/** Runs waiting for a slot, across every server. */
+export async function waitingRunCount(): Promise<number> {
+  const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(agentRuns).where(waiting)
+  return row?.n ?? 0
 }
 
 /** How many waiting runs were queued before this one. */

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 const claimQueuedRuns = vi.hoisted(() => vi.fn())
 const executeRun = vi.hoisted(() => vi.fn())
 
-vi.mock("../run-store", () => ({ claimQueuedRuns }))
+vi.mock("../run-store", () => ({ claimQueuedRuns, pruneFinishedRuns: async () => 0 }))
 vi.mock("../execute", () => ({ executeRun }))
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
