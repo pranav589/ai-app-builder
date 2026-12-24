@@ -1,12 +1,12 @@
 import { and, desc, eq } from "drizzle-orm"
 
-import { db, messages, projects } from "@/db"
+import { db, messages, projects, type AgentRunRow } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { AgentConfigError } from "./config"
 import { addRequestedPackages } from "./add-packages"
 import { packagesInMessage } from "./package-mentions"
 import { latestPlan, NEW_SCREEN_NUDGE, routeMessage, runGeneration, runPlanning, runVerifiedEdit, setPhase } from "./orchestrator"
-import { claimRun, createEventSink, finishRun, holdRun, type RunInput } from "./run-store"
+import { createEventSink, finishRun, holdRun, type RunInput } from "./run-store"
 import { asksForFullRebuild, asksForRetry, failedScreens } from "./retry-screens"
 import { DEFAULT_BACKEND_PROVIDER, parseServices } from "@app/shared/app-backend/providers"
 import { syncBackendSchema } from "@/lib/app-backend/backend.service"
@@ -35,15 +35,12 @@ export function friendlyError(e: unknown) {
 }
 
 /**
- * Runs one queued agent run to the end, inside the server that opened it (there is no job queue). Everything is
- * persisted as it goes, so the browser can come and go. Returns false when the run was not ours to take (another
- * execution already holds it).
+ * Runs one agent run, already claimed by the dispatcher, to the end. Everything is persisted as it goes, so the
+ * browser can come and go.
  */
-export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: boolean }> {
-  const tClaim = Date.now()
-  const row = await claimRun(runId)
-  if (!row) return { taken: false }
-  logTiming(row.projectId, "claim-run", Date.now() - tClaim)
+export async function executeRun(row: AgentRunRow): Promise<void> {
+  const runId = row.id
+  logTiming(row.projectId, "run-queue-wait", Date.now() - row.createdAt.getTime())
 
   const projectId = row.projectId
   const input = row.input as RunInput
@@ -88,7 +85,7 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
           const phase = await fallbackPhase(projectId, "plan")
           await setPhase(projectId, phase)
           run.emit({ type: "phase", phase })
-          return { taken: true, ok }
+          return
         }
         const hasAssistant = await db
           .select({ id: messages.id })
@@ -144,7 +141,6 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
     logTiming(projectId, `run total (task=${input.task} action=${input.action})`, Date.now() - t0, ok ? "ok" : "failed")
     if (ok) refreshDeviceBuild(projectId)
   }
-  return { taken: true, ok }
 }
 
 

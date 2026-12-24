@@ -142,7 +142,7 @@ sequenceDiagram
     U->>W: submit prompt (or chat message)
     W->>API: {action: "start" | "message"}
     API->>Run: openRun(projectId), fails with 409 if one is live
-    API->>Ex: executeRun() in-process, response streams the run's events
+    API->>Ex: queued run, dispatcher starts executeRun() when a slot is free; response streams the run's events
     opt app already has built screens
         Ex->>R: classify(message, manifest, chat)
         R-->>Ex: question / theme / edit = handled (answer, theme tokens, or one verified edit)
@@ -210,14 +210,14 @@ Key properties of this flow:
 - **One run per project at a time.** `lib/agent/run-store.ts` enforces this with a
   DB-level partial unique index, not just in-memory state — so it is safe across
   server instances and restarts.
-- **Agent runs execute inside the backend process.** `handleAgentAction` opens the run, then calls
-  `executeRun` without awaiting it; the HTTP response streams the run's events. There is no job queue
-  (the earlier Cloudhike Jobs integration, its worker webhook and the `agent_runs.job_id` column were
-  removed). The trade-off: a backend restart or redeploy stops any run executing in that process, and a
-  run cannot be moved to another worker. This is acceptable while the backend is a single long-lived
-  server that is redeployed rarely. A durable queue is a possible later step: **BullMQ** (Redis-backed)
-  is the candidate, not a commitment. It would be a new dispatch path in `agent.service.ts` plus a
-  worker entry point that calls `executeRun`, and a Redis instance in the infrastructure.
+- **Agent runs wait in a Postgres queue, at most `AGENT_MAX_RUNS` at once.** `handleAgentAction` opens the
+  run as `queued` and wakes the dispatcher (`lib/agent/dispatcher.ts`), which claims waiting runs oldest
+  first (`claimQueuedRuns`: `for update skip locked`, so two servers never take the same run) and calls
+  `executeRun` for each, up to `AGENT_MAX_RUNS` (default 4) per process. It is woken when a run opens or
+  finishes and polls every 2 s besides. While a run waits, its SSE stream shows how many requests are ahead
+  of it. No Redis: the `agent_runs` table is the queue. A restart keeps the runs still waiting (nothing has
+  been spent on them) and the next server starts them; runs that were already executing are ended with
+  Retry, as before. A queued run older than 15 minutes is not started and expires.
 - **Progress streams over SSE**, backed by an `agent_events` table rather than a raw
   in-memory stream, so a client reconnect (or a page it opens from a second tab)
   can resume mid-run. With the inline runner, a flush wakes the SSE follower in-process

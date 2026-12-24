@@ -31,7 +31,8 @@ import { startSpendAlert } from "./services/ops/spend-alert"
 import { startMemoryWatch } from "./services/ops/memory-watch"
 import { startImageWorker } from "./services/image-jobs"
 import { warmRenderGate } from "./services/verify/gates/render"
-import { failHeldRuns, failOrphanedQueuedRuns } from "@/lib/agent/run-store"
+import { failHeldRuns } from "@/lib/agent/run-store"
+import { startRunDispatcher } from "@/lib/agent/dispatcher"
 import { errorHandler } from "./middleware/errorHandler"
 import { isAllowedOrigin } from "./middleware/origin"
 
@@ -120,9 +121,8 @@ if (process.env.NODE_ENV !== "test") {
     // The native packages added to the Tendril app since the built-in catalog, and the daily build for newly approved ones.
     refreshReleased().catch((e) => console.error("loading released native packages failed", e))
     startReleaseScheduler()
-    failOrphanedQueuedRuns()
-      .then((n) => n && console.warn(`failed ${n} agent run(s) left queued by a previous server`))
-      .catch((e) => console.error("clearing orphaned agent runs failed", e))
+    // Starts queued agent runs, a few at a time; runs still waiting from before a restart are picked up here.
+    startRunDispatcher()
   })
   attachLiveSockets(server)
 

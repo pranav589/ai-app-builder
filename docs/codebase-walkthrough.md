@@ -119,10 +119,11 @@ flowchart TD
 |---|---|
 | `components/workspace/use-agent.ts` | Client hook: owns the SSE connection, local run state, sends chat/approve/resume actions |
 | `components/workspace/chat-panel.tsx` | Chat UI: message list, plan-approval UI, input box |
-| `backend/src/routes/projects.routes.ts` → `controllers/agent.controller.ts` → `lib/agent/agent.service.ts` | `POST /api/projects/:id/agent`. `handleAgentAction` validates the `action` (`start`, `resume`, `message`, `approve`, `backend`), waits out a short repair/canvas-edit run, picks the `task` (`plan` / `generate` / `backend`) from the action and the project's phase, opens a run, starts `executeRun` without awaiting it and streams the run's events back as SSE (`start`/`resume` join a live run instead of failing). The same controller serves `canvas-edit`, `theme` and `repair` |
+| `backend/src/routes/projects.routes.ts` → `controllers/agent.controller.ts` → `lib/agent/agent.service.ts` | `POST /api/projects/:id/agent`. `handleAgentAction` validates the `action` (`start`, `resume`, `message`, `approve`, `backend`), waits out a short repair/canvas-edit run, picks the `task` (`plan` / `generate` / `backend`) from the action and the project's phase, opens a queued run, wakes the run dispatcher and streams the run's events back as SSE (`start`/`resume` join a live run instead of failing). The same controller serves `canvas-edit`, `theme` and `repair` |
 | `lib/agent/user-lock.ts` | `withUserLock`: runs the credit check and the `openRun` that follows it as one step per user (in this process), so starts in several projects at once can't all pass the same balance check |
 | `lib/agent/run-store.ts` | DB-backed mutex (`openRun`) so only **one run per project** can be active at a time, enforced by a Postgres partial unique index — plus the event sink that backs the SSE stream (`agent_runs` / `agent_events` tables) |
-| `lib/agent/execute.ts` | `executeRun` — runs one task to the end inside the backend process. For `plan`: the "retry" shortcut, then the router, then the API gate, then the planner, then (as the planner decides) a build or a targeted edit. For `generate`: the build. For `backend`: provisioning. Each step is timed, and a successful run refreshes the phone-preview build |
+| `lib/agent/dispatcher.ts` | Starts queued agent runs, at most `AGENT_MAX_RUNS` (default 4) at once: claims the oldest waiting runs from `agent_runs` and calls `executeRun`. Woken when a run opens or ends, polls every 2 s, and picks up runs still waiting after a restart |
+| `lib/agent/execute.ts` | `executeRun` — runs one claimed task to the end inside the backend process. For `plan`: the "retry" shortcut, then the router, then the API gate, then the planner, then (as the planner decides) a build or a targeted edit. For `generate`: the build. For `backend`: provisioning. Each step is timed, and a successful run refreshes the phone-preview build |
 | `lib/agent/orchestrator.ts` | The brain. Facade re-exporting modular agent lifecycle subsystems: planning (`planning.ts`), generation (`generation.ts`), message routing (`router.ts`), history & state persistence (`history.ts`), repair (`repair.ts`), canvas AST edits (`canvas-edit.ts`), and verified single-screen edits (`verified-edit.ts`) |
 | `lib/api-probe/` (`safe-get.ts`, `sample.ts`) | **Public-API probe.** `urlsIn` picks the API URLs out of a message (all of them if it says "API"/"endpoint", else only ones that look like an endpoint). `probeUrls` tests each: HTTPS only, 2xx, non-empty, not an HTML page; the working ones become a trimmed real-response sample (arrays cut to 3 items, long strings shortened, max 3 KB), the others a reason that can be shown to the user. `apiSamplesFor(text, { workingOnly })` builds the coder's block (a build leaves broken URLs out, an edit keeps them so the coder asks). `safeGet` is SSRF-hardened: http(s) only, no URL logins, the host is resolved and every address must be public (loopback, private, link-local, metadata, CGNAT and IPv6 equivalents are refused), the connection goes to the address it checked, redirects are re-validated per hop (max 3), 8 s total deadline, 64 KB cap, GET with no cookies or credentials |
 | `lib/agent/api-gate.ts` | **Runs before planning** (`execute.ts`, step `api-check`). `checkRequestedApis` tests the API URLs in the latest message; if any fails it saves a chat reply (reason per URL; send a working HTTPS URL or say "use sample data") and nothing is planned, otherwise it returns the real responses for the planner. Also `isApiQuestion`, which recognises the planner's "do you have a public HTTPS API?" reply (saved with `apiQuestion` so it is asked once; `API_ASKED_NUDGE` in `router.ts` keeps later turns from repeating it). When to ask is in the planner prompt's "Live data and public APIs" section |
@@ -1088,8 +1089,9 @@ inside a gate. These sections assume you've read the matching feature section ab
 **What problem this solves**: only one AI run should ever exist on a project at once,
 a run that dies with its server must not leave the project locked forever, and a
 client should be able to refresh mid-run and pick up exactly where the stream left
-off. A run executes inside one backend process (there is no job queue), so a restart
-ends it; what is durable is the lock and the event log, not the execution.
+off. A run waits in `agent_runs` until the dispatcher has a free slot, then executes inside
+one backend process, so a restart ends a run that had started (one still waiting is kept);
+what is durable is the lock, the queue and the event log, not the execution.
 
 ```mermaid
 sequenceDiagram
@@ -1097,7 +1099,7 @@ sequenceDiagram
     participant API as agent route
     participant RS as run-store.ts
     participant DB as Postgres
-    participant W as executeRun (in-process)
+    participant W as dispatcher → executeRun
 
     C->>API: POST agent {action}
     API->>RS: wait out a repair / canvas-edit run (≤60s), then openRun(projectId)
@@ -1109,7 +1111,7 @@ sequenceDiagram
     else insert succeeds
         DB-->>RS: runId
         RS-->>API: runId
-        API->>W: start run in-process
+        API->>W: wake dispatcher; it claims the run when a slot is free
         loop every 15s
             W->>DB: heartbeatAt = now()  (holdRun)
         end

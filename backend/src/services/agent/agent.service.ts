@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm"
 import { db, projects } from "@/db"
 import { getLastMessageSender, getProjectForUser, getProjectStatusForUser, updateProjectTheme as dbUpdateTheme } from "../projects/projects.service"
-import { executeRun } from "./execute"
+import { wakeRunDispatcher } from "./dispatcher"
 import { parseElementRef } from "@app/shared/agent/element-context"
 import { saveMessage } from "./history"
 import { latestPlan, saveUserMessage, applyCanvasEdits as orchestratorCanvasEdits, repairFile } from "./orchestrator"
@@ -157,7 +157,7 @@ export async function handleAgentAction(
 
   // An edit on its way counts as use, so the project keeps its live phone preview while the agent works.
   touchLive(projectId)
-  void executeRun(run.id).catch((e) => console.error("in-process agent run failed", run.id, e))
+  wakeRunDispatcher()
   logTiming(projectId, `agent request pre-run (action=${action})`, Date.now() - t0)
 
   const resp = await streamRun(run.id, { join: false, signal })

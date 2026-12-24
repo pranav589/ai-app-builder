@@ -376,7 +376,7 @@ Other cases:
 - `409` `"There's no plan to approve yet."` (`approve`), `"Connect your <Provider> account first."` with `"reconnect": true` (`backend`), `"The agent is still working."` (another run won the mutex).
 - `404`/`400` from an unknown backend `provider` id, `503` database or AI gateway unavailable.
 
-**Notes**: One run per project is enforced by a DB mutex (`services/agent/run-store.ts`); the run executes inside the backend process (there is no job queue), and its events are stored in `agent_events` so a dropped client can reconnect with `start`/`resume` and pick up mid-run. The `409` "still working" answer is only for another *agent* run: when the project is held by a short runtime-crash repair or canvas edit, the request waits for it (up to 60 s) and then starts normally, so a message sent right after an edit isn't dropped. The HTTP request closing aborts the stream, not the run.
+**Notes**: One run per project is enforced by a DB mutex (`services/agent/run-store.ts`); the run waits in a Postgres queue until one of `AGENT_MAX_RUNS` slots is free (its stream shows a `status` event with how many requests are ahead), then executes inside the backend process, and its events are stored in `agent_events` so a dropped client can reconnect with `start`/`resume` and pick up mid-run. The `409` "still working" answer is only for another *agent* run: when the project is held by a short runtime-crash repair or canvas edit, the request waits for it (up to 60 s) and then starts normally, so a message sent right after an edit isn't dropped. The HTTP request closing aborts the stream, not the run.
 
 ---
 

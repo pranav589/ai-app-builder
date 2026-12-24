@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
 import { EventEmitter } from "node:events"
-import { and, asc, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gt, inArray, lt, sql } from "drizzle-orm"
 
 import { agentEvents, agentRuns, db, projects, type AgentRunRow, type AgentRunStatus } from "@/db"
 import { foldSnapshot, type LiveRun } from "./registry"
@@ -11,17 +11,18 @@ import type { BackendProviderId } from "@app/shared/app-backend/providers"
 // Agent runs live in Postgres, so the browser can stream them, reconnect, or follow
 // them from a second tab, and a restart can't leave a project locked:
 //
-//   browser ── POST /agent ──> open run row ── executeRun (in this process)
-//      ^                                                         │ appends
-//      └── SSE: follow agent_events by seq <───────────────────────┘
+//   browser ── POST /agent ──> queued run row ──> dispatcher claims it ── executeRun
+//      ^                                                                    │ appends
+//      └── SSE: follow agent_events by seq <──────────────────────────────────┘
 //
-// The running process holds the run with a heartbeat; a run whose heartbeat stops
-// is treated as dead, so a crash never locks a project for good.
+// The dispatcher (dispatcher.ts) caps how many runs go at once; the rest wait in the
+// table, in order. The running process holds the run with a heartbeat; a run whose
+// heartbeat stops is treated as dead, so a crash never locks a project for good.
 
 export const HEARTBEAT_MS = 15_000
 /** A running run without a heartbeat for this long is dead. */
 const STALE_RUNNING_S = 90
-/** A run that never started (the process died before it was claimed) gives up after this long. */
+/** A run still waiting in the queue after this long gives up (the server was down, or the queue never moved). */
 const STALE_QUEUED_S = 15 * 60
 /** Finished runs (and their events) are kept this long. */
 const KEEP_FINISHED_S = 2 * 24 * 3600
@@ -117,30 +118,25 @@ export async function openRun(projectId: string, kind: "agent" | "repair" | "can
   return insert()
 }
 
-/**
- * Takes the run if it is queued, or running with a dead heartbeat. Returns null
- * if another execution already holds it.
- */
-export async function claimRun(runId: string): Promise<AgentRunRow | null> {
-  const [row] = await db
+const waiting = sql`${agentRuns.kind} = 'agent' and ${agentRuns.status} = 'queued' and ${agentRuns.createdAt} >= now() - make_interval(secs => ${STALE_QUEUED_S})`
+
+/** Takes up to `limit` waiting runs, oldest first. skip locked keeps two servers from taking the same one. */
+export async function claimQueuedRuns(limit: number): Promise<AgentRunRow[]> {
+  const next = db.select({ id: agentRuns.id }).from(agentRuns).where(waiting).orderBy(asc(agentRuns.createdAt)).limit(limit).for("update", { skipLocked: true })
+  return db
     .update(agentRuns)
-    .set({
-      status: "running",
-      startedAt: sql`coalesce(${agentRuns.startedAt}, now())`,
-      heartbeatAt: sql`now()`,
-      attempts: sql`${agentRuns.attempts} + 1`,
-    })
-    .where(
-      and(
-        eq(agentRuns.id, runId),
-        or(
-          eq(agentRuns.status, "queued"),
-          and(eq(agentRuns.status, "running"), lt(agentRuns.heartbeatAt, sql`now() - make_interval(secs => ${STALE_RUNNING_S})`))
-        )
-      )
-    )
+    .set({ status: "running", startedAt: sql`now()`, heartbeatAt: sql`now()`, attempts: sql`${agentRuns.attempts} + 1` })
+    .where(and(inArray(agentRuns.id, next), eq(agentRuns.status, "queued")))
     .returning()
-  return row ?? null
+}
+
+/** How many waiting runs were queued before this one. */
+async function runsAhead(run: AgentRunRow): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(agentRuns)
+    .where(and(waiting, lt(agentRuns.createdAt, run.createdAt)))
+  return row?.n ?? 0
 }
 
 /** The runs this process is working on, with what stops each one's heartbeat. */
@@ -221,25 +217,6 @@ async function expireStaleRuns(projectId: string) {
 
 export async function failQueuedRun(runId: string, reason: string, message: string) {
   return failRun(runId, reason, message, "queued")
-}
-
-/** A run is claimed within milliseconds of being opened, so one still queued this long was left behind by a server that stopped first. */
-const ORPHAN_QUEUED_S = 10
-
-/**
- * Run at startup. Runs execute inside the server that opened them, so a restart strands any run that hadn't been
- * claimed yet; without this a project keeps rejoining it (showing "Starting…") until STALE_QUEUED_S passes.
- */
-export async function failOrphanedQueuedRuns(): Promise<number> {
-  const orphans = await db
-    .select({ id: agentRuns.id })
-    .from(agentRuns)
-    .where(and(eq(agentRuns.status, "queued"), sql`${agentRuns.createdAt} < now() - make_interval(secs => ${ORPHAN_QUEUED_S})`))
-  let failed = 0
-  for (const r of orphans) {
-    if (await failRun(r.id, "orphaned: the server restarted before the run was claimed", "The server restarted while this was starting. Please retry.", "queued")) failed++
-  }
-  return failed
 }
 
 // ---------------------------------------------------------------- events
@@ -427,7 +404,7 @@ async function follow(runId: string, join: boolean, send: (e: AgentEvent) => voi
 
   let idleSince = Date.now()
   let lastCheck = 0
-  let toldQueued = false
+  let queuedText = ""
   let failures = 0
 
   while (!isClosed()) {
@@ -478,11 +455,11 @@ async function follow(runId: string, join: boolean, send: (e: AgentEvent) => voi
         }
       } else if (await expireIfStale(run)) {
         continue
-      } else if (run.status === "queued") {
-        if (!toldQueued && now - run.createdAt.getTime() > 4000) {
-          toldQueued = true
-          send({ type: "status", text: "Starting…" })
-        }
+      } else if (run.status === "queued" && now - run.createdAt.getTime() > 2000) {
+        // A free slot is taken within milliseconds, so a run still waiting is in line behind others.
+        const ahead = await runsAhead(run)
+        const text = ahead ? `Busy right now: ${ahead} ${ahead === 1 ? "request" : "requests"} ahead of yours…` : "Busy right now: yours is next…"
+        if (text !== queuedText) send({ type: "status", text: (queuedText = text) })
       }
     }
     // Poll quickly while the run is talking, slower while it is quiet.
