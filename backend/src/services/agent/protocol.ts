@@ -3,7 +3,7 @@ import { z } from "zod"
 
 import { ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS } from "@app/shared/agent/design"
 import { FONT_PAIRING_IDS } from "@app/shared/app-project/fonts"
-import type { AppPlan, PlanScreen } from "@app/shared/agent/types"
+import type { AppPlan, FlowStep, PlanScreen, UserFlow } from "@app/shared/agent/types"
 
 // The planner answers in prose and, when it proposes or revises a plan,
 // appends one <plan>{json}</plan> block. When the user clearly approves the
@@ -40,7 +40,25 @@ const screenSchema = z.object({
   layout: z.enum(LAYOUT_ARCHETYPE_IDS).optional().catch(undefined),
 })
 
+const text = z.string().trim().min(1).max(60)
+// Each step is one action; a step with two actions or a typo'd key fails its whole flow.
+// Unused keys may arrive as null from the tool call, so those are removed first.
+const withoutNulls = (v: unknown) => (v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, x]) => x != null)) : v)
+const flowStepSchema = z.preprocess(withoutNulls, z.union([
+  z.object({ open: text }).strict(),
+  z.object({ tap: text }).strict(),
+  z.object({ type: text, into: text }).strict(),
+  z.object({ see: text }).strict(),
+  z.object({ notSee: text }).strict(),
+]))
+const MAX_FLOW_STEPS = 10
+const flowSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  steps: z.array(flowStepSchema).min(1).max(MAX_FLOW_STEPS),
+})
+
 export const MAX_SCREENS = 10
+const MAX_FLOWS = 4
 /** Packages one plan or edit may add; each is an install on this server. */
 export const MAX_PACKAGES = 5
 
@@ -77,20 +95,50 @@ export const planSchema = z.object({
   navigation: z.string().catch(""),
   screens: z.array(screenSchema).min(1),
   packages: z.array(z.string()).max(MAX_PACKAGES).optional().catch(undefined),
+  flows: z.array(z.unknown()).optional().catch(undefined),
 })
+
+/**
+ * Keeps the flows that can be played: every "open" must name a planned screen
+ * (by its id or name, as the planner wrote it), and is rewritten to that
+ * screen's normalized id. A flow with a bad step is dropped whole, since a
+ * flow missing a step tests something else.
+ */
+function normalizeFlows(raw: unknown[] | undefined, screenIdFor: Map<string, string>): UserFlow[] | undefined {
+  if (!raw) return undefined
+  const flows: UserFlow[] = []
+  for (const item of raw) {
+    const f = flowSchema.safeParse(item)
+    if (!f.success) continue
+    const steps: FlowStep[] = []
+    for (const step of f.data.steps) {
+      if (!("open" in step)) { steps.push(step); continue }
+      const id = screenIdFor.get(slug(step.open))
+      if (!id) break
+      steps.push({ open: id })
+    }
+    if (steps.length === f.data.steps.length) flows.push({ name: f.data.name, steps })
+    if (flows.length === MAX_FLOWS) break
+  }
+  return flows.length ? flows : undefined
+}
 
 /** Validates a plan, filling gaps and giving every screen a unique stable id. */
 export function normalizePlan(raw: unknown): AppPlan | null {
   const parsed = planSchema.safeParse(raw)
   if (!parsed.success) return null
   const seen = new Set<string>()
+  const screenIdFor = new Map<string, string>()
   const screens: PlanScreen[] = parsed.data.screens.slice(0, MAX_SCREENS).map((s) => {
     let id = slug(s.id || s.name)
     while (seen.has(id)) id = `${id}-2`
     seen.add(id)
+    for (const key of [s.id, s.name]) if (key && !screenIdFor.has(slug(key))) screenIdFor.set(slug(key), id)
     return { id, name: s.name.trim(), purpose: s.purpose, keyElements: s.keyElements, navigatesTo: s.navigatesTo, presentation: s.presentation, icon: s.icon, layout: s.layout }
   })
-  return { ...parsed.data, appName: parsed.data.appName.trim(), screens }
+  const { flows: rawFlows, ...rest } = parsed.data
+  const flows = normalizeFlows(rawFlows, screenIdFor)
+  return { ...rest, appName: parsed.data.appName.trim(), screens, ...(flows ? { flows } : {}) }
 }
 
 function parseJsonLoose(text: string): unknown {

@@ -63,6 +63,26 @@ const planInputSchema = z.object({
     )
     .min(1),
   packages: z.array(z.string()).max(MAX_PACKAGES).optional().describe(`npm packages the app needs beyond the built-in ones, as "name" or "name@1.2.3". Only when the person asked for one or no built-in does the job.`),
+  flows: z
+    .array(
+      z.object({
+        name: z.string(),
+        steps: z
+          .array(
+            z.object({
+              open: z.string().optional(),
+              tap: z.string().optional(),
+              type: z.string().optional(),
+              into: z.string().optional(),
+              see: z.string().optional(),
+              notSee: z.string().optional(),
+            })
+          )
+          .describe(`Each step has exactly one action: {"open": screenId}, {"tap": label}, {"type": text, "into": field label}, {"see": text} or {"notSee": text}.`),
+      })
+    )
+    .optional()
+    .describe("2-4 things a person does with the app, step by step, played in the preview after the build to prove the core features work."),
 })
 
 /** Reused by both the planner (propose a plan) and the planFixer (submit a corrected plan). */

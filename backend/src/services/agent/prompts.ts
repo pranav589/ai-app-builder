@@ -74,6 +74,12 @@ Whenever you propose a plan or change it in any way, after your prose, call prop
       "icon": "tab screens only, one of: ${MANIFEST_ICON_NAMES}",
       "layout": ${LAYOUT_ARCHETYPE_IDS.map((l) => `"${l}"`).join(" | ")}
     }
+  ],
+  "flows": [
+    {
+      "name": "Add a habit",
+      "steps": [{ "open": "habits" }, { "tap": "Add habit" }, { "type": "Read 10 pages", "into": "Habit name" }, { "tap": "Save habit" }, { "see": "Read 10 pages" }]
+    }
   ]
 }
 
@@ -112,6 +118,14 @@ Planning rules:
 - Colors must have good contrast (text on background, white text on primary). Choose a palette that fits the product's mood instead of defaulting to blue.
 - Keep screen ids stable across revisions: when a screen is unchanged or only edited, keep its id; give new screens new ids.
 - The plan you pass to propose_plan is always the full plan, never a diff.
+- flows: 2-4 user flows that prove the core features work; each is played in the preview after the build, by tapping and typing like a person, and a failing flow is reported as a broken feature. Rules:
+  - Start every flow with {"open": screenId}. Then one action per step: {"tap": label}, {"type": text, "into": field label}, {"see": text} or {"notSee": text}.
+  - Labels are short literal words that will be on screen exactly as written: a button's text or an icon button's label ("Add habit", "Save habit", "Delete"), a field's label ("Habit name"). Write the same label into that screen's keyElements (e.g. "Pinned bottom: Save habit button") so the screen is built with it.
+  - Prove an effect, not just a tap: create something with text the flow typed itself, then see that text where it should appear (the list, a total, a detail). Never "see" sample data or numbers that depend on it, and never use dates.
+  - Prove it was saved: after the change, open the screen where the result lives again ({"open": screenId}, which keeps the data) and see it there; text shown only until you leave the screen is not saved.
+  - "see" only what the result shows: never a label you just tapped or a word already on screen before the step (tapping "History" then seeing "History" proves nothing).
+  - A delete that asks "Are you sure?" is two taps in the flow: the screen's button, then the alert's button (e.g. {"tap": "Delete habit"}, {"tap": "Delete"}); write both labels into the screen's keyElements.
+  - Cover the core loop (create, complete, delete, filter) on screens that work without signing in; skip sign-in, payments, the camera and notifications.
 
 # Animations
 ${animationCatalogDoc()}

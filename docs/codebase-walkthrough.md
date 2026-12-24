@@ -1239,9 +1239,26 @@ flowchart TD
     K -- "No, and no\nprior good version" --> N["Mark screen as error"]
     L --> O["commitSnapshot once\nall screens settle"]
     M --> O
-    O --> P["Design check, only with DESIGN_POLISH=on\n(design-polish.ts): screenshot the tab screens + first\nscreen, a reviewer flags problems,\none fix pass through the edit path"]
+    O --> Q["User flows played (flow-check.ts):\nall pass -> the summary says so;\nfailures -> up to 2 fix rounds through\nthe edit path, then a plain message"]
+    Q --> P["Design check, only with DESIGN_POLISH=on\n(design-polish.ts): screenshot the tab screens + first\nscreen, a reviewer flags problems,\none fix pass through the edit path"]
 ```
 
+- **User flows after a build** (`agent/flow-check.ts`, run by `runGeneration` once every screen
+  built, after `commitSnapshot`). `playFlows` plays the plan's `flows` on the committed app; when all
+  pass, the build summary says the app was tried and works. Failed flows go to `repairFlows` after the
+  summary: up to 2 rounds of `runVerifiedEdit` aimed at the screens each failed flow went through
+  (`FlowResult.screens`, from the preview's route messages), with the failing step and what was on the
+  screen, each followed by a replay of only the failed flows. Then one message: what now works, or
+  plainly what still doesn't. Repairs are never billed (`repair: true`) and get their own `waived`, so a
+  fix that changes nothing doesn't waive the build. No browser means no check and no message.
+- **User flows after an edit** (`reportFlowRegressions` in `agent/flow-check.ts`, called at the end of
+  `runVerifiedEdit` when the change touched `app/`, `components/` or `hooks/`, after the reply). Plays all
+  flows on the edited app; only the failing ones are replayed on the app before the edit, and a flow that
+  passed before and fails after is reported in chat, never auto-repaired (the person may have renamed or
+  removed that part on purpose). `repairFlows` passes `flowCheck: false`, since it replays on its own.
+- **Flows in the evals** (`scripts/eval-apps.ts` `scoreSaved`, `eval/score-app.ts` `withFlows`): every
+  live or `--replay` run plays each app's flows on the saved result; a failing flow is a miss, and the
+  pass rate goes to the report and `eval/history.jsonl`.
 - **Design check after a first build** (`agent/design-polish.ts`, run by `runGeneration` once
   the summary is posted; it never fails or bills the build). Off unless `DESIGN_POLISH=on`:
   in the 2026-12-23 eval its fix pass made two of five apps worse. It screenshots the tab screens
@@ -1462,6 +1479,19 @@ A fixed rule list, in order:
    audited too, cached by a hash of the layout files). Shares the in-memory backend with the
    jsdom render gate through `render-host.ts`. See architecture.md for the sandbox, the budget and
    when it steps aside.
+12. **User flows** (`lib/verify/flows.ts`, run after each build by `agent/flow-check.ts`) — plays a plan's
+   `flows` (`AppPlan.flows`, steps `open` / `tap` / `type` / `see` / `notSee`) in the same Chromium page
+   as the responsive gate (`openPhone`, sharing its `phoneSlot` limit), each flow from a fresh copy of the app and its seed data. Steps
+   find things by label or visible text, as a person does. A failed step is reported with what was on the
+   screen (its texts and labels), for a repair. `scripts/run-flows.ts` plays flows on a saved eval app.
+   The planner writes 2-4 flows in `propose_plan` (`flows`, with the labels also written into the screens'
+   keyElements). `normalizePlan` (`agent/protocol.ts`) keeps a flow only if every step is one valid action
+   and every `open` names a planned screen (rewritten to its normalized id), at most 4 flows of 10 steps.
+   Every screen prompt lists all flows (`verifiedNewScreenPrompt`, `flowsBlock`), so the buttons and
+   fields carry the exact labels. Flows are not part of `screenBuildHash`, so editing them rebuilds nothing.
+   An `Alert.alert` or action sheet is held open as the phone's `dialog` (`openPhone`; the gates never answer
+   it, as before): a `tap` naming one of its buttons answers it, any other tap closes it first (Cancel, or
+   its only button), and `see` / the failure outline include its text.
 
 ### Typecheck gate (`lib/verify/gates/typecheck.ts`)
 Runs in a worker thread (`typecheck-worker.ts`, logic in `typecheck-core.ts`), so a

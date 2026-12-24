@@ -20,7 +20,9 @@ import type { AppPlan } from "@app/shared/agent/types"
 import { buildFromPrompt } from "./build-from-prompt"
 import { APP_PROMPTS, type AppPrompt } from "../eval/apps"
 import { formatHistory, summarize, type RunSummary } from "../eval/history"
-import { scoreApp, type AppScore } from "../eval/score-app"
+import { scoreApp, withFlows, type AppScore } from "../eval/score-app"
+import { routesOf, runFlows } from "../src/services/verify/flows"
+import { workspaceFromDoc } from "../src/services/verify/workspace"
 import { shootApp } from "../eval/shoot-app"
 
 type Saved = { prompt: AppPrompt; plan: AppPlan | null; doc: AppDoc; stats: Stats }
@@ -66,6 +68,13 @@ async function runLive(app: AppPrompt): Promise<Saved> {
   }
 }
 
+/** Scores a built app, playing its plan's user flows on the saved result (free: no model calls). */
+async function scoreSaved(saved: { plan: AppPlan | null; doc: AppDoc }, expects: AppPrompt["expects"]): Promise<AppScore> {
+  const flows = saved.plan?.flows ?? []
+  const played = flows.length ? await runFlows(workspaceFromDoc(saved.doc), flows, routesOf(saved.doc.screens)) : null
+  return withFlows(scoreApp(saved.plan, saved.doc, expects), played)
+}
+
 function report(rows: Row[]) {
   // An app that lost a screen to the gateway can't be judged on it, so it is neither a pass nor a fail.
   const inconclusive = rows.filter((r) => !r.score.misses.length && r.score.gatewayLost.length).length
@@ -76,6 +85,8 @@ function report(rows: Row[]) {
   const first = rows.reduce((s, r) => s + r.stats.firstPassScreens, 0)
   console.log(`Screens built                    ${built}/${planned}`)
   console.log(`Screens passing on first attempt ${first}/${planned}`)
+  const flows = rows.flatMap((r) => (r.score.flows ? [r.score.flows] : []))
+  if (flows.length) console.log(`User flows passing               ${flows.reduce((s, f) => s + f.passed, 0)}/${flows.reduce((s, f) => s + f.total, 0)}`)
   console.log(`Total verified model calls       ${rows.reduce((s, r) => s + r.stats.attempts, 0)}`)
   const sum = (pick: (d: AppScore["design"]) => number) => rows.reduce((s, r) => s + pick(r.score.design), 0)
   console.log(`Design: built from @/kit ${sum((d) => d.kitScreens)}/${built}, image-led ${sum((d) => d.imageLedScreens)}/${built}, hard-coded colors ${sum((d) => d.hardcodedColors)}, art-directed apps ${rows.filter((r) => r.score.design.artDirected).length}/${rows.length}, list screens on ListScreen ${sum((d) => d.listScreens)}, layout violations ${sum((d) => d.layoutViolations.length)}\n`)
@@ -104,10 +115,11 @@ async function main() {
       }
       return
     }
-    const rows = readdirSync(dir)
-      .filter((f) => f.endsWith(".json"))
-      .map((f) => JSON.parse(readFileSync(path.join(dir, f), "utf8")) as Saved)
-      .map((s): Row => ({ id: s.prompt.id, family: s.prompt.family, score: scoreApp(s.plan, s.doc, APP_PROMPTS.find((p) => p.id === s.prompt.id)?.expects ?? s.prompt.expects), stats: s.stats }))
+    const rows: Row[] = []
+    for (const f of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
+      const s = JSON.parse(readFileSync(path.join(dir, f), "utf8")) as Saved
+      rows.push({ id: s.prompt.id, family: s.prompt.family, score: await scoreSaved(s, APP_PROMPTS.find((p) => p.id === s.prompt.id)?.expects ?? s.prompt.expects), stats: s.stats })
+    }
     report(rows)
     return
   }
@@ -128,7 +140,7 @@ async function main() {
         const saved = await runLive(app)
         writeFileSync(path.join(outDir, `${app.id}.json`), JSON.stringify(saved))
         await shootApp(app.id, saved.plan, saved.doc, path.join(outDir, "shots")).catch((e) => console.warn(`${app.id}: no screenshots`, e instanceof Error ? e.message : e))
-        rows.push({ id: app.id, family: app.family, score: scoreApp(saved.plan, saved.doc, app.expects), stats: saved.stats })
+        rows.push({ id: app.id, family: app.family, score: await scoreSaved(saved, app.expects), stats: saved.stats })
         console.log(`done ${app.id}`)
       } catch (e) {
         console.error(`${app.id} failed:`, e instanceof Error ? e.message : e)

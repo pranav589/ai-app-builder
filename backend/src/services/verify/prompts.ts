@@ -9,7 +9,8 @@ import { ANIMATION_RULES, CRAFT_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
 import { designDocBlock } from "@app/shared/agent/default-design"
 import { artDirectionLines, LAYOUT_ARCHETYPES, LAYOUT_RECIPES, type ArtDirection } from "@app/shared/agent/design"
-import type { PlanScreen } from "@app/shared/agent/types"
+import { describeFlow } from "@app/shared/agent/flows"
+import type { PlanScreen, UserFlow } from "@app/shared/agent/types"
 import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
 import type { AppManifest } from "@app/shared/manifest/schema"
 
@@ -219,7 +220,7 @@ export function verifiedNewScreenPrompt(
   spec: PlanScreen,
   screenId: string,
   path: string,
-  ctx: { packages?: Record<string, string>; manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel; design?: ArtDirection; designDoc?: string | null; apiSamples?: string; exemplar?: string }
+  ctx: { packages?: Record<string, string>; manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel; design?: ArtDirection; designDoc?: string | null; apiSamples?: string; exemplar?: string; flows?: UserFlow[] }
 ) {
   const { manifest } = ctx
   const screens = Object.entries(manifest.screens)
@@ -255,10 +256,24 @@ ${ctx.design ? `\nApp art direction (every screen follows it, so the app reads a
 ${spec.keyElements.map((e) => `- ${e}`).join("\n") || "- the elements its purpose needs"}
 Navigates to: ${spec.navigatesTo.map((id) => `/${id}`).join(", ") || "nothing specific"}
 Motion level: ${ctx.motion} (see MOTION for what that calls for).
-
+${flowsBlock(ctx.flows)}
 Call write_file for "${path}", plus a new write_file call for each part you split out of a long screen (under components/${screenId}/). If this screen needs live data from a public keyless HTTP API the user named, also write one new hook, hooks/use<Name>.ts, that fetches it (see Data and state), and have the screen import that hook; don't ask the user whether to add it. No patch_manifest call (the manifest already declares this screen), no edit_file or delete_file, and no changes to existing files.
 
 Return the change now.`
+}
+
+/**
+ * The plan's user flows are played in the preview once every screen is built, tapping and typing by label. Every
+ * screen sees all of them because a flow crosses screens: the coder can't tell which steps land on its screen from
+ * the plan alone, but can tell from its own buttons and fields.
+ */
+function flowsBlock(flows: UserFlow[] | undefined): string {
+  if (!flows?.length) return ""
+  return `
+User flows (played in the preview once every screen is built, by tapping and typing like a person):
+${flows.map((f) => `- ${describeFlow(f)}`).join("\n")}
+Every step that happens on this screen must work here: a tapped label is the button's visible text or an IconButton's label, exactly as written; a field typed into has that label; what a step expects to see after saving is shown where it says, from the real data (the hook's create/update, not local state that is lost on navigation).
+`
 }
 
 /** Sent after a failed verification, instead of the previous reply: the model gets the diagnostics and one more try. */

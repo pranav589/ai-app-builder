@@ -95,7 +95,9 @@ async function post(page: Page, msg: HostMessage) {
   await page.evaluate(`window.dispatchEvent(new MessageEvent("message", { data: ${JSON.stringify({ ...msg, __app: BRIDGE_TAG })}, source: window }))`).catch(() => {})
 }
 
-export type Phone = { page: Page; context: BrowserContext; snap: Snapshot; seed: Snapshot; reset: (route: string) => Promise<void> }
+/** An alert or action sheet the app raised, drawn by the host on a real preview; it waits until a button is chosen. */
+export type Dialog = { text: string[]; buttons: { text: string; cancel: boolean }[]; choose: (index: number) => void }
+export type Phone = { page: Page; context: BrowserContext; snap: Snapshot; seed: Snapshot; reset: (route: string) => Promise<void>; dialog: { open: Dialog | null }; visited: string[] }
 
 /** The preview bundle running the workspace's app in a fresh Chromium context sized like `profile`, ready for a route. Close `context` when done. */
 /** asSeen: also load the icon font, the app's fonts and the app's photos (from the platform's own image CDN only), so a screenshot looks like the phone. */
@@ -125,11 +127,18 @@ export async function openPhone(browser: Browser, ws: Workspace, profile: Device
     const snap: Snapshot = { collections: structuredClone(seed.collections), settings: { ...seed.settings }, user: seed.user }
     const pushData = () => post(page, { kind: "data", data: { collections: snap.collections, settings: snap.settings, user: snap.user, signedIn: !!snap.user } })
 
+    // Unanswered by the gates (the app just waits, as it would on a phone nobody touches); user flows answer it.
+    const dialog: Phone["dialog"] = { open: null }
+    // Every pathname the app shows, in order, so a user flow knows which screens it went through.
+    const visited: string[] = []
     let ready!: () => void
     const readyP = new Promise<void>((r) => (ready = r))
     await page.exposeFunction("__toHost", (m: FrameMessage) => {
       if (m.kind === "ready") return ready()
+      if (m.kind === "route") return void visited.push(m.pathname)
       if (m.kind !== "rpc") return
+      const answer = (result: unknown) => void post(page, { kind: "rpc-result", id: m.id, result })
+      if (m.method === "ui.alert" || m.method === "ui.actionSheet") return void (dialog.open = toDialog(m.method, m.args, answer))
       const run = m.method === "http" ? handleHttp(snap, model, m.args) : Promise.resolve().then(() => handleRpc(snap, m.method, m.args))
       run.then(
         (result) => {
@@ -141,7 +150,7 @@ export async function openPhone(browser: Browser, ws: Workspace, profile: Device
     })
     const cfg = { mode: "interactive", route: "/", platform: profile.platform, appName: "Verify", device: deviceMetrics(profile, largeText) }
     await page.addInitScript(
-      `window.__PREVIEW_CFG__ = ${JSON.stringify(cfg)}; window.addEventListener("message", (e) => { const m = e.data; if (m && m.__app === ${JSON.stringify(BRIDGE_TAG)} && (m.kind === "rpc" || m.kind === "ready")) window.__toHost(m) })`
+      `window.__PREVIEW_CFG__ = ${JSON.stringify(cfg)}; window.addEventListener("message", (e) => { const m = e.data; if (m && m.__app === ${JSON.stringify(BRIDGE_TAG)} && (m.kind === "rpc" || m.kind === "ready" || m.kind === "route")) window.__toHost(m) })`
     )
     await page.goto(PAGE_URL)
     await page.addScriptTag({ content: runtimeJs })
@@ -150,11 +159,27 @@ export async function openPhone(browser: Browser, ws: Workspace, profile: Device
     await post(page, { kind: "modules", modules, planned: [] })
     await post(page, { kind: "theme", theme, themes: [theme] })
     await pushData()
-    return { page, context, snap, seed, reset: async (route) => { await post(page, { kind: "reset", route }); await page.waitForSelector('[data-testid="pv-screen-body"]', { timeout: MOUNT_TIMEOUT_MS }).catch(() => {}) } }
+    const reset = async (route: string) => {
+      dialog.open = null
+      visited.length = 0
+      await post(page, { kind: "reset", route })
+      await page.waitForSelector('[data-testid="pv-screen-body"]', { timeout: MOUNT_TIMEOUT_MS }).catch(() => {})
+    }
+    return { page, context, snap, seed, dialog, visited, reset }
   } catch (e) {
     await context.close().catch(() => {})
     throw e
   }
+}
+
+function toDialog(method: string, args: Record<string, unknown>, answer: (index: number) => void): Dialog {
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? [v] : [])
+  if (method === "ui.alert") {
+    const buttons = (args.buttons as { text: string; style: string }[]).map((b) => ({ text: b.text, cancel: b.style === "cancel" }))
+    return { text: [...str(args.title), ...str(args.message)], buttons, choose: answer }
+  }
+  const options = (args.options as string[] | undefined) ?? []
+  return { text: [...str(args.title), ...str(args.message)], buttons: options.map((text, i) => ({ text, cancel: i === args.cancelButtonIndex })), choose: answer }
 }
 
 async function audit(browser: Browser, ws: Workspace, changed: string[] | undefined, deadline: number): Promise<{ issues: Issue[]; skipped: boolean }> {
@@ -216,11 +241,12 @@ export async function measureResponsive(ws: Workspace): Promise<{ issues: Issue[
   return browser ? audit(browser, ws, undefined, Date.now() + 10 * 60_000) : null
 }
 
-// Each check opens its own browser context in the one shared browser, so several can run at once.
-const slot = createLimiter(gateConcurrency())
+// Each check opens its own browser context in the one shared browser, so several can run at once. User flows share
+// these slots, so a build's flows and other projects' checks never open more pages than the box was sized for.
+export const phoneSlot = createLimiter(gateConcurrency())
 
 export function responsiveGate(ws: Workspace, changed?: string[], _key?: string, base?: Workspace): Promise<GateResult> {
-  return slot(() => check(ws, changed, base))
+  return phoneSlot(() => check(ws, changed, base))
 }
 
 async function check(ws: Workspace, changed: string[] | undefined, base: Workspace | undefined): Promise<GateResult> {

@@ -17,6 +17,8 @@ import type { PendingEdit } from "@/lib/verify/router"
 import { runChange } from "@/lib/verify/run"
 import { docFromWorkspace, workspaceFromDoc } from "@/lib/verify/workspace"
 import { commitSnapshot } from "@/lib/versions/store"
+import { routesOf } from "@/lib/verify/flows"
+import { reportFlowRegressions } from "./flow-check"
 import { latestPlan, loadProject, saveMessage, setPhase } from "./history"
 import { loadRecentChat, type RecentChat } from "./recent-chat"
 import type { EditRequest } from "./protocol"
@@ -41,7 +43,7 @@ export async function runVerifiedEdit(
   run: LiveRun,
   projectId: string,
   edit: EditRequest,
-  opts: { escalate?: boolean; lookReview?: boolean; chat?: RecentChat; loaded?: { project: Awaited<ReturnType<typeof loadProject>>; plan: Awaited<ReturnType<typeof latestPlan>> } } = {}
+  opts: { escalate?: boolean; lookReview?: boolean; flowCheck?: boolean; chat?: RecentChat; loaded?: { project: Awaited<ReturnType<typeof loadProject>>; plan: Awaited<ReturnType<typeof latestPlan>> } } = {}
 ): Promise<{ needsPlan: boolean }> {
   const t0 = Date.now()
   // The router already read these in this run; nothing writes them in between.
@@ -203,5 +205,10 @@ export async function runVerifiedEdit(
   const [msg] = await Promise.all([saveMessage(projectId, { sender: "assistant", kind: "standard", text: (reply || `Updated ${label}.`) + (looksSame ? " I can't see any difference on the screen from this, so please check that it looks the way you wanted." : ""), version, meta }), setPhase(projectId, "ready")])
   run.emit({ type: "message_done", message: msg })
   run.emit({ type: "phase", phase: "ready" })
+  // After the reply, so the person isn't kept waiting on a check that almost always finds nothing.
+  if (opts.flowCheck !== false && result.changed.some((p) => p.startsWith("app/") || p.startsWith("components/") || p.startsWith("hooks/")))
+    await reportFlowRegressions(run, projectId, plan?.flows, { ws, routes: routesOf(doc.screens) }, { ws: result.ws, routes: routesOf(updatedDoc.screens) }).catch((e) =>
+      console.warn(`[edit ${projectId}] flow check failed`, e instanceof Error ? e.message : e)
+    )
   return { needsPlan: false }
 }

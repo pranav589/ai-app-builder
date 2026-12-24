@@ -51,7 +51,23 @@ export type AppPlan = {
   screens: PlanScreen[]
   /** npm packages beyond the built-in ones that the app needs, as "name" or "name@version" (installed before the build). */
   packages?: string[]
+  /** What a person does with the app, step by step, played in the preview after a build to prove the features work. */
+  flows?: UserFlow[]
 }
+
+/**
+ * One step of a user flow. Targets are what a person sees: a button's or field's label, or a piece of text. `see` and
+ * `notSee` match text anywhere on the screen (any case); `tap` and `type` match a label or text exactly (any case).
+ */
+export type FlowStep =
+  | { open: string }
+  | { tap: string }
+  | { type: string; into: string }
+  | { see: string }
+  | { notSee: string }
+
+/** A feature as a person uses it, e.g. "Add a habit": open the list, tap Add, type a name, save, see it in the list. */
+export type UserFlow = { name: string; steps: FlowStep[] }
 
 /** Project lifecycle, stored in projects.status. */
 export type AgentPhase = "draft" | "planning" | "awaiting_approval" | "generating" | "ready"

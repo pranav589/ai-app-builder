@@ -21,6 +21,7 @@ import { syncManifest } from "@app/shared/manifest/migrate"
 import { withFittedNotify } from "@app/shared/manifest/push"
 import { coderAdapter } from "@/lib/verify/coder"
 import { polishDesign } from "./design-polish"
+import { playFlows, repairFlows } from "./flow-check"
 import { MAX_REPAIRS, runChange, type ModelAdapter } from "@/lib/verify/run"
 import { verifiedNewScreenPrompt } from "@/lib/verify/prompts"
 import { exemplarFor } from "./exemplars"
@@ -676,6 +677,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         packages: doc.packages,
         apiSamples: await apiSamples,
         exemplar: exemplarFor(spec.layout, plan.design?.signature, screenId),
+        flows: plan.flows,
       })
       const model: ModelAdapter = async (turns, onDelta) => {
         const reply = await coderAdapter(turns, onDelta)
@@ -802,9 +804,16 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // without this it would show the pre-prune files until reopened.
   logTiming(projectId, "commit-snapshot", Date.now() - tCommit)
   if (committedDoc.files && committedDoc.files !== files) run.emit({ type: "files", files: committedDoc.files })
+  // Played before "ready" so the summary can say the features work; a flow check never fails the build.
+  let flows: Awaited<ReturnType<typeof playFlows>> = null
+  if (todo.length && !failures) {
+    run.emit({ type: "status", text: "Trying the app out", since: Date.now() })
+    flows = await playFlows(projectId).catch((e) => (console.warn(`[build ${projectId}] user flows failed to run`, e instanceof Error ? e.message : e), null))
+  }
   await setPhase(projectId, "ready")
   run.emit({ type: "phase", phase: "ready" })
   const done = screens.filter((s) => s.state === "ready").length
+  const flowsNote = flows?.length && flows.every((f) => f.ok) ? ` I tried it the way a person would (${flows.map((f) => f.flow.toLowerCase()).join(", ")}), and it works.` : ""
   const keptNote = kept.length ? ` Kept the previous version of ${kept.join(", ")}.` : ""
   const summary = await saveMessage(projectId, {
     sender: "assistant",
@@ -812,9 +821,11 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     text:
       (failures
         ? `${done} of ${screens.length} screens are ready. ${failures === 1 ? "One screen" : `${failures} screens`} didn't come out right; say "retry" and I'll rebuild ${failures === 1 ? "it" : "them"}.`
-        : `All ${screens.length} screens are written in React Native and wired together. Tap through the app in **Preview**, see the code in **Code**, try other looks from the **theme menu** above the canvas, or select a screen and choose **Edit with AI**.`) + keptNote,
+        : `All ${screens.length} screens are written in React Native and wired together.${flowsNote} Tap through the app in **Preview**, see the code in **Code**, try other looks from the **theme menu** above the canvas, or select a screen and choose **Edit with AI**.`) + keptNote,
     version,
   })
   run.emit({ type: "message_done", message: summary })
+  const broken = flows?.filter((f) => !f.ok) ?? []
+  if (broken.length) await repairFlows(run, projectId, broken).catch((e) => console.warn(`[build ${projectId}] flow repair failed`, e instanceof Error ? e.message : e))
   if (todo.length && !failures) await polishDesign(run, projectId).catch((e) => console.warn(`[build ${projectId}] design polish failed`, e instanceof Error ? e.message : e))
 }
