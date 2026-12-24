@@ -123,9 +123,19 @@ function normalizeFlows(raw: unknown[] | undefined, screenIdFor: Map<string, str
   return flows.length ? flows : undefined
 }
 
+/** The planner sometimes sends the plan argument as a JSON string instead of an object (seen 2026-12-24/25). */
+function decodedPlan(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return raw
+  }
+}
+
 /** Validates a plan, filling gaps and giving every screen a unique stable id. */
 export function normalizePlan(raw: unknown): AppPlan | null {
-  const parsed = planSchema.safeParse(raw)
+  const parsed = planSchema.safeParse(decodedPlan(raw))
   if (!parsed.success) return null
   const seen = new Set<string>()
   const screenIdFor = new Map<string, string>()

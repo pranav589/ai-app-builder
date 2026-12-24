@@ -199,3 +199,11 @@ describe("normalizePlan flows", () => {
     expect(normalizePlan({ ...base, flows: "nope" })?.flows).toBeUndefined()
   })
 })
+
+describe("normalizePlan input", () => {
+  it("accepts a plan sent as a JSON string", () => {
+    const plan = { appName: "Habits", screens: [{ name: "Home", presentation: "tab" }] }
+    expect(normalizePlan(JSON.stringify(plan))?.screens[0].id).toBe("home")
+    expect(normalizePlan("not json")).toBeNull()
+  })
+})

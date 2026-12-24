@@ -1451,8 +1451,10 @@ A fixed rule list, in order:
    `layout_map` (`items.map(...)` drawing a hook's whole collection as JSX in a screen: use
    `ListScreen`; a `.slice(...)` preview, an `HScroll` carousel or a non-JSX map is fine),
    `layout_absolute` (an object with `position: "absolute"` and `bottom` in an `app/` file:
-   use `fab`/`dock`/`footer`), `layout_root` (a screen whose returned root isn't
-   `Screen`/`ListScreen`, or a component imported from `@/components/`),
+   use `fab`/`dock`/`footer`; a `LinearGradient`'s own style is exempt, since a photo scrim
+   anchored to the bottom edge is what the rules prescribe), `layout_root` (a screen whose
+   returned root isn't `Screen`/`ListScreen`, a component imported from `@/components/`, or
+   a component of the same file whose own root is one of these, followed through any depth),
    `layout_footer` (a `StickyCTA` that isn't a footer), `layout_padded` (`padded={false}` on a
    scrolling `Screen` or any `ListScreen`: `Hero rounded={false}` and `HScroll` bleed to the
    edges themselves through the kit's screen-margin context, so every section keeps one
@@ -1529,7 +1531,10 @@ relation sees what it will see against a database. Access rules are dropped ther
 rows have no owner), since the gate checks that screens render and run, not who may do
 what; anything outside that (theme and UI calls) is a safe no-op.
 
-Per screen, the gate: mounts the screen, waits 40ms to settle, then checks for (a)
+Per screen, the gate: mounts the screen, waits until it stops changing (`settle`: 40ms with
+the same element count and text length, at most `MOUNT_WAIT_MS` 1.5 s; the markup itself is
+not compared, because an animation rewrites inline styles every frame and used to make every
+mount of an animated screen wait the full 1.5 s), then checks for (a)
 any error reported over the bridge, (b) a "blank screen" heuristic (no text, no
 input/image at all), (c) console errors matching React's infinite-render-loop
 messages. It also tries a real record id and a deliberately missing id (tests the

@@ -308,6 +308,11 @@ function describeHooks(data: DataModel, collections: DataCollection[], auth: boo
     ].filter(Boolean)
     return `- import { ${n.hook}, ${n.one} } from "@/hooks/${n.hook}": ${n.hook}() -> { items: ${n.type}[], isLoading, error, hasMore, loadMore(), refresh(), create(values: ${n.input}), update(id, patch: ${n.patch}; null clears a field), remove(id)${toggleField(c) ? ", toggle(id)" : ""} }; ${n.one}(id) -> { item: ${n.type} | undefined, isLoading, error }${extras.length ? ` (${extras.join("; ")})` : ""}`
   })
-  const said = collections.length ? ["Creating, updating and removing already show their own success or error message; don't add an alert for either."] : []
+  const said = collections.length
+    ? [
+        "Whenever you read items or item (to show, count or look one up), destructure isLoading from the same call too.",
+        "Creating, updating and removing already show their own success or error message; don't add an alert for either.",
+      ]
+    : []
   return [...lines, ...said, ...(auth ? [AUTH_DESCRIPTION] : [])].join("\n")
 }

@@ -91,6 +91,31 @@ export default function Home() {
     expect(r.ok).toBe(true)
   }, 15000)
 
+  // A looping animation rewrites inline styles every frame; settling on the markup made every mount of such a
+  // screen wait out the whole mount timeout (20 s for a habit tracker's progress ring).
+  it("settles a screen whose animation never stops", async () => {
+    const code = `import { useEffect, useState } from "react"
+import { Text, View } from "react-native"
+export default function Home() {
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setN((x) => x + 1), 10)
+    return () => clearInterval(t)
+  }, [])
+  return (
+    <View>
+      <Text>Pulse</Text>
+      <View style={{ width: 10, height: 10, opacity: (n % 7) / 7, transform: [{ translateX: (n % 13) / 3 }] }} />
+    </View>
+  )
+}
+`
+    await renderGate(baseWorkspace(code), ["app/home.tsx"])
+    const r = await renderGate(baseWorkspace(code), ["app/home.tsx"])
+    expect(r.ok).toBe(true)
+    expect(r.ms).toBeLessThan(1000)
+  }, 15000)
+
   it("rejects a screen that throws on mount", async () => {
     const code = `export default function Home() {
   throw new Error("boom on mount")
