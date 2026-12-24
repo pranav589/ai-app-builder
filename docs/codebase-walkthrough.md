@@ -543,7 +543,7 @@ Since version 2 the Tendril app also carries the whole native catalog (`EXPO_GO_
 | `lib/device/phones.ts` (`parsePhoneInfo`, `connectedPhone`), `shared/preview/devices.ts` (`profileFromPhone`), `hooks/use-connected-phone.ts`, `device-picker.tsx` | "Your phone" in the preview's device picker: the phone's entry sends its window size, insets, text size, system version and model when its socket opens; the server keeps it while the phone stays connected; the workspace polls `GET /api/projects/:id/device-phone` and offers it as a profile for the matching platform |
 | `lib/device/live-socket.ts`, `lib/device/live-entry.ts` | The public WebSockets (`/hot`, `/api/device/:id/live`), and the tiny client the phone runs (reloads on config change; "Update ready" on the production fallback); `live-entry.ts` also holds the asset plugin's source |
 | `lib/device/device.service.ts` | `refreshDeviceBuild` (debounced: sync into the live Metro, or a full build), starting/warming the live preview, the manifest serving rules (live first, build as fallback) |
-| `lib/device/build.ts` | Runs `expo export` for the one platform picked in the dialog (iPhone/Android, stored in `device_builds.platform`) and uploads its output to S3 in parallel, gzipping the JS bundle — only files whose hash changed since the previous build (`locations.json` maps the rest to where they already are); logs prepare/export/upload timings and how many files were reused; tracks status in the `device_builds` table. `warmDeviceExport` runs one throwaway export after a project's first build so its first QR code isn't a cold export Only `DEVICE_EXPORT_CONCURRENCY` exports (default 1) run at once across all projects (`limiter.ts`); later builds stay "building" until their turn, and Stop on a waiting build just skips it. With too little free memory an export waits up to 2 minutes (then runs anyway); one killed from outside fails with "The server was busy". Metro and exports run at lower CPU priority and, on Linux, `oom_score_adj` 800 (`deprioritize` in `child-env.ts`), so the kernel kills them before the API. |
+| `lib/device/build.ts` | Runs `expo export` for the one platform picked in the dialog (iPhone/Android, stored in `device_builds.platform`) and uploads its output to S3 in parallel, gzipping the JS bundle — only files whose hash changed since the previous build (`locations.json` maps the rest to where they already are); logs prepare/export/upload timings and how many files were reused; tracks status in the `device_builds` table. `warmDeviceExport` runs one throwaway export after a project's first build so its first QR code isn't a cold export Only `DEVICE_EXPORT_CONCURRENCY` exports (default 1) run at once across all projects (`services/limiter.ts`); later builds stay "building" until their turn, and Stop on a waiting build just skips it. With too little free memory an export waits up to 2 minutes (then runs anyway); one killed from outside fails with "The server was busy". Metro and exports run at lower CPU priority and, on Linux, `oom_score_adj` 800 (`deprioritize` in `child-env.ts`), so the kernel kills them before the API. |
 | `lib/device/manifest.ts` | Builds the Expo Updates protocol manifests Expo Go opens: the development one for the live preview, and the production one (presigned S3 URLs) for a ready build |
 | `lib/device/tendril-app.ts`, `backend/scripts/tendril-app.ts`, `backend/tendril-app/` | The Tendril app, for apps Expo Go can't run (`needsTendrilApp` in `shared/app-project/prune.ts`): its version, package and generated config, the script that writes it out to be built and uploads the result, and its own files (icons, the Android plugin, the patch to Expo's launcher with Tendril's home screen). `google-services.json` there ties it to Tendril's Firebase project |
 | `lib/device/open-page.ts` | The page behind the Tendril app's QR code: open the project, or get the app first |
@@ -1373,14 +1373,14 @@ flowchart TD
     P4 -->|pass| Y["All gates passed"]
 ```
 
-**Why one global lock?** Two of the gates mutate *shared, module-level* state that
-isn't safe for concurrent access: the render gate reuses one jsdom `Window` singleton
-(creating a fresh browser-like DOM per check would be far slower), and the typecheck
-gate reuses a warm `ts.LanguageService` with an in-memory virtual file system. So
-every `verifyChange` call — even though up to `SCREEN_CONCURRENCY` (default 3)
-screens are being *generated* in parallel — queues up on a single
-`lock = lock.then(() => work())` promise chain and actually verifies one at a time.
-This isn't a mutex library; it's a plain JS promise used as a FIFO queue.
+**No global lock, a bounded width per gate.** The render gate's jsdom `Window` and the
+typecheck gate's warm `ts.LanguageService` can't take two checks at once, so each lives in
+a worker that runs one check at a time, and each gate keeps up to `VERIFY_CONCURRENCY`
+(default 2, `gates/concurrency.ts`) such workers: type-check threads chosen by project
+(so a project's warm service is reused), render processes chosen by shortest line, and
+responsive checks limited by `createLimiter` (`services/limiter.ts`). `verifyChange`
+itself takes no lock, so different changes overlap across gates. `scripts/verify-load.ts`
+measures the effect without model calls.
 
 ### Parse gate (`lib/verify/gates/parse.ts`)
 Uses **Sucrase**, not Babel or the TypeScript compiler — fast, syntax-only

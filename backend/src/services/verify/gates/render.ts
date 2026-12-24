@@ -7,8 +7,9 @@
 // start processes. Node's permission model has no switch for the network, so the worker can still make outbound
 // requests: deploy it somewhere that restricts egress if that matters.
 //
-// One check runs at a time, as before (the window is shared and a check mounts it screen by screen); the child is
-// started on first use and reused, and a check that hangs or kills it fails and gets a fresh child next time.
+// Each child has one window and runs one check at a time (a check mounts it screen by screen). Up to
+// gateConcurrency() children run side by side, a check going to the one with the shortest line; each is started on
+// first use and reused, and a check that hangs or kills one fails and gets a fresh child next time.
 
 import { fork, type ChildProcess } from "node:child_process"
 import { existsSync } from "node:fs"
@@ -18,6 +19,7 @@ import { fileURLToPath } from "node:url"
 import type { GateResult, Workspace } from "@app/shared/verify/types"
 import { withPackageModules } from "../../packages/packages.service"
 import { BACKEND_ROOT } from "./backend-root"
+import { gateConcurrency } from "./concurrency"
 import type { OutlineReply, RenderJob, RenderReply } from "./render-worker"
 
 // A check mounts every screen several times; this only has to catch a screen stuck in a loop.
@@ -68,15 +70,17 @@ export function spawnRenderWorker(file: string): ChildProcess {
 
 type Worker = { child: ChildProcess; settle: ((reply: RenderReply | OutlineReply | null) => void) | null }
 
-let worker: Worker | null = null
-let nextId = 0
-let lock: Promise<unknown> = Promise.resolve()
+/** One per slot: its child (started on first use, replaced after a crash) and its own line of checks. */
+type Slot = { worker: Worker | null; lock: Promise<unknown>; queued: number }
 
-function startWorker(): Worker {
+const slots: Slot[] = []
+let nextId = 0
+
+function startWorker(slot: Slot): Worker {
   const w: Worker = { child: spawnRenderWorker(WORKER_FILE), settle: null }
   w.child.on("message", (reply: RenderReply | OutlineReply) => w.settle?.(reply))
   const gone = () => {
-    if (worker === w) worker = null
+    if (slot.worker === w) slot.worker = null
     w.settle?.(null)
   }
   w.child.on("exit", gone)
@@ -87,8 +91,8 @@ function startWorker(): Worker {
 type Job = { ws: Workspace; changed?: string[] } | { warm: true } | { outline: { ws: Workspace; screenPath: string } }
 
 /** The worker's reply, or why there is none (a timeout or a crash, after which the worker is replaced). */
-async function run(job: Job): Promise<RenderReply | OutlineReply | string> {
-  const w = (worker ??= startWorker())
+async function run(slot: Slot, job: Job): Promise<RenderReply | OutlineReply | string> {
+  const w = (slot.worker ??= startWorker(slot))
   const id = ++nextId
 
   const outcome = await new Promise<RenderReply | OutlineReply | "gone" | "timeout">((resolve) => {
@@ -109,15 +113,19 @@ async function run(job: Job): Promise<RenderReply | OutlineReply | string> {
 
   // Stuck mid-mount, or gone: its state is unknown, so the next check gets a fresh one.
   w.child.kill("SIGKILL")
-  if (worker === w) worker = null
+  if (slot.worker === w) slot.worker = null
   return outcome === "timeout"
     ? `The render check didn't finish within ${CHECK_TIMEOUT_MS / 1000} seconds. A screen is probably stuck in a loop or rendering forever.`
     : "The render check stopped unexpectedly while mounting the screens. A screen may be exhausting memory or crashing the renderer."
 }
 
+/** Runs `job` on the slot with the shortest line, opening a new slot while there are fewer than gateConcurrency(). */
 const queued = (job: Job) => {
-  const next = lock.then(() => run(job))
-  lock = next.catch(() => {})
+  const idle = slots.find((s) => s.queued === 0)
+  const slot = idle ?? (slots.length < gateConcurrency() ? slots[slots.push({ worker: null, lock: Promise.resolve(), queued: 0 }) - 1] : slots.reduce((a, b) => (b.queued < a.queued ? b : a)))
+  slot.queued++
+  const next = slot.lock.then(() => run(slot, job)).finally(() => slot.queued--)
+  slot.lock = next.catch(() => {})
   return next
 }
 

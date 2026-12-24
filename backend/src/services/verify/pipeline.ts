@@ -8,7 +8,6 @@ import { typecheckGate } from "./gates/typecheck"
 import { renderGate } from "./gates/render"
 import { responsiveGate } from "./gates/responsive"
 import { restorePackages } from "../packages/packages.service"
-import { logTiming } from "../timing"
 
 export type Verdict = {
   ok: boolean
@@ -52,23 +51,9 @@ export async function verifyWorkspace(ws: Workspace, changed?: string[], key?: s
   return { ok: true, ws, changed: changed ?? [], results }
 }
 
-// The render gate (Phase 5) owns global DOM state and the type checker is
-// single-threaded, so verification runs one change at a time even when
-// model calls run in parallel.
-let lock: Promise<unknown> = Promise.resolve()
-
-export function verifyChange(base: Workspace, cs: ChangeSet, key?: string, extraGates?: Gate[]): Promise<Verdict> {
-  const queued = performance.now()
-  const next = lock.then(() => {
-    // Parallel screen builds share this lock, so waiting here is real latency the gate times don't show.
-    logTiming(key ?? "verify", "verify-lock-wait", performance.now() - queued)
-    return verifyChangeNow(base, cs, key, extraGates)
-  })
-  lock = next.catch(() => {})
-  return next
-}
-
-async function verifyChangeNow(base: Workspace, cs: ChangeSet, key?: string, extraGates?: Gate[]): Promise<Verdict> {
+// No lock here: the heavy gates (tsc, render, responsive) each bound their own concurrency (gates/concurrency.ts), so
+// one change can be type-checked while another renders. A single lock around all of them serialized every user's checks.
+export async function verifyChange(base: Workspace, cs: ChangeSet, key?: string, extraGates?: Gate[]): Promise<Verdict> {
   const t0 = performance.now()
   const applied = applyChangeSet(base, cs)
   if (!applied.ws) {

@@ -23,6 +23,8 @@ import { withPackageModules } from "../../packages/packages.service"
 import { activeTheme, compileWorkspace, gateModel, handleHttp, handleRpc, makeSnapshot, pathnameOf, readsParams, sampleIds, screensToCheck, type Snapshot } from "./render-host"
 import { RUNTIME_JS_PATH } from "./render"
 import { MEASURE_SCRIPT } from "./responsive-measure"
+import { createLimiter } from "../../limiter"
+import { gateConcurrency } from "./concurrency"
 
 // Narrowest first, so a problem is reported at the smallest phone it shows on. There is no plain iPhone 16: the
 // large-text one is the same phone with the same insets and bigger text, so it finds everything the plain one would,
@@ -214,12 +216,11 @@ export async function measureResponsive(ws: Workspace): Promise<{ issues: Issue[
   return browser ? audit(browser, ws, undefined, Date.now() + 10 * 60_000) : null
 }
 
-let lock: Promise<unknown> = Promise.resolve()
+// Each check opens its own browser context in the one shared browser, so several can run at once.
+const slot = createLimiter(gateConcurrency())
 
 export function responsiveGate(ws: Workspace, changed?: string[], _key?: string, base?: Workspace): Promise<GateResult> {
-  const next = lock.then(() => check(ws, changed, base))
-  lock = next.catch(() => {})
-  return next
+  return slot(() => check(ws, changed, base))
 }
 
 async function check(ws: Workspace, changed: string[] | undefined, base: Workspace | undefined): Promise<GateResult> {
