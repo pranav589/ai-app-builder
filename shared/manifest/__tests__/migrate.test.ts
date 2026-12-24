@@ -154,6 +154,13 @@ describe("addedScreensToPatch", () => {
     expect(ops[0]).toMatchObject({ value: { params: { id: "string" } } })
   })
 
+  it("gives a modal that is about no record no params, as the screens are told", () => {
+    const manifest = fromLegacy(plan, doc)
+    const next: AppPlan = { ...plan, screens: [...plan.screens, { id: "sign-in", name: "Sign In", purpose: "", keyElements: [], navigatesTo: [], presentation: "modal" }] }
+    const ops = addedScreensToPatch(manifest, plan, next)
+    expect(ops).toEqual([{ op: "add", path: "/screens/sign-in", value: { title: "Sign In", presentation: "modal" } }])
+  })
+
   it("produces no ops when nothing was added", () => {
     const manifest = fromLegacy(plan, doc)
     expect(addedScreensToPatch(manifest, plan, plan)).toEqual([])
@@ -249,13 +256,13 @@ describe("syncManifest", () => {
     const detailFirstPlan: AppPlan = {
       ...plan,
       screens: [
-        { id: "item-detail", name: "Item Detail", purpose: "", keyElements: [], navigatesTo: [], presentation: "modal" },
-        { id: "shop", name: "Shop", purpose: "", keyElements: [], navigatesTo: ["item-detail"], presentation: "stack" },
+        { id: "habit-detail", name: "Habit Detail", purpose: "", keyElements: [], navigatesTo: [], presentation: "modal" },
+        { id: "shop", name: "Shop", purpose: "", keyElements: [], navigatesTo: ["habit-detail"], presentation: "stack" },
       ],
     }
     const unbuiltDoc: AppDoc = { ...doc, screens: [] }
     const m = syncManifest(unbuiltDoc, detailFirstPlan)
-    expect(m.screens["item-detail"].params).toEqual({ id: "string" })
+    expect(m.screens["habit-detail"].params).toEqual({ id: "string" })
     expect(m.navigation.initial).toBe("shop")
   })
 })

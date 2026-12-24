@@ -1953,7 +1953,10 @@ the plan's `keyElements`.
 ### E5. `compileManifest()` generates the structural files
 
 No AI call. Deterministic output (abbreviated, see D5/C1 for the full files):
-`lib/nav.ts` gets a `ScreenParams` type with `"recipe-detail": { id: string }`;
+`lib/nav.ts` gets a `ScreenParams` type with `"recipe-detail": { id: string }`, and `go()`
+takes those params as optional (a record screen opened without an id creates a record or shows the first,
+as the screens are told by `routeContracts`). Only a screen about a record gets the `id` param; a modal or
+target screen about none (sign-in, checkout) takes no params, so `go("sign-in")` type-checks;
 `data/types.ts` gets a `Recipe` type with `id`, `title`, `minutes`, `photo`,
 `createdAt`; `app/(tabs)/_layout.tsx` gets a two-tab bar for `home`/`profile`.
 These are saved to the DB immediately — the preview's nav already works before a
