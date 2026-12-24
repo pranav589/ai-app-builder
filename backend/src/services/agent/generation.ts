@@ -20,8 +20,10 @@ import { compileManifest } from "@app/shared/manifest/compile"
 import { syncManifest } from "@app/shared/manifest/migrate"
 import { withFittedNotify } from "@app/shared/manifest/push"
 import { coderAdapter } from "@/lib/verify/coder"
+import { polishDesign } from "./design-polish"
 import { MAX_REPAIRS, runChange, type ModelAdapter } from "@/lib/verify/run"
 import { verifiedNewScreenPrompt } from "@/lib/verify/prompts"
+import { exemplarFor } from "./exemplars"
 import { typecheckGate } from "@/lib/verify/gates/typecheck"
 import { toolCallsToFileMap, type ToolCallLog } from "@/lib/verify/tools"
 import { commitSnapshot } from "@/lib/versions/store"
@@ -628,6 +630,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         designDoc: project.designDoc,
         packages: doc.packages,
         apiSamples: await apiSamples,
+        exemplar: exemplarFor(spec.layout, plan.design?.signature, screenId),
       })
       const model: ModelAdapter = async (turns, onDelta) => {
         const reply = await coderAdapter(turns, onDelta)
@@ -766,4 +769,5 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     version,
   })
   run.emit({ type: "message_done", message: summary })
+  if (todo.length && !failures) await polishDesign(run, projectId).catch((e) => console.warn(`[build ${projectId}] design polish failed`, e instanceof Error ? e.message : e))
 }

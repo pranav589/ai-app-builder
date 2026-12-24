@@ -87,6 +87,19 @@ describe("layout gate", () => {
       expect(codes(grad(`{ position: "absolute", top: "25%", height: "75%", left: 0, right: 0 }`))).toContain("layout_scrim_top")
       expect(codes(grad(`{ position: "absolute", bottom: 0, height: "75%", left: 0, right: 0 }`))).not.toContain("layout_scrim_top")
     })
+
+    it("flags a gradient with nothing on it, but not a background, a scrim, a progress fill or a rule", () => {
+      const g = `<LinearGradient colors={t.gradients.primary} style={s.hero} />`
+      const fill = `<LinearGradient colors={t.gradients.primary} style={StyleSheet.absoluteFill} />`
+      // Set straight into the page, or alone in its box: a colored block that looks like a failed image.
+      expect(codes(screen(`<Screen>${g}<Text>Split bills</Text></Screen>`, rn))).toContain("layout_empty_gradient")
+      expect(codes(screen(`<Screen><View style={s.strip}>${fill}</View><Text>Hi</Text></Screen>`, rn))).toContain("layout_empty_gradient")
+      // Behind content, over a photo, or as a progress fill or a thin rule.
+      expect(codes(screen(`<Screen><View>${fill}<Text>On top</Text></View></Screen>`, rn))).not.toContain("layout_empty_gradient")
+      expect(codes(screen(`<Screen><View><Image source={{ uri: "x" }} />${fill}</View></Screen>`, rn))).not.toContain("layout_empty_gradient")
+      expect(codes(screen(`<Screen><View><LinearGradient colors={t.gradients.primary} style={{ width: \`\${60}%\`, height: 8 }} /></View></Screen>`, rn))).not.toContain("layout_empty_gradient")
+      expect(codes(screen(`<Screen><View><LinearGradient colors={t.gradients.primary} style={{ height: 4 }} /></View></Screen>`, rn))).not.toContain("layout_empty_gradient")
+    })
   })
 
   it("requires the root to be Screen or ListScreen", () => {

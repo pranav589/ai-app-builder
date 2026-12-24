@@ -22,6 +22,8 @@ const MAX_FIXED_WIDTH = 300
 // What the notch, status bar, home indicator and 44pt tap size look like when copied from one phone as an inset.
 const INSET_NUMBERS = new Set([54, 47, 44, 34])
 const INSET_KEYS = new Set(["paddingTop", "marginTop", "top", "paddingBottom", "marginBottom", "bottom"])
+// Containers that lay their children out one after another: a gradient placed directly in one is a block on its own.
+const FLOW = new Set(["Screen", "Stack", "Row", "Section", "Card"])
 const numeric = (e: ts.Expression | undefined) => (e && ts.isNumericLiteral(e) ? Number(e.text) : undefined)
 const isPercent = (e: ts.Expression | undefined) => !!e && ts.isStringLiteralLike(e) && e.text.endsWith("%")
 
@@ -138,6 +140,8 @@ export function layoutViolations(file: string, code: string): Violation[] {
         add(n, "layout_footer", `<StickyCTA> is the screen's pinned bottom bar: pass it as the footer of the Screen or ListScreen (<Screen footer={<StickyCTA ... />}>), not as a sibling after it.`)
       if (isScreenFile && KIT_ROOTS.has(name) && isFalse(attr(o, "padded")) && (name === "ListScreen" || !isFalse(attr(o, "scroll"))))
         add(n, "layout_padded", `<${name} padded={false}> leaves every section without a screen margin, so the content sits on different edges. Remove it: <Hero rounded={false}> and <HScroll> already reach the screen edges inside the padded screen. (padded={false} is only for a <Screen scroll={false}> that is one full-bleed visual.)`)
+      if (name === "LinearGradient" && ts.isJsxSelfClosingElement(n) && ts.isJsxElement(n.parent) && isEmptyBlock(n, n.parent))
+        add(n, "layout_empty_gradient", `A gradient with nothing on it reads as an image that failed to load, not as decoration. Remove it, or put it behind the content it belongs to (text or a photo on top of it, or a Hero / StatHero). A welcome or sign-in screen opens with the Wordmark and a big headline, not a colored box.`)
       if (isScreenFile && (name === "KeyboardAvoidingView" || name === "SafeAreaView") && !above.some((a) => tag(a) === "Modal"))
         add(n, "layout_keyboard", `<${name}> isn't needed: Screen and ListScreen already handle the safe areas and keep the footer above the keyboard. Remove it and put the content in <Screen>.`)
     }
@@ -190,6 +194,26 @@ export function layoutViolations(file: string, code: string): Violation[] {
     }
   }
   return out
+}
+
+/** A gradient drawn as a block of its own: the only child of its box, or set straight into a layout container. A progress fill (a style with a width) or a thin rule is not one. */
+function isEmptyBlock(g: ts.JsxSelfClosingElement, parent: ts.JsxElement): boolean {
+  const style = attr(g, "style")?.initializer
+  let fillOrRule = false
+  const scan = (n: ts.Node) => {
+    if (ts.isObjectLiteralExpression(n))
+      for (const p of n.properties)
+        if (ts.isPropertyAssignment(p)) {
+          const key = p.name.getText().replace(/["']/g, "")
+          const h = numeric(p.initializer)
+          if (key === "width" || (key === "height" && h !== undefined && h <= 16)) fillOrRule = true
+        }
+    ts.forEachChild(n, scan)
+  }
+  if (style) scan(style)
+  if (fillOrRule) return false
+  const content = parent.children.filter((c) => !(ts.isJsxText(c) && !c.text.trim()))
+  return content.length === 1 || FLOW.has(tag(parent.openingElement))
 }
 
 function containsJsx(n: ts.Node): boolean {

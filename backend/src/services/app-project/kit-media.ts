@@ -15,7 +15,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { useTheme } from "@/theme"
 import { ParallaxHeaderContext, PressableScale } from "@/motion"
 import { STYLE } from "./style"
-import { MAX_CONTENT_WIDTH, ScreenMarginContext, ScreenTopContext, TYPE, cornerOf, fontScaleCap, useLayout, useTokens, useWindowTop, weight } from "./tokens"
+import { MAX_CONTENT_WIDTH, ScreenMarginContext, ScreenTopContext, TYPE, cornerOf, fontScaleCap, useLayout, useScreenMargin, useTokens, useWindowTop, weight } from "./tokens"
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"]
 
@@ -45,6 +45,9 @@ export type StatHeroProps = { value: string | number; label: string; caption?: s
 // #endregion props
 
 const WHITE = "#fff"
+
+// The text colors of a Hero's content (a Rating, a PriceTag): they sit on a photo or the brand gradient, not on the theme's surface.
+const OnMediaContext = React.createContext<{ ink: string; soft: string } | null>(null)
 const GLASS = "rgba(255,255,255,0.92)"
 
 // Photos still being generated live under this path and 404 until their file is uploaded.
@@ -140,7 +143,7 @@ export function Hero({ title, subtitle, image, height, rounded = true, onPress, 
       <View style={{ padding: t.spacing.lg, paddingBottom: t.spacing.lg + (parallax?.overlap ?? 0), gap: t.spacing.xs }}>
         {title ? <RNText numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={fontScaleCap("title")} style={[TYPE.title, { color: ink }]}>{title}</RNText> : null}
         {subtitle ? <RNText numberOfLines={2} style={[TYPE.callout, { color: inkSoft }]}>{subtitle}</RNText> : null}
-        {children}
+        <OnMediaContext.Provider value={{ ink, soft: inkSoft }}>{children}</OnMediaContext.Provider>
       </View>
     </>
   )
@@ -298,21 +301,23 @@ export function AvatarStack({ people, size = 36, max = 4, ...rest }: AvatarStack
 
 export function Rating({ value, count, ...rest }: RatingProps) {
   const t = useTheme()
+  const media = React.useContext(OnMediaContext)
   return (
     <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-      <Ionicons name="star" size={13} color={t.colors.text} />
-      <RNText style={[TYPE.callout, { color: t.colors.text, fontVariant: ["tabular-nums"] }]}>{value.toFixed(1)}</RNText>
-      {count !== undefined ? <RNText style={[TYPE.callout, { color: t.colors.textMuted }]}>({count})</RNText> : null}
+      <Ionicons name="star" size={13} color={media?.ink ?? t.colors.text} />
+      <RNText style={[TYPE.callout, { color: media?.ink ?? t.colors.text, fontVariant: ["tabular-nums"] }]}>{value.toFixed(1)}</RNText>
+      {count !== undefined ? <RNText style={[TYPE.callout, { color: media?.soft ?? t.colors.textMuted }]}>({count})</RNText> : null}
     </View>
   )
 }
 
 export function PriceTag({ amount, prefix = "", unit, ...rest }: PriceTagProps) {
   const t = useTheme()
+  const media = React.useContext(OnMediaContext)
   return (
     <View {...rest} style={{ flexDirection: "row", alignItems: "baseline", gap: 4 }}>
-      <RNText style={[TYPE.body, { color: t.colors.text, ...weight("body", "700"), fontVariant: ["tabular-nums"] }]}>{prefix}{String(amount)}</RNText>
-      {unit ? <RNText style={[TYPE.callout, { color: t.colors.textMuted }]}>{unit}</RNText> : null}
+      <RNText style={[TYPE.body, { color: media?.ink ?? t.colors.text, ...weight("body", "700"), fontVariant: ["tabular-nums"] }]}>{prefix}{String(amount)}</RNText>
+      {unit ? <RNText style={[TYPE.callout, { color: media?.soft ?? t.colors.textMuted }]}>{unit}</RNText> : null}
     </View>
   )
 }
@@ -324,7 +329,8 @@ export function StickyCTA({ label, onPress, disabled = false, leading, ...rest }
   const t = useTheme()
   const insets = useSafeAreaInsets()
   const inFooter = React.useContext(FooterContext)
-  const bar = inFooter ? {} : { paddingHorizontal: t.spacing.lg, paddingTop: t.spacing.md, paddingBottom: t.spacing.md + insets.bottom, backgroundColor: t.colors.surface, borderTopWidth: 1, borderColor: t.colors.border }
+  const margin = useScreenMargin()
+  const bar = inFooter ? {} : { paddingHorizontal: margin, paddingTop: t.spacing.md, paddingBottom: t.spacing.md + insets.bottom, backgroundColor: t.colors.surface, borderTopWidth: 1, borderColor: t.colors.border }
   return (
     <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.lg, ...bar }}>
       {leading ? <View style={{ flexShrink: 1, flexGrow: 1 }}>{leading}</View> : null}

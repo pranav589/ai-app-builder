@@ -219,7 +219,7 @@ export function verifiedNewScreenPrompt(
   spec: PlanScreen,
   screenId: string,
   path: string,
-  ctx: { packages?: Record<string, string>; manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel; design?: ArtDirection; designDoc?: string | null; apiSamples?: string }
+  ctx: { packages?: Record<string, string>; manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel; design?: ArtDirection; designDoc?: string | null; apiSamples?: string; exemplar?: string }
 ) {
   const { manifest } = ctx
   const screens = Object.entries(manifest.screens)
@@ -251,7 +251,7 @@ ${designDocBlock(ctx.designDoc)}
 ${ctx.apiSamples ?`\n${ctx.apiSamples}\n` : ""}
 Screen to write: "${spec.name}" (id ${screenId}, ${spec.presentation}), file ${path}
 Purpose: ${spec.purpose}
-${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${spec.layout ? `Layout: ${spec.layout} -- ${LAYOUT_ARCHETYPES[spec.layout]}\nBuild it as: ${LAYOUT_RECIPES[spec.layout]}\n` : ""}It must include:
+${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${spec.layout ? `Layout: ${spec.layout} -- ${LAYOUT_ARCHETYPES[spec.layout]}\nBuild it as: ${LAYOUT_RECIPES[spec.layout]}\n` : ""}${ctx.exemplar ? `\nA hand-made screen showing the quality bar for this kind of screen. It uses inline sample data; yours reads the app's hooks and navigates with go(). Match its craft (one focal element, clear type steps, token spacing, which kit components carry the hierarchy), not its content, names or colors:\n<example>\n${ctx.exemplar.trim()}\n</example>\n\n` : ""}It must include:
 ${spec.keyElements.map((e) => `- ${e}`).join("\n") || "- the elements its purpose needs"}
 Navigates to: ${spec.navigatesTo.map((id) => `/${id}`).join(", ") || "nothing specific"}
 Motion level: ${ctx.motion} (see MOTION for what that calls for).

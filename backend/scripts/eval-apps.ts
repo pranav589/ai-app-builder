@@ -5,6 +5,7 @@
 // Usage:
 //   node --env-file=.env --import tsx scripts/eval-apps.ts [--only social-feed,group-chat] [--concurrency 2] [--screens 4]
 //   node --env-file=.env --import tsx scripts/eval-apps.ts --replay eval/runs/apps-<timestamp>
+//   node --env-file=.env --import tsx scripts/eval-apps.ts --replay eval/runs/apps-<timestamp> --shots <dir>   (free: renders the saved screens with the current kit)
 //   node --env-file=.env --import tsx scripts/eval-apps.ts --history      (the trend across live runs, free)
 
 import { execFileSync } from "node:child_process"
@@ -20,6 +21,7 @@ import { buildFromPrompt } from "./build-from-prompt"
 import { APP_PROMPTS, type AppPrompt } from "../eval/apps"
 import { formatHistory, summarize, type RunSummary } from "../eval/history"
 import { scoreApp, type AppScore } from "../eval/score-app"
+import { shootApp } from "../eval/shoot-app"
 
 type Saved = { prompt: AppPrompt; plan: AppPlan | null; doc: AppDoc; stats: Stats }
 type Stats = { ms: number; attempts: number; firstPassScreens: number; errors: string[]; failures?: { n: number; failedAt?: string; diagnostics?: string }[] }
@@ -94,6 +96,14 @@ async function main() {
   const replay = arg("--replay")
   if (replay) {
     const dir = path.resolve(replay)
+    const shots = arg("--shots")
+    if (shots) {
+      for (const f of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
+        const saved = JSON.parse(readFileSync(path.join(dir, f), "utf8")) as Saved
+        console.log(saved.prompt.id, (await shootApp(saved.prompt.id, saved.plan, saved.doc, path.resolve(shots))).length, "screens")
+      }
+      return
+    }
     const rows = readdirSync(dir)
       .filter((f) => f.endsWith(".json"))
       .map((f) => JSON.parse(readFileSync(path.join(dir, f), "utf8")) as Saved)
@@ -117,6 +127,7 @@ async function main() {
       try {
         const saved = await runLive(app)
         writeFileSync(path.join(outDir, `${app.id}.json`), JSON.stringify(saved))
+        await shootApp(app.id, saved.plan, saved.doc, path.join(outDir, "shots")).catch((e) => console.warn(`${app.id}: no screenshots`, e instanceof Error ? e.message : e))
         rows.push({ id: app.id, family: app.family, score: scoreApp(saved.plan, saved.doc, app.expects), stats: saved.stats })
         console.log(`done ${app.id}`)
       } catch (e) {

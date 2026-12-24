@@ -299,7 +299,7 @@ flowchart TD
 | `lib/app-project/toast.ts`, `hook-messages.ts` | `toast/index.tsx`, the platform module that shows a short message over a generated app (the root layout mounts it). Its position, shape and icon come from `toast` in `kit/style.ts`, so an edit can change them; the module itself stays locked. The data hooks call it after every create, update and delete, on success and on failure, with or without a backend; a junction such as likes only reports failures. Untouched hooks in older apps are brought up to date on their next build or edit (`upgradedHooks`) |
 | `lib/app-project/design-style.ts` | Reads a design.md's front matter (a preset's or the creator's) and maps its type styles and component corners to `kit/style.ts` values, held to what a phone reads well (e.g. a 60px display style becomes at most 40pt); generation writes the result for a new app, so apps built on different designs stop sharing one type scale and shape. The kit's own value stays wherever the design says nothing |
 | `lib/app-project/kit-style.ts` | The one kit file a project owns, `kit/style.ts`: type scale (size, line height, weight, tracking per variant), corner radius of buttons, cards, fields, chips and search, and their minimum heights. Defaults equal the kit's own values so an app that never edits it looks as before. Written into every new app (`platformFiles`), added to older ones when absent and never overwritten (`platformKitUpdates`); the kit reads it (`kit-tokens.ts` `TYPE`, `cornerOf`). An edit may write it (the edit prompt carries it with the rule: whole-app look → this file, one screen → that screen) and any change to it re-checks every screen (`screensToCheck`, the type checker's scope) |
-| `lib/app-project/kit-media.ts`, `kit-tokens.ts` | The rest of `@/kit`: the image-led components (`MediaCard`, `Hero`, …) and the design tokens (type scale, shadows, gradients) the kit reads |
+| `lib/app-project/kit-media.ts`, `kit-signature.ts`, `kit-tokens.ts` | The rest of `@/kit`: the image-led components (`MediaCard`, `Hero`, …), the focal patterns (`ProgressRing`, `TrendHero`, `WeekStrip`, `SegmentBar`, `Bento`, `Wordmark`) and the design tokens (type scale, shadows, gradients) the kit reads |
 | `shared/app-project/fonts.ts` | Curated font pairings (`@expo-google-fonts/*`) the planner picks from; the kit's type scale loads them on device and the preview loads them with `@font-face` |
 | `shared/app-project/icons.ts` | Shared icon vocabulary so the AI picks from a known set instead of guessing icon names |
 | `lib/app-project/templates.ts` | Boilerplate platform files written into every new project: `package.json`/`app.json`, theme, and `data/{seed.json,schema.json,types.ts}`. No longer writes a `lib/backend` module -- data is the app's own hooks (`hooks/`, written by `data-layer.ts`) over Zustand stores, or `useState` for one screen, per `agent/prompts.ts` TECH_RULES |
@@ -976,13 +976,13 @@ flowchart TD
 | `lib/agent/seed-images.ts` | `fillSeedImages`: for each `image` field in the seed records, a description (`"<subject>, <setting>"`, written by the foundation agent) is looked up in the library; a miss gets the final URL of a photo queued for generation, and a blank field uses the older title lookup. Four at a time, emitting "Finding product photos (n/total)". No description is ever left in the result (`shared/app-runtime/image-fields.ts`) |
 | `lib/image-library/match.ts` | `findLibraryImage` (tokenise, drop stopwords, `websearch_to_tsquery`, rank, category filter, `MIN_RANK_THRESHOLD` 0.05) for blank fields, `findLibraryImageByDescription` (every subject word must match, the setting only ranks; portraits search `avatars` and need the gender word) and `tokenizeQuery` |
 | `lib/image-library/save.ts` | `saveGeneratedImage`: adds a finished generated photo to `image_library` so the next app can match it |
-| `lib/image-jobs/queue.ts`, `worker.ts` | The `image_jobs` queue: `enqueueImageJobs`, the claim query (`for update skip locked`, 3-minute lease), and a poll loop (every 5 s, 3 jobs at once, started in `index.ts`) that generates with Cloudflare, uploads to the pre-assigned path, saves to the library and marks the job done. 3 attempts, then `failed`; a daily-limit error holds jobs until 00:01 UTC without using an attempt |
+| `lib/image-jobs/queue.ts`, `worker.ts` | The `image_jobs` queue: `enqueueImageJobs`, the claim query (`for update skip locked`, 3-minute lease), and a poll loop (every 5 s, 3 jobs at once, started in `index.ts`) that generates with Cloudflare, uploads to the pre-assigned path, saves to the library and marks the job done. 3 attempts, then `failed`; a daily-limit error holds jobs until 00:01 UTC without using an attempt; any job still pending 30 minutes after it was queued is marked `failed` (`failTimedOutJobs`, run on every poll) |
 | `lib/image-library/misses.ts` | `recordMiss`: upserts the unmatched query and bumps its hit count; never throws |
 | `shared/image-library/categories.ts` | The twelve categories, shared by the data model and the matcher |
 | `db/sql/image-library.sql`, `db/schema.ts` | `image_library` (with a generated weighted `tsvector` and a GIN index), `image_library_misses`, and (schema.ts, a normal migration) `image_jobs` |
 | `backend/scripts/seed-image-library.ts` | Offline bulk import of photos into ImageKit and `image_library` |
 | `lib/imagekit/index.ts` | ImageKit client: credentials from env, prompt-to-transformation parsing (`parsePromptToTransformations`), URL building, uploads (a simulated URL when no private key is set; `uniqueFileName: false` keeps the exact file name) |
-| `lib/imagekit/generate.ts` | `generateWithCloudflare` (FLUX.1 schnell; `ImageQuotaError` when the daily free allowance is used up) and `generateAiImage` for the canvas editor (Cloudflare when configured, else pollinations.ai) |
+| `lib/imagekit/generate.ts` | `generateImage` (Cloudflare FLUX.1 schnell and the AI gateway, in an order set by `NODE_ENV`, each the other's fallback; `ImageQuotaError` only when Cloudflare's daily free allowance is used up and nothing else could render) and `generateAiImage` for the canvas editor (`generateImage` when a provider is configured, else pollinations.ai) |
 | `lib/app-project/kit-media.ts` | `Hero` (`title` is optional, so a detail screen shows its title once): an edge-to-edge one (`rounded={false}`) that is the first thing on a `Screen`/`ListScreen` lifts itself through the top padding (`ScreenTopContext`, from `kit.ts`) so the photo runs under the status bar to the top of the phone, and its back button measures where the Hero sits and drops by the status-bar inset. In a `ParallaxScroll` header (`motion.ts`) the Hero hands its back action to the button `ParallaxScroll` keeps pinned while the header scrolls away (`ParallaxHeaderContext`), and keeps its text above the sheet that climbs over the header's bottom. The kit's `Photo`, plus `MediaCard` and `Hero`, draw the theme gradient under every photo and retry a still-being-generated one (new `?r=N` each time, because the CDN caches a 404 for about half a minute) |
 | `backend/src/routes/imagekit.routes.ts`, `controllers/imagekit.controller.ts` | `POST /api/imagekit/generate`, `/transform`, `/upload` |
 | `components/workspace/element-editor/image-section.tsx` | The editor UI that calls those three routes and saves the result as an `imageSrc` edit |
@@ -1234,7 +1234,28 @@ flowchart TD
     K -- "No, and no\nprior good version" --> N["Mark screen as error"]
     L --> O["commitSnapshot once\nall screens settle"]
     M --> O
+    O --> P["Design check, only with DESIGN_POLISH=on\n(design-polish.ts): screenshot the tab screens + first\nscreen, a reviewer flags problems,\none fix pass through the edit path"]
 ```
+
+- **Design check after a first build** (`agent/design-polish.ts`, run by `runGeneration` once
+  the summary is posted; it never fails or bills the build). Off unless `DESIGN_POLISH=on`:
+  in the 2026-12-23 eval its fix pass made two of five apps worse. It screenshots the tab screens
+  plus the first screen (at most 5) the way an iPhone draws them, with the preview's icon font
+  and the app's fonts (`screenshotScreens(..., { fonts: true })`; the plain layout-gate
+  screenshots have neither), and `reviewDesign` (`verify/visual-review.ts`, fast model, vision)
+  returns at most three `FIX <screen id>: ...` lines for visible problems from a fixed list (no
+  focal point, flat type, colour misuse, crowded spacing, generic structure, broken text).
+  Those go to `runVerifiedEdit` as one instruction, so the fixes pass the same gates as any
+  edit. Without a browser the step does nothing. The eval
+  (`eval:apps`) saves screenshots of each built app in `<run>/shots` (fonts, icons and
+  image-CDN photos load, so they look as on a phone), and
+  `--replay <run> --shots <dir>` renders a saved run with the current kit for free;
+  `scripts/kit-gallery.ts` renders every kit component under three themes at 320 and 430pt
+  (`--exemplars` renders the example screens instead).
+- **Example screens** (`agent/exemplars/`): about ten hand-made screens, one per layout and
+  one per dashboard focal pattern. `exemplarFor` picks the closest one for each new screen
+  and `verifiedNewScreenPrompt` includes it as the quality bar to match (craft, not content).
+  `exemplars.test.ts` runs each through the typecheck, policy and render gates.
 
 - The foundation is parallel calls: `buildData` (a quick schema call — collections,
   fields, one example record each, settings, user, motion level — then a seeds call for
@@ -1419,7 +1440,10 @@ A fixed rule list, in order:
    (a numeric `width`/`minWidth` over 300 in a style object), `layout_dimensions`
    (`Dimensions.get` in a screen: use `useLayout()`), `layout_inset_literal`
    (`paddingTop`/`top`/`bottom`... set to 54, 47, 44 or 34 in a screen),
-   `layout_font_literal` (a numeric `fontSize`: use a `Text` variant) and
+   `layout_font_literal` (a numeric `fontSize`: use a `Text` variant),
+   `layout_empty_gradient` (a self-closing `LinearGradient` alone in its box or set straight
+   into a `Screen`/`Stack`/`Row`/`Section`/`Card`: a colored block that reads as a failed image;
+   a progress fill with a `width` or a rule 16pt or thinner is let through) and
    `layout_scrim_top` (a `LinearGradient` styled with both `top` and `height` as
    percentages, which paints only a band: pin it with `bottom: 0`). Like the
    other policy rules only an *added* violation blocks a file, and the message names the fix
@@ -1427,7 +1451,7 @@ A fixed rule list, in order:
    screens (a violation is an eval miss) and counts screens on `ListScreen`.
 11. **Responsive layout** (`gates/responsive.ts`, `responsive-measure.ts`, `responsive_*`) — the
    same screens opened in Chromium at 360 and 375pt and at 393pt with large text, reporting
-   `responsive_overflow`, `responsive_clipped`, `responsive_under_bar`, `responsive_overlap` (text mostly hidden behind a box that scrolls with it, found by hit-testing the text) and `responsive_broken_word` (a word split across two lines; measured with slightly widened letters because the page has no network and lays text out in a narrower system font) with the phone size and
+   `responsive_overflow`, `responsive_clipped`, `responsive_under_bar`, `responsive_overlap` (text mostly hidden behind a box that scrolls with it, found by hit-testing the text) `responsive_broken_word` (a word split across two lines; measured with slightly widened letters because the page has no network and lays text out in a narrower system font) and `responsive_under_fab` (a control narrower than 60% of the screen, such as a row's check or Settle button, at least 40% under the kit's floating button, found through its `testID="kit-fab"`; the fix is an `IconButton` in the header or the control on the row's left) with the phone size and
    the measured amount, so the repair loop can say "on a 360pt-wide phone 'Brown Butter Squash
    Pasta' runs 22pt past the edge". Only a problem the edit added blocks (the base workspace is
    audited too, cached by a hash of the layout files). Shares the in-memory backend with the
@@ -1706,18 +1730,24 @@ scratch on every single screen.
 accepts a raw color prop as their primary styling mechanism. `Button` and a tappable
 `Card` spring on press and `ProgressBar` springs to its value, through the motion kit.
 
-The kit is split across three platform files, all re-exported from `@/kit` and synced
+The kit is split across four platform files, all re-exported from `@/kit` and synced
 into every project by `platform-kits.ts`: `kit.ts` (the primitives above),
 `kit-media.ts` (the image-led pieces that make a screen feel premium: `Hero`,
-`MediaCard`, `Chip`, `HScroll`, `Avatar`, `AvatarStack`, `Rating`, `PriceTag`, `StickyCTA`) and
+`MediaCard`, `Chip`, `HScroll`, `Avatar`, `AvatarStack`, `Rating`, `PriceTag`, `StickyCTA`),
+`kit-signature.ts` (`kit/signature.tsx`: the focal patterns a home screen is built around, so
+apps stop sharing one dashboard: `ProgressRing`, `TrendHero`, `WeekStrip`, `SegmentBar`,
+`Bento`, plus `Wordmark` for the app's name on sign-in and welcome screens; the planner picks
+one per app as its `signature`) and
 `kit-tokens.ts` (`useTokens()`: the type scale, layered `boxShadow` strings and
-gradients derived from the active theme). A screen is four regions, and the kit owns the arithmetic for all of them (safe areas, the tab bar, the keyboard): `Screen` takes a `header` (the fixed top: back button, title, search, chips, which never scrolls), a `footer` (the fixed bottom bar: a `StickyCTA`, a submit `Button`, a composer; it rises with the keyboard), a `fab` for the one floating action (it pads the content so nothing hides under it) and a `dock`. `scroll={false}` with `padded={false}` is a full-bleed body (a `ParallaxScroll`, a map). A list of records is a `ListScreen` instead: the same frame, but the body *is* the FlatList (or SectionList with `sections`), so it is the only thing that scrolls and fills the height under the header; it also owns the empty state (centred), skeleton rows while `loading`, `numColumns` grids, `inverted` chats, pull to refresh and `ListHeaderComponent` for content that should scroll away (a hero). `SearchField` is the shared search box. Both share one frame helper in `kit.ts` (`useFrame`), and a `StickyCTA` inside a `footer` drops its own bar chrome through `FooterContext`. Beyond that, it also takes a `dock` prop for a persistent bar several main screens share (a mini audio player): `Screen` docks it just above the tab bar with the screen margin on both sides and reserves room under the content, so the generic position is owned by the kit and the coder never picks a `bottom` number (CRAFT_RULES says to write such a bar once as a shared component); `Hero` takes `onBack` (a back button on a white circle, visible on any photo); `MediaCard` takes `overlay` (a price chip on the photo) and shows a tinted tile when it has no image. Tokens live in the kit rather than `@/theme`
+gradients derived from the active theme). A screen is four regions, and the kit owns the arithmetic for all of them (safe areas, the tab bar, the keyboard): `Screen` takes a `header` (the fixed top: back button, title, search, chips, which never scrolls), a `footer` (the fixed bottom bar: a `StickyCTA`, a submit `Button`, a composer; it rises with the keyboard), a `fab` for the one floating action (it pads the content so nothing hides under it) and a `dock`. `scroll={false}` with `padded={false}` is a full-bleed body (a `ParallaxScroll`, a map). A list of records is a `ListScreen` instead: the same frame, but the body *is* the FlatList (or SectionList with `sections`), so it is the only thing that scrolls and fills the height under the header; it also owns the empty state (centred), skeleton rows while `loading`, `numColumns` grids, `inverted` chats, pull to refresh and `ListHeaderComponent` for content that should scroll away (a hero; the kit spaces it off the first row). `SearchField` is the shared search box. Both share one frame helper in `kit.ts` (`useFrame`), and a `StickyCTA` inside a `footer` drops its own bar chrome through `FooterContext`. Beyond that, it also takes a `dock` prop for a persistent bar several main screens share (a mini audio player): `Screen` docks it just above the tab bar with the screen margin on both sides and reserves room under the content, so the generic position is owned by the kit and the coder never picks a `bottom` number (CRAFT_RULES says to write such a bar once as a shared component); `Hero` takes `onBack` (a back button on a white circle, visible on any photo); `MediaCard` takes `overlay` (a price chip on the photo) and shows a tinted tile when it has no image. Tokens live in the kit rather than `@/theme`
 so an app built before they existed picks them up with the normal kit resync.
 
 **Responsive by construction.** `useLayout()` (in `kit-tokens.ts`, exported from `@/kit`)
 returns the window's `width`/`height`, a `size` (`compact` under 360pt, `regular` to 413,
 `large` from 414), `contentWidth` (capped at 480 minus the screen margins) and
-`columns(minTile)`. `Screen` and `ListScreen` centre their content at a 480pt maximum, so a
+`columns(minTile)` and `margin` (the screen margin for this phone: 16 on `compact`, 20 on
+`regular`, 24 on `large`; points are already the same physical size on every phone, so only the
+margin, not the spacing scale or font sizes, grows with the screen). `Screen` and `ListScreen` centre their content at a 480pt maximum, so a
 tablet shows phone width; `ListScreen numColumns="auto"` fits tiles of `minTileWidth`;
 `MediaCard width="70%"` is a share of `contentWidth`; `Hero` defaults to 0.72 of the width
 (220-340) and its title shrinks to fit; `StatHero` sizes the day dots and the number from

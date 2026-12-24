@@ -35,10 +35,11 @@ import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect"
 import { useTheme, type Theme } from "@/theme"
 import { PressableScale, Skeleton, useMotion } from "@/motion"
 import { STYLE } from "./style"
-import { MAX_CONTENT_WIDTH, ScreenMarginContext, ScreenTopContext, TYPE, cornerOf, fitColumns, fontScaleCap, useFontsReady, useTokens, useWindowTop, weight } from "./tokens"
+import { MAX_CONTENT_WIDTH, ScreenMarginContext, ScreenTopContext, TYPE, cornerOf, fitColumns, fontScaleCap, useFontsReady, useScreenMargin, useTokens, useWindowTop, weight } from "./tokens"
 import { FooterContext } from "./media"
 
 export * from "./media"
+export * from "./signature"
 export { useLayout, useTokens, type Layout, type Tokens } from "./tokens"
 
 // #region props
@@ -166,7 +167,8 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
   const [below, setBelow] = React.useState(0)
   const measureBelow = () => rootRef.current?.measureInWindow((_x, y, _w, h) => setBelow(Math.max(0, windowHeight - (y + h))))
   const ready = useFontsReady()
-  const base = padded ? t.spacing.lg : 0
+  const margin = useScreenMargin()
+  const base = padded ? margin : 0
   // The dock clears the tab bar by the inset the screen shares with it, wherever the platform puts the bar: some end the content above it (nothing to add), some run the content under it (the whole inset).
   // Everything that clears the bottom edge (the dock, the floating action, the list's end padding) uses this, never the raw inset: on Android the inset is the navigation bar, which the native tab bar already sits above, so the raw inset lifts them a bar too high.
   // While the keyboard is up it covers the home indicator or navigation bar, so there is nothing left to clear: keeping the inset would float the footer that far above the keyboard.
@@ -187,30 +189,33 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
   const wrap = (body: React.ReactNode) => {
     const frame = (
       <View style={{ flex: 1, backgroundColor: t.colors.background }}>
-        {header ? <View style={{ paddingTop: t.spacing.lg + insets.top, paddingHorizontal: t.spacing.lg, paddingBottom: t.spacing.sm, gap: t.spacing.md }}>{header}</View> : null}
+        {header ? <View style={{ paddingTop: t.spacing.lg + insets.top, paddingHorizontal: margin, paddingBottom: t.spacing.sm, gap: t.spacing.md }}>{header}</View> : null}
         {body}
         {footer ? (
           <FooterContext.Provider value={true}>
-            <View onLayout={(e) => setFooterHeight(e.nativeEvent.layout.height)} style={{ paddingHorizontal: t.spacing.lg, paddingTop: t.spacing.md, paddingBottom: t.spacing.md + clearance, gap: t.spacing.md, backgroundColor: t.colors.surface, borderTopWidth: 1, borderColor: t.colors.border }}>
+            <View onLayout={(e) => setFooterHeight(e.nativeEvent.layout.height)} style={{ paddingHorizontal: margin, paddingTop: t.spacing.md, paddingBottom: t.spacing.md + clearance, gap: t.spacing.md, backgroundColor: t.colors.surface, borderTopWidth: 1, borderColor: t.colors.border }}>
               {footer}
             </View>
           </FooterContext.Provider>
         ) : null}
         {dock ? (
           // minHeight on the dock: a component that still positions itself absolutely has no height in flow, and would sit outside its parent where touches never reach it.
-          <View onLayout={(e) => setDockHeight(e.nativeEvent.layout.height)} style={{ position: "absolute", left: t.spacing.lg, right: t.spacing.lg, bottom: t.spacing.sm + (footer ? footerHeight : clearance), minHeight: 64 }}>
+          <View onLayout={(e) => setDockHeight(e.nativeEvent.layout.height)} style={{ position: "absolute", left: margin, right: margin, bottom: t.spacing.sm + (footer ? footerHeight : clearance), minHeight: 64 }}>
             {dock}
           </View>
         ) : null}
         {fab ? (
+          // testID lets the layout gate find the button and flag a row control hidden under it.
+          <View testID="kit-fab" pointerEvents="box-none" style={{ position: "absolute", right: margin, bottom: t.spacing.lg + (footer ? footerHeight : clearance) + dockSpace }}>
           <PressableScale
             onPress={fab.onPress}
             accessibilityLabel={fab.label}
-            style={{ position: "absolute", right: t.spacing.lg, bottom: t.spacing.lg + (footer ? footerHeight : clearance) + dockSpace, minWidth: 56, height: 56, paddingHorizontal: fab.text ? t.spacing.xl : 0, borderRadius: t.radius.pill, backgroundColor: t.colors.primary, boxShadow: k.shadow.lg, flexDirection: "row", gap: t.spacing.sm, alignItems: "center", justifyContent: "center" }}
+            style={{ minWidth: 56, height: 56, paddingHorizontal: fab.text ? t.spacing.xl : 0, borderRadius: t.radius.pill, backgroundColor: t.colors.primary, boxShadow: k.shadow.lg, flexDirection: "row", gap: t.spacing.sm, alignItems: "center", justifyContent: "center" }}
           >
             <Ionicons name={fab.icon} size={24} color={t.colors.onPrimary} />
             {fab.text ? <RNText style={[TYPE.body, { color: t.colors.onPrimary, ...weight("body", "600") }]}>{fab.text}</RNText> : null}
           </PressableScale>
+          </View>
         ) : null}
       </View>
     )
@@ -225,7 +230,7 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
       </ScreenMarginContext.Provider>
     )
   }
-  return { ready, base, pad, wrap }
+  return { ready, base, margin, pad, wrap }
 }
 
 // On a window wider than a phone the content stays phone-width and centred.
@@ -268,6 +273,8 @@ export function ListScreen<T>({ data, sections, renderItem, keyExtractor, header
     style: { flex: 1 },
     contentContainerStyle: content,
     ListHeaderComponent,
+    // Header content (a title, a hero, a section) would otherwise sit flush on the first row.
+    ListHeaderComponentStyle: ListHeaderComponent ? { paddingBottom: Math.max(gap, t.spacing.md) } : undefined,
     ListEmptyComponent: placeholder,
     ItemSeparatorComponent: () => <View style={{ height: gap }} />,
     keyboardDismissMode: "on-drag" as const,
@@ -286,7 +293,7 @@ export function ListScreen<T>({ data, sections, renderItem, keyExtractor, header
         renderItem={({ item, index }) => renderItem(item, index)}
         renderSectionHeader={({ section }) => (
           // With padded={false} the rows are full-bleed and the screen pads its own; the heading is the kit's, so it keeps the screen margin itself.
-          <View style={{ backgroundColor: t.colors.background, paddingTop: t.spacing.sm, paddingBottom: t.spacing.xs, paddingHorizontal: padded ? 0 : t.spacing.lg }}>
+          <View style={{ backgroundColor: t.colors.background, paddingTop: t.spacing.sm, paddingBottom: t.spacing.xs, paddingHorizontal: padded ? 0 : f.margin }}>
             <RNText style={[TYPE.heading, { color: t.colors.text }]}>{section.title}</RNText>
           </View>
         )}
@@ -332,13 +339,15 @@ export function Text({ children, variant = "body", tone, align = "left", numberO
 export function Card({ children, onPress, padding = "lg", variant = "elevated", ...rest }: CardProps) {
   const t = useTheme()
   const k = useTokens()
-  // A shadow is invisible on a dark surface, so an elevated card keeps a hairline there.
+  // A shadow alone is invisible on a dark surface, so an elevated card there adds a faint lit edge; an outlined one keeps the full hairline.
   const look =
     variant === "tinted"
       ? { backgroundColor: t.colors.primarySoft }
-      : variant === "outlined" || t.dark
+      : variant === "outlined"
         ? { backgroundColor: t.colors.surface, borderWidth: 1, borderColor: t.colors.border }
-        : { backgroundColor: t.colors.surface, boxShadow: k.shadow.md }
+        : t.dark
+          ? { backgroundColor: t.colors.surface, borderWidth: 1, borderColor: "rgba(255,255,255,0.07)", boxShadow: k.shadow.md }
+          : { backgroundColor: t.colors.surface, boxShadow: k.shadow.md }
   const style = { ...look, borderRadius: cornerOf(t, STYLE.radius.card), padding: t.spacing[padding], gap: t.spacing.sm }
   if (onPress) return <PressableScale {...rest} haptic={false} onPress={onPress} style={style}>{children}</PressableScale>
   return <View {...rest} style={style}>{children}</View>
@@ -560,12 +569,17 @@ export function Icon({ name, size = 20, tone, ...rest }: IconProps) {
 export function Section({ title, children, action, ...rest }: SectionProps) {
   const t = useTheme()
   return (
-    <View {...rest} style={{ gap: t.spacing.sm }}>
+    <View {...rest} style={{ gap: t.spacing.sm, marginTop: t.spacing.sm }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
         <RNText style={[TYPE.heading, { color: t.colors.text }]}>{title}</RNText>
-        {action ? <Button label={action.label} onPress={action.onPress} variant="ghost" /> : null}
+        {/* Plain text, not a padded Button, so the label ends exactly on the screen margin; the padding is on its left only, to keep the touch target. */}
+        {action ? (
+          <PressableScale haptic={false} onPress={action.onPress} accessibilityLabel={action.label} style={{ minHeight: 44, justifyContent: "center", paddingLeft: t.spacing.md }}>
+            <RNText style={[TYPE.label, { color: t.colors.primary }]}>{action.label}</RNText>
+          </PressableScale>
+        ) : null}
       </View>
-      {children}
+      <View style={{ gap: t.spacing.md }}>{children}</View>
     </View>
   )
 }
