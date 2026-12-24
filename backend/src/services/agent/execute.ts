@@ -20,6 +20,8 @@ import { reportError } from "../ops/monitoring"
 import { nothingWaived, withUsageContext } from "../usage/context"
 import { refreshDeviceBuild } from "../device/device.service"
 import { chargeRun, freeRepairCount } from "../credits/credits.service"
+import { pendingJobCount } from "../image-jobs/queue"
+import { gatewayRendersFirst } from "../imagekit/generate"
 
 export function friendlyError(e: unknown) {
   if (e instanceof AgentConfigError) return "The AI agent isn't configured on the server yet."
@@ -133,7 +135,10 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
     // Shown so the user sees what the "repairs are free" promise saved them.
     const freeRepairs = ok ? await freeRepairCount(runId).catch(() => 0) : 0
     const failedWork = ok && (waived.all || waived.screens.size > 0)
-    if (used || freeRepairs || failedWork) run.emit({ type: "credits", used, freeRepairs, ...(failedWork && { failedWork }) })
+    // Photos still rendering are charged when they finish; say so only where they are paid for (the gateway renders them).
+    const photosPending = ok && gatewayRendersFirst() ? await pendingJobCount(projectId).catch(() => 0) : 0
+    if (used || freeRepairs || failedWork || photosPending)
+      run.emit({ type: "credits", used, freeRepairs, ...(failedWork && { failedWork }), ...(photosPending && { photosPending }) })
     run.emit({ type: "done" })
     await run.close()
     logTiming(projectId, `run total (task=${input.task} action=${input.action})`, Date.now() - t0, ok ? "ok" : "failed")

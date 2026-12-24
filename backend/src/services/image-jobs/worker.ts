@@ -2,7 +2,8 @@ import { uploadToImageKit } from "@/lib/imagekit"
 import { generateImage, ImageQuotaError, SEED_PHOTO_STYLE } from "@/lib/imagekit/generate"
 import { saveGeneratedImage } from "@/lib/image-library"
 import { reportMessage } from "../ops/monitoring"
-import { claimDueJobs, failTimedOutJobs, generatedFileName, generatedImageUrl, GENERATED_FOLDER, imageQueueEnabled, markDone, markFailed, MAX_ATTEMPTS, retryAt, type ClaimedJob } from "./queue"
+import { chargeProjectPhotos } from "../credits/credits.service"
+import { claimDueJobs, failTimedOutJobs, generatedFileName, generatedImageUrl, GENERATED_FOLDER, imageQueueEnabled, markDone, markFailed, MAX_ATTEMPTS, projectsReadyToCharge, retryAt, type ClaimedJob } from "./queue"
 
 const CONCURRENCY = 3
 const POLL_MS = 5_000
@@ -21,17 +22,19 @@ export function nextQuotaReset(now: number): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) + MINUTE_MS)
 }
 
-async function generateAndUpload(job: ClaimedJob): Promise<void> {
-  const bytes = await generateImage(`${job.description}, ${SEED_PHOTO_STYLE}`)
+async function generateAndUpload(job: ClaimedJob): Promise<{ paid: boolean; costInr: number }> {
+  const { bytes, paid, costInr } = await generateImage(`${job.description}, ${SEED_PHOTO_STYLE}`)
   // uniqueFileName false: the app already holds this exact URL, so the file must land at exactly this path.
   const uploaded = await uploadToImageKit({ file: bytes, fileName: generatedFileName(job.id), folder: GENERATED_FOLDER, tags: ["appforge", "generated-seed"], uniqueFileName: false })
   await saveGeneratedImage({ jobId: job.id, imagekitFileId: uploaded.fileId, url: generatedImageUrl(job.id), description: job.description, category: job.category })
+  return { paid, costInr }
 }
 
 async function runJob(job: ClaimedJob): Promise<void> {
   try {
-    await generateAndUpload(job)
-    await markDone(job.id)
+    const { paid, costInr } = await generateAndUpload(job)
+    // Only a paid photo that reached the app is charged (later, with the rest of its build), like a screen that built.
+    await markDone(job.id, { paid, costInr: paid && costInr > 0 ? costInr : null })
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e)
     if (e instanceof ImageQuotaError) {
@@ -48,6 +51,11 @@ async function runJob(job: ClaimedJob): Promise<void> {
   }
 }
 
+async function chargeFinishedProjects(): Promise<void> {
+  for (const projectId of await projectsReadyToCharge())
+    await chargeProjectPhotos(projectId).catch((e) => console.error("charging for photos failed", projectId, e))
+}
+
 async function tick(): Promise<void> {
   if (ticking) return
   ticking = true
@@ -55,6 +63,7 @@ async function tick(): Promise<void> {
     // Before the pause check: a job held for the daily reset still times out.
     const timedOut = await failTimedOutJobs()
     if (timedOut) console.warn(`${timedOut} image job(s) timed out`)
+    await chargeFinishedProjects()
     if (Date.now() < pausedUntil) return
     const free = CONCURRENCY - inflight
     if (free <= 0) return

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { and, eq, lt, sql } from "drizzle-orm"
+import { and, eq, isNull, lt, sql } from "drizzle-orm"
 import { db, imageJobs } from "@/db"
 import { getImageKitConfig, isImageKitConfigured } from "@/lib/imagekit"
 import { isImageGenerationConfigured, SEED_PHOTO_TRANSFORM } from "@/lib/imagekit/generate"
@@ -52,8 +52,34 @@ export async function failTimedOutJobs(): Promise<number> {
   return rows.length
 }
 
-export async function markDone(id: string): Promise<void> {
-  await db.update(imageJobs).set({ status: "done", error: null }).where(eq(imageJobs.id, id))
+/** How many of a project's photos are still waiting to be rendered (claimed ones included). */
+export async function pendingJobCount(projectId: string): Promise<number> {
+  const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(imageJobs).where(and(eq(imageJobs.projectId, projectId), eq(imageJobs.status, "pending")))
+  return row?.n ?? 0
+}
+
+/** A rendered photo: paid when the gateway made it (users are charged a credit for it), with what it cost us. */
+export async function markDone(id: string, photo: { paid: boolean; costInr: number | null }): Promise<void> {
+  await db.update(imageJobs).set({ status: "done", error: null, paid: photo.paid, costInr: photo.costInr }).where(eq(imageJobs.id, id))
+}
+
+/**
+ * Projects with delivered paid photos not charged yet and none left to render: a build's photos are charged together
+ * once they are all done, so the credit history shows one line per build, not forty.
+ */
+export async function projectsReadyToCharge(): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ projectId: imageJobs.projectId })
+    .from(imageJobs)
+    .where(
+      and(
+        eq(imageJobs.status, "done"),
+        eq(imageJobs.paid, true),
+        isNull(imageJobs.chargedAt),
+        sql`not exists (select 1 from ${imageJobs} p where p.project_id = ${imageJobs.projectId} and p.status = 'pending')`,
+      ),
+    )
+  return rows.map((r) => r.projectId)
 }
 
 export async function markFailed(id: string, error: string): Promise<void> {

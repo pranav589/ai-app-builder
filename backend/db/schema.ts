@@ -155,7 +155,7 @@ export const creditLedger = pgTable(
     userId: text("user_id").notNull(),
     /** Signed: positive adds credits, negative spends them. */
     amount: integer("amount").notNull(),
-    kind: text("kind").$type<"signup" | "topup" | "usage">().notNull(),
+    kind: text("kind").$type<"signup" | "topup" | "usage" | "images">().notNull(),
     runId: text("run_id"),
     projectId: text("project_id"),
     costInr: doublePrecision("cost_inr"),
@@ -343,6 +343,12 @@ export const imageJobs = pgTable(
     attempts: integer("attempts").notNull().default(0),
     nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).defaultNow().notNull(),
     error: text("error"),
+    /** The photo came from the AI gateway, which users pay for (a flat credit each); Cloudflare's free allowance is not. */
+    paid: boolean("paid").notNull().default(false),
+    /** What the photo cost us, from the gateway's price list; null when free or unreadable. */
+    costInr: doublePrecision("cost_inr"),
+    /** When the photo was charged to the project's owner: set in the same step that takes the credits, so a photo is charged once, restart or not. */
+    chargedAt: timestamp("charged_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index("image_jobs_due_idx").on(t.status, t.nextAttemptAt)]

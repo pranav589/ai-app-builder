@@ -252,7 +252,8 @@ export interface DeviceErrorEntry {
 /** One change to a user's credit balance (signup grant, top-up, or the charge for a run). `amount` is signed. */
 export interface CreditLedgerEntry {
   id: number
-  kind: "signup" | "topup" | "usage"
+  /** images: AI photos, a build's seed photos as one entry or one image made in the editor. */
+  kind: "signup" | "topup" | "usage" | "images"
   amount: number
   projectId: string | null
   /** null when the entry isn't tied to a project, or the project has since been deleted. */

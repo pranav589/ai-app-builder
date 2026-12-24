@@ -24,7 +24,7 @@ import type { AgentPhase, AppPlan, BuildProgress } from "@app/shared/agent/types
 import { elementLabel } from "@app/shared/agent/element-context"
 import { FONT_PAIRINGS, fontFaceName, fontPairingName, previewFontCss, type FontPairingId } from "@app/shared/app-project/fonts"
 import type { ElementRef } from "@app/shared/preview/protocol"
-import { estimateBuildCredits } from "@app/shared/credits"
+import { estimateBuildCredits, PHOTO_CREDITS } from "@app/shared/credits"
 import { MAX_PROMPT_LENGTH } from "@app/shared/project-rules"
 import { BuyCreditsButton } from "@/components/credits/buy-credits-dialog"
 import { Button } from "@/components/ui/button"
@@ -234,7 +234,7 @@ function PlanCard({
             Request changes
           </Button>
           <span className="ml-auto text-xs text-muted-foreground">
-            Building costs about {estimate.low}–{estimate.high} credits. Failed attempts are free.
+            Building costs about {estimate.low}–{estimate.high} credits, plus {PHOTO_CREDITS} {PHOTO_CREDITS === 1 ? "credit" : "credits"} for each AI-made photo it needs. Failed attempts are free.
           </span>
         </div>
       )}
@@ -430,7 +430,7 @@ export function ChatPanel({
   phase: AgentPhase
   busy: boolean
   error: AgentError | null
-  credits: { used: number; freeRepairs: number; failedWork?: boolean } | null
+  credits: { used: number; freeRepairs: number; failedWork?: boolean; photosPending?: number } | null
   onSend: (text: string) => void
   onApprove: () => void
   onRetry: () => void
@@ -547,6 +547,8 @@ export function ChatPanel({
                 credits.used ? `Used ${credits.used} ${credits.used === 1 ? "credit" : "credits"}` : "No credits were used",
                 credits.used > 0 && credits.failedWork && "what failed to build was free",
                 credits.freeRepairs > 0 && `${credits.freeRepairs} ${credits.freeRepairs === 1 ? "repair attempt was" : "repair attempts were"} free`,
+                !!credits.photosPending &&
+                  `${credits.photosPending} AI ${credits.photosPending === 1 ? "photo is" : "photos are"} still being made, ${credits.photosPending * PHOTO_CREDITS} more ${credits.photosPending * PHOTO_CREDITS === 1 ? "credit" : "credits"} once ready`,
               ]
                 .filter(Boolean)
                 .join(" · ")}

@@ -1292,7 +1292,7 @@ Sets the new password and signs the person in. Origin + JSON guard. The `reset_v
   "nextCursor": null
 }
 ```
-`kind` is `signup`, `topup` (bonus credits are included in the amount) or `usage`; `amount` is signed (negative spends). `projectName` is `null` for entries without a project and for a project that has since been deleted. `nextCursor` is `null` on the last page. **Error 401** when signed out.
+`kind` is `signup`, `topup` (bonus credits are included in the amount), `usage` or `images` (AI photos: one entry for a build's seed photos once they have all rendered, with its `projectId`, or one image made in the editor, with `projectId: null`); `amount` is signed (negative spends). `projectName` is `null` for entries without a project and for a project that has since been deleted. `nextCursor` is `null` on the last page. **Error 401** when signed out.
 
 ### `POST /api/credits/orders`
 **Auth**: required; origin + JSON guard. Creates a Razorpay order for a credit pack (`CREDIT_PACKS` in `shared/credits.ts`: `p50` ₹50 → 50 credits, `p100` ₹100 → 110, `p500` ₹500 → 600) and records it in `payment_orders`. The amount is fixed here, never taken from the browser.
@@ -1327,10 +1327,11 @@ Generates an AI image from a text prompt and hosts it on ImageKit.
 
 **Response 200**
 ```json
-{ "ok": true, "imageUrl": "https://ik.imagekit.io/<id>/appforge/ai-generated/ai_1733000000000.jpg", "prompt": "a bowl of ramen" }
+{ "ok": true, "imageUrl": "https://ik.imagekit.io/<id>/appforge/ai-generated/ai_1733000000000.jpg", "prompt": "a bowl of ramen", "creditsUsed": 3 }
 ```
+`creditsUsed` is what the image cost the user: 1 credit when the AI gateway rendered it, as an `images` ledger entry; `0` when it came from Cloudflare's free allowance or pollinations.
 
-**Error 400** `{ "error": "Prompt is required" }` · **Error 500** `{ "error": "Failed to generate AI image" }`
+**Error 400** `{ "error": "Prompt is required" }` · **Error 402** `{ "error": "You're out of credits. Add credits to generate images.", "outOfCredits": true }` when the balance is 0 or less (checked before anything is generated) · **Error 500** `{ "error": "Failed to generate AI image" }`
 
 **Notes**: the image itself comes from Cloudflare Workers AI (FLUX.1 schnell, 1024×1024, needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_WORKERS_AI_TOKEN`) or from the AI gateway's `/images/generations` (`IMAGE_MODEL`, default `recraft/recraft-v4.1-flash-v2`); with both configured, production tries the gateway first and other environments try Cloudflare first, each falling back to the other. With neither it comes from pollinations.ai (free, no key). The backend downloads the bytes (60 s timeout; pollinations generates synchronously and slowly) and uploads them to `/appforge/ai-generated`, because asking ImageKit to fetch the URL itself times out. With no ImageKit credentials the pollinations URL is returned as-is.
 

@@ -143,5 +143,6 @@ export type AgentEvent =
    * calls that fixed our own failed drafts and were not charged; absent on events stored before it existed.
    * `failedWork` says part or all of the run failed and was left out of `used`.
    */
-  | { type: "credits"; used: number; freeRepairs?: number; failedWork?: boolean }
+  /** photosPending: AI photos the build still has rendering, charged separately when they finish. */
+  | { type: "credits"; used: number; freeRepairs?: number; failedWork?: boolean; photosPending?: number }
   | { type: "done" }

@@ -9,6 +9,8 @@ const m = vi.hoisted(() => ({
   generateImage: vi.fn(),
   uploadToImageKit: vi.fn(),
   saveGeneratedImage: vi.fn(),
+  projectsReadyToCharge: vi.fn(),
+  chargeProjectPhotos: vi.fn(),
 }))
 
 class FakeQuotaError extends Error {}
@@ -19,6 +21,7 @@ vi.mock("../queue", () => ({
   markDone: m.markDone,
   markFailed: m.markFailed,
   retryAt: m.retryAt,
+  projectsReadyToCharge: m.projectsReadyToCharge,
   MAX_ATTEMPTS: 3,
   GENERATED_FOLDER: "/appforge/generated",
   generatedFileName: (id: string) => `${id}.jpg`,
@@ -28,6 +31,7 @@ vi.mock("../queue", () => ({
 vi.mock("@/lib/imagekit/generate", () => ({ generateImage: m.generateImage, ImageQuotaError: FakeQuotaError, SEED_PHOTO_STYLE: "natural light" }))
 vi.mock("@/lib/imagekit", () => ({ uploadToImageKit: m.uploadToImageKit }))
 vi.mock("@/lib/image-library", () => ({ saveGeneratedImage: m.saveGeneratedImage }))
+vi.mock("../../credits/credits.service", () => ({ chargeProjectPhotos: m.chargeProjectPhotos }))
 
 const { nextQuotaReset, startImageWorker } = await import("../worker")
 
@@ -42,7 +46,9 @@ beforeEach(() => {
   m.markFailed.mockResolvedValue(undefined)
   m.retryAt.mockResolvedValue(undefined)
   m.saveGeneratedImage.mockResolvedValue(undefined)
-  m.generateImage.mockResolvedValue(Buffer.from("img"))
+  m.generateImage.mockResolvedValue({ bytes: Buffer.from("img"), paid: false, costInr: 0 })
+  m.projectsReadyToCharge.mockResolvedValue([])
+  m.chargeProjectPhotos.mockResolvedValue(0)
   m.uploadToImageKit.mockResolvedValue({ url: "u", fileId: "fid", name: "gen_1.jpg" })
 })
 afterEach(() => vi.useRealTimers())
@@ -64,7 +70,29 @@ describe("image worker", () => {
     expect(m.generateImage).toHaveBeenCalledWith("flat white, cup, natural light")
     expect(m.uploadToImageKit).toHaveBeenCalledWith(expect.objectContaining({ fileName: "gen_1.jpg", folder: "/appforge/generated", uniqueFileName: false }))
     expect(m.saveGeneratedImage).toHaveBeenCalledWith({ jobId: "gen_1", imagekitFileId: "fid", url: "https://ik.imagekit.io/x/appforge/generated/gen_1.jpg?tr=w-800,q-80", description: "flat white, cup", category: "coffee" })
-    expect(m.markDone).toHaveBeenCalledWith("gen_1")
+    expect(m.markDone).toHaveBeenCalledWith("gen_1", { paid: false, costInr: null })
+  })
+
+  it("records a paid photo and what it cost when the job is done", async () => {
+    m.generateImage.mockResolvedValue({ bytes: Buffer.from("img"), paid: true, costInr: 0.65 })
+    m.claimDueJobs.mockResolvedValueOnce([job(1, "a")]).mockResolvedValue([])
+    const { wakeImageWorker } = await import("../worker")
+    wakeImageWorker()
+    await settle()
+
+    expect(m.markDone).toHaveBeenCalledWith("a", { paid: true, costInr: 0.65 })
+  })
+
+  it("charges each project whose photos are all finished, from what the database records", async () => {
+    m.projectsReadyToCharge.mockResolvedValueOnce(["p1", "p2"]).mockResolvedValue([])
+    m.chargeProjectPhotos.mockRejectedValueOnce(new Error("db down"))
+    m.claimDueJobs.mockResolvedValue([])
+    const { wakeImageWorker } = await import("../worker")
+    wakeImageWorker()
+    await settle()
+
+    expect(m.chargeProjectPhotos).toHaveBeenCalledWith("p1")
+    expect(m.chargeProjectPhotos).toHaveBeenCalledWith("p2")
   })
 
   it("retries a failure later and gives up after the last attempt", async () => {
