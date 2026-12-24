@@ -22,12 +22,12 @@ const CLOUDFLARE_TIMEOUT_MS = 60_000
 /** Thrown when Cloudflare's daily free allowance is used up: retrying before the 00:00 UTC reset is pointless. */
 export class ImageQuotaError extends Error {}
 
-export function isCloudflareConfigured(): boolean {
+function isCloudflareConfigured(): boolean {
   return Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_WORKERS_AI_TOKEN)
 }
 
 /** Raw JPEG bytes for a prompt, from Cloudflare Workers AI (FLUX.1 schnell). */
-export async function generateWithCloudflare(prompt: string): Promise<Buffer> {
+async function generateWithCloudflare(prompt: string): Promise<Buffer> {
   const account = process.env.CLOUDFLARE_ACCOUNT_ID
   const token = process.env.CLOUDFLARE_WORKERS_AI_TOKEN
   if (!account || !token) throw new Error("Cloudflare Workers AI is not configured")
@@ -49,12 +49,58 @@ export async function generateWithCloudflare(prompt: string): Promise<Buffer> {
   return Buffer.from(image, "base64")
 }
 
+// Not Meta's muse-image-2: the gateway geo-blocks Meta's image models from India. Recraft's flash model renders a
+// photo in about 4 s and follows the prompt closely (measured 2026-12-24 against flux.2-klein-4b, which is faster only by a second).
+const gatewayImageModel = () => process.env.IMAGE_MODEL || "recraft/recraft-v4.1-flash-v2"
+const GATEWAY_TIMEOUT_MS = 90_000
+
+function isGatewayConfigured(): boolean {
+  return Boolean(process.env.AI_API_KEY && process.env.AI_BASE_URL)
+}
+
+/** Image bytes for a prompt, from the platform's AI gateway (the same one the chat models use). Recraft returns WebP: ImageKit serves it as the JPEG the .jpg URL asks for. */
+async function generateWithGateway(prompt: string): Promise<Buffer> {
+  const res = await fetch(`${process.env.AI_BASE_URL}/images/generations`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.AI_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model: gatewayImageModel(), prompt: prompt.slice(0, 2000), n: 1, size: "1024x1024" }),
+    signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS),
+  })
+  const body = await res.text()
+  if (!res.ok) throw new Error(`Gateway image generation failed (${res.status}): ${body.slice(0, 200)}`)
+  const image = (JSON.parse(body) as { data?: { b64_json?: string }[] }).data?.[0]?.b64_json
+  if (!image) throw new Error("Gateway returned no image")
+  return Buffer.from(image, "base64")
+}
+
+export const isImageGenerationConfigured = () => isCloudflareConfigured() || isGatewayConfigured()
+
+/**
+ * Renders a prompt with the first provider that works. Production spends the gateway's credits first and keeps
+ * Cloudflare's free allowance as the fallback; elsewhere it is the other way round, so local testing is free.
+ */
+export async function generateImage(prompt: string): Promise<Buffer> {
+  const gateway = { configured: isGatewayConfigured(), run: generateWithGateway }
+  const cloudflare = { configured: isCloudflareConfigured(), run: generateWithCloudflare }
+  const order = process.env.NODE_ENV === "production" ? [gateway, cloudflare] : [cloudflare, gateway]
+  const errors: unknown[] = []
+  for (const provider of order) {
+    if (!provider.configured) continue
+    try {
+      return await provider.run(prompt)
+    } catch (e) {
+      errors.push(e)
+    }
+  }
+  // A quota error pauses every job until midnight UTC, so it is only reported when no other provider could have helped.
+  throw errors.find((e) => !(e instanceof ImageQuotaError)) ?? errors[0] ?? new Error("No image provider is configured")
+}
+
 /**
  * Generates an AI image based on user prompt, uploads it to ImageKit, and returns the ImageKit URL.
  *
- * Cloudflare Workers AI renders it when configured; otherwise pollinations.ai (free, no API key). The
- * project's own AI_BASE_URL gateway is chat-completions only (lib/agent/config.ts), so an
- * images/generations call there is never actually supported.
+ * generateImage renders it when a provider is configured (Cloudflare Workers AI or the AI gateway); otherwise
+ * pollinations.ai (free, no API key).
  */
 export async function generateAiImage(prompt: string, styleKey?: string): Promise<{ url: string; prompt: string }> {
   const trimmed = prompt.trim()
@@ -65,8 +111,8 @@ export async function generateAiImage(prompt: string, styleKey?: string): Promis
   const upload = (file: string | Buffer) =>
     uploadToImageKit({ file, fileName: `ai_${Date.now()}.jpg`, folder: "/appforge/ai-generated", tags: ["appforge", "ai-generated", styleKey || "general"] })
 
-  if (isCloudflareConfigured() && isImageKitConfigured()) {
-    const uploaded = await upload(await generateWithCloudflare(fullPrompt))
+  if (isImageGenerationConfigured() && isImageKitConfigured()) {
+    const uploaded = await upload(await generateImage(fullPrompt))
     return { url: uploaded.url, prompt: trimmed }
   }
 

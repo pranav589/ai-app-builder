@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const m = vi.hoisted(() => ({
   claimDueJobs: vi.fn(),
+  failTimedOutJobs: vi.fn(),
   markDone: vi.fn(),
   markFailed: vi.fn(),
   retryAt: vi.fn(),
-  generateWithCloudflare: vi.fn(),
+  generateImage: vi.fn(),
   uploadToImageKit: vi.fn(),
   saveGeneratedImage: vi.fn(),
 }))
@@ -14,6 +15,7 @@ class FakeQuotaError extends Error {}
 
 vi.mock("../queue", () => ({
   claimDueJobs: m.claimDueJobs,
+  failTimedOutJobs: m.failTimedOutJobs,
   markDone: m.markDone,
   markFailed: m.markFailed,
   retryAt: m.retryAt,
@@ -23,7 +25,7 @@ vi.mock("../queue", () => ({
   generatedImageUrl: (id: string) => `https://ik.imagekit.io/x/appforge/generated/${id}.jpg?tr=w-800,q-80`,
   imageQueueEnabled: () => true,
 }))
-vi.mock("@/lib/imagekit/generate", () => ({ generateWithCloudflare: m.generateWithCloudflare, ImageQuotaError: FakeQuotaError, SEED_PHOTO_STYLE: "natural light" }))
+vi.mock("@/lib/imagekit/generate", () => ({ generateImage: m.generateImage, ImageQuotaError: FakeQuotaError, SEED_PHOTO_STYLE: "natural light" }))
 vi.mock("@/lib/imagekit", () => ({ uploadToImageKit: m.uploadToImageKit }))
 vi.mock("@/lib/image-library", () => ({ saveGeneratedImage: m.saveGeneratedImage }))
 
@@ -35,11 +37,12 @@ const settle = () => new Promise((r) => setTimeout(r, 20))
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setInterval", "Date"] })
   for (const f of Object.values(m)) f.mockReset()
+  m.failTimedOutJobs.mockResolvedValue(0)
   m.markDone.mockResolvedValue(undefined)
   m.markFailed.mockResolvedValue(undefined)
   m.retryAt.mockResolvedValue(undefined)
   m.saveGeneratedImage.mockResolvedValue(undefined)
-  m.generateWithCloudflare.mockResolvedValue(Buffer.from("img"))
+  m.generateImage.mockResolvedValue(Buffer.from("img"))
   m.uploadToImageKit.mockResolvedValue({ url: "u", fileId: "fid", name: "gen_1.jpg" })
 })
 afterEach(() => vi.useRealTimers())
@@ -58,14 +61,14 @@ describe("image worker", () => {
     startImageWorker()
     await settle()
 
-    expect(m.generateWithCloudflare).toHaveBeenCalledWith("flat white, cup, natural light")
+    expect(m.generateImage).toHaveBeenCalledWith("flat white, cup, natural light")
     expect(m.uploadToImageKit).toHaveBeenCalledWith(expect.objectContaining({ fileName: "gen_1.jpg", folder: "/appforge/generated", uniqueFileName: false }))
     expect(m.saveGeneratedImage).toHaveBeenCalledWith({ jobId: "gen_1", imagekitFileId: "fid", url: "https://ik.imagekit.io/x/appforge/generated/gen_1.jpg?tr=w-800,q-80", description: "flat white, cup", category: "coffee" })
     expect(m.markDone).toHaveBeenCalledWith("gen_1")
   })
 
   it("retries a failure later and gives up after the last attempt", async () => {
-    m.generateWithCloudflare.mockRejectedValue(new Error("boom"))
+    m.generateImage.mockRejectedValue(new Error("boom"))
     m.claimDueJobs.mockResolvedValueOnce([job(1, "a"), job(3, "b")]).mockResolvedValue([])
     const { wakeImageWorker } = await import("../worker")
     wakeImageWorker()
@@ -77,7 +80,7 @@ describe("image worker", () => {
   })
 
   it("holds a job until the daily reset on a quota error, without using up an attempt, and stops claiming", async () => {
-    m.generateWithCloudflare.mockRejectedValue(new FakeQuotaError("daily"))
+    m.generateImage.mockRejectedValue(new FakeQuotaError("daily"))
     m.claimDueJobs.mockResolvedValueOnce([job(1, "q")]).mockResolvedValue([job(1, "later")])
     const { wakeImageWorker } = await import("../worker")
     wakeImageWorker()
@@ -88,6 +91,17 @@ describe("image worker", () => {
     const claimsBefore = m.claimDueJobs.mock.calls.length
     wakeImageWorker()
     await settle()
+    expect(m.claimDueJobs.mock.calls.length).toBe(claimsBefore)
+  })
+
+  it("fails jobs past the timeout on every tick, even while paused for the daily reset", async () => {
+    const { wakeImageWorker } = await import("../worker")
+    const claimsBefore = m.claimDueJobs.mock.calls.length
+    m.failTimedOutJobs.mockResolvedValue(2)
+    wakeImageWorker()
+    await settle()
+
+    expect(m.failTimedOutJobs).toHaveBeenCalled()
     expect(m.claimDueJobs.mock.calls.length).toBe(claimsBefore)
   })
 })

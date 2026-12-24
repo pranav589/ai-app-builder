@@ -1,19 +1,21 @@
 import { randomBytes } from "node:crypto"
-import { eq, sql } from "drizzle-orm"
+import { and, eq, lt, sql } from "drizzle-orm"
 import { db, imageJobs } from "@/db"
 import { getImageKitConfig, isImageKitConfigured } from "@/lib/imagekit"
-import { isCloudflareConfigured, SEED_PHOTO_TRANSFORM } from "@/lib/imagekit/generate"
+import { isImageGenerationConfigured, SEED_PHOTO_TRANSFORM } from "@/lib/imagekit/generate"
 
 export const GENERATED_FOLDER = "/appforge/generated"
 export const MAX_JOBS_PER_BUILD = 40
 export const MAX_ATTEMPTS = 3
+/** A photo still not rendered this long after its build is given up on, so a provider that is down or out of quota can't leave jobs waiting for days. */
+export const JOB_TIMEOUT_MIN = 30
 /** A claimed job that isn't finished by then (the server died mid-job) becomes claimable again. */
 const LEASE_S = 180
 
 export type ClaimedJob = { id: string; projectId: string; description: string; category: string | null; attempts: number }
 
 /** Generation needs both a renderer and somewhere to host the result; without them builds use the library only. */
-export const imageQueueEnabled = () => isImageKitConfigured() && isCloudflareConfigured()
+export const imageQueueEnabled = () => isImageKitConfigured() && isImageGenerationConfigured()
 
 export const newImageJobId = () => `gen_${Date.now().toString(36)}${randomBytes(5).toString("hex")}`
 export const generatedFileName = (jobId: string) => `${jobId}.jpg`
@@ -38,6 +40,16 @@ export async function claimDueJobs(limit: number): Promise<ClaimedJob[]> {
     )
     returning id, project_id, description, category, attempts`)
   return rows.map((r) => ({ id: r.id, projectId: r.project_id, description: r.description, category: r.category, attempts: r.attempts }))
+}
+
+/** Fails every pending job older than the timeout, whatever it is waiting for. Returns how many. */
+export async function failTimedOutJobs(): Promise<number> {
+  const rows = await db
+    .update(imageJobs)
+    .set({ status: "failed", error: `timed out after ${JOB_TIMEOUT_MIN} minutes` })
+    .where(and(eq(imageJobs.status, "pending"), lt(imageJobs.createdAt, sql`now() - make_interval(mins => ${JOB_TIMEOUT_MIN})`)))
+    .returning({ id: imageJobs.id })
+  return rows.length
 }
 
 export async function markDone(id: string): Promise<void> {

@@ -1,8 +1,8 @@
 import { uploadToImageKit } from "@/lib/imagekit"
-import { generateWithCloudflare, ImageQuotaError, SEED_PHOTO_STYLE } from "@/lib/imagekit/generate"
+import { generateImage, ImageQuotaError, SEED_PHOTO_STYLE } from "@/lib/imagekit/generate"
 import { saveGeneratedImage } from "@/lib/image-library"
 import { reportMessage } from "../ops/monitoring"
-import { claimDueJobs, generatedFileName, generatedImageUrl, GENERATED_FOLDER, imageQueueEnabled, markDone, markFailed, MAX_ATTEMPTS, retryAt, type ClaimedJob } from "./queue"
+import { claimDueJobs, failTimedOutJobs, generatedFileName, generatedImageUrl, GENERATED_FOLDER, imageQueueEnabled, markDone, markFailed, MAX_ATTEMPTS, retryAt, type ClaimedJob } from "./queue"
 
 const CONCURRENCY = 3
 const POLL_MS = 5_000
@@ -22,7 +22,7 @@ export function nextQuotaReset(now: number): Date {
 }
 
 async function generateAndUpload(job: ClaimedJob): Promise<void> {
-  const bytes = await generateWithCloudflare(`${job.description}, ${SEED_PHOTO_STYLE}`)
+  const bytes = await generateImage(`${job.description}, ${SEED_PHOTO_STYLE}`)
   // uniqueFileName false: the app already holds this exact URL, so the file must land at exactly this path.
   const uploaded = await uploadToImageKit({ file: bytes, fileName: generatedFileName(job.id), folder: GENERATED_FOLDER, tags: ["appforge", "generated-seed"], uniqueFileName: false })
   await saveGeneratedImage({ jobId: job.id, imagekitFileId: uploaded.fileId, url: generatedImageUrl(job.id), description: job.description, category: job.category })
@@ -49,9 +49,13 @@ async function runJob(job: ClaimedJob): Promise<void> {
 }
 
 async function tick(): Promise<void> {
-  if (ticking || Date.now() < pausedUntil) return
+  if (ticking) return
   ticking = true
   try {
+    // Before the pause check: a job held for the daily reset still times out.
+    const timedOut = await failTimedOutJobs()
+    if (timedOut) console.warn(`${timedOut} image job(s) timed out`)
+    if (Date.now() < pausedUntil) return
     const free = CONCURRENCY - inflight
     if (free <= 0) return
     for (const job of await claimDueJobs(free)) {
@@ -75,7 +79,7 @@ export function wakeImageWorker(): void {
   if (started) void tick()
 }
 
-/** Starts the background poll; jobs live in the database, so a restart picks up whatever was left. No-op without Cloudflare and ImageKit. */
+/** Starts the background poll; jobs live in the database, so a restart picks up whatever was left. No-op without an image provider and ImageKit. */
 export function startImageWorker(): void {
   if (started || !imageQueueEnabled()) return
   started = true
