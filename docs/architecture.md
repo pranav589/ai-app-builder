@@ -150,6 +150,9 @@ sequenceDiagram
     Ex->>Ex: API gate: probe API URLs in the message (not handled only)
     Ex->>P: planning prompt (+ real API samples)
     P-->>W: streamed plan text + propose_plan tool call (SSE)
+    opt new app: plan waits for approval
+        Ex-)G: prebuild: foundation + shell start in the background (prebuild.ts)
+    end
     U->>W: approve plan
     W->>API: {action: "approve"}
     API->>Ex: executeRun(task = generate)
@@ -195,7 +198,7 @@ Every model-backed step is an `@openai/agents` `Agent` configured in `backend/sr
 | **Planner** | main, 6000 | `propose_plan` (the `AppPlan`: screens, nav, data, design direction), `request_edit` (`targets` + `instruction`, for a small change), `approve_build` | Talks with the user, streaming prose and tool calls together (via `ToolCallStreamAccumulator`). May ask once whether the person has a public API. `planning.ts` |
 | **Plan fixer** | fast, 6000 | `submit_fix` (the corrected plan) | Only when the Planner's plan fails validation. Hands a corrected `AppPlan` back to the planning flow. `planning.ts` |
 | **Design picker** | fast, 300 | `pick_design` (one of ten presets) | Once, at project creation (`projects/create-project.ts`), not inside a run. Skipped when the creator uploaded a `design.md`. A failed call falls back to the default design. |
-| **Design system (foundation)** | fast, 12000 | `set_foundation` (themes, motion level, data model) | After approval, in three calls (`themes`, `schema`, `seeds`) that run in parallel with the shell. Images for seed records are then filled from the image library. `generation.ts` |
+| **Design system (foundation)** | fast, 12000 | `set_foundation` (themes, motion level, data model) | For a new app, as soon as its plan card is shown (the prebuild, below); otherwise after approval. In three calls (`themes`, `schema`, `seeds`) that run in parallel with the shell. Images for seed records are then filled from the image library. `generation.ts` |
 | **App shell** | main, 24000 | `write_file` | After approval, in parallel with foundation: shared components, hooks and stores. Layout and navigation files are compiled from the manifest, not written by it. `generation.ts` |
 | **Verified coder** | coder, 12000 | `write_file`, `edit_file` (hunks), `delete_file`, `patch_manifest` (JSON patch to the manifest), `ask_question` | Writes every screen, every edit and add_screen, every runtime-crash repair, and every repair round after a gate failure. Called non-streaming and stopped after its first tool batch; its output is a `ChangeSet`, never written to the project directly. `verify/coder.ts` |
 | **Code fixer** | fast, 16000 | `write_file`, `edit_file` | Only fixes problems found in the AI-written shell files (the `shell-fix` step), returning changed lines as hunks. Screens are not repaired by it. Once the data model exists, newly written shared components are also type-checked (`typecheckComponents`); one whose type errors the fixer can't clear is dropped before any screen is built on it. `generation.ts` |
@@ -221,6 +224,13 @@ Key properties of this flow:
   The `[mem]` line `ops/memory-watch.ts` logs each minute carries the queue (runs running and waiting) and
   verify load (running, finished per minute, p90 and max time): sustained waiting runs or a verify p90 far above
   ~10 s are the signal to raise the caps on a bigger box or add a second worker.
+- **A new app's foundation starts before "Approve".** When the planner leaves a new app's plan waiting for
+  approval, `prebuildFoundation` (`generation.ts`) starts its themes, data model (with seeds) and shell in the
+  background, outside the run queue. Approving the same plan (same plan, design doc and packages) picks them up
+  where they are, which takes the foundation's 10-30 s off the wait; any other plan builds as before. The prebuild's
+  model calls are recorded under their own id and moved onto the build run, so they are billed with it; a plan that
+  is never approved costs the platform those few calls. In memory only (`agent/prebuild.ts`), so a restart loses
+  just the head start.
 - **Progress streams over SSE**, backed by an `agent_events` table rather than a raw
   in-memory stream, so a client reconnect (or a page it opens from a second tab)
   can resume mid-run. With the inline runner, a flush wakes the SSE follower in-process

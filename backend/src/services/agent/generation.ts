@@ -56,6 +56,8 @@ import { emitAttempts, verifyDebugFail } from "./verify-glue"
 import { apiSamplesFor } from "../api-probe/sample"
 import { logTiming } from "../timing"
 import { settleScreen, waiveRun, withUsageContext } from "../usage/context"
+import { silentRun } from "./run-store"
+import { adoptPrebuildUsage, foundationKey, hasPrebuild, keepPrebuild, takePrebuild } from "./prebuild"
 
 // ---------------------------------------------------------------- foundation
 
@@ -379,6 +381,50 @@ const STYLE_REF_LIMIT = 12_000
 const GATEWAY_RECOVERY_MS = 20_000
 const SCREEN_CONCURRENCY =Math.max(1, Math.min(6, Number(process.env.AI_SCREEN_CONCURRENCY) || 3))
 
+/** The shell for `plan` on top of what the app already has. Designed against the plan's own palette, which is what the theme package's first theme is anyway. */
+function shellFor(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null, keep?: { components: ProjectFiles; layouts: ProjectFiles }) {
+  const designTheme = baseThemeFromPlan(plan)
+  return buildShell(
+    run,
+    plan,
+    designTheme,
+    // Only the file paths matter for checking the shell's imports.
+    { ...platformFiles(plan, { themes: [designTheme], activeId: designTheme.id, hash: "" }, doc.data ?? emptyDataModel()), ...PLATFORM_KIT_FILES },
+    plan.screens.map(screenPath),
+    designDoc,
+    doc.packages,
+    keep
+  )
+}
+
+/** A new app's whole foundation, its three parts started at once. */
+function startFoundation(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null) {
+  return { themes: buildThemes(run, plan, doc, designDoc), data: buildData(run, plan, doc, designDoc), shell: shellFor(run, plan, doc, designDoc) }
+}
+export type Foundation = ReturnType<typeof startFoundation>
+
+/** Nothing built yet: no data model, shell or screen code to keep or merge with, so the foundation depends only on the plan. */
+const isNewApp = (doc: AppDoc) => !doc.data && !doc.shellHash && !doc.screens.some((s) => s.code)
+
+/**
+ * Starts a new app's foundation while its plan card waits for approval (prebuild.ts). Approving the same plan then
+ * starts from it instead of from nothing: about 10-30 s of every first build. Does nothing for an app that already
+ * has a foundation, or when this plan's is already under way.
+ */
+export async function prebuildFoundation(projectId: string): Promise<void> {
+  const [plan, project] = await Promise.all([latestPlan(projectId), loadProject(projectId)])
+  const doc = readAppDoc(project.previewScreens)
+  if (!plan || project.status !== "awaiting_approval" || !isNewApp(doc)) return
+  const key = foundationKey(plan, project.designDoc, doc.packages)
+  if (hasPrebuild(projectId, key)) return
+  const usageRunId = `prebuild-${projectId}-${Date.now()}`
+  // Its own usage context: not the planning run's (whose bill is settled when it ends), nor any of its waivers.
+  const foundation = withUsageContext({ runId: usageRunId, projectId, step: "prebuild", waived: undefined, screenId: undefined, repair: undefined }, () =>
+    startFoundation(silentRun(projectId), plan, doc, project.designDoc)
+  )
+  keepPrebuild(projectId, { key, usageRunId, foundation })
+}
+
 export async function runGeneration(run: LiveRun, projectId: string) {
   const plan = await latestPlan(projectId)
   if (!plan) throw new Error("There is no plan to build yet.")
@@ -415,6 +461,8 @@ export async function runGeneration(run: LiveRun, projectId: string) {
       : { id: s.id, name: s.name, state: "pending", specHash: hash, path }
   })
   const todo = screens.filter((s) => s.state !== "ready").map((s) => s.id)
+  const prebuilt = isNewApp(doc) ? takePrebuild(projectId, foundationKey(plan, project.designDoc, doc.packages)) : undefined
+  if (prebuilt) logTiming(projectId, "prebuild used", 0)
 
   const progress = (): BuildProgress => ({ screens: screens.map(({ id, name, state }) => ({ id, name, state })) })
   await saveDoc(projectId, { ...doc, screens }, { status: "generating", screensCount: screens.length })
@@ -431,20 +479,18 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   run.emit({ type: "build_start", message: buildMsg, screens })
 
   // Data, themes and the shell don't depend on each other: build them in
-  // parallel. The shell is designed against the plan's own palette, which
-  // is what the theme package's first theme is anyway.
-  const designTheme = baseThemeFromPlan(plan)
+  // parallel, or pick up the ones started while the plan waited for approval.
   const t0 = Date.now()
   run.emit({
     type: "status",
     text: keepShell ? "Creating the theme package and app data" : keepComponents ? "Updating navigation, themes and data" : "Setting up themes, data and navigation",
   })
-  const themesReady = buildThemes(run, plan, doc, project.designDoc).then((t) => {
+  const themesReady = (prebuilt?.foundation.themes ?? buildThemes(run, plan, doc, project.designDoc)).then((t) => {
     logTiming(projectId, "foundation themes", Date.now() - t0)
     return t
   })
   const [{ data: schemaData, motion: dataMotion, seeded }, shellBuilt] = await Promise.all([
-    buildData(run, plan, doc, project.designDoc).then((r) => {
+    (prebuilt?.foundation.data ?? buildData(run, plan, doc, project.designDoc)).then((r) => {
       logTiming(projectId, "foundation schema", Date.now() - t0)
       const seeded = r.seeded.then(async (full) => {
         logTiming(projectId, "foundation seeds", Date.now() - t0)
@@ -457,19 +503,18 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     }),
     keepShell
       ? Object.fromEntries(Object.entries(doc.files!).filter(([p]) => SHELL_PATH.test(p)))
-      : buildShell(
-          run,
-          plan,
-          designTheme,
-          // Only the file paths matter for checking the shell's imports.
-          { ...platformFiles(plan, { themes: [designTheme], activeId: designTheme.id, hash: "" }, doc.data ?? emptyDataModel()), ...PLATFORM_KIT_FILES },
-          screens.map((s) => s.path!),
-          project.designDoc,
-          doc.packages,
-          // Same design: keep the components (screens are built on them) and redo only the layouts.
-          keepComponents
-            ? { components: oldComponents, layouts: Object.fromEntries(Object.entries(doc.files ?? {}).filter(([p]) => LAYOUT_PATH.test(p))) }
-            : undefined
+      : (
+          prebuilt?.foundation.shell ??
+          shellFor(
+            run,
+            plan,
+            doc,
+            project.designDoc,
+            // Same design: keep the components (screens are built on them) and redo only the layouts.
+            keepComponents
+              ? { components: oldComponents, layouts: Object.fromEntries(Object.entries(doc.files ?? {}).filter(([p]) => LAYOUT_PATH.test(p))) }
+              : undefined
+          )
         ).then((r) => {
           logTiming(projectId, "shell (layouts+components)", Date.now() - t0, `files=${Object.keys(r).length}`)
           return r
@@ -737,6 +782,8 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     await Promise.all(Array.from({ length: Math.min(SCREEN_CONCURRENCY, again.length) }, redo))
   }
   await Promise.all([saveChain, themesLanded, seedsLanded])
+  // Every prebuilt part has landed by now; its calls are billed with this build.
+  if (prebuilt && run.runId) await adoptPrebuildUsage(prebuilt.usageRunId, run.runId)
   // Not one screen came out: the setup calls around them bought nothing either.
   if (todo.length && failures + kept.length === todo.length) waiveRun()
   logTiming(projectId, "screens (all)", Date.now() - tBuild, `count=${todo.length} concurrency=${SCREEN_CONCURRENCY}`)

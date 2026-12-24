@@ -5,7 +5,7 @@ import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { AgentConfigError } from "./config"
 import { addRequestedPackages } from "./add-packages"
 import { packagesInMessage } from "./package-mentions"
-import { latestPlan, NEW_SCREEN_NUDGE, routeMessage, runGeneration, runPlanning, runVerifiedEdit, setPhase } from "./orchestrator"
+import { latestPlan, NEW_SCREEN_NUDGE, prebuildFoundation, routeMessage, runGeneration, runPlanning, runVerifiedEdit, setPhase } from "./orchestrator"
 import { createEventSink, finishRun, holdRun, type RunInput } from "./run-store"
 import { asksForFullRebuild, asksForRetry, failedScreens } from "./retry-screens"
 import { DEFAULT_BACKEND_PROVIDER, parseServices } from "@app/shared/app-backend/providers"
@@ -94,6 +94,8 @@ export async function executeRun(row: AgentRunRow): Promise<void> {
           .limit(1)
         const { approved, edit } = await step("planning", () => runPlanning(run, projectId, { first: hasAssistant.length === 0, apiSamples: api.samples }))
         if (approved) await step("generation", () => runGeneration(run, projectId))
+        // A plan waiting for approval: its foundation starts now, in the background, so approving it is quicker.
+        else if (!edit) void prebuildFoundation(projectId).catch((e) => console.warn("prebuilding the foundation failed", projectId, e))
         // Changes to built screens skip the plan and the full build.
         else if (edit) {
           const { needsPlan } = await step("edit", () => dispatchEdit(run, projectId, edit, { escalate: true }))

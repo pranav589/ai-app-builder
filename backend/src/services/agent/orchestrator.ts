@@ -32,4 +32,4 @@ export { applyCanvasEdits, type CanvasEditResult } from "./canvas-edit"
 
 export { runVerifiedEdit } from "./verified-edit"
 
-export { runGeneration } from "./generation"
+export { prebuildFoundation, runGeneration } from "./generation"
