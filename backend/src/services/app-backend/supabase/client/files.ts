@@ -20,7 +20,9 @@ import { QueryClient } from "@tanstack/react-query"
 import { AppState } from "react-native"
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "./supabase-config"
 
-export const queryClient = new QueryClient()
+// A failed request is tried at most 3 more times, and a screen mounting does not start another round: with the project
+// unreachable, every mount of every list used to repeat the whole sequence.
+export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 3, retryOnMount: false } } })
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: { storage: AsyncStorage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
