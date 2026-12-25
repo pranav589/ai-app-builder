@@ -1,0 +1,198 @@
+// Plays a plan's user flows in the preview, as a person would: open a screen, tap a button, type into a field, look
+// for the result. The other gates prove each screen renders and fits; this proves the features work ("add to cart"
+// adds to the cart). It drives the same Chromium page as the responsive gate (openPhone), so the app runs on its
+// in-memory backend, seeded from the app's data, with no network.
+//
+// Steps find things the way a person does, by a label or visible text, so a flow written before the screens (by the
+// planner) still applies to whatever code the coder wrote, as long as the labels it was told to use are there.
+
+import type { Page } from "playwright-core"
+
+import { DEVICES } from "@app/shared/preview/devices"
+import { describeStep } from "@app/shared/agent/flows"
+import type { FlowStep, UserFlow } from "@app/shared/agent/types"
+import type { Workspace } from "@app/shared/verify/types"
+import { getBrowser, openPhone, phoneSlot, type Phone } from "./gates/responsive"
+import { pathnameOf } from "./gates/render-host"
+
+export type FlowResult = {
+  flow: string
+  ok: boolean
+  /** 1-based index of the step that failed. */
+  failedStep?: number
+  /** What went wrong, in words a repair prompt can act on. */
+  problem?: string
+  /** What was on the screen when it failed: its texts and labels, for the repair. */
+  screen?: string
+  /** Ids of the screens the flow went through before it failed, the last one being where it failed. */
+  screens?: string[]
+}
+
+const PROFILE = DEVICES.find((d) => d.id === "iphone-16") ?? DEVICES[0]
+const STEP_TIMEOUT_MS = 2500
+/** Taps and typing start async work (a store write, a navigation); the next step looks after it lands. */
+const SETTLE_MS = 250
+const BUDGET_MS = Number(process.env.FLOW_BUDGET_MS) || 90_000
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+const exactly = (s: string) => new RegExp(`^\\s*${escape(s.trim())}\\s*$`, "i")
+const containing = (s: string) => new RegExp(escape(s.trim()), "i")
+
+/** The visible texts and labels on the page, deduplicated, for a failure report. */
+const OUTLINE_SCRIPT = `(() => {
+  const out = []
+  const seen = new Set()
+  // Icon-font glyphs (private use area) and single characters (the preview's on-screen keyboard keys) say nothing.
+  const add = (s) => { s = (s || "").replace(/[\\uE000-\\uF8FF]/g, "").replace(/\\s+/g, " ").trim(); if (s.length > 1 && s.length < 80 && !seen.has(s)) { seen.add(s); out.push(s) } }
+  for (const el of document.querySelectorAll("[aria-label], input, textarea")) {
+    const r = el.getBoundingClientRect()
+    if (r.width && r.height) add(el.getAttribute("aria-label") || el.getAttribute("placeholder"))
+  }
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+  while (walk.nextNode()) {
+    const p = walk.currentNode.parentElement
+    if (!p) continue
+    const r = p.getBoundingClientRect()
+    if (r.width && r.height && getComputedStyle(p).visibility !== "hidden") add(walk.currentNode.textContent)
+  }
+  return out.slice(0, 60)
+})()`
+
+async function outline(phone: Phone): Promise<string> {
+  const items = (await phone.page.evaluate(OUTLINE_SCRIPT).catch(() => [])) as string[]
+  const open = phone.dialog.open
+  const dialog = open ? `An alert is open: ${[...open.text, ...open.buttons.map((b) => `[${b.text}]`)].join(" ")}. Behind it: ` : ""
+  return dialog + (items.length ? items.map((s) => `"${s}"`).join(", ") : "(nothing readable)")
+}
+
+const dialogShows = (phone: Phone, text: string) =>
+  !!phone.dialog.open && [...phone.dialog.open.text, ...phone.dialog.open.buttons.map((b) => b.text)].some((t) => containing(text).test(t))
+
+/**
+ * A tap answers an open alert when it names one of its buttons. Otherwise the person closes the alert first, as on a
+ * phone: with its cancel button, or its only button ("OK" on a notice), and the tap goes to the screen.
+ */
+function answerDialog(phone: Phone, label: string): boolean {
+  const dialog = phone.dialog.open
+  if (!dialog) return false
+  phone.dialog.open = null
+  const named = dialog.buttons.findIndex((b) => exactly(label).test(b.text))
+  if (named >= 0) {
+    dialog.choose(named)
+    return true
+  }
+  const cancel = dialog.buttons.findIndex((b) => b.cancel)
+  dialog.choose(cancel >= 0 ? cancel : dialog.buttons.length === 1 ? 0 : -1)
+  return false
+}
+
+/** Runs one step; returns a problem, or null when it worked. */
+async function runStep(phone: Phone, step: FlowStep, routes: Record<string, string>): Promise<string | null> {
+  const { page } = phone
+  if ("open" in step) {
+    const route = routes[step.open]
+    if (!route) return `There is no "${step.open}" screen.`
+    await phone.reset(route)
+    return null
+  }
+  if ("tap" in step) {
+    if (answerDialog(phone, step.tap)) {
+      await page.waitForTimeout(SETTLE_MS)
+      return null
+    }
+    const target = page.getByLabel(exactly(step.tap)).or(page.getByText(exactly(step.tap))).filter({ visible: true }).first()
+    try {
+      await target.click({ timeout: STEP_TIMEOUT_MS })
+    } catch {
+      return `Nothing on the screen is labelled "${step.tap}", so it can't be tapped.`
+    }
+    await page.waitForTimeout(SETTLE_MS)
+    return null
+  }
+  if ("type" in step) {
+    const field = page.getByLabel(exactly(step.into)).or(page.getByPlaceholder(containing(step.into))).filter({ visible: true }).first()
+    try {
+      await field.fill(step.type, { timeout: STEP_TIMEOUT_MS })
+    } catch {
+      return `There is no text field labelled "${step.into}" on the screen.`
+    }
+    await page.waitForTimeout(SETTLE_MS)
+    return null
+  }
+  if ("see" in step) {
+    if (dialogShows(phone, step.see)) return null
+    try {
+      await page.getByText(containing(step.see)).filter({ visible: true }).first().waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS })
+      return null
+    } catch {
+      return `"${step.see}" never appeared on the screen.`
+    }
+  }
+  const gone = async () => !dialogShows(phone, step.notSee) && (await page.getByText(containing(step.notSee)).filter({ visible: true }).count()) === 0
+  for (const until = Date.now() + STEP_TIMEOUT_MS; Date.now() < until; await page.waitForTimeout(150)) if (await gone()) return null
+  return `"${step.notSee}" is still on the screen.`
+}
+
+const segments = (pathname: string) => pathname.split("/").filter(Boolean)
+
+/** The screen showing a pathname: "/habit/[id]" shows "/habit/abc". */
+function screenAt(pathname: string, routes: Record<string, string>): string | undefined {
+  const seen = segments(pathname)
+  return Object.keys(routes).find((id) => {
+    const route = segments(routes[id])
+    return route.length === seen.length && route.every((seg, i) => /^\[.+\]$/.test(seg) || seg === seen[i])
+  })
+}
+
+function screensVisited(phone: Phone, routes: Record<string, string>): string[] {
+  const ids = phone.visited.flatMap((p) => screenAt(p, routes) ?? [])
+  const last = ids.at(-1)
+  return last ? [...new Set(ids.filter((id) => id !== last)), last] : []
+}
+
+async function runFlow(phone: Phone, flow: UserFlow, routes: Record<string, string>): Promise<FlowResult> {
+  const crashes: string[] = []
+  phone.page.on("pageerror", (e) => crashes.push(e.message))
+  // A flow that doesn't say where it starts starts where the app opens.
+  if (!("open" in (flow.steps[0] ?? {}))) await phone.reset("/")
+  for (const [i, step] of flow.steps.entries()) {
+    const problem = await runStep(phone, step, routes)
+    if (problem || crashes.length) {
+      const why = crashes.length ? `The app crashed: ${crashes[0]}` : problem!
+      return { flow: flow.name, ok: false, failedStep: i + 1, problem: `Step ${i + 1} (${describeStep(step)}): ${why}`, screen: await outline(phone), screens: screensVisited(phone, routes) }
+    }
+  }
+  return { flow: flow.name, ok: true }
+}
+
+/** Screen id -> the pathname it is shown at ("/cart"), for runFlows. */
+export const routesOf = (screens: { id: string; path?: string }[]): Record<string, string> =>
+  Object.fromEntries(screens.flatMap((s) => (s.path ? [[s.id, pathnameOf(s.path)]] : [])))
+
+/**
+ * Plays each flow from a fresh copy of the app and its seed data. `routes` maps screen ids to their paths ("/cart").
+ * Null when there is no browser: like the responsive gate, a missing browser never fails a build.
+ */
+export async function runFlows(ws: Workspace, flows: UserFlow[], routes: Record<string, string>): Promise<FlowResult[] | null> {
+  const browser = await getBrowser()
+  if (!browser) return null
+  const deadline = Date.now() + BUDGET_MS
+  const results: FlowResult[] = []
+  for (const flow of flows) {
+    if (Date.now() > deadline) break
+    results.push(
+      await phoneSlot(async () => {
+        let phone: Phone | undefined
+        try {
+          phone = await openPhone(browser, ws, PROFILE, false)
+          return await runFlow(phone, flow, routes)
+        } catch (e) {
+          return { flow: flow.name, ok: false, problem: `The app didn't start: ${e instanceof Error ? e.message : String(e)}` }
+        } finally {
+          await phone?.context.close().catch(() => {})
+        }
+      })
+    )
+  }
+  return results
+}

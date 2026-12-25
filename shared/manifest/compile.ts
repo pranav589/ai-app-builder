@@ -53,8 +53,12 @@ const HREF: Record<ScreenId, string> = {
 ${hrefs}
 }
 
-/** One tuple per screen: [screen] or [screen, params]. A wrong screen id or missing params is a type error. */
-type GoArgs = { [S in ScreenId]: ScreenParams[S] extends undefined ? [screen: S] : [screen: S, params: NonNullable<ScreenParams[S]>] }[ScreenId]
+// Params are optional, as the screens are told (routeContracts in the backend's agent/prompts.ts): a record screen
+// opened without an id creates a record or shows the first one. Requiring them failed about one screen in seven at
+// the type check for a correct go("add-habit"). A wrong screen id or a param the screen doesn't take is still an error.
+type GoArgs = {
+  [S in ScreenId]: ScreenParams[S] extends undefined ? [screen: S, params?: Record<string, never>] : [screen: S, params?: Partial<NonNullable<ScreenParams[S]>>]
+}[ScreenId]
 
 /** go("habit-detail", { id }) navigates by screen id, not a string path; params are typed per screen. */
 export function go(...args: GoArgs): void {

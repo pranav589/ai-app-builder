@@ -7,6 +7,7 @@ import { isOpenAccess, resolveAccess } from "@app/shared/app-runtime/access"
 import { layoutViolations } from "@/lib/verify/gates/layout"
 import { literalColors, stripComments } from "@/lib/verify/gates/policy"
 import { isGatewayError } from "@/lib/verify/retry"
+import type { FlowResult } from "@/lib/verify/flows"
 import type { AppExpectations } from "./apps"
 
 export type AppScore = {
@@ -17,6 +18,8 @@ export type AppScore = {
   /** Failed expectations, as readable sentences; empty when the app met them all. */
   misses: string[]
   design: DesignScore
+  /** The plan's user flows played on the finished app; absent when the plan has none or no browser could play them. */
+  flows?: { passed: number; total: number }
 }
 
 /** How premium the built screens are, from their code alone. Reported, not an expectation: it tracks design changes over time. */
@@ -78,4 +81,15 @@ export function scoreApp(plan: AppPlan | null, doc: AppDoc, expects: AppExpectat
   const design = scoreDesign(plan, doc)
   if (design.layoutViolations.length) misses.push(`layout: ${design.layoutViolations.join(", ")}`)
   return { screensPlanned, screensReady, gatewayLost, misses, design }
+}
+
+/** Folds played user flows into a score: a flow that fails is a feature that doesn't work, so it is a miss. */
+export function withFlows(score: AppScore, results: FlowResult[] | null): AppScore {
+  if (!results?.length) return score
+  const failed = results.filter((r) => !r.ok)
+  return {
+    ...score,
+    flows: { passed: results.length - failed.length, total: results.length },
+    misses: [...score.misses, ...failed.map((r) => `flow "${r.flow}" fails: ${r.problem ?? "no reason given"}`)],
+  }
 }

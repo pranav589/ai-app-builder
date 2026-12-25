@@ -3,7 +3,7 @@
 // Ported from lib/app-project/project.ts checkFile, as structured diagnostics,
 // plus the new rules Phase 2 adds (forbidden APIs, file length).
 
-import { ALLOWED_PACKAGES, PLATFORM_MODULES, importsOf, resolveProjectImport } from "@app/shared/app-project/project"
+import { PLATFORM_MODULES, importsOf, isAllowedImport, notAvailableMessage, resolveProjectImport } from "@app/shared/app-project/project"
 import { isAppOwned } from "@app/shared/verify/ownership"
 import type { Diagnostic, GateResult, Workspace } from "@app/shared/verify/types"
 import { dataBoundaryDiagnostics, dataLayerOf } from "./data-boundary"
@@ -139,13 +139,13 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
       if (spec.startsWith("@/") || spec.startsWith(".")) {
         if (!resolveProjectImport(file, spec, ws.files))
           diagnostics.push({ gate: "policy", code: "import_not_resolved", severity: "error", file, message: `Import "${spec}" does not resolve to a file in the project.` })
-      } else if (!ALLOWED_PACKAGES.includes(spec)) {
+      } else if (!isAllowedImport(spec, ws.packages)) {
         diagnostics.push({
           gate: "policy",
           code: "import_not_allowed",
           severity: "error",
           file,
-          message: `Package "${spec}" is not available. Use React Native core components or: ${ALLOWED_PACKAGES.join(", ")}.`,
+          message: notAvailableMessage(spec, ws.packages),
         })
       }
     }

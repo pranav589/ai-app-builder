@@ -155,7 +155,7 @@ export const creditLedger = pgTable(
     userId: text("user_id").notNull(),
     /** Signed: positive adds credits, negative spends them. */
     amount: integer("amount").notNull(),
-    kind: text("kind").$type<"signup" | "topup" | "usage">().notNull(),
+    kind: text("kind").$type<"signup" | "topup" | "usage" | "images">().notNull(),
     runId: text("run_id"),
     projectId: text("project_id"),
     costInr: doublePrecision("cost_inr"),
@@ -343,6 +343,12 @@ export const imageJobs = pgTable(
     attempts: integer("attempts").notNull().default(0),
     nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).defaultNow().notNull(),
     error: text("error"),
+    /** The photo came from the AI gateway, which users pay for (a flat credit each); Cloudflare's free allowance is not. */
+    paid: boolean("paid").notNull().default(false),
+    /** What the photo cost us, from the gateway's price list; null when free or unreadable. */
+    costInr: doublePrecision("cost_inr"),
+    /** When the photo was charged to the project's owner: set in the same step that takes the credits, so a photo is charged once, restart or not. */
+    chargedAt: timestamp("charged_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [index("image_jobs_due_idx").on(t.status, t.nextAttemptAt)]
@@ -350,6 +356,27 @@ export const imageJobs = pgTable(
 
 export type ImageJobRow = typeof imageJobs.$inferSelect;
 export type NewImageJobRow = typeof imageJobs.$inferInsert;
+
+// Native packages people asked for that no Tendril app carries yet. A package is queued once, however many ask; once approved
+// it goes into the next Tendril app build, and "released" rows (with the app version that has them) extend the native catalog.
+export const nativePackageRequests = pgTable("native_package_requests", {
+  name: text("name").primaryKey(),
+  version: text("version").notNull(),
+  // pending (waiting for a person) | approved | building | released | rejected
+  status: text("status").notNull().default("pending"),
+  // What kept it from being approved on its own, shown to the person who decides.
+  reasons: text("reasons").array().notNull().default([]),
+  requestCount: integer("request_count").notNull().default(1),
+  // The Tendril app version that carries it: set when a build is started for it, and it counts as released once that build is uploaded.
+  since: integer("since"),
+  releasedAt: timestamp("released_at", { withTimezone: true }),
+  // When a build was last started for it, kept after a failure: it paces the daily build and times out one that never reports.
+  buildStartedAt: timestamp("build_started_at", { withTimezone: true }),
+  firstRequestedAt: timestamp("first_requested_at", { withTimezone: true }).defaultNow().notNull(),
+  lastRequestedAt: timestamp("last_requested_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type NativePackageRequestRow = typeof nativePackageRequests.$inferSelect;
 
 // ---------------------------------------------------------------- GitHub export
 export const githubConnections = pgTable("github_connections", {
@@ -630,32 +657,6 @@ export const webDeployRuns = pgTable(
 export type WebDeployRunRow = typeof webDeployRuns.$inferSelect;
 export type NewWebDeployRunRow = typeof webDeployRuns.$inferInsert;
 
-// ---------------------------------------------------------------- Hosted device preview (Phase 10b)
-//
-// Current-state pointer, one row per project (like webDeployments): "build once, serve forever"
-// -- a build runs in-process (lib/device/build.ts, `expo export`) and uploads its output to S3;
-// the public manifest route (app/api/device/[projectId]/manifest) reads this row to serve the
-// newest ready build to Expo Go. No per-run history table: an in-progress build overwrites this
-// row's prior "ready" state only once it finishes, so the old build keeps serving until then.
-
-export type DeviceBuildStatus = "building" | "ready" | "failed";
-
-export const deviceBuilds = pgTable("device_builds", {
-  projectId: text("project_id").primaryKey().references(() => projects.id, { onDelete: "cascade" }),
-  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  status: text("status").$type<DeviceBuildStatus>().notNull(),
-  /** The one platform this build exported: a single-platform `expo export` is about half the bundle and upload time of both. */
-  platform: text("platform").$type<BuildPlatform>().default("android").notNull(),
-  /** projects.currentVersion this build was made from; set once ready, compared against the live value to show a "rebuild" badge. */
-  builtVersion: integer("built_version"),
-  /** S3 key prefix (e.g. "device/<projectId>/<buildId>/") holding this build's `expo export` output, including metadata.json. Set once ready. */
-  s3Prefix: text("s3_prefix"),
-  error: text("error"),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-  finishedAt: timestamp("finished_at", { withTimezone: true }),
-});
-
 // Errors the phone preview (Expo Go) reported for a project. One row per distinct error (its signature), counted,
 // so a render loop is one row with a big count rather than thousands (services/device/errors.ts).
 export const deviceErrors = pgTable(
@@ -685,6 +686,4 @@ export const deviceErrors = pgTable(
   (t) => [uniqueIndex("device_errors_project_signature").on(t.projectId, t.signature)]
 );
 
-export type DeviceBuildRow = typeof deviceBuilds.$inferSelect;
-export type NewDeviceBuildRow = typeof deviceBuilds.$inferInsert;
 

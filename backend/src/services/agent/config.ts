@@ -1,6 +1,8 @@
 import OpenAI from "openai"
 import { OpenAIChatCompletionsModel, setTracingDisabled } from "@openai/agents"
 
+import { messagesFetch } from "./messages-api"
+
 // The AI gateway (AI_BASE_URL) is OpenAI-compatible and serves /chat/completions
 // only (no Responses API), but it does pass real tool/function calls through --
 // confirmed live (scripts/probe-tool-calling.ts): non-streaming tool calls come
@@ -30,7 +32,7 @@ function createClient(maxRetries: number) {
     throw new AgentConfigError("AI_API_KEY, AI_BASE_URL and AI_MODEL must be set")
   }
   // The gateway can sit silent for a long time before the first token, so the timeout is generous.
-  return new OpenAI({ apiKey, baseURL, timeout: 180_000, maxRetries })
+  return new OpenAI({ apiKey, baseURL, timeout: 180_000, maxRetries, fetch: messagesFetch() })
 }
 
 // One retry covers transient gateway errors.

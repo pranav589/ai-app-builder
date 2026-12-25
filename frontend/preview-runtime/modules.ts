@@ -15,6 +15,7 @@ import * as ReactQuery from "@tanstack/react-query"
 import * as Supabase from "@supabase/supabase-js"
 import Axios from "axios"
 
+import { packageModuleKey } from "@app/shared/app-project/project"
 import { isPlatformOwned } from "@app/shared/verify/ownership"
 import { config, dataStore, moduleStore, rpc } from "./bridge"
 import * as api from "./shims/api"
@@ -23,6 +24,7 @@ import { LottieView } from "./shims/lottie"
 import * as native from "./shims/native"
 import * as theme from "./shims/theme"
 import * as controls from "./shims/controls"
+import * as hardware from "./shims/hardware"
 import * as keyboard from "./shims/keyboard"
 import { loadNotifications } from "./shims/notifications"
 import * as ui from "./shims/ui"
@@ -86,8 +88,18 @@ const reactNative = {
 
 const withDefault = <T extends object>(m: T, def: unknown = m) => ({ __esModule: true, ...m, default: def })
 
+// What an added npm package's own JSX compiles to (the automatic runtime), as plain createElement calls.
+const jsxRuntime = {
+  Fragment: React.Fragment,
+  jsx: (type: React.ElementType, { children, ...props }: Record<string, unknown>, key?: React.Key) => React.createElement(type, key === undefined ? props : { ...props, key }, children as React.ReactNode),
+  jsxs: (type: React.ElementType, { children, ...props }: Record<string, unknown>, key?: React.Key) =>
+    React.createElement(type, key === undefined ? props : { ...props, key }, ...(children as React.ReactNode[])),
+}
+
 const PACKAGES: Record<string, () => unknown> = {
   react: () => withDefault(React, React),
+  "react/jsx-runtime": () => withDefault(jsxRuntime),
+  "react/jsx-dev-runtime": () => withDefault({ ...jsxRuntime, jsxDEV: jsxRuntime.jsx }),
   "react-dom": () => withDefault(ReactDOM, ReactDOM),
   "react-native": () => withDefault(reactNative, reactNative),
   "react-native-web": () => withDefault(reactNative, reactNative),
@@ -111,6 +123,9 @@ const PACKAGES: Record<string, () => unknown> = {
   "expo-location": () => withDefault(native.Location),
   "expo-local-authentication": () => withDefault(native.LocalAuthentication),
   "expo-notifications": () => withDefault(loadNotifications()),
+  "expo-camera": () => withDefault(hardware.Camera),
+  "expo-video": () => withDefault(hardware.Video),
+  "react-native-maps": () => withDefault(hardware.Maps, hardware.Maps.default),
   "expo-clipboard": () => withDefault(native.Clipboard),
   "expo-sharing": () => withDefault(native.Sharing),
   "expo-linking": () => withDefault(native.Linking),
@@ -145,7 +160,7 @@ const PACKAGES: Record<string, () => unknown> = {
 }
 
 /** Packages generated code may import. Kept in sync with lib/app-project/rules.ts. */
-export const AVAILABLE_PACKAGES = Object.keys(PACKAGES).filter((p) => !p.startsWith("@/"))
+export const AVAILABLE_PACKAGES = Object.keys(PACKAGES).filter((p) => !p.startsWith("@/") && !p.startsWith("react/"))
 
 const PLATFORM_FILES: Record<string, string> = {
   "theme/index.tsx": "@/theme",
@@ -230,7 +245,8 @@ export function requireModule(spec: string, from = ""): unknown {
   // The app's fonts module requires each .ttf; the frame already has an @font-face per face
   // (components/workspace/app-runtime.tsx), so the asset only has to exist, not be loaded.
   if (spec.startsWith("@expo-google-fonts/") && spec.endsWith(".ttf")) return 0
-  const resolved = spec.startsWith("@/") || spec.startsWith(".") ? resolvePath(from, spec) : null
+  // An added npm package is a pre-bundled module the host put in the map (packageModuleKey).
+  const resolved = spec.startsWith("@/") || spec.startsWith(".") ? resolvePath(from, spec) : packageModuleKey(spec) in modules ? packageModuleKey(spec) : null
   const key = resolved ?? spec
   if (key in PACKAGES) return PACKAGES[key]()
   if (resolved === null) {

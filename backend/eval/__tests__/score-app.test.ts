@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { AppPlan } from "@app/shared/agent/types"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { DataCollection } from "@app/shared/app-runtime/data-model"
-import { scoreApp } from "../score-app"
+import { scoreApp, withFlows } from "../score-app"
 
 const plan = { screens: [{ id: "a" }, { id: "b" }], design: {} } as AppPlan
 const col = (name: string, extra: Partial<DataCollection> = {}): DataCollection => ({ name, label: name, fields: [], seed: [], ...extra })
@@ -82,5 +82,20 @@ export default () => <Screen><View style={{ width: 400 }} /><View style={{ width
     const { design } = scoreApp(plan, d, { minCollections: 0, minScreens: 0 })
     expect(design.responsiveViolations).toEqual({ layout_fixed_width: 2 })
     expect(design.layoutViolations).toContain(`${d.screens[1].id}: layout_root`)
+  })
+})
+
+describe("withFlows", () => {
+  const score = () => scoreApp(plan, doc([col("a"), col("b")]), { ...expects, relations: false, sharedData: false })
+
+  it("counts passing flows and makes each failing one a miss", () => {
+    const s = withFlows(score(), [{ flow: "Add", ok: true }, { flow: "Delete", ok: false, problem: "Step 2: no Delete" }])
+    expect(s.flows).toEqual({ passed: 1, total: 2 })
+    expect(s.misses.at(-1)).toBe('flow "Delete" fails: Step 2: no Delete')
+  })
+
+  it("leaves the score alone when no flows were played", () => {
+    expect(withFlows(score(), null)).toEqual(score())
+    expect(withFlows(score(), []).flows).toBeUndefined()
   })
 })

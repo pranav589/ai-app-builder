@@ -2,12 +2,13 @@
 // layout doesn't fit this phone. It is a string because the backend has no DOM typings and Playwright serialises it
 // anyway. It returns { issues: { code, text, eid, amount }[] } and touches nothing.
 //
-// Five problems it finds, all things a person sees on a small phone and the jsdom render gate cannot:
+// Six problems it finds, all things a person sees on a small phone and the jsdom render gate cannot:
 //   overflow   an element reaches past the screen's left or right edge (and isn't inside a horizontal scroller);
 //   clipped    text that an ancestor with overflow hidden cuts off;
 //   under_bar  something tappable inside the status bar, or one that cannot scroll away inside the home indicator area;
 //   overlap    text mostly hidden behind another box that scrolls with it;
 //   broken_word  a word split across two lines because its box is too narrow.
+//   under_fab  a row's own control (a check, a toggle, a button) mostly under the floating action button at rest.
 
 export const MEASURE_SCRIPT = `({ width, height, top, bottom }) => {
   const body = document.querySelector('[data-testid="pv-screen-body"]')
@@ -144,6 +145,20 @@ export const MEASURE_SCRIPT = `({ width, height, top, bottom }) => {
       other = other || labelOf(box)
     }
     if (valid && covered * 2 > valid) issues.push({ code: "overlap", text: labelOf(el), other, eid: eidOf(el), amount: Math.round((100 * covered) / valid) })
+  }
+
+  // under_fab: a small control mostly under the floating button, so a tap there hits the fab. A whole-width row is fine: the
+  // rest of it is still tappable, and the kit pads the list so the last row scrolls clear.
+  const fab = document.querySelector('[data-testid="kit-fab"]')
+  if (fab) {
+    const f = fab.getBoundingClientRect()
+    for (const el of body.querySelectorAll('[role="button"], [role="switch"], [role="checkbox"], input')) {
+      if (fab.contains(el) || el.contains(fab)) continue
+      const r = el.getBoundingClientRect()
+      if (!visible(el, getComputedStyle(el), r) || r.width > width * 0.6) continue
+      const ix = Math.max(0, Math.min(r.right, f.right) - Math.max(r.left, f.left)) * Math.max(0, Math.min(r.bottom, f.bottom) - Math.max(r.top, f.top))
+      if (ix > 0.4 * r.width * r.height) issues.push({ code: "under_fab", text: labelOf(el), eid: eidOf(el), amount: Math.round((100 * ix) / (r.width * r.height)) })
+    }
   }
 
   // broken_word: a word split across two lines because its box is too narrow (a stat cell, a chip). Hyphens and slashes may break, and a clamped text is cut on purpose.

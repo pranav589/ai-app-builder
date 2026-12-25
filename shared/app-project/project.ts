@@ -39,6 +39,9 @@ export const ALLOWED_PACKAGES = [
   "expo-location",
   "expo-local-authentication",
   "expo-notifications",
+  "expo-camera",
+  "expo-video",
+  "react-native-maps",
   "expo-clipboard",
   "expo-sharing",
   "expo-linking",
@@ -56,6 +59,25 @@ export const ALLOWED_PACKAGES = [
   "@tanstack/react-query",
   "@supabase/supabase-js",
 ]
+
+/** The package a bare import specifier belongs to: "date-fns/format" -> "date-fns", "@scope/pkg/x" -> "@scope/pkg". */
+export function packageRoot(spec: string): string {
+  const parts = spec.split("/")
+  return spec.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]
+}
+
+/** ALLOWED_PACKAGES plus the project's own added packages (any subpath of one is allowed too). */
+export const isAllowedImport = (spec: string, added: Record<string, string> = {}) => ALLOWED_PACKAGES.includes(spec) || packageRoot(spec) in added
+
+/** The message for an import that isn't allowed, naming what is. */
+export const notAvailableMessage = (spec: string, added: Record<string, string> = {}) =>
+  `Package "${spec}" is not available. Use React Native core components or: ${[...ALLOWED_PACKAGES, ...Object.keys(added)].join(", ")}.`
+
+/** Where a device export keeps the pre-bundled code of added packages. */
+export const PACKAGE_FILES_DIR = "_packages"
+
+/** Key of a pre-bundled added package in the preview's module map. */
+export const packageModuleKey = (spec: string) => `pkg:${spec}`
 
 /** Project modules the platform owns; generated code imports them, never rewrites them. */
 export const PLATFORM_MODULES = ["@/theme"]
@@ -310,7 +332,7 @@ export function fixSeedAccess(code: string, files: ProjectFiles): string {
 }
 
 /** Problems that would stop a file from running in the preview or on a device. */
-export function checkFile(path: string, code: string, files: ProjectFiles, opts: { screen?: boolean } = {}): string[] {
+export function checkFile(path: string, code: string, files: ProjectFiles, opts: { screen?: boolean; packages?: Record<string, string> } = {}): string[] {
   const problems: string[] = []
   try {
     compileForPreview(path, code)
@@ -322,8 +344,8 @@ export function checkFile(path: string, code: string, files: ProjectFiles, opts:
     if (PLATFORM_MODULES.includes(spec)) continue
     if (spec.startsWith("@/") || spec.startsWith(".")) {
       if (!resolveProjectImport(path, spec, files)) problems.push(`Import "${spec}" does not resolve to a file in the project.`)
-    } else if (!ALLOWED_PACKAGES.includes(spec)) {
-      problems.push(`Package "${spec}" is not available. Use React Native core components or: ${ALLOWED_PACKAGES.join(", ")}.`)
+    } else if (!isAllowedImport(spec, opts.packages)) {
+      problems.push(notAvailableMessage(spec, opts.packages))
     }
   }
   if ((opts.screen || path.startsWith("app/")) && !/export\s+default\b/.test(code)) problems.push("The file must have a default export (the screen component).")

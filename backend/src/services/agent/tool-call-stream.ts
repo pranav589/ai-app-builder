@@ -50,6 +50,7 @@ export class ToolCallStreamAccumulator {
         try {
           return { name: c.name, args: JSON.parse(c.argsJson) }
         } catch {
+          console.warn(`[tools] dropped a ${c.name} call with malformed arguments (${c.argsJson.length} chars, ends ${JSON.stringify(c.argsJson.slice(-80))})`)
           return null
         }
       })

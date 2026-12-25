@@ -9,7 +9,7 @@ import { designPicked } from "./design-pick"
 import { historyToInput } from "./history-to-input"
 import { isApiQuestion } from "./api-gate"
 import { id, latestPlan, loadProject, saveMessage, setPhase } from "./history"
-import { screenNamesInPlanJsonText } from "./protocol"
+import { planSchema, screenNamesInPlanJsonText } from "./protocol"
 import { planInProse, toolCallsToFixedPlan, toolCallsToPlannerReply } from "./tools"
 import type { LiveRun } from "./registry"
 import { API_ASKED_NUDGE, NEW_SCREEN_NUDGE } from "./router"
@@ -189,9 +189,13 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
   const askApi = !prevPlan && !reply.plan && !reply.planInvalid && !reply.edit && !reply.approved && isApiQuestion(text)
   let plan = reply.plan
   if (reply.planInvalid) {
+    const raw = (toolCalls.find((c) => c.name === "propose_plan")?.args as { plan?: unknown } | undefined)?.plan
+    const issues = planSchema.safeParse(raw).error?.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`)
+    console.warn(`[planner ${projectId}] the plan failed validation: ${issues?.join("; ") || "no propose_plan arguments"}`)
     run.emit({ type: "status", text: "Tidying up the plan" })
     const fixed = await runWithTools(planFixer, describeToolCalls(toolCalls)).catch(() => ({ text: "", toolCalls: [] as ToolCallLog }))
     plan = toolCallsToFixedPlan(fixed.toolCalls)
+    if (!plan) console.warn(`[planner ${projectId}] the plan fixer couldn't repair it either`)
   }
 
   if (!text && plan) text = "Here's the plan for your app. Approve it to start building, or tell me what to change."

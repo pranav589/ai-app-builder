@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import { applyChangeSet, docFromWorkspace, workspaceFromDoc } from "@/lib/verify/workspace"
+import { policyGate } from "@/lib/verify/gates/policy"
 import type { ChangeSet, Workspace } from "@app/shared/verify/types"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { AppManifest } from "@app/shared/manifest/schema"
@@ -29,6 +30,15 @@ describe("applyChangeSet", () => {
     const r = applyChangeSet({ ...base, queryClientModule: "@/lib/api" }, cs({ files: [{ path: "components/Card.tsx", op: "write", content: "export const Card = () => null\n" }] }))
     expect(r.ws?.queryClientModule).toBe("@/lib/api")
     expect(applyChangeSet({ files: base.files }, cs({})).ws?.queryClientModule).toBeUndefined()
+  })
+
+  it("keeps the app's added packages, so the import check still allows them after an edit", () => {
+    const write = cs({ files: [{ path: "app/home.tsx", op: "write", content: 'import { format } from "date-fns"\nexport default function Home() {\n  return format(new Date(), "PP")\n}\n' }] })
+    const r = applyChangeSet({ ...base, packages: { "date-fns": "4.4.0" } }, write)
+    expect(r.ws?.packages).toEqual({ "date-fns": "4.4.0" })
+    expect(policyGate(r.ws!, r.changed).diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    const without = applyChangeSet(base, write)
+    expect(policyGate(without.ws!, without.changed).ok).toBe(false)
   })
 
   it("writes a new file", () => {

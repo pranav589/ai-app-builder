@@ -1,19 +1,21 @@
 import { randomBytes } from "node:crypto"
-import { eq, sql } from "drizzle-orm"
+import { and, eq, isNull, lt, sql } from "drizzle-orm"
 import { db, imageJobs } from "@/db"
 import { getImageKitConfig, isImageKitConfigured } from "@/lib/imagekit"
-import { isCloudflareConfigured, SEED_PHOTO_TRANSFORM } from "@/lib/imagekit/generate"
+import { isImageGenerationConfigured, SEED_PHOTO_TRANSFORM } from "@/lib/imagekit/generate"
 
 export const GENERATED_FOLDER = "/appforge/generated"
 export const MAX_JOBS_PER_BUILD = 40
 export const MAX_ATTEMPTS = 3
+/** A photo still not rendered this long after its build is given up on, so a provider that is down or out of quota can't leave jobs waiting for days. */
+export const JOB_TIMEOUT_MIN = 30
 /** A claimed job that isn't finished by then (the server died mid-job) becomes claimable again. */
 const LEASE_S = 180
 
 export type ClaimedJob = { id: string; projectId: string; description: string; category: string | null; attempts: number }
 
 /** Generation needs both a renderer and somewhere to host the result; without them builds use the library only. */
-export const imageQueueEnabled = () => isImageKitConfigured() && isCloudflareConfigured()
+export const imageQueueEnabled = () => isImageKitConfigured() && isImageGenerationConfigured()
 
 export const newImageJobId = () => `gen_${Date.now().toString(36)}${randomBytes(5).toString("hex")}`
 export const generatedFileName = (jobId: string) => `${jobId}.jpg`
@@ -40,8 +42,44 @@ export async function claimDueJobs(limit: number): Promise<ClaimedJob[]> {
   return rows.map((r) => ({ id: r.id, projectId: r.project_id, description: r.description, category: r.category, attempts: r.attempts }))
 }
 
-export async function markDone(id: string): Promise<void> {
-  await db.update(imageJobs).set({ status: "done", error: null }).where(eq(imageJobs.id, id))
+/** Fails every pending job older than the timeout, whatever it is waiting for. Returns how many. */
+export async function failTimedOutJobs(): Promise<number> {
+  const rows = await db
+    .update(imageJobs)
+    .set({ status: "failed", error: `timed out after ${JOB_TIMEOUT_MIN} minutes` })
+    .where(and(eq(imageJobs.status, "pending"), lt(imageJobs.createdAt, sql`now() - make_interval(mins => ${JOB_TIMEOUT_MIN})`)))
+    .returning({ id: imageJobs.id })
+  return rows.length
+}
+
+/** How many of a project's photos are still waiting to be rendered (claimed ones included). */
+export async function pendingJobCount(projectId: string): Promise<number> {
+  const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(imageJobs).where(and(eq(imageJobs.projectId, projectId), eq(imageJobs.status, "pending")))
+  return row?.n ?? 0
+}
+
+/** A rendered photo: paid when the gateway made it (users are charged a credit for it), with what it cost us. */
+export async function markDone(id: string, photo: { paid: boolean; costInr: number | null }): Promise<void> {
+  await db.update(imageJobs).set({ status: "done", error: null, paid: photo.paid, costInr: photo.costInr }).where(eq(imageJobs.id, id))
+}
+
+/**
+ * Projects with delivered paid photos not charged yet and none left to render: a build's photos are charged together
+ * once they are all done, so the credit history shows one line per build, not forty.
+ */
+export async function projectsReadyToCharge(): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ projectId: imageJobs.projectId })
+    .from(imageJobs)
+    .where(
+      and(
+        eq(imageJobs.status, "done"),
+        eq(imageJobs.paid, true),
+        isNull(imageJobs.chargedAt),
+        sql`not exists (select 1 from ${imageJobs} p where p.project_id = ${imageJobs.projectId} and p.status = 'pending')`,
+      ),
+    )
+  return rows.map((r) => r.projectId)
 }
 
 export async function markFailed(id: string, error: string): Promise<void> {

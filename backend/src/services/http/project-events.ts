@@ -3,7 +3,7 @@ import postgres from "postgres"
 // Fans Postgres NOTIFY messages (db/sql/status-notify.sql) out to in-process subscribers,
 // keyed by project, so one LISTEN connection serves every open SSE stream.
 
-export type ProjectStatusTable = "device_builds" | "builds" | "web_deployments" | "web_deploy_runs" | "ota_updates" | "store_submissions"
+export type ProjectStatusTable = "builds" | "web_deployments" | "web_deploy_runs" | "ota_updates" | "store_submissions"
 /** `resync` means the listener reconnected and may have missed events: refetch everything. */
 export type ProjectStatusEvent = { table: ProjectStatusTable } | { resync: true }
 
@@ -15,11 +15,6 @@ let started: Promise<unknown> | null = null
 
 function dispatch(projectId: string, e: ProjectStatusEvent) {
   for (const l of subscribers.get(projectId) ?? []) l(e)
-}
-
-/** For a change the database never sees (something only this process knows, like a live preview becoming ready). */
-export function publishProjectStatus(projectId: string, table: ProjectStatusTable) {
-  dispatch(projectId, { table })
 }
 
 export function handleNotification(payload: string) {
@@ -53,9 +48,6 @@ function start() {
     started = null
   })
 }
-
-/** Whether someone has the project's page open right now: each open workspace holds one status stream. */
-export const isProjectOpen = (projectId: string) => subscribers.has(projectId)
 
 export function subscribeToProject(projectId: string, listener: Listener): () => void {
   if (!started) start()

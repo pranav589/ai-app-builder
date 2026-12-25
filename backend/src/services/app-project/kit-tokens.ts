@@ -25,8 +25,8 @@ export type Tokens = {
   /** The text or icon color for a surface filled with a color that comes from data or your own hex (a category color, a tag swatch, a user's pick): white on a dark or mid-tone fill, near-black on a light one. Never hard-code white or black text on such a fill: style={{ color: t.onColor(item.color) }}. A surface filled with a theme color takes tone="onPrimary" instead. */
   onColor: (background: string) => string
 }
-/** The phone's size, from useLayout() in "@/kit". Size from it, never from a fixed width: width and height are the window's; size is "compact" under 360pt wide, "regular" up to 413, "large" from 414; contentWidth is what a screen's content can fill (the screen margins already taken off, capped at the 480pt a tablet centres its content at); columns(minTile) is how many tiles at least minTile wide fit side by side in contentWidth (at least 1), for a grid you build by hand. */
-export type Layout = { width: number; height: number; size: "compact" | "regular" | "large"; contentWidth: number; columns: (minTile: number, gap?: number) => number }
+/** The phone's size, from useLayout() in "@/kit". Size from it, never from a fixed width: width and height are the window's; size is "compact" under 360pt wide, "regular" up to 413, "large" from 414; contentWidth is what a screen's content can fill (the screen margins already taken off, capped at the 480pt a tablet centres its content at); columns(minTile) is how many tiles at least minTile wide fit side by side in contentWidth (at least 1), for a grid you build by hand; margin is the screen margin on this phone (16, 20 or 24), which a full-bleed row pads itself with when its screen has padded={false}. */
+export type Layout = { width: number; height: number; size: "compact" | "regular" | "large"; contentWidth: number; columns: (minTile: number, gap?: number) => number; margin: number }
 /** A corner radius: one of the theme's (sm, md, lg, xl, pill) or a number of points. */
 export type Radius = keyof Theme["radius"] | number
 export type TypeSpec = { size: number; lineHeight: number; weight: "400" | "500" | "600" | "700"; letterSpacing?: number }
@@ -55,19 +55,28 @@ export function fitColumns(width: number, minTile: number, gap: number) {
   return Math.max(1, Math.floor((width + gap) / (minTile + gap)))
 }
 
+/** The screen margin for this phone: 16 on a compact phone, 20 on a regular one, 24 on a large one. A wider phone gets more air at the edge, not bigger text or controls (points are already the same physical size on every phone). */
+export function useScreenMargin(): number {
+  const t = useTheme()
+  const { width } = useWindowDimensions()
+  return width < 360 ? t.spacing.lg : width < 414 ? t.spacing.lg + t.spacing.xs : t.spacing.xl
+}
+
 export function useLayout(): Layout {
   const { width, height } = useWindowDimensions()
-  const margin = React.useContext(ScreenMarginContext)
+  const inset = React.useContext(ScreenMarginContext)
+  const margin = useScreenMargin()
   return React.useMemo(() => {
-    const contentWidth = Math.min(width, MAX_CONTENT_WIDTH) - 2 * margin
+    const contentWidth = Math.min(width, MAX_CONTENT_WIDTH) - 2 * inset
     return {
       width,
       height,
       size: width < 360 ? "compact" : width < 414 ? "regular" : "large",
       contentWidth,
       columns: (minTile, gap = 12) => fitColumns(contentWidth, minTile, gap),
+      margin,
     }
-  }, [width, height, margin])
+  }, [width, height, inset, margin])
 }
 
 // Text grows with the phone's font size setting, but a title is capped sooner than body text: a huge setting must not push a heading off its card.
@@ -161,7 +170,8 @@ export function useTokens(): Tokens {
       type: TYPE,
       shadow: t.dark ? SHADOWS.dark : SHADOWS.light,
       gradients: {
-        primary: [c.primary, mix(c.primary, c.accent, 0.45)],
+        // The same hue, deeper (or lighter under dark text): blending in the accent turns a brand color muddy.
+        primary: [c.primary, mix(c.primary, onColor(c.primary, c.text) === "#ffffff" ? "#000000" : "#ffffff", 0.3)],
         soft: [c.primarySoft, mix(c.primarySoft, c.primary, 0.3)],
         scrim: ["rgba(0,0,0,0)", "rgba(0,0,0,0.7)"],
       },

@@ -1,0 +1,23 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'in.co.tendril'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.tendrilhost"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  // Opening a project and the list of recent ones are the launcher's (see tendril-app/patches/).
+  implementation project(':expo-dev-launcher')
+  // Both are in the launcher's own signatures, so compiling against it needs them.
+  implementation 'com.facebook.react:react-android'
+  compileOnly project(':expo-updates-interface')
+}

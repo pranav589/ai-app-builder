@@ -52,6 +52,12 @@ describe("layout gate", () => {
     expect(codes(abs, "components/Card.tsx")).not.toContain("layout_absolute")
   })
 
+  it("allows the photo scrim the rules prescribe, anchored to the bottom edge", () => {
+    const imports = `import { Screen } from "@/kit"\nimport { LinearGradient } from "expo-linear-gradient"`
+    expect(codes(screen(`<Screen><LinearGradient colors={["transparent", "#000"]} style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: "60%" }} /></Screen>`, imports))).not.toContain("layout_absolute")
+    expect(codes(screen(`<Screen><LinearGradient colors={["transparent", "#000"]} style={[{ position: "absolute", left: 0, right: 0, bottom: 0, height: "60%" }]} /></Screen>`, imports))).not.toContain("layout_absolute")
+  })
+
   describe("responsive rules", () => {
     const rn = `import { Screen } from "@/kit"\nimport { View, Text } from "react-native"\nimport { LinearGradient } from "expo-linear-gradient"`
     const view = (style: string) => screen(`<Screen><View style={${style}} /></Screen>`, rn)
@@ -87,6 +93,19 @@ describe("layout gate", () => {
       expect(codes(grad(`{ position: "absolute", top: "25%", height: "75%", left: 0, right: 0 }`))).toContain("layout_scrim_top")
       expect(codes(grad(`{ position: "absolute", bottom: 0, height: "75%", left: 0, right: 0 }`))).not.toContain("layout_scrim_top")
     })
+
+    it("flags a gradient with nothing on it, but not a background, a scrim, a progress fill or a rule", () => {
+      const g = `<LinearGradient colors={t.gradients.primary} style={s.hero} />`
+      const fill = `<LinearGradient colors={t.gradients.primary} style={StyleSheet.absoluteFill} />`
+      // Set straight into the page, or alone in its box: a colored block that looks like a failed image.
+      expect(codes(screen(`<Screen>${g}<Text>Split bills</Text></Screen>`, rn))).toContain("layout_empty_gradient")
+      expect(codes(screen(`<Screen><View style={s.strip}>${fill}</View><Text>Hi</Text></Screen>`, rn))).toContain("layout_empty_gradient")
+      // Behind content, over a photo, or as a progress fill or a thin rule.
+      expect(codes(screen(`<Screen><View>${fill}<Text>On top</Text></View></Screen>`, rn))).not.toContain("layout_empty_gradient")
+      expect(codes(screen(`<Screen><View><Image source={{ uri: "x" }} />${fill}</View></Screen>`, rn))).not.toContain("layout_empty_gradient")
+      expect(codes(screen(`<Screen><View><LinearGradient colors={t.gradients.primary} style={{ width: \`\${60}%\`, height: 8 }} /></View></Screen>`, rn))).not.toContain("layout_empty_gradient")
+      expect(codes(screen(`<Screen><View><LinearGradient colors={t.gradients.primary} style={{ height: 4 }} /></View></Screen>`, rn))).not.toContain("layout_empty_gradient")
+    })
   })
 
   it("requires the root to be Screen or ListScreen", () => {
@@ -107,6 +126,25 @@ export default function Home({ ok }: { ok: boolean }) {
 }
 `
     expect(codes(code)).toEqual(["layout_root"])
+  })
+
+  it("follows a screen that returns a component of the same file to that component's root", () => {
+    const code = (inner: string) => `import { Screen, Text } from "@/kit"
+import { View } from "react-native"
+function Editor({ id }: { id: string }) { return ${inner} }
+const Host = ({ id }: { id: string }) => <Editor id={id} />
+export default function Note() {
+  return <Host id="1" />
+}
+`
+    expect(codes(code("<Screen><Text>x</Text></Screen>"))).toEqual([])
+    expect(codes(code("<View><Text>x</Text></View>"))).toEqual(["layout_root"])
+    const loop = `import { Screen } from "@/kit"
+function A(): JSX.Element { return <B /> }
+function B(): JSX.Element { return <A /> }
+export default function Home() { return <A /> }
+`
+    expect(codes(loop)).toEqual(["layout_root"])
   })
 
   it("requires a StickyCTA to be a footer", () => {

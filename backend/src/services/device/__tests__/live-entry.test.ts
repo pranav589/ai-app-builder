@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { DEVICE_ERRORS, errorReporterSource, liveEntrySource } from "../live-entry"
+import { DEVICE_ERRORS, deviceEntrySource, errorReporterSource } from "../live-entry"
 
 /** Runs the phone's reporter file the way the phone would, against fakes for the three things it touches. */
 function load(extra: unknown = { deviceErrors: { url: "https://api.test/api/device/p1/errors" } }) {
@@ -20,108 +20,55 @@ function load(extra: unknown = { deviceErrors: { url: "https://api.test/api/devi
   return { fetchMock, installed: () => installed!, previous, fakeConsole, logError, logWarn, sent }
 }
 
-describe("the phone's entry, when a new build lands", () => {
-  type FakeSocket = { url: string; onopen: () => void; onclose: () => void; onmessage: (e: { data: string }) => void; close: () => void; send: (data: string) => void }
-  function loadEntry(dev: boolean, deviceLive: object = { url: "ws://x/live", build: "b1" }, { tendrilApp, expoGo = true, version = "1" }: { tendrilApp?: number; expoGo?: boolean; version?: string } = {}) {
-    const sockets: FakeSocket[] = []
-    const alert = vi.fn()
+describe("the device entry", () => {
+  function loadEntry({ tendrilApp, expoGo = true, version = "1", project }: { tendrilApp?: number; expoGo?: boolean; version?: string; project?: string } = {}) {
+    const goHome = vi.fn()
+    const backListeners: (() => boolean)[] = []
     const require = vi.fn()
     let screen: (() => unknown) | undefined
     const createElement = (type: unknown, _props: unknown, ...children: unknown[]) => ({ type, children })
-    let appState = (_: string) => {}
-    const body = liveEntrySource.replace(/^import .*$/gm, "")
-    const Socket = function (this: FakeSocket, url: string) {
-      this.url = url
-      this.close = vi.fn()
-      this.send = vi.fn()
-      sockets.push(this)
-    }
-    const AppState = { addEventListener: (_: string, listener: typeof appState) => void (appState = listener) }
-    const Dimensions = { get: () => ({ width: 411.4, height: 914 }) }
-    const initialWindowMetrics = { insets: { top: 35.6, bottom: 24 } }
-    new Function("Constants", "Alert", "AppState", "DevSettings", "Dimensions", "PixelRatio", "Platform", "initialWindowMetrics", "WebSocket", "__DEV__", "require", "isRunningInExpoGo", "requireOptionalNativeModule", "registerRootComponent", "createElement", "View", "Text", body)(
-      { expoConfig: { extra: { deviceLive, tendrilApp } }, deviceName: "Pixel 8" },
-      { alert },
-      AppState,
-      { reload: vi.fn() },
-      Dimensions,
-      { getFontScale: () => 1.15 },
-      { OS: "android", Version: 34 },
-      initialWindowMetrics,
-      Socket,
-      dev,
+    const body = deviceEntrySource.replace(/^import .*$/gm, "")
+    new Function("Constants", "BackHandler", "require", "isRunningInExpoGo", "requireOptionalNativeModule", "registerRootComponent", "createElement", "View", "Text", body)(
+      { expoConfig: { extra: { tendrilApp, deviceProject: project } } },
+      { addEventListener: (_: string, listener: () => boolean) => void backListeners.push(listener) },
       require,
       () => expoGo,
-      () => ({ nativeBuildVersion: version }),
+      (name: string) => (name === "TendrilHost" ? (expoGo ? null : { goHome }) : { nativeBuildVersion: version }),
       (component: () => unknown) => void (screen = component),
       createElement,
       "View",
       "Text"
     )
-    const build = (id: string, live = false) => sockets.at(-1)!.onmessage({ data: JSON.stringify({ type: "build", id, live }) })
-    return { alert, build, sockets, appState: (s: string) => appState(s), require, message: () => screen && JSON.stringify(screen()) }
+    return { goHome, backListeners, require, message: () => screen && JSON.stringify(screen()) }
   }
 
   it("loads the app where it can run, and says which app to get where it would crash", () => {
     for (const opts of [{}, { expoGo: false }, { tendrilApp: 2, expoGo: false, version: "2" }]) {
-      const { require, message } = loadEntry(true, undefined, opts)
+      const { require, message } = loadEntry(opts)
       expect(require).toHaveBeenCalledWith("expo-router/entry")
       expect(message()).toBeUndefined()
     }
-    const inExpoGo = loadEntry(true, undefined, { tendrilApp: 1 })
+    const inExpoGo = loadEntry({ tendrilApp: 1 })
     expect(inExpoGo.require).not.toHaveBeenCalled()
     expect(inExpoGo.message()).toContain("This app needs the Tendril app")
-    const old = loadEntry(true, undefined, { tendrilApp: 2, expoGo: false })
+    const old = loadEntry({ tendrilApp: 2, expoGo: false })
     expect(old.require).not.toHaveBeenCalled()
     expect(old.message()).toContain("Update the Tendril app")
   })
 
-  it("a development app says so only once its project has no live preview to get edits from", () => {
-    const { alert, build } = loadEntry(true)
-    build("b2", true)
-    build("b2", false) // it already got b2's edits by Fast Refresh
-    expect(alert).not.toHaveBeenCalled()
-    build("b3", false)
-    expect(alert).toHaveBeenCalledTimes(1)
+  it("takes the back button to the home screen in the Tendril app, except from the home screen itself", () => {
+    const project = loadEntry({ expoGo: false })
+    expect(project.backListeners).toHaveLength(1)
+    expect(project.backListeners[0]()).toBe(true)
+    expect(project.goHome).toHaveBeenCalled()
+    expect(loadEntry({ expoGo: false, project: "tendril-shell" }).backListeners).toHaveLength(0)
+    expect(loadEntry().backListeners).toHaveLength(0)
   })
 
-  it("a production app announces each one, one alert at a time, and again after the last was dismissed", () => {
-    const { alert, build } = loadEntry(false)
-    build("b1") // the one it is
-    expect(alert).not.toHaveBeenCalled()
-    build("b2")
-    build("b3")
-    expect(alert).toHaveBeenCalledTimes(1)
-    alert.mock.calls[0][2][0].onPress()
-    build("b3") // the open alert covered it
-    expect(alert).toHaveBeenCalledTimes(1)
-    build("b4")
-    expect(alert).toHaveBeenCalledTimes(2)
-  })
-
-  it("tells the platform which phone it is as soon as the socket opens", () => {
-    const { sockets } = loadEntry(true)
-    sockets[0].onopen()
-    expect(JSON.parse(vi.mocked(sockets[0].send).mock.calls[0][0])).toEqual({ type: "device", platform: "android", width: 411, height: 914, insets: { top: 36, bottom: 24 }, fontScale: 1.15, osVersion: "34", model: "Pixel 8" })
-  })
-
-  it("coming back from the background reconnects, saying which build it knows", () => {
-    const { build, sockets, appState } = loadEntry(true, { url: "ws://x/live?dev=1" })
-    expect(sockets[0].url).toBe("ws://x/live?dev=1&have=")
-    sockets[0].onopen()
-    build("b2", true)
-    appState("inactive")
-    appState("active")
-    expect(sockets).toHaveLength(1)
-    appState("background")
-    appState("active")
-    expect(sockets[1].url).toBe("ws://x/live?dev=1&have=b2&again=1")
-    expect(sockets[0].close).toHaveBeenCalled()
-    vi.useFakeTimers()
-    sockets[0].onclose() // the replaced one must not open a third
-    vi.runAllTimers()
-    vi.useRealTimers()
-    expect(sockets).toHaveLength(2)
+  it("loads the error reporter before the app's own entry", () => {
+    const reporter = deviceEntrySource.indexOf(`import "./${DEVICE_ERRORS}"`)
+    expect(reporter).toBeGreaterThan(-1)
+    expect(reporter).toBeLessThan(deviceEntrySource.indexOf('require("expo-router/entry")'))
   })
 })
 
@@ -186,13 +133,5 @@ describe("the phone's error reporter", () => {
       throw new Error("offline")
     })
     expect(() => installed()(new Error("boom"), false)).not.toThrow()
-  })
-})
-
-describe("the device entry", () => {
-  it("loads the error reporter before the app's own entry", () => {
-    const reporter = liveEntrySource.indexOf(`import "./${DEVICE_ERRORS}"`)
-    expect(reporter).toBeGreaterThan(-1)
-    expect(reporter).toBeLessThan(liveEntrySource.indexOf('require("expo-router/entry")'))
   })
 })

@@ -6,6 +6,7 @@ import {
   type ImageKitTransformOptions,
 } from "../services/imagekit"
 import { generateAiImage } from "../services/imagekit/generate"
+import { chargeImage, hasCredits } from "../services/credits/credits.service"
 
 export async function generate(req: Request, res: Response, next: NextFunction) {
   try {
@@ -15,12 +16,21 @@ export async function generate(req: Request, res: Response, next: NextFunction) 
       return
     }
 
+    if (!(await hasCredits(req.user!.id))) {
+      res.status(402).json({ error: "You're out of credits. Add credits to generate images.", outOfCredits: true })
+      return
+    }
+
     const style = typeof req.body?.style === "string" ? req.body.style : undefined
     const result = await generateAiImage(prompt, style)
+    const creditsUsed = result.paid
+      ? await chargeImage(req.user!.id, result.costInr || null).catch((e) => (console.error("charging for an AI image failed", e), 0))
+      : 0
     res.json({
       ok: true,
       imageUrl: result.url,
       prompt: result.prompt,
+      creditsUsed,
     })
   } catch (err) {
     console.error("ImageKit AI image generation failed:", err)

@@ -134,3 +134,20 @@ describe("toolCallsToFoundation", () => {
     expect(toolCallsToFoundation([])).toBeNull()
   })
 })
+
+describe("packages in plans and edits", () => {
+  it("carries a plan's packages through", () => {
+    const plan = toolCallsToPlannerReply([{ name: "propose_plan", args: { plan: { ...rawPlan, packages: ["date-fns", "dayjs@1"] } } }]).plan
+    expect(plan?.packages).toEqual(["date-fns", "dayjs@1"])
+  })
+
+  it("drops a plan's packages when there are more than one plan may add", () => {
+    const plan = toolCallsToPlannerReply([{ name: "propose_plan", args: { plan: { ...rawPlan, packages: ["a", "b", "c", "d", "e", "f"] } } }]).plan
+    expect(plan?.packages).toBeUndefined()
+  })
+
+  it("carries an edit's packages through", () => {
+    const { edit } = toolCallsToPlannerReply([{ name: "request_edit", args: { targets: ["home"], instruction: "Format dates.", packages: ["date-fns"] } }])
+    expect(edit?.packages).toEqual(["date-fns"])
+  })
+})

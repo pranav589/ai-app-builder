@@ -11,6 +11,12 @@ export function estimateBuildCredits(screens: number): { low: number; high: numb
   return { low: FIXED.low + n * PER_SCREEN.low, high: FIXED.high + n * PER_SCREEN.high }
 }
 
+/**
+ * What one AI photo costs a user, a flat price (backend CREDITS_PER_IMAGE). It is the gateway that charges us, $0.007 an
+ * image for recraft-v4.1-flash-v2 (about 0.65 rupees, 2026-12-24); photos from Cloudflare's free allowance cost nothing.
+ */
+export const PHOTO_CREDITS = 1
+
 /** Top-up packs. One credit is about one rupee; the bigger packs add bonus credits. Prices are in rupees; the server converts to paise. */
 export const CREDIT_PACKS = [
   { id: "p50", rupees: 50, credits: 50 },

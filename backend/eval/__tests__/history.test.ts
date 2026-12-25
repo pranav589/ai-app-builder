@@ -20,6 +20,13 @@ describe("run history", () => {
     expect(formatHistory([run])).toBe("2026-11-30 11:30  abc1234*  apps 1/2  built 92%  first-pass 50%  failing: b")
   })
 
+  it("adds the flow pass rate for runs that played flows", () => {
+    const withFlows = (id: string, passed: number, total: number): Row => ({ ...row(id, [], []), score: { ...row(id, [], []).score, flows: { passed, total } } })
+    const run = summarize([withFlows("a", 2, 2), withFlows("b", 1, 2)], meta)
+    expect(run.apps[1]).toMatchObject({ flowsPassed: 1, flowsTotal: 2 })
+    expect(formatHistory([run])).toBe("2026-11-30 11:30  abc1234*  apps 2/2  built 100%  first-pass 50%  flows 75%")
+  })
+
   it("says so when nothing has been recorded", () => {
     expect(formatHistory([])).toBe("No runs recorded yet.")
   })

@@ -175,6 +175,7 @@ export const classifyParams = z.object({
   route: z.enum(ROUTES),
   targets: z.array(z.string()).optional().describe("Screen ids the message is about, for route \"edit\". Leave empty for \"design_system\": it changes the whole app."),
   answer: z.string().optional().describe("Required for \"question\", \"integration\" or \"unsupported\"; omitted otherwise."),
+  packages: z.array(z.string()).max(5).optional().describe("For route \"edit\": npm packages the change needs, as \"name\" or \"name@1.2.3\"."),
   theme: z
     .object({
       colors: z.object(Object.fromEntries(THEME_COLOR_KEYS.map((k) => [k, z.string().optional()])) as Record<ThemeColorKey, z.ZodOptional<z.ZodString>>).optional(),
@@ -193,6 +194,6 @@ export const classifyTool = tool({
 export function toolCallsToRouterReply(log: ToolCallLog): RouterReply | null {
   const call = log.find((c) => c.name === "classify")
   if (!call) return null
-  const a = call.args as { route: Route; targets?: string[]; answer?: string; theme?: ThemeChange }
-  return { route: a.route, targets: a.targets ?? [], answer: a.answer, theme: a.theme }
+  const a = call.args as { route: Route; targets?: string[]; answer?: string; theme?: ThemeChange; packages?: string[] }
+  return { route: a.route, targets: a.targets ?? [], answer: a.answer, theme: a.theme, packages: a.packages }
 }

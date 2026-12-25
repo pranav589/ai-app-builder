@@ -12,7 +12,7 @@ export type RunSummary = {
   /** Short commit the run was made on; `dirty` when the working tree had changes, which the commit alone doesn't capture. */
   commit: string
   dirty: boolean
-  apps: { id: string; result: AppResult; screensReady: number; screensPlanned: number; firstPassScreens: number; ms: number }[]
+  apps: { id: string; result: AppResult; screensReady: number; screensPlanned: number; firstPassScreens: number; ms: number; flowsPassed?: number; flowsTotal?: number }[]
 }
 
 export const resultOf = (s: AppScore): AppResult => (s.misses.length ? "fail" : s.gatewayLost.length ? "inconclusive" : "pass")
@@ -20,13 +20,13 @@ export const resultOf = (s: AppScore): AppResult => (s.misses.length ? "fail" : 
 export function summarize(rows: Row[], meta: { at: string; commit: string; dirty: boolean }): RunSummary {
   return {
     ...meta,
-    apps: rows.map((r) => ({ id: r.id, result: resultOf(r.score), screensReady: r.score.screensReady, screensPlanned: r.score.screensPlanned, firstPassScreens: r.stats.firstPassScreens, ms: r.stats.ms })),
+    apps: rows.map((r) => ({ id: r.id, result: resultOf(r.score), screensReady: r.score.screensReady, screensPlanned: r.score.screensPlanned, firstPassScreens: r.stats.firstPassScreens, ms: r.stats.ms, ...(r.score.flows ? { flowsPassed: r.score.flows.passed, flowsTotal: r.score.flows.total } : {}) })),
   }
 }
 
 const pct = (n: number, of: number) => (of ? `${Math.round((n / of) * 100)}%` : "-")
 
-/** One row per run, oldest first: when, on what, and the three numbers worth watching. */
+/** One row per run, oldest first: when, on what, and the numbers worth watching (flows only on runs that played them). */
 export function formatHistory(runs: RunSummary[]): string {
   const lines = runs.map((r) => {
     const decided = r.apps.filter((a) => a.result !== "inconclusive")
@@ -35,7 +35,9 @@ export function formatHistory(runs: RunSummary[]): string {
     const first = r.apps.reduce((s, a) => s + a.firstPassScreens, 0)
     const built = r.apps.reduce((s, a) => s + a.screensReady, 0)
     const bad = r.apps.filter((a) => a.result === "fail").map((a) => a.id)
-    return `${r.at.slice(0, 16).replace("T", " ")}  ${(r.commit + (r.dirty ? "*" : "")).padEnd(9)} apps ${passed}/${decided.length}  built ${pct(built, planned)}  first-pass ${pct(first, planned)}${bad.length ? `  failing: ${bad.join(", ")}` : ""}`
+    const flowsTotal = r.apps.reduce((s, a) => s + (a.flowsTotal ?? 0), 0)
+    const flows = flowsTotal ? `  flows ${pct(r.apps.reduce((s, a) => s + (a.flowsPassed ?? 0), 0), flowsTotal)}` : ""
+    return `${r.at.slice(0, 16).replace("T", " ")}  ${(r.commit + (r.dirty ? "*" : "")).padEnd(9)} apps ${passed}/${decided.length}  built ${pct(built, planned)}  first-pass ${pct(first, planned)}${flows}${bad.length ? `  failing: ${bad.join(", ")}` : ""}`
   })
   return lines.join("\n") || "No runs recorded yet."
 }

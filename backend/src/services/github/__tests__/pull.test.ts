@@ -12,7 +12,7 @@ const m = vi.hoisted(() => ({
   getBlob: vi.fn(),
   verifyChange: vi.fn(),
   commitSnapshot: vi.fn(),
-  refreshDeviceBuild: vi.fn(),
+  updatePhones: vi.fn(),
 }))
 
 vi.mock("@/db", async (orig) => {
@@ -29,7 +29,7 @@ vi.mock("@/db", async (orig) => {
 })
 vi.mock("../connect", () => ({ getAccess: m.getAccess, markRevoked: m.markRevoked }))
 vi.mock("../../agent/run-store", () => ({ activeRun: m.activeRun }))
-vi.mock("../../device/device.service", () => ({ refreshDeviceBuild: m.refreshDeviceBuild }))
+vi.mock("../../device/device.service", () => ({ updatePhones: m.updatePhones }))
 vi.mock("../../versions/store", () => ({ commitSnapshot: m.commitSnapshot }))
 vi.mock("../../verify/pipeline", () => ({ verifyChange: m.verifyChange, formatDiagnostics: () => "TS2322: bad type" }))
 vi.mock("../api", () => ({
@@ -103,7 +103,7 @@ describe("pullFromGithub", () => {
     ])
     expect(m.commitSnapshot).toHaveBeenCalledWith("p1", expect.anything(), { author: "u1", intent: "Pulled from GitHub @ head" })
     expect(m.updates).toEqual([expect.objectContaining({ lastCommitSha: "head" })])
-    expect(m.refreshDeviceBuild).toHaveBeenCalledWith("p1")
+    expect(m.updatePhones).toHaveBeenCalledWith("p1")
   })
 
   it("commits nothing when the changes fail the checks, and leaves the baseline where it was", async () => {

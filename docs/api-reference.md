@@ -376,7 +376,7 @@ Other cases:
 - `409` `"There's no plan to approve yet."` (`approve`), `"Connect your <Provider> account first."` with `"reconnect": true` (`backend`), `"The agent is still working."` (another run won the mutex).
 - `404`/`400` from an unknown backend `provider` id, `503` database or AI gateway unavailable.
 
-**Notes**: One run per project is enforced by a DB mutex (`services/agent/run-store.ts`); the run executes inside the backend process (there is no job queue), and its events are stored in `agent_events` so a dropped client can reconnect with `start`/`resume` and pick up mid-run. The `409` "still working" answer is only for another *agent* run: when the project is held by a short runtime-crash repair or canvas edit, the request waits for it (up to 60 s) and then starts normally, so a message sent right after an edit isn't dropped. The HTTP request closing aborts the stream, not the run.
+**Notes**: One run per project is enforced by a DB mutex (`services/agent/run-store.ts`); the run waits in a Postgres queue until one of `AGENT_MAX_RUNS` slots is free (its stream shows a `status` event with how many requests are ahead), then executes inside the backend process, and its events are stored in `agent_events` so a dropped client can reconnect with `start`/`resume` and pick up mid-run. The `409` "still working" answer is only for another *agent* run: when the project is held by a short runtime-crash repair or canvas edit, the request waits for it (up to 60 s) and then starts normally, so a message sent right after an edit isn't dropped. The HTTP request closing aborts the stream, not the run.
 
 ---
 
@@ -809,46 +809,25 @@ OAuth callback, the URL registered with the provider. **Always a redirect.**
 
 ---
 
+## Packages
+
+### `GET /api/packages/bundle?name=<pkg>&version=<x.y.z>&spec=<import>`
+
+Public (no cookie): the preview's code for one import of an npm package a project added (`spec` is the package or a subpath of it,
+e.g. `date-fns/format`), as a CommonJS bundle with React and the platform's packages left out. Serves only packages already
+installed in the server's cache; it never installs. `Cache-Control: public, max-age=31536000, immutable`.
+
+- `200` `application/javascript`: the bundle. For a package with native code (Expo Go's or a store-only one), a stand-in module instead (components render their children, calls do nothing), because the browser has no native code, so the preview still opens.
+- `400` `{ "error": "Name, exact version and a specifier of that package are required." }`: bad name, a version that isn't exact, or a `spec` outside the package.
+- `404` `{ "error": "That package isn't available for the preview." }`: not in the cache, or it couldn't be bundled.
+
 ## Device preview
 
-### `GET /api/projects/[projectId]/device`
-Device lane status: the single local Metro process used by the dev-only "same Wi-Fi" preview (port 8081). **Dev-only — `404 {"error":"Not available."}` in production** (all three lane routes).
-
-**Response 200**
-```json
-{ "status": "running", "url": "exp://192.168.1.50:8081" }
-```
-`status` is `starting` (process up, Metro not answering yet), `running`, `failed` (with `"error"`, `url: null`), `external` (a lane started from a terminal by `scripts/device-preview.ts`, reported with its `url`) or `stopped` (`url: null`). Only the lane that belongs to *this* project is reported.
-
-### `POST /api/projects/[projectId]/device`
-Export the project's files (with the connected backend swapped in, `withBackend`) and start a local Metro/Expo process, stopping any lane that was already running for another project.
-
-**Response 200** — returns as soon as the process is spawned; poll `GET` until it is `running`.
-```json
-{ "url": "exp://192.168.1.50:8081" }
-```
-
-**Error 409** (`{ "error": "Metro port 8081 is already in use." }`) when something else holds the port · **Error 503** (`{ "error": "Device dependencies not ready." }`) when the shared Expo dependency install is missing.
-
-### `DELETE /api/projects/[projectId]/device`
-Stop the device lane (whichever project's lane is running) and wait for the port to be free.
-
-**Response 200**
-```json
-{ "ok": true }
-```
-
----
-
-## Hosted device preview (Phase 10b)
-
-"Test on your phone" currently always uses this flow (not just production) -- see
-`docs/verified-code-plan.md` Phase 10b. Unlike the dev-only lane above, no shared Wi-Fi is
-needed: the phone downloads a prebuilt bundle from S3 via the public manifest route below,
-rather than connecting to a locally-running Metro.
+"Test on your phone": the QR code opens the project on the shared phone runtime (see `docs/architecture.md` §3).
+No shared Wi-Fi is needed, and nothing builds or starts per project.
 
 ### `GET /api/projects/[projectId]/status-stream`
-Server-Sent Events (`text/event-stream`) that tells the client when a project's builds, web deployment or device build changed. It carries no row data: the client refetches the relevant `GET` above.
+Server-Sent Events (`text/event-stream`) that tells the client when a project's builds or web deployment changed. It carries no row data: the client refetches the relevant `GET` above.
 
 - **Auth**: required (user must own project; browsers send the session cookie via `EventSource` with `withCredentials`)
 
@@ -856,58 +835,26 @@ Server-Sent Events (`text/event-stream`) that tells the client when a project's 
 ```json
 { "table": "builds" }
 ```
-`table` is one of `builds`, `web_deployments`, `web_deploy_runs`, `device_builds`.
+`table` is one of `builds`, `web_deployments`, `web_deploy_runs`.
 ```json
 { "resync": true }
 ```
 Sent when the backend's database listener reconnected, so changes may have been missed: refetch everything.
 
-### `GET /api/projects/[projectId]/device-build`
-Current build status for this project (auth required, owner only).
+### `GET /api/projects/[projectId]/device-preview`
+What the phone dialog shows (auth required, owner only).
 
 **Response 200**
 ```json
 {
-  "status": "ready",
-  "platform": "android",
-  "error": null,
-  "stale": false,
-  "live": true,
-  "manifestUrl": "exp://192.168.1.50:3000/api/device/proj-abc123/manifest"
+  "manifestUrl": "exp://192.168.1.50:4000/api/device/proj-abc123/manifest",
+  "tendrilAppUrl": "http://192.168.1.50:4000/api/device/proj-abc123/open",
+  "storeOnly": ["react-native-maps"]
 }
 ```
-`platform` (`"android" | "ios"`) is the one platform this build exported. `status` is `"none" | "building" | "ready" | "failed"`; with `"none"` the body is only `{ "status": "none" }`. `manifestUrl` is `null` unless
-`status` is `"ready"` **or** the project's live preview Metro has already built its first bundle (`live: true`), in which case it is set even while `status` is `"building"` or `"none"` (with `"none"` and a warm preview the body is `{ "status": "none", "live": true, "manifestUrl": "..." }`), because a scan opens the live preview first; its host is the request's `Host` header in production and the machine's LAN IPv4 address (`<lan-ip>:4000`) in development, so a phone on the same network can reach a local backend. `stale` is true once `projects.current_version` has moved past the
-version this build was made from **and** the project has no live preview Metro running (a phone on the live preview already has every edit; a "Rebuild" prompt in the dialog, not an error). Asking for this status also starts the project's live preview Metro (even before any build row exists) and has it build the development bundle in the background, so a scan right after doesn't wait for either. `live` is whether the project's live preview Metro is running right now: a phone on it shows edits by itself, otherwise it runs the last production build and must be reopened to pick up a rebuild (the dialog's hint depends on it; it can still read `false` on the first reply, while Metro is starting). A row stuck at `building` after a server restart is reported as `failed` with `"The build was interrupted because the server restarted. Build again."`.
+`manifestUrl` is the link the QR code encodes. Its host is the request's `Host` header in production and the machine's LAN IPv4 address with this server's `PORT` in development, so a phone on the same network can reach a local backend. It is `null`, with `reason`, when there is nothing to open yet: `"no_screens"` (no screen has been built; the dialog checks again every 5 s) or `"no_runtime"` (the server has no phone runtime built, `npm run device:runtime`).
 
-When every live preview slot is taken, the project waits in line and the body also has `queuePosition` (1 = next). Asking for this status is what joins the line and keeps the place: repeat it at least every 90 s (the dialog does every 10 s). `released: true` means the project's live preview made way for a waiting one after 3 minutes without use; it is not restarted by this request, only by the `POST .../live` below or the project's next edit while its phone is connected. Both fields are absent otherwise, and can accompany `"status": "none"`.
-
-`preparing` (`["android", "ios"]`, or the one left) lists the phone types a starting live preview hasn't compiled the app for yet; the dialog shows no QR for them, even when `manifestUrl` is set, and polls every 3 s. Absent otherwise.
-
-`tendrilAppUrl` is set (whatever the status) for an app Expo Go can't run: the `GET /api/device/[projectId]/open` page below. The dialog puts it in the Android QR code instead of `manifestUrl`, once there is something to open. Absent for every other app.
-
-### `POST /api/projects/[projectId]/device-build/live`
-Asks for the live preview again after it was `released`: starts it, or joins the line. No body.
-
-- **Auth**: required (user must own project)
-
-**Response 200**: the same shape as `GET`. **Errors**: `404` project not found.
-
-### `DELETE /api/projects/[projectId]/device-build`
-Stops a device build that is still `building`: kills its `expo export` if it runs in this backend process, and marks the row `failed` with `"Stopped by you."` (a build orphaned by a backend restart is released the same way).
-
-- **Auth**: required (user must own project)
-
-**Response 200**: the same shape as `GET` (`{"status": "failed", "error": "Stopped by you.", ...}`)
-
-**Errors**: `404` project not found, `409` `{ "error": "not_running", "message": "No build is running." }` when no build is running (the machine-readable code is in `error`, per the error-shape convention above).
-
-### `POST /api/projects/[projectId]/device-build`
-Starts a build (`expo export` for one platform on the project's current files, uploaded to S3; the JS bundle is gzipped) if one
-isn't already running; no-ops otherwise. Body: `{ "platform": "android" | "ios" }` (defaults to `android`). Returns immediately with the same shape as the `GET`
-above (usually `{"status": "building"}` on the first response) -- follow `GET` (kept fresh by `status-stream`) for completion.
-
-**Errors**: `409` `{ "error": "Your app has no screens yet. Once the build finishes you can test it on your phone." }` when no screen has been built yet (there are no app files to bundle). `GET` likewise does not start the live preview for such a project.
+`tendrilAppUrl` is set for an app Expo Go can't run: the `GET /api/device/[projectId]/open` page below. The dialog puts it in the Android QR code instead of `manifestUrl`. `storeOnly` lists added packages with native code no preview app has (the phone runs the app without them). Both are absent otherwise. `404` project not found.
 
 ### `GET /api/device/[projectId]/manifest`
 **Public, unauthenticated.** What the QR code / "Enter URL manually" link in Expo Go actually
@@ -916,26 +863,37 @@ opens (`exp://<host>/api/device/[projectId]/manifest`). Reads the `expo-platform
 (`multipart/mixed`, a `manifest` JSON part and an empty `extensions` part). A phone whose `Accept` names
 `application/expo+json` but not `multipart/mixed` (an Expo development build) gets the manifest as plain JSON.
 
-Normally this is a **development** manifest (the live preview): it starts the project's Metro if
-needed (a few seconds when cold), and `launchAsset.url` is
-`http(s)://<host>/api/device/[projectId]/metro/device-entry.bundle?platform=…&dev=true&lazy=false&…`,
-with `extra.expoGo` (`developer`, `debuggerHost`, `packagerOpts.dev`) so Expo Go runs it with Fast
-Refresh. `assets` is empty (assets are fetched from Metro on demand).
+The manifest loads the shared phone runtime: `launchAsset.url` is `GET /api/device/runtime/[version]/[platform]/…` below (key `runtime-<version>-<platform>`, so the phone downloads it once per runtime version), `assets` lists the runtime's fonts, and `extra.deviceRuntime` is `{ "modules": "<GET /api/device/[projectId]/modules URL>", "assets": "<GET /api/device/runtime/asset URL>?path=" }`.
 
-If the live preview can't start (including when every slot is taken, others are waiting for one, or nobody has the project's page open), it falls back to the last **production** build: presigned S3 URLs
-for that platform's bundle and assets. A rebuild in progress keeps serving the previous build. In
-that case it 404s (plain text, not a manifest) when the project has no build yet, or the build was
-made for the other platform.
-
-Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/live` URL below (with `?dev=1` in the development manifest), and `extra.deviceErrors.url` is the `POST /api/device/[projectId]/errors` URL.
+`extra.deviceLive.url` is the `WS /api/device/[projectId]/live?runtime=<platform>` URL below, and `extra.deviceErrors.url` is the `POST /api/device/[projectId]/errors` URL.
 `extra.deviceProject` is the project's id (notifications carry it, so a tap opens the right project), and `extra.tendrilApp`, only on Android and only for an app Expo Go can't run, is the oldest Tendril app version that can.
-404 when the project doesn't exist.
+404 (plain text) when the project doesn't exist, has no built screen yet, or the server has no phone runtime.
+
+### `GET /api/device/[projectId]/modules?platform=android|ios`
+**Public, unauthenticated.** The project's code for the phone runtime: every app file compiled to CommonJS for that platform (Babel with babel-preset-expo, the worklets plugin and, when app.json turns it on, the React Compiler), plus the added packages as `_packages/<spec>.js`. `Cache-Control: no-store`.
+
+**Response 200**: `{ "rev": "3f9c0a1b2d4e5f60", "modules": { "app/index.tsx": "\"use strict\";…", "components/Card.tsx": "…" } }`. `rev` names this exact code (a hash of the modules and app.json); the phone reports it on the live socket, and later edits are sent as the difference from it. A file that doesn't compile is served as a module that throws a `SyntaxError` naming the file. `404` `{ "error": "Project not found." }`.
+
+### `GET /api/device/runtime/[version]/[platform]/*path`
+**Public, unauthenticated.** A file of the built phone runtime (the bundle, `metadata.json`, its fonts). Cached for a year (`immutable`): a new runtime has a new version. The bundle is sent gzip-encoded when the phone accepts it. `404` for a version that isn't current or a path outside the runtime.
+
+### `GET /api/device/runtime/asset?path=<package path>`
+**Public, unauthenticated.** An image or font file from the shared Expo dependencies (`node_modules`), for an app that imports one directly from a package. Only `ttf`, `otf`, `png`, `jpg`, `jpeg`, `gif` and `webp`; cached for a day. `404` for anything else or a path outside `node_modules`.
 
 ### `GET /api/device/[projectId]/open`
 **Public, unauthenticated.** The HTML page an Android phone's camera opens for an app Expo Go can't run: **Open in Tendril** (an `intent:` link to the manifest above) and **Get the Tendril app**. A phone without the Tendril app comes back with `?missing=1`, which says to get it first. An iPhone is told it needs an Android phone. `404` (plain text) for an unknown project.
 
+### `GET /api/device/tendril-shell/manifest`
+**Public, unauthenticated.** The manifest of the Tendril app's home screen (an Expo Router app from `backend/tendril-shell/`, published with `npm run tendril-app -- --publish-shell`): the same Expo Updates manifest a project gets, for Android, with no live-preview or error-report addresses. The installed app opens it on every start. `404` before the first publish.
+
 ### `GET /api/device/tendril-app`
 **Public, unauthenticated.** `302` to a one-hour signed link to the current Tendril app (APK). The address never changes; the file is uploaded with `npm run tendril-app -- --upload <apk>`.
+
+### `GET /api/device/tendril-app/latest`
+**Public, unauthenticated.** What an installed Tendril app downloads to update itself (version 4 and later): the build projects ask for (`TENDRIL_APP.version`), the same file `GET /api/device/tendril-app` serves, and the SHA-256 that `--upload` wrote next to it. The app checks the hash before it hands the file to Android's installer.
+
+- `200` `{ "version": 4, "url": "<one-hour signed link>", "sha256": "<hex>" }`
+- `404` `{ "error": "No Tendril app build is uploaded for this version yet." }`: that build has no checksum file yet.
 
 ### `POST /api/device/[projectId]/errors`
 **Auth**: none (Expo Go can't send a login; the project id is the address, like the manifest). Where the phone preview reports an uncaught error. Mounted ahead of the global JSON parser with its own 16 KB limit (`413` above it).
@@ -962,39 +920,13 @@ Either way the app's `extra.deviceLive.url` is the `WS /api/device/[projectId]/l
 ### `DELETE /api/projects/[projectId]/device-errors`
 **Auth**: required; owner only; origin guard. Clears every reported error, or one with `?id=3`. **Response 200** `{ "ok": true }`.
 
-### `GET /api/device/[projectId]/metro/*`
-**Public, unauthenticated.** The live preview's files, forwarded to the project's Metro dev server
-(which only listens on localhost), starting it if needed. Only three things are served; any other
-path is a 404:
-- `device-entry.bundle?…` — the development bundle. Send `Accept: multipart/mixed` (as React
-  Native does) to get Metro's build progress parts before the bundle.
-- `device-entry.map?…` — its source map.
-- `assets/?unstable_path=…` — an asset, by the absolute URL baked into the bundle.
+### `WS /api/device/[projectId]/live?runtime=android|ios`
+**Public, unauthenticated** WebSocket the phone runtime connects to. `runtime` (required) is the platform whose code the phone runs; without it, or on any other path, the upgrade is refused.
 
-Responses are gzipped when the client accepts it (JS, JSON and multipart). `502` when Metro isn't
-reachable mid-request.
+The phone sends `{"type": "device", "platform", "width", "height", "insets", "fontScale", "osVersion", "model"}` when it opens (see `GET .../device-phone`), and `{"type": "have", "rev": "<revision>"}` after it loads the modules and every time the socket reopens. The server answers `have` with whatever takes the phone from that revision to the current one, if anything, and later sends each edit the same way:
 
-### `GET /status`
-**Public, unauthenticated, at the server root.** Answers `packager-status:running` (text/plain), as
-Metro does. React Native checks `<dev server>/status` before loading a development bundle and
-fails with "packager is not running" without it.
-
-### `WS /hot`
-**Public, unauthenticated.** React Native's Fast Refresh socket, which it always opens at the
-bundle origin's root. The first `register-entrypoints` message must name a bundle URL under
-`/api/device/[projectId]/metro/`. That picks the project, and the server then relays Metro's HMR
-protocol both ways (`update-start`, `update`, `update-done`, `error`, client `log` messages). Entry
-points for another project are dropped. Closed with `1011` when the project's Metro can't start.
-The server pings every 30 s.
-
-### `WS /api/device/[projectId]/live`
-**Public, unauthenticated** WebSocket the phone's device entry connects to. The server sends
-`{"type": "reload"}` when the project's `app.json` or `package.json` changed (a development app
-reloads itself), and `{"type": "build", "id": "<build id>", "live": false}` when a newer production build landed (a phone on the
-production fallback shows "Update ready"; so does a development app when `live` is false, meaning its project has no
-live preview running). The app connects with `?have=<newest build id it knows>` (and `&again=1` when it lost an earlier
-connection; `dev=1` marks a development app), and is answered right away with the current build if that is another one, or
-with `reload` if it is a development app that lost Fast Refresh while its project's live preview is running. Code edits don't go here; they arrive over `/hot`.
+- `{"type": "modules", "rev": "<new revision>", "changed": { "<path>": "<code>" }, "removed": ["<path>"] }`: swap these in place (React Refresh keeps state).
+- `{"type": "reload"}`: load the app again. Sent when a screen was added or removed, app.json changed, or the phone's revision is one the server doesn't have (it restarted with different code, or the phone is more than 64 revisions behind).
 
 ---
 
@@ -1271,7 +1203,7 @@ Sets the new password and signs the person in. Origin + JSON guard. The `reset_v
   "nextCursor": null
 }
 ```
-`kind` is `signup`, `topup` (bonus credits are included in the amount) or `usage`; `amount` is signed (negative spends). `projectName` is `null` for entries without a project and for a project that has since been deleted. `nextCursor` is `null` on the last page. **Error 401** when signed out.
+`kind` is `signup`, `topup` (bonus credits are included in the amount), `usage` or `images` (AI photos: one entry for a build's seed photos once they have all rendered, with its `projectId`, or one image made in the editor, with `projectId: null`); `amount` is signed (negative spends). `projectName` is `null` for entries without a project and for a project that has since been deleted. `nextCursor` is `null` on the last page. **Error 401** when signed out.
 
 ### `POST /api/credits/orders`
 **Auth**: required; origin + JSON guard. Creates a Razorpay order for a credit pack (`CREDIT_PACKS` in `shared/credits.ts`: `p50` ₹50 → 50 credits, `p100` ₹100 → 110, `p500` ₹500 → 600) and records it in `payment_orders`. The amount is fixed here, never taken from the browser.
@@ -1306,12 +1238,13 @@ Generates an AI image from a text prompt and hosts it on ImageKit.
 
 **Response 200**
 ```json
-{ "ok": true, "imageUrl": "https://ik.imagekit.io/<id>/appforge/ai-generated/ai_1733000000000.jpg", "prompt": "a bowl of ramen" }
+{ "ok": true, "imageUrl": "https://ik.imagekit.io/<id>/appforge/ai-generated/ai_1733000000000.jpg", "prompt": "a bowl of ramen", "creditsUsed": 3 }
 ```
+`creditsUsed` is what the image cost the user: 1 credit when the AI gateway rendered it, as an `images` ledger entry; `0` when it came from Cloudflare's free allowance or pollinations.
 
-**Error 400** `{ "error": "Prompt is required" }` · **Error 500** `{ "error": "Failed to generate AI image" }`
+**Error 400** `{ "error": "Prompt is required" }` · **Error 402** `{ "error": "You're out of credits. Add credits to generate images.", "outOfCredits": true }` when the balance is 0 or less (checked before anything is generated) · **Error 500** `{ "error": "Failed to generate AI image" }`
 
-**Notes**: the image itself comes from Cloudflare Workers AI (FLUX.1 schnell, 1024×1024) when `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_WORKERS_AI_TOKEN` are set, otherwise from pollinations.ai (free, no key); neither is the project's AI gateway, which only serves chat completions. The backend downloads the bytes (60 s timeout; pollinations generates synchronously and slowly) and uploads them to `/appforge/ai-generated`, because asking ImageKit to fetch the URL itself times out. With no ImageKit credentials the pollinations URL is returned as-is.
+**Notes**: the image itself comes from Cloudflare Workers AI (FLUX.1 schnell, 1024×1024, needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_WORKERS_AI_TOKEN`) or from the AI gateway's `/images/generations` (`IMAGE_MODEL`, default `recraft/recraft-v4.1-flash-v2`); with both configured, production tries the gateway first and other environments try Cloudflare first, each falling back to the other. With neither it comes from pollinations.ai (free, no key). The backend downloads the bytes (60 s timeout; pollinations generates synchronously and slowly) and uploads them to `/appforge/ai-generated`, because asking ImageKit to fetch the URL itself times out. With no ImageKit credentials the pollinations URL is returned as-is.
 
 ---
 
@@ -1819,6 +1752,26 @@ Called by `.github/scripts/report-submit.js` when the submit workflow ends. Same
 { "submissionId": "uuid", "status": "failed", "error": "<last lines of the eas submit log>", "workflowRunUrl": "https://github.com/alice/notes/actions/runs/2" }
 ```
 `status` is the submit step's outcome (`submitted` or `failed`); `eas submit` has no JSON output, so a failure carries the end of its log. **Errors**: `400` (bad JSON or missing `submissionId`), `401`.
+
+---
+
+## Native package releases
+
+Native packages that no Tendril app has yet (see the Tendril release section of the walkthrough). Admin routes need a signed-in user whose email is in the server's `ADMIN_EMAILS` (comma-separated); anyone else gets `403`.
+
+### `GET /api/native-releases`
+**Auth**: admin. Every queued package, oldest first.
+
+**Response 200**: `{ "requests": [ { "name": "toastify-react-native", "version": "7.0.0", "status": "pending", "reasons": ["only 400 weekly downloads"], "requestCount": 3, "since": null, "releasedAt": null, "firstRequestedAt": "...", "lastRequestedAt": "..." } ] }`. `status` is `pending` (the gate wants a person's decision; `reasons` says why), `approved`, `building`, `released` or `rejected`.
+
+### `POST /api/native-releases/decision`
+**Auth**: admin. **Request**: `{ "name": "toastify-react-native", "decision": "approved" | "rejected" }`. **Response**: `200` `{ "ok": true }`; `400` bad body; `404` no such package, or it is already in a build or released.
+
+### `POST /api/native-releases/dispatch`
+**Auth**: admin. Starts the Tendril app build now (otherwise the server starts one at most once a day) for every approved package. **Response 200**: `{ "started": true }`, or `false` when nothing is approved or a build is already running. `500` when `GITHUB_RELEASE_TOKEN` / `GITHUB_RELEASE_REPO` are not set or GitHub refuses.
+
+### `POST /api/native-releases/callback`
+**Auth**: `Authorization: Bearer <NATIVE_RELEASE_SECRET>`, sent by `.github/workflows/tendril-app.yml`. **Request**: `{ "since": 6, "ok": true }`. A success makes the build's packages part of the catalog (`released`); a failure puts them back to `approved`. **Errors**: `400` bad body, `401` wrong secret.
 
 ---
 

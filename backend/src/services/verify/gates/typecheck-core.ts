@@ -16,6 +16,7 @@ import ts from "typescript"
 
 import type { Diagnostic, GateName, GateResult, Workspace } from "@app/shared/verify/types"
 import { changesEveryScreen } from "@app/shared/verify/ownership"
+import { typeLookup } from "../../packages/location"
 import { BACKEND_ROOT } from "./backend-root"
 
 const slash = (p: string) => p.replace(/\\/g, "/")
@@ -38,6 +39,12 @@ const OPTIONS: ts.CompilerOptions = {
   types: [],
   baseUrl: VFS,
   paths: { "@/*": [`${VFS}/*`] },
+}
+
+/** A project's own added packages are found in the shared cache (packages/location.ts); the options are rebuilt when they change. */
+const optionsFor = (packages: Record<string, string> = {}): { options: ts.CompilerOptions; stubs: string[] } => {
+  const { paths, stubs } = typeLookup(packages)
+  return { options: { ...OPTIONS, paths: { ...OPTIONS.paths, ...paths } }, stubs }
 }
 
 /**
@@ -94,6 +101,8 @@ function projectRegistry(): ts.DocumentRegistry {
 function createService() {
   const vfs = new Map<string, { name: string; text: string; version: number }>()
   let scriptNames: string[] = []
+  let options = OPTIONS
+  let addedKey = ""
 
   const host: ts.LanguageServiceHost = {
     getScriptFileNames: () => scriptNames,
@@ -108,7 +117,7 @@ function createService() {
       return sharedDisk.get(f)
     },
     getCurrentDirectory: () => TYPE_BUNDLE_ROOT,
-    getCompilationSettings: () => OPTIONS,
+    getCompilationSettings: () => options,
     getDefaultLibFileName: (o) => ts.getDefaultLibFilePath(o),
     fileExists: (f) => vfs.has(key(f)) || ts.sys.fileExists(f),
     readFile: (f) => vfs.get(key(f))?.text ?? ts.sys.readFile(f),
@@ -172,7 +181,12 @@ function createService() {
       if (isScriptPath(p)) names.push(name)
     }
     for (const k of [...vfs.keys()]) if (!wanted.has(k)) vfs.delete(k)
-    scriptNames = names
+    // Rebuilt only when the packages change: a new options object makes TypeScript resolve every import again.
+    const packagesKey = JSON.stringify(ws.packages ?? {})
+    const added = optionsFor(ws.packages)
+    if (packagesKey !== addedKey) ({ options } = added)
+    addedKey = packagesKey
+    scriptNames = [...names, ...added.stubs]
 
     // A style or kit-override change can break any screen that uses the kit, so none is left out.
     const scope = changed && !changed.some(changesEveryScreen) ? new Set(changed.map((p) => key(`${VFS}/${p}`))) : null

@@ -16,10 +16,6 @@ begin
 end;
 $$ language plpgsql;
 
-drop trigger if exists device_builds_notify on device_builds;
-create trigger device_builds_notify after insert or update on device_builds
-  for each row execute function notify_project_status();
-
 drop trigger if exists builds_notify on builds;
 create trigger builds_notify after insert or update on builds
   for each row execute function notify_project_status();

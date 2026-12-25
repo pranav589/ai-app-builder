@@ -14,10 +14,14 @@ import { expoRouter } from "./routes/expo.routes"
 import { publishRouter } from "./routes/publish.routes"
 import { appRuntimeRouter } from "./routes/app-runtime.routes"
 import { appFilesRouter } from "./routes/app-files.routes"
-import { deviceReportRouter, deviceRouter, packagerStatusRouter } from "./routes/device.routes"
+import { deviceReportRouter, deviceRouter } from "./routes/device.routes"
 import { attachLiveSockets } from "./services/device/live-socket"
 import { imagekitRouter } from "./routes/imagekit.routes"
 import { publicRouter } from "./routes/public.routes"
+import { packagesRouter } from "./routes/packages.routes"
+import { nativeReleasesRouter } from "./routes/native-releases.routes"
+import { refreshReleased } from "./services/native-releases/releases"
+import { startReleaseScheduler } from "./services/native-releases/dispatch"
 import { creditsRouter } from "./routes/credits.routes"
 import { paymentsWebhookRouter } from "./routes/payments.routes"
 import { storeCredentialsRouter } from "./routes/store-credentials.routes"
@@ -27,7 +31,8 @@ import { startSpendAlert } from "./services/ops/spend-alert"
 import { startMemoryWatch } from "./services/ops/memory-watch"
 import { startImageWorker } from "./services/image-jobs"
 import { warmRenderGate } from "./services/verify/gates/render"
-import { failHeldRuns, failOrphanedQueuedRuns } from "@/lib/agent/run-store"
+import { failHeldRuns } from "@/lib/agent/run-store"
+import { startRunDispatcher } from "@/lib/agent/dispatcher"
 import { errorHandler } from "./middleware/errorHandler"
 import { isAllowedOrigin } from "./middleware/origin"
 
@@ -89,9 +94,10 @@ app.use("/api/github", githubRouter)
 app.use("/api/expo", expoRouter)
 app.use("/api/app-files", appFilesRouter)
 app.use("/api/device", deviceRouter)
-app.use(packagerStatusRouter)
 app.use("/api/imagekit", imagekitRouter)
 app.use("/api/public", publicRouter)
+app.use("/api/packages", packagesRouter)
+app.use("/api/native-releases", nativeReleasesRouter)
 app.use("/api/credits", creditsRouter)
 app.use("/api/store-credentials", storeCredentialsRouter)
 
@@ -111,9 +117,11 @@ if (process.env.NODE_ENV !== "test") {
     startMemoryWatch()
     // Generates the seed photos builds queued (services/image-jobs); resumes whatever a restart interrupted.
     startImageWorker()
-    failOrphanedQueuedRuns()
-      .then((n) => n && console.warn(`failed ${n} agent run(s) left queued by a previous server`))
-      .catch((e) => console.error("clearing orphaned agent runs failed", e))
+    // The native packages added to the Tendril app since the built-in catalog, and the daily build for newly approved ones.
+    refreshReleased().catch((e) => console.error("loading released native packages failed", e))
+    startReleaseScheduler()
+    // Starts queued agent runs, a few at a time; runs still waiting from before a restart are picked up here.
+    startRunDispatcher()
   })
   attachLiveSockets(server)
 

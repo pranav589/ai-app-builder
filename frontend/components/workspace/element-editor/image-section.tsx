@@ -2,6 +2,8 @@ import * as React from "react"
 import { Check, Image as ImageIcon, Loader2, RefreshCw, RotateCcw, Sparkles, Upload, Wand2 } from "lucide-react"
 import { cn } from "cn"
 
+import { PHOTO_CREDITS } from "@app/shared/credits"
+import { useAuth } from "@/components/auth/auth-provider"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { apiClient } from "@/lib/api-client"
@@ -25,10 +27,11 @@ export function ImageSection({ currentImage, origImage, onApplyImageSrc, onRever
   const [imageError, setImageError] = React.useState<string | null>(null)
   const [imageSuccess, setImageSuccess] = React.useState<string | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement>(null)
+  const { refreshUser } = useAuth()
 
-  const applyWithSuccess = (url: string) => {
+  const applyWithSuccess = (url: string, message = "Image updated!") => {
     onApplyImageSrc(url)
-    setImageSuccess("Image updated!")
+    setImageSuccess(message)
     setTimeout(() => setImageSuccess(null), 3000)
   }
 
@@ -67,7 +70,7 @@ export function ImageSection({ currentImage, origImage, onApplyImageSrc, onRever
     setImageError(null)
     setImageSuccess(null)
     try {
-      const res = await apiClient.post<{ ok: boolean; imageUrl: string; error?: string }>(
+      const res = await apiClient.post<{ ok: boolean; imageUrl: string; creditsUsed?: number; error?: string }>(
         "/api/imagekit/generate",
         {
           prompt: generatePrompt,
@@ -75,7 +78,9 @@ export function ImageSection({ currentImage, origImage, onApplyImageSrc, onRever
         }
       )
       if (res.data.imageUrl) {
-        applyWithSuccess(res.data.imageUrl)
+        const used = res.data.creditsUsed ?? 0
+        applyWithSuccess(res.data.imageUrl, used ? `Image updated! Used ${used} ${used === 1 ? "credit" : "credits"}.` : "Image updated!")
+        if (used) void refreshUser()
       } else {
         setImageError(res.data.error || "Failed to generate image")
       }
@@ -267,7 +272,7 @@ export function ImageSection({ currentImage, origImage, onApplyImageSrc, onRever
               <Wand2 className="size-3.5 text-primary" /> Generate AI Image
             </label>
             <p className="text-[11px] text-muted-foreground">
-              Generate a new image and manage/transform it via ImageKit.
+              Generate a new image and manage/transform it via ImageKit. Uses {PHOTO_CREDITS} {PHOTO_CREDITS === 1 ? "credit" : "credits"} per image.
             </p>
           </div>
 

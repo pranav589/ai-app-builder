@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { needsTendrilApp, pruneProject, usedPackageRoots } from "../prune"
+import { addedImports, needsTendrilApp, pruneProject, runtimeOf, tendrilAppNeeded, usedPackageRoots } from "../prune"
 
 const BASE_PACKAGE_JSON = JSON.stringify(
   {
@@ -54,6 +54,17 @@ describe("needsTendrilApp", () => {
   })
 })
 
+describe("tendrilAppNeeded", () => {
+  const audio = `import { useAudioPlayer } from "expo-audio"\nimport Contacts from "expo-contacts"\n`
+  it("is 0 for an app Expo Go runs, whatever it imports", () => {
+    expect(tendrilAppNeeded({ "app/home.tsx": `import * as Contacts from "expo-contacts"\n` }, { "expo-contacts": "~58.0.7" })).toBe(0)
+  })
+  it("is 1 for the Tendril app as it was, and 2 once the app uses a catalog package it first carried", () => {
+    expect(tendrilAppNeeded({ "app/home.tsx": `import { useAudioPlayer } from "expo-audio"\n` })).toBe(1)
+    expect(tendrilAppNeeded({ "app/home.tsx": audio }, { "expo-contacts": "~58.0.7" })).toBe(2)
+  })
+})
+
 describe("pruneProject", () => {
   it("drops optional packages and their plugins when nothing imports them", () => {
     const files = { "package.json": BASE_PACKAGE_JSON, "app.json": BASE_APP_JSON, "app/home.tsx": `import { View } from "react-native"\n` }
@@ -63,6 +74,27 @@ describe("pruneProject", () => {
     expect(pkg.dependencies).toEqual({ expo: "~58.0.25", react: "19.3.0", "react-native-reanimated": "4.7.1", "expo-linking": "~58.0.17" })
     const app = JSON.parse(pruned["app.json"])
     expect(app.expo.plugins).toEqual(["expo-router", "expo-font"])
+  })
+
+  it("adds a camera, video or map package and its plugin when a screen starts using it, and stays in Expo Go", () => {
+    const files = {
+      "package.json": BASE_PACKAGE_JSON,
+      "app.json": BASE_APP_JSON,
+      "app/scan.tsx": `import { CameraView } from "expo-camera"\nimport { VideoView } from "expo-video"\nimport MapView from "react-native-maps"\n`,
+    }
+    const pruned = pruneProject(files)
+    const pkg = JSON.parse(pruned["package.json"])
+    expect(pkg.dependencies).toMatchObject({ "expo-camera": "~58.0.14", "expo-video": "~58.0.14", "react-native-maps": "1.29.11" })
+    expect(JSON.parse(pruned["app.json"]).expo.plugins).toEqual(expect.arrayContaining(["expo-camera", "expo-video"]))
+    expect(needsTendrilApp(files)).toBe(false)
+  })
+
+  it("keeps an added package in package.json while a file imports it, and drops it when none does", () => {
+    const added = { "date-fns": "4.1.0" }
+    const using = { "package.json": BASE_PACKAGE_JSON, "app/home.tsx": `import { format } from "date-fns/format"\n` }
+    expect(JSON.parse(pruneProject(using, using, added)["package.json"]).dependencies["date-fns"]).toBe("4.1.0")
+    const unused = { "package.json": BASE_PACKAGE_JSON, "app/home.tsx": `import { View } from "react-native"\n` }
+    expect(JSON.parse(pruneProject(unused, unused, added)["package.json"]).dependencies).not.toHaveProperty("date-fns")
   })
 
   it("keeps expo-symbols when a tab layout uses NativeTabs, with no plugin needed", () => {
@@ -193,5 +225,64 @@ describe("pruneProject: putting back what a later edit uses", () => {
     const app = JSON.stringify({ expo: { plugins: [["expo-location", { locationWhenInUsePermission: "Why" }]] } })
     const pruned = pruneProject({ "app.json": app, "app/home.tsx": `import * as Location from "expo-location"\n` })
     expect(pruned["app.json"]).toBe(app)
+  })
+})
+
+describe("addedImports", () => {
+  const pkg = JSON.stringify({ dependencies: { "date-fns": "4.4.0", zustand: "5.0.0", "@scope/pkg": "1.0.0", axios: "1.0.0" } })
+
+  it("lists imports of packages the project added, with their pinned version, once each", () => {
+    const files = {
+      "package.json": pkg,
+      "app/a.tsx": `import { format } from "date-fns/format"\nimport { create } from "zustand"\nimport "@scope/pkg"\nimport "./x"\nimport "@/theme"`,
+      "app/b.tsx": `import { format } from "date-fns/format"\nimport { add } from "date-fns"`,
+    }
+    expect(addedImports(files)).toEqual([
+      { spec: "date-fns/format", name: "date-fns", version: "4.4.0" },
+      { spec: "@scope/pkg", name: "@scope/pkg", version: "1.0.0" },
+      { spec: "date-fns", name: "date-fns", version: "4.4.0" },
+    ])
+  })
+
+  it("leaves out the optional packages an app has built in, though package.json lists them", () => {
+    expect(addedImports({ "package.json": JSON.stringify({ dependencies: { "lottie-react-native": "~7.5.0", "expo-camera": "~58.0.14" } }), "animation/index.tsx": `import LottieView from "lottie-react-native"`, "app/a.tsx": `import { CameraView } from "expo-camera"` })).toEqual([])
+  })
+
+  it("ignores an import of something package.json doesn't list, and a broken package.json", () => {
+    expect(addedImports({ "package.json": pkg, "app/a.tsx": `import "lodash"` })).toEqual([])
+    expect(addedImports({ "package.json": "{", "app/a.tsx": `import "date-fns"` })).toEqual([])
+    // A change being checked: package.json isn't rewritten yet, the document's packages say it's added.
+    expect(addedImports({ "package.json": pkg, "app/a.tsx": `import "dayjs"` }, { dayjs: "1.11.13" })).toEqual([{ spec: "dayjs", name: "dayjs", version: "1.11.13" }])
+  })
+})
+
+describe("a catalog package an added package needs", () => {
+  const pkg = JSON.stringify({ dependencies: { "react-native-qrcode-svg": "6.3.15", "react-native-svg": "15.16.0" } })
+
+  it("is loaded though no app file imports it", () => {
+    expect(addedImports({ "package.json": pkg, "app/a.tsx": `import QRCode from "react-native-qrcode-svg"` }).map((i) => i.spec)).toEqual(["react-native-qrcode-svg", "react-native-svg"])
+  })
+
+  it("stays in package.json, unlike an unused added package", () => {
+    const files = { "package.json": pkg, "app/a.tsx": "export default () => null" }
+    const out = JSON.parse(pruneProject(files, files, { "react-native-qrcode-svg": "6.3.15", "react-native-svg": "15.16.0" })["package.json"]).dependencies
+    expect(out["react-native-svg"]).toBe("15.16.0")
+    expect(out["react-native-qrcode-svg"]).toBeUndefined()
+  })
+})
+
+describe("released packages", () => {
+  const released = { "toastify-react-native": { version: "7.0.0", since: 6 } }
+  const files = { "app/index.tsx": `import { toast } from "toastify-react-native"\nexport default () => null` }
+  const packages = { "toastify-react-native": "7.0.0" }
+
+  it("treats a released native package as covered by the Tendril app", () => {
+    expect(runtimeOf("toastify-react-native", ["toastify-react-native"])).toBe("store")
+    expect(runtimeOf("toastify-react-native", ["toastify-react-native"], released)).toBe("tendril")
+  })
+
+  it("asks for the app version that carries the package", () => {
+    expect(tendrilAppNeeded(files, packages)).toBe(0)
+    expect(tendrilAppNeeded(files, packages, released)).toBe(6)
   })
 })

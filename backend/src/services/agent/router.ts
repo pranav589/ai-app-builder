@@ -8,6 +8,7 @@ import { pendingEditOf, resumedInstruction, routerPrompt } from "@/lib/verify/ro
 import { toolCallsToRouterReply } from "@/lib/verify/tools"
 import { getAgents, runWithTools } from "./agents"
 import { describeElement, elementFile, parseElementRef } from "@app/shared/agent/element-context"
+import { addRequestedPackages } from "./add-packages"
 import { latestPlan, loadProject, saveMessage, setPhase } from "./history"
 import { loadRecentChat } from "./recent-chat"
 import type { LiveRun } from "./registry"
@@ -118,11 +119,13 @@ export async function routeMessage(run: LiveRun, projectId: string): Promise<{ h
 
   if (reply.route === "edit") {
     run.emit({ type: "run_state", state: "routed" })
+    const changed = await addRequestedPackages(run, projectId, reply.packages)
     const { needsPlan } = await runVerifiedEdit(
       run,
       projectId,
       { targets: element ? [...new Set([elementFile(element), ...reply.targets])] : reply.targets.length ? reply.targets : chat.lastEditTargets, instruction: message },
-      { loaded: { project, plan }, chat }
+      // The project loaded above predates the packages just added; saving the edit from it would drop them.
+      { loaded: changed ? undefined : { project, plan }, chat }
     )
     return { handled: !needsPlan }
   }

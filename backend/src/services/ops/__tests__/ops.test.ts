@@ -45,8 +45,9 @@ describe("memory watch", () => {
   })
 
   it("logs one line with everything needed to see what holds the memory", () => {
-    expect(memoryLine({ rssMb: 512, freeMb: 1800, livePreviews: 2, exportsRunning: 1, exportsWaiting: 3 })).toBe(
-      "[mem] api rss=512MB free=1800MB live-previews=2 exports=1 running, 3 waiting"
+    const verify = { running: 1, finished: 7, p90Ms: 12_340, maxMs: 20_000 }
+    expect(memoryLine({ rssMb: 512, freeMb: 1800, runsRunning: 2, runsWaiting: 0, verify })).toBe(
+      "[mem] api rss=512MB free=1800MB runs=2 running, 0 waiting verify=1 running, 7/min p90=12.3s max=20.0s"
     )
   })
 })

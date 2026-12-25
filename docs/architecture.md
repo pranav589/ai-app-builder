@@ -94,7 +94,7 @@ The architecture is cleanly separated into three npm workspaces:
 |---|---|---|
 | Pages (Next.js, SSR) | `frontend/app/page.tsx`, `app/workspace/[projectId]/page.tsx`, `app/p/[slug]/page.tsx` | Three routes. `/` is the marketing home with the prompt box (and the design picker popover) and the creator's project cards or the public gallery. `/workspace/:id` is `force-dynamic`: it fetches `GET /api/projects/:id/workspace` through `serverFetch` (forwarding the session cookie; a 401 redirects home, a miss is a 404) and hands `{ project, messages }` to `WorkspaceShell`. `/p/:slug` loads the public preview payload and runs the app in `PublicAppPlayer`. |
 | Workspace UI | `frontend/components/workspace/**` | Chat, Canvas, Preview, Code, Changes, Versions panes, plus the dialogs (backend connect, GitHub push, publish, design, Expo connect) and the canvas element editor (`element-editor/`, including its image section) |
-| Live status in the browser | `frontend/hooks/use-project-status-stream.ts` | One `EventSource` on `status-stream`, mounted once per workspace, so the build, web-deploy and device-build queries use `staleTime: Infinity` and refetch only on a change. A `{table}` event invalidates that table's query key, a `{resync}` event (and every reconnect after the first open) invalidates all three. Notifications are debounced: it waits for 300 ms of quiet, never more than 1 s, so one change that touches several rows refetches once |
+| Live status in the browser | `frontend/hooks/use-project-status-stream.ts` | One `EventSource` on `status-stream`, mounted once per workspace, so the build and web-deploy queries use `staleTime: Infinity` and refetch only on a change. A `{table}` event invalidates that table's query key, a `{resync}` event (and every reconnect after the first open) invalidates all three. Notifications are debounced: it waits for 300 ms of quiet, never more than 1 s, so one change that touches several rows refetches once |
 | Client API & Query Layer | `frontend/lib/api-client.ts`, `frontend/components/query-provider.tsx` | React Query + Axios client for all client component data queries and mutations |
 | Express API & Routing | `backend/src/routes/**`, `backend/src/controllers/**` | REST endpoints, authentication middleware, request validation, error formatting |
 | Agent orchestrator | `backend/src/services/agent/**` | `execute.ts` (one run end to end), `router.ts` (fast classify), `api-gate.ts`, `planning.ts`, `generation.ts` (foundation + shell + per-screen build), `verified-edit.ts`, `repair.ts`, `backend-conversion.ts`, `run-store.ts` (DB mutex + SSE event log). The agents themselves are defined in `agents.ts` (§3a) |
@@ -102,18 +102,18 @@ The architecture is cleanly separated into three npm workspaces:
 | API probe | `backend/src/services/api-probe/` | `safeGet` (SSRF-safe GET) and response sampling for the "use this public API" flow (§6) |
 | Design language | `shared/agent/default-design.ts`, `shared/agent/design-presets/`, `agent/design-pick.ts` | Default `design.md`, ten presets, and the one-shot preset picker run at project creation (§11) |
 | Images | `backend/src/services/image-library/`, `backend/src/services/imagekit/`, `agent/seed-images.ts`, `/api/imagekit/*` | Curated seed-image library (Postgres full-text search over photos hosted on ImageKit) used when a build fills data, plus AI image generation, URL transforms and uploads for the canvas image editor (§9a) |
-| Credits | `backend/src/services/credits/` | Prepaid credits: a minimum balance is checked before a run starts, and a successful run is charged its `llm_usage` cost × `CREDIT_MARGIN` (default 4), with repair calls and failed work (a screen that didn't build, an edit that never passed the checks) free. Every change is a `credit_ledger` row; `users.credits` is the running balance (§9). Top-ups: `services/payments/` (Razorpay order, signed confirmation or webhook, one credit per payment id) |
+| Credits | `backend/src/services/credits/` | Prepaid credits: a minimum balance is checked before a run starts, and a successful run is charged its `llm_usage` cost × `CREDIT_MARGIN` (default 4), with repair calls and failed work (a screen that didn't build, an edit that never passed the checks) free. AI photos the gateway renders are charged too, a flat 1 credit each (`CREDITS_PER_IMAGE`): a build's seed photos as one `images` entry once none is left to render (the image worker adds them up), an editor image when it is made; Cloudflare's free allowance costs nothing. Every change is a `credit_ledger` row; `users.credits` is the running balance (§9). Top-ups: `services/payments/` (Razorpay order, signed confirmation or webhook, one credit per payment id) |
 | Usage metering | `backend/src/services/usage/` | One `llm_usage` row per model call: tokens, gateway cost, latency, tagged with run, step and screen (§9) |
 | Live status | `backend/src/services/http/` | `sse.ts` framing and `project-events.ts`: one Postgres `LISTEN` connection fanned out to `status-stream` SSE clients (§8) |
 | Verified-code gateway | `backend/src/services/verify/**` | `ChangeSet` application, gates, bounded repair, commit |
 | App manifest | `shared/manifest/**` | Zod-validated structural model (screens/nav/collections) compiled deterministically into layout/nav/type files |
-| Platform kit | `backend/src/services/app-project/kit.ts`, `kit-media.ts`, `kit-tokens.ts` | Typed component vocabulary (`@/kit`) the AI is restricted to: primitives, image-led components, and design tokens (type scale, shadows, gradients). The one slice a project owns is `kit/style.ts` (type scale, radii, control heights): per-app restyling without touching the shared kit |
+| Platform kit | `backend/src/services/app-project/kit.ts`, `kit-media.ts`, `kit-signature.ts`, `kit-tokens.ts` | Typed component vocabulary (`@/kit`) the AI is restricted to: primitives, image-led components, the focal patterns a home screen is built around (`kit/signature.tsx`), and design tokens (type scale, shadows, gradients). The one slice a project owns is `kit/style.ts` (type scale, radii, control heights): per-app restyling without touching the shared kit |
 | Fonts | `shared/app-project/fonts.ts`, generated `fonts/index.ts` | Eight curated font pairings (`@expo-google-fonts/*`), chosen by the planner by app category and shown on the plan card, loaded by the kit's type scale on device and via `@font-face` in the preview |
 | Motion kit | `backend/src/services/app-project/motion.ts`, `platform-kits.ts` | Animation primitives (`@/motion`) on Reanimated 4 + gesture-handler 3, scaled to a per-app motion level |
 | Animation module | `shared/animation/catalog.ts`, `backend/src/services/app-project/animation.ts` | Curated Lottie illustrations (`@/animation`), picked by name from a catalog the prompts list and the typechecker enforces |
 | Reminders module | `backend/src/services/app-project/notifications.ts`, `notification-config.ts` | Local notifications (`@/notifications`): the root layout schedules each collection with a `reminder` rule and the module keeps the phone matching |
 | Preview runtime | `frontend/preview-runtime/` + `shared/preview/**` | Sandboxed iframe runtime: file-based router, RN/Expo shims, element inspector |
-| Device preview | `backend/src/services/device/**` | Exports a project as a real Expo project, runs a local Metro lane, QR-to-Expo-Go |
+| Device preview | `backend/src/services/device/**` | One shared phone runtime per platform, the project's code compiled per file and pushed to open phones, QR-to-Expo-Go or the Tendril app |
 | Project Export (ZIP & GitHub) | `backend/src/services/github/**`, `backend/src/services/app-project/zip-export.ts` | Exports runnable Expo project as ZIP or pushes directly to GitHub with real-time SSE progress |
 | Backend integration | `backend/src/services/app-backend/**` (neutral core + one folder per provider), `shared/app-backend/providers.ts`, `frontend/lib/backend/**` | Connects a project to a real Postgres/Auth/Storage backend on a pluggable provider (Supabase today) |
 | Platform identity | `backend/src/services/identity/**` | The builder's own sign-in behind an `IdentityProvider` interface (Supabase Auth password check + our own session table) |
@@ -142,7 +142,7 @@ sequenceDiagram
     U->>W: submit prompt (or chat message)
     W->>API: {action: "start" | "message"}
     API->>Run: openRun(projectId), fails with 409 if one is live
-    API->>Ex: executeRun() in-process, response streams the run's events
+    API->>Ex: queued run, dispatcher starts executeRun() when a slot is free; response streams the run's events
     opt app already has built screens
         Ex->>R: classify(message, manifest, chat)
         R-->>Ex: question / theme / edit = handled (answer, theme tokens, or one verified edit)
@@ -150,6 +150,9 @@ sequenceDiagram
     Ex->>Ex: API gate: probe API URLs in the message (not handled only)
     Ex->>P: planning prompt (+ real API samples)
     P-->>W: streamed plan text + propose_plan tool call (SSE)
+    opt new app: plan waits for approval
+        Ex-)G: prebuild: foundation + shell start in the background (prebuild.ts)
+    end
     U->>W: approve plan
     W->>API: {action: "approve"}
     API->>Ex: executeRun(task = generate)
@@ -170,7 +173,7 @@ sequenceDiagram
     G->>S: commitSnapshot() + syncBackendSchema()
     S-->>W: SSE: done, new preview_screens
     W->>W: AppRuntimeProvider recompiles + re-renders iframes
-    Ex->>Ex: refreshDeviceBuild() keeps the phone preview current
+    Ex->>Ex: updatePhones() sends the edit to open phones
 ```
 
 The `task` an agent run executes is one of `plan` (router, API gate, planner, then a targeted edit or an approval), `generate` (build from the approved plan) or `backend` (provision and convert). `agent.service.ts` picks it from the action and the project's phase (see `docs/api-reference.md`, "Agent").
@@ -179,7 +182,7 @@ The `task` an agent run executes is one of `plan` (router, API gate, planner, th
 
 A one-page picture of the whole flow (intake, pre-flight, the agents, the gates, results) is in [`agent-architecture.png`](./agent-architecture.png); its editable source is [`agent-architecture.excalidraw`](./agent-architecture.excalidraw) (open it at excalidraw.com or in the Excalidraw VS Code extension).
 
-Every model-backed step is an `@openai/agents` `Agent` configured in `backend/src/services/agent/agents.ts` (plus `verify/coder.ts` and `verify/conversion-coder.ts`). They talk to one OpenAI-compatible, chat-completions-only gateway (`AI_BASE_URL`, `AI_API_KEY`), so there is no Responses API. Three model tiers are chosen by env (`agent/config.ts`):
+Every model-backed step is an `@openai/agents` `Agent` configured in `backend/src/services/agent/agents.ts` (plus `verify/coder.ts` and `verify/conversion-coder.ts`). They talk to one OpenAI-compatible gateway (`AI_BASE_URL`, `AI_API_KEY`) in chat-completions form, so there is no Responses API. **Prompt caching:** the gateway caches only on its Anthropic-native `/messages` endpoint (its `/chat/completions` ignores `cache_control`, and drops a system prompt sent as content parts). So the OpenAI client gets a custom `fetch` (`agent/messages-api.ts`) that sends every Claude (`anthropic/*`) chat call to `/messages` instead, with cache breakpoints on the last tool, the instructions and the last message, and turns the reply (plain or streamed) back into chat-completions form, keeping the gateway's INR `cost` fields. The agents, `ToolCallStreamAccumulator` and usage recording don't know the difference. Measured: the coder's ~31k-token instructions and tools cost ~12x less from the second call on (`llm_usage.cached_tokens`). `AI_MESSAGES_API=off` goes back to `/chat/completions`. Three model tiers are chosen by env (`agent/config.ts`):
 
 | Tier | Env | Falls back to | Used by |
 |---|---|---|---|
@@ -192,10 +195,10 @@ Every model-backed step is an `@openai/agents` `Agent` configured in `backend/sr
 | Agent | Tier, max tokens | Tools (what each does) | Job, and where it runs |
 |---|---|---|---|
 | **Router** | fast, 800 | `classify` (picks one route: `question`, `edit`, `theme`, `add_screen`, `structure`, `integration`, `unsupported`) | First step of a `plan` run, only when the app already has built screens. A selected screen/element or an answer to a pending edit question skips it. `edit` runs one verified edit, `theme` applies tokens with no screen rebuilt, `question`/`integration`/`unsupported` answer in chat, `add_screen`/`structure`/unsure fall through to the planner. `router.ts` |
-| **Planner** | main, 6000 | `propose_plan` (the `AppPlan`: screens, nav, data, design direction), `request_edit` (`targets` + `instruction`, for a small change), `approve_build` | Talks with the user, streaming prose and tool calls together (via `ToolCallStreamAccumulator`). May ask once whether the person has a public API. `planning.ts` |
+| **Planner** | main, 6000 | `propose_plan` (the `AppPlan`: screens, nav, data, design direction, user flows), `request_edit` (`targets` + `instruction`, for a small change), `approve_build` | Talks with the user, streaming prose and tool calls together (via `ToolCallStreamAccumulator`). May ask once whether the person has a public API. `planning.ts` |
 | **Plan fixer** | fast, 6000 | `submit_fix` (the corrected plan) | Only when the Planner's plan fails validation. Hands a corrected `AppPlan` back to the planning flow. `planning.ts` |
 | **Design picker** | fast, 300 | `pick_design` (one of ten presets) | Once, at project creation (`projects/create-project.ts`), not inside a run. Skipped when the creator uploaded a `design.md`. A failed call falls back to the default design. |
-| **Design system (foundation)** | fast, 12000 | `set_foundation` (themes, motion level, data model) | After approval, in three calls (`themes`, `schema`, `seeds`) that run in parallel with the shell. Images for seed records are then filled from the image library. `generation.ts` |
+| **Design system (foundation)** | fast, 12000 | `set_foundation` (themes, motion level, data model) | For a new app, as soon as its plan card is shown (the prebuild, below); otherwise after approval. In three calls (`themes`, `schema`, `seeds`) that run in parallel with the shell. Images for seed records are then filled from the image library. `generation.ts` |
 | **App shell** | main, 24000 | `write_file` | After approval, in parallel with foundation: shared components, hooks and stores. Layout and navigation files are compiled from the manifest, not written by it. `generation.ts` |
 | **Verified coder** | coder, 12000 | `write_file`, `edit_file` (hunks), `delete_file`, `patch_manifest` (JSON patch to the manifest), `ask_question` | Writes every screen, every edit and add_screen, every runtime-crash repair, and every repair round after a gate failure. Called non-streaming and stopped after its first tool batch; its output is a `ChangeSet`, never written to the project directly. `verify/coder.ts` |
 | **Code fixer** | fast, 16000 | `write_file`, `edit_file` | Only fixes problems found in the AI-written shell files (the `shell-fix` step), returning changed lines as hunks. Screens are not repaired by it. Once the data model exists, newly written shared components are also type-checked (`typecheckComponents`); one whose type errors the fixer can't clear is dropped before any screen is built on it. `generation.ts` |
@@ -210,97 +213,80 @@ Key properties of this flow:
 - **One run per project at a time.** `lib/agent/run-store.ts` enforces this with a
   DB-level partial unique index, not just in-memory state — so it is safe across
   server instances and restarts.
-- **Agent runs execute inside the backend process.** `handleAgentAction` opens the run, then calls
-  `executeRun` without awaiting it; the HTTP response streams the run's events. There is no job queue
-  (the earlier Cloudhike Jobs integration, its worker webhook and the `agent_runs.job_id` column were
-  removed). The trade-off: a backend restart or redeploy stops any run executing in that process, and a
-  run cannot be moved to another worker. This is acceptable while the backend is a single long-lived
-  server that is redeployed rarely. A durable queue is a possible later step: **BullMQ** (Redis-backed)
-  is the candidate, not a commitment. It would be a new dispatch path in `agent.service.ts` plus a
-  worker entry point that calls `executeRun`, and a Redis instance in the infrastructure.
+- **Agent runs wait in a Postgres queue, at most `AGENT_MAX_RUNS` at once.** `handleAgentAction` opens the
+  run as `queued` and wakes the dispatcher (`lib/agent/dispatcher.ts`), which claims waiting runs oldest
+  first (`claimQueuedRuns`: `for update skip locked`, so two servers never take the same run) and calls
+  `executeRun` for each, up to `AGENT_MAX_RUNS` (default 4) per process. It is woken when a run opens or
+  finishes and polls every 2 s besides. While a run waits, its SSE stream shows how many requests are ahead
+  of it. No Redis: the `agent_runs` table is the queue. A restart keeps the runs still waiting (nothing has
+  been spent on them) and the next server starts them; runs that were already executing are ended with
+  Retry, as before. A queued run older than 15 minutes is not started and expires.
+  The `[mem]` line `ops/memory-watch.ts` logs each minute carries the queue (runs running and waiting) and
+  verify load (running, finished per minute, p90 and max time): sustained waiting runs or a verify p90 far above
+  ~10 s are the signal to raise the caps on a bigger box or add a second worker.
+- **A new app's foundation starts before "Approve".** When the planner leaves a new app's plan waiting for
+  approval, `prebuildFoundation` (`generation.ts`) starts its themes, data model (with seeds) and shell in the
+  background, outside the run queue. Approving the same plan (same plan, design doc and packages) picks them up
+  where they are, which takes the foundation's 10-30 s off the wait; any other plan builds as before. The prebuild's
+  model calls are recorded under their own id and moved onto the build run, so they are billed with it; a plan that
+  is never approved costs the platform those few calls. In memory only (`agent/prebuild.ts`), so a restart loses
+  just the head start.
 - **Progress streams over SSE**, backed by an `agent_events` table rather than a raw
   in-memory stream, so a client reconnect (or a page it opens from a second tab)
   can resume mid-run. With the inline runner, a flush wakes the SSE follower in-process
   instead of it waiting for its next poll.
-- **The phone runs a live preview: edits arrive by Fast Refresh.** The manifest Expo Go opens is a
-  *development* manifest (`manifest.ts` `buildDevDeviceManifest`, the shape `expo start` serves), so Expo Go
-  runs the development bundle with Fast Refresh on. That bundle comes from a long-lived Metro dev server for
-  the project (`hot.ts`: at most `DEVICE_MAX_BUNDLERS`, default 3; stopped 10 min after its last phone
-  leaves), which listens on localhost only. The phone reaches it through this server:
-  - **Bundle and assets**: `GET /api/device/:id/metro/*` (`metro-proxy.ts`) forwards to that Metro, streaming
-    and gzipping (a dev bundle is ~10 MB, ~1.8 MB gzipped). Only the entry bundle, its source map and
-    `assets/` are reachable; Metro's other endpoints (open-in-editor, debugger) act on this machine.
-  - **Assets need absolute URLs.** In development, React Native/expo-asset builds an asset URL from the
-    bundle's *origin root*, which would lose the `/api/device/:id/metro` prefix. The device-only Metro config
-    (`metroConfigForDevice` in `shared/app-project/scaffold.ts`) loads an asset plugin (`device-assets.js`,
-    written once by `export.ts` to `.device/_deps/`) that prefixes `httpServerLocation` with `DEVICE_ASSET_BASE` when `hot.ts` sets it;
-    expo-asset uses an absolute location as-is. A different base (e.g. the LAN address changed) restarts Metro.
-  - **Projects share Metro's transform cache.** They all bundle the same ~1,500 React Native and Expo files, so a
-    new project's first bundle only compiles its own code. A compiled result that names its project (expo-router's
-    route context, asset modules) is stored under a key of that project's own, so one project can't be served
-    another's routes. The config must therefore not differ per project in anything Metro hashes into its cache keys.
-  - **Both phone types are warmed**: once the first platform's bundle is built (and the QR shown), the other one's is
-    built too, since nothing says which phone will scan.
-    Until a phone type's bundle exists, the status lists it in `preparing` and the dialog shows no QR for it: a
-    scan would otherwise leave the phone waiting on a blank screen.
-  - **Packager check**: before loading, React Native requires `GET <origin>/status` to say
-    `packager-status:running`; the backend answers that at its root for every project.
-  - **Fast Refresh socket**: React Native always opens HMR at `<origin>/hot`, which says nothing about the
-    project. `hmr-proxy.ts` (attached in `live-socket.ts`) reads the phone's first message,
-    `register-entrypoints`, whose bundle URL names the project, rewrites it to the localhost URL Metro knows
-    the bundle by, and then joins the two sockets (with a 30 s ping so idle proxies don't drop it).
-
-  Anything that changes a project's files (a run, repair, canvas edit, theme switch, version restore, backend
-  connect/disconnect) calls `refreshDeviceBuild` (`services/device/device.service.ts`), debounced so a burst is
-  one update. For a project with a live Metro it only writes the changed files into the export
-  (`syncExpoProject`); Metro's file watcher turns that into a Fast Refresh update on every connected phone
-  (measured ~0.25 s from write to update on the socket), with the app's state kept. App config (`app.json`,
-  `package.json`) is only read at load, so a change there sends `{type:"reload"}` over the device entry's own
-  socket (`WS /api/device/:id/live`, `live-entry.ts`) and the app calls `DevSettings.reload()`.
-  - The phone also reports its own errors: the device export (and only it) adds `device-errors.js`, which posts
-    uncaught and boundary-caught errors to `POST /api/device/:id/errors` (public like the manifest, own 16 KB body
+- **The phone runs every project on one shared runtime: no Metro, no export per project.**
+  `npm run device:runtime` builds one Expo development bundle per platform (`services/device/runtime/build.ts`):
+  React Native, Expo, every shared-install package, React Refresh and a small module loader
+  (`runtime/entry.ts`). Its version is a hash of its source files, so the phone downloads it once per version. It has
+  to be rebuilt on the server after `device:deps` changes; until it exists the QR dialog says the phone preview isn't
+  set up (`reason: "no_runtime"`).
+  - **The manifest points at it** (`buildRuntimeDeviceManifest`, launch asset `runtime-<version>-<platform>`), and on
+    start it fetches the project's code from `GET /api/device/:id/modules`. Each file is compiled on its own on the
+    server (`runtime/compile-core.ts`: babel-preset-expo, the worklets plugin, the React Compiler when app.json turns it on),
+    cached by content hash in memory and on disk (`.device/_cache/runtime-modules/`, pruned after 30 days), about 1 ms warm.
+    Compiling runs in a worker thread (`compile-worker.ts`, posted to by `compile.ts`; `scripts/build.mjs` emits
+    `dist/compile-worker.js`): a project's first compile takes several seconds, which on the main thread stalled every
+    request, and the disk cache makes the first catch-up after a restart about 1 s instead of 7-9 s. The loader evaluates the CommonJS modules, builds expo-router's route
+    context from `app/`, and renders `ExpoRoot`. Measured on a real phone: about 2 s from scan to app with the runtime
+    cached. An import the runtime doesn't hold only logs `device-runtime missing` (a survey of all 94 apps found none).
+  - **Each phone is on a revision** (`runtime/live.ts`): the content hash of one platform's modules plus app.json. The
+    modules route answers `{rev, modules}`, and the server keeps the last 64 revisions in memory. The phone says
+    `{type:"have", rev}` on the `/live` socket after it loads and whenever the socket reopens.
+  - **Edits**: anything that changes a project's files (a run, repair, canvas edit, theme switch, version restore,
+    backend connect/disconnect, GitHub pull) calls `updatePhones` (`device.service.ts`), debounced 150 ms. For each
+    connected phone that has loaded, it sends what takes that phone from its own revision to the current one:
+    `{type:"modules", rev, changed, removed}`. The phone re-runs the changed modules up to the nearest module that
+    exports only components, then calls React Refresh, so state is kept. A new or removed route, an app.json change or
+    a revision the server no longer has (it restarted with different code) sends `{type:"reload"}` instead. Updates to
+    one project run one at a time, so a phone can't get older code after newer.
+  - **A phone that was away** (backgrounded, offline, the server restarted) reconnects, says its revision, and gets
+    the same diff (`catchUpPhone`). Nothing has to stay open: not the project's page, not the dialog.
+  - **One runtime for Expo Go and the Tendril app.** It also holds the packages only the Tendril app has native code
+    for; its package table requires each one on first use, so Expo Go never loads them, and an app that imports one is
+    opened in the Tendril app (whose expo-updates caches the runtime the same way). The manifest then carries the
+    Tendril app version and Expo project id; an app opened in the wrong one shows which app to get.
+  - **A file that doesn't compile** becomes a module that throws its Babel error when it runs, so the app opens and the
+    phone shows and reports that error when the screen is reached.
+  - The phone also reports its own errors (`device-errors.js`, from `live-entry.ts`, which the runtime entry inlines):
+    uncaught and boundary-caught errors go to `POST /api/device/:id/errors` (public like the manifest, own 16 KB body
     limit, 60 reports a minute per project). They are stored deduped in `device_errors` and shown in the phone
     dialog; "Fix this error" sends one to the same repair path as a preview crash (free, gated), at most twice per error.
-  - Opening the QR dialog (`GET /api/projects/:id/device-build`) starts the project's Metro and has it build
-    the bundle, so the scan waits for neither (cold Metro start ~5 s, first dev bundle ~13 s).
-  - **When every live preview is taken, projects wait in line** (`queue.ts`, in memory, first come first served).
-    Opening the QR dialog joins; its status request, repeated every 10 s, keeps the place, and 90 s without one
-    gives it up. Every 5 s, and on each request, the next in line gets a slot if one is free, or takes it from a
-    project with no phone that went unused for 2 min or, failing that, one *with* a phone that had no edit, load or
-    agent run started for 3 min. Nobody is interrupted while nobody waits, and nobody (a direct scan included) gets in ahead
-    of the line. A project that made way only comes back when asked (the dialog's Resume, or its next edit), or
-    two idle projects would keep taking the slot from each other. If everyone with a slot keeps editing, the line
-    doesn't move.
-  - **The project's page has to stay open.** Each open workspace holds one status stream (`isProjectOpen` in
-    `project-events.ts`); 15 s after the last one closes (back, tab or browser closed) the project's Metro stops, phone or
-    not, and a phone's own request can't start it again: it gets the last build. The dialog says so. Reopening the page and the
-    dialog, or the next edit while a phone is connected, starts it again.
-  - **A phone that lost its Metro** (it made way, its page was closed, or this server restarted) still has its entry socket, which
-    reconnects (`phones.ts`; the development manifest marks its URL `?dev=1`). With no slot free, its next edit shows
-    the same "Update ready" notice as the production fallback below, once that build is done. The edit also asks for a
-    live preview again, and once the bundle is built the phone gets `{type:"reload"}`, because React Native never
-    reconnects Fast Refresh by itself.
-  - **Fallback: the production build.** The `expo export` → S3 build still runs (first QR, and 20 s after
-    edits settle). When the live preview can't start (no slot, deps missing, Metro failing), the manifest route serves
-    that build instead. A production bundle can't reload itself in Expo Go (tested on a real phone:
-    `DevSettings.reload()` is empty, `ExpoUpdates.reload()` restarts from the cache, `fetchUpdateAsync()` is
-    refused), so every time a newer build lands the entry shows an "Update ready" notice and the person reopens
-    (into the live preview, if a slot is free by then). An edit made while a build runs is built after it.
-    The phone also reconnects when the app comes back to the foreground and says which build it knows
-    (`catchUpMessage`), so a build that landed while it was away is announced then.
-    This is also what the QR opens while the project waits in line, so nobody waits to see their app.
-  - `exportExpoProject` only writes files that changed (`syncExpoProject`), because the running Metro
-    watches that directory. A build uploads only files whose hash changed since the previous build
-    (`locations.json` beside `hashes.json`, read by `manifest.ts`). Builds are never deleted, which this relies on.
-  - Metro processes and sockets live in one process, like agent runs.
+  - Phones and revisions live in one process, like agent runs. `expo export` is still used, but only to build the
+    runtime itself, the Tendril app's home screen (`tendril-shell.ts`) and the store builds (EAS).
 - **Apps Expo Go can't run open in the Tendril app.** Expo Go's native side is fixed: push on Android, audio that plays on in
   the background and similar aren't in it. The Tendril app ("Tendril Preview", Android only for now) is one Expo development build with
-  every optional native package built in, shared by all projects; it loads the same manifest, Metro and stored build.
+  every optional native package built in, shared by all projects; it loads the same manifest and runtime.
   - **One list decides.** `OPTIONAL_PACKAGES` in `shared/app-project/prune.ts` marks the packages that need it, and everything asks
     `needsTendrilApp(files)`. Every other app stays on Expo Go.
   - **Its versions come from that same list** (`services/device/tendril-app.ts`, `backend/scripts/tendril-app.ts`), so the native side
     matches what projects are bundled with. A native change or an Expo upgrade means raising `TENDRIL_APP.version`, building and
     uploading the app, and only then deploying the server, which asks phones for that version.
+  - **It carries the native catalog too** (`EXPO_GO_PACKAGES`, since version 2), so catalog packages run for real there. The manifest asks for the oldest app that has what the project uses (`tendrilAppNeeded`: 1, or 2 with a catalog package). The APK is stored through `RELEASES_*` when set, a bucket separate from the app files, since Supabase objects stop at 50 MB.
+  - **Its home screen is a JavaScript app too** (version 3): `backend/tendril-shell/` is exported and stored like a project but at a fixed address (`/api/device/tendril-shell/manifest`), and the patched launcher opens it on every start, so scanner, history and settings change without a new APK. It talks to the native side only through the small `TendrilHost` module. A project link that starts the app lands on the home screen first; `app/+native-intent.tsx` opens the project from it instead of letting Expo Router show "Unmatched Route". The old native home stays as the fallback when the address can't be reached.
+  - **Community libraries** (version 5): vision-camera, mmkv, ble-plx, image-crop-picker and vector-icons are built in (`COMMUNITY_PACKAGES`), and the release workflow opens a probe project that imports every released package on an emulator before it uploads a build; `/admin/native-packages` is where an admin approves what the gate held back.
+  - **It grows by itself** (version 5 and later): a native package asked for in chat that no Tendril app has is queued (`native_package_requests`) and checked against a gate (downloads, age, licence, no config plugin, not deprecated); a package that passes is approved, any other waits for an admin. Approved packages are batched into one build a day: the server sends a `repository_dispatch` to GitHub, `.github/workflows/tendril-app.yml` builds the app on Expo (the same signing key), starts it on an emulator, uploads it and calls `/api/native-releases/callback`, which marks the packages `released`. A build that never reports back times out after 3 hours, and the projects using a released package are told in their chat. Released packages extend the native catalog from the database (`services/native-releases/catalog.ts`), and phones update themselves to the new app.
+  - **It updates itself** (version 4): the shell asks `/api/device/tendril-app/latest` and `TendrilHost.installUpdate` downloads the APK, checks its SHA-256 and passes it to Android's `PackageInstaller`; the person confirms once. Apps older than 4 are reinstalled from the link in the QR dialog.
   - **The QR code is a web page** (`GET /api/device/:id/open`), so one scan works whether or not the app is installed.
   - **Wrong or old app**: the manifest carries the version needed, and the device entry shows a message instead of loading code whose native
     parts are missing.
@@ -342,9 +328,13 @@ How the gates actually run (`verify/pipeline.ts`, `verify/run.ts`):
 - **Scoped to what changed.** Gates receive `changed` and a `base` workspace, so a project with older files that predate a rule isn't blocked by problems an edit didn't cause. Several rules only block a file for *adding* a violation (the 300-line limit, `data_layer_boundary`, `missing_loading_state`).
 - **Policy gate rules** (`gates/policy.ts`, `data-boundary.ts`, `loading-state.ts`): `import_not_allowed` / `import_not_resolved` (only `ALLOWED_PACKAGES`, `@/kit`, `@/motion` and the project's own files), `file_too_long`, `missing_default_export`, `network` (`fetch` only inside `hooks/`; `XMLHttpRequest` and `WebSocket` nowhere), `eval`, `literal_color` (hard-coded colors instead of theme tokens: an error only when the edit *adds* one, otherwise a warning), `animated_layout_prop` (a warning), `reanimated_deps` (see below), `data_layer_boundary` (screens and components import hooks, never stores, `seed.json`, `@/lib/api`, `axios` or React Query) and `missing_loading_state` (a screen that reads a data hook's `items`/`item` must also read its `isLoading`, so only the records' area shows a skeleton), and the screen-anatomy rules of `gates/layout.ts` (`layout_list`, `layout_scroll`, `layout_map`, `layout_absolute`, `layout_root`, `layout_footer`, `layout_keyboard`: a TypeScript-AST check that a screen is a fixed header, one scrolling body, a fixed footer and floating controls built from `Screen`/`ListScreen`; see the walkthrough, §8 rule 9). The jsdom render gate does no layout, so these structural rules are what keep a title from scrolling away with its list; the render gate also turns React Native's nested-VirtualizedList warning into an error as a backstop.
 - **Typecheck** uses a warm TypeScript `LanguageService` per project key against `backend/vendor/type-bundle` (the exact package versions an export ships). It runs in a `worker_threads` worker (`typecheck-worker.ts`, logic in `typecheck-core.ts`; `scripts/build.mjs` emits `dist/typecheck-worker.js`, deploy it beside `dist/index.js`), because a check is synchronous and a project's first one takes over a second: on the API's main thread it froze every user's requests and streams meanwhile. **Render** mounts the real preview bundle in a shared headless jsdom window, in a separate worker process (below); a run that made server calls drops the window afterwards so React Query's cache can't leak between apps. A screen that reads its route params is opened with the first sample record of every collection (collections its code names first), then with an id that doesn't exist, so a detail screen is checked in its found state and not only as "not found". Besides crashes (`render_error`, and `press_error` when a simulated tap throws) it reports `blank_screen` (a screen that rendered nothing visible) and `bundle_load` (the preview bundle itself failed to load).
-- **One verify at a time, process-wide.** `verifyChange` chains every check on a single promise (`verify-lock-wait` in the timing log): screens are *written* by the model concurrently (default 3), but the tsc service and the jsdom window are shared, so they are *verified* one by one.
-- **The responsive gate looks at the layout in a real browser** (`gates/responsive.ts`, after the render gate). jsdom has no layout, so an overflowing card, a clipped title or a button under the status bar passes the render gate. This gate opens the changed screens in Chromium (`playwright-core`, one warm browser, one build at a time) on the same preview bundle, at three phone setups (360 Android, iPhone SE, and iPhone 16 at a large text size; there is no plain iPhone 16, since the large-text one finds everything it would and the time budget used to run out before it), with the preview bridge answered by the same in-memory backend as the render gate (`render-host.ts`, shared by both). An in-page script (`responsive-measure.ts`) reports `responsive_overflow` (reaches past the screen edge, outside a horizontal scroller), `responsive_clipped` (text cut by an ancestor with hidden overflow, not `numberOfLines`), `responsive_overlap` (text mostly hidden behind a box in the same scroller), `responsive_broken_word` (a word split across two lines) and `responsive_under_bar` (something that cannot scroll away inside the status bar or home indicator area). Only a problem the edit added blocks: when the workspace has problems, the same check runs on the base workspace (cached by a hash of `app/`, `components/`, `kit/`, `theme/`) and what was already there is let through. The page gets no network (every request but its own is aborted) and Chromium is its own sandboxed process, so no AI-written code runs in Node. The gate steps aside with a warning, never a failure, when no browser can be started (`CHROMIUM_PATH` or Playwright's own Chromium, or an installed Chrome on a dev machine) or the 8 s budget (`RESPONSIVE_BUDGET_MS`) runs out. It is off in tests and with `RESPONSIVE_GATE=off`.
-- **The render gate runs in its own child process, because a jsdom window is not a security boundary.** The screens it mounts are AI-written code, and anything jsdom hands the page leads back to the host's `Function` constructor, and from there to `process.env` and the disk. So `gates/render.ts` (the `renderGate` the pipeline calls) only manages a worker: `render-worker.ts` is its entry and `render-core.ts` holds the window, the in-memory backend and the mount loop. The worker is started and its window loaded when the server begins listening (`warmRenderGate`, so the first build does not pay the ~2.4 s startup), is reused, and is replaced after a check that hangs (90 s) or kills it; that check fails with a `render_error`, and the next gets a fresh worker. Checks still run one at a time. It is started with only `PREVIEW_RUNTIME_JS_PATH` in its environment (none of the API's keys or URLs). In production, where `scripts/build.mjs` emits `dist/render-worker.js` beside `dist/index.js` (deploy both), it also runs under Node's permission model (`--permission`, or `--experimental-permission` on older Node 20/22): it may read only its own file, `backend/package.json`, `node_modules` and the preview bundle, and may not start processes. A Node without a permission model logs a warning and runs with the empty environment only; dev and tests run the TypeScript source through tsx and so skip the file restrictions. **The permission model has no network switch**, so the worker can still make outbound requests; run it where egress is restricted if that matters. Two inner layers remain as defence in depth: the gate builds everything the page can reach inside the window's own realm, and the policy gate rejects `.constructor` chains and `__proto__`.
+- **Checks overlap, bounded per gate.** `verifyChange` takes no lock: each heavy gate bounds itself, so one change can be type-checked while another renders. Inside each gate, `VERIFY_CONCURRENCY` (default 2, `gates/concurrency.ts`) sets the width: that many type-check worker threads (a project always uses the same one, so its warm LanguageService is reused), render worker processes (a check goes to the one with the shortest line) and responsive checks in the shared browser. Each slot costs memory (another checker thread, render process and browser page), so 2 fits the 3.7 GB VPS. Measured with `scripts/verify-load.ts` (8 projects at once, 12-core dev machine): 14.6 checks a minute at width 1, 22.9 at width 2; the old single lock did ~9.6 with 4 projects. Width 3 added nothing on that machine.
+- **The responsive gate looks at the layout in a real browser** (`gates/responsive.ts`, after the render gate). jsdom has no layout, so an overflowing card, a clipped title or a button under the status bar passes the render gate. This gate opens the changed screens in Chromium (`playwright-core`, one warm browser, one build at a time) on the same preview bundle, at three phone setups (360 Android, iPhone SE, and iPhone 16 at a large text size; there is no plain iPhone 16, since the large-text one finds everything it would and the time budget used to run out before it), with the preview bridge answered by the same in-memory backend as the render gate (`render-host.ts`, shared by both). An in-page script (`responsive-measure.ts`) reports `responsive_overflow` (reaches past the screen edge, outside a horizontal scroller), `responsive_clipped` (text cut by an ancestor with hidden overflow, not `numberOfLines`), `responsive_overlap` (text mostly hidden behind a box in the same scroller), `responsive_broken_word` (a word split across two lines) `responsive_under_bar` (something that cannot scroll away inside the status bar or home indicator area) and `responsive_under_fab` (a row's own control mostly under the floating add button). Only a problem the edit added blocks: when the workspace has problems, the same check runs on the base workspace (cached by a hash of `app/`, `components/`, `kit/`, `theme/`) and what was already there is let through. The page gets no network (every request but its own is aborted) and Chromium is its own sandboxed process, so no AI-written code runs in Node. The gate steps aside with a warning, never a failure, when no browser can be started (`CHROMIUM_PATH` or Playwright's own Chromium, or an installed Chrome on a dev machine) or the 8 s budget (`RESPONSIVE_BUDGET_MS`) runs out. It is off in tests and with `RESPONSIVE_GATE=off`.
+- **The render gate runs in its own child process, because a jsdom window is not a security boundary.** The screens it mounts are AI-written code, and anything jsdom hands the page leads back to the host's `Function` constructor, and from there to `process.env` and the disk. So `gates/render.ts` (the `renderGate` the pipeline calls) only manages a worker: `render-worker.ts` is its entry and `render-core.ts` holds the window, the in-memory backend and the mount loop. The worker is started and its window loaded when the server begins listening (`warmRenderGate`, so the first build does not pay the ~2.4 s startup), is reused, and is replaced after a check that hangs (90 s) or kills it; that check fails with a `render_error`, and the next gets a fresh worker. Each worker runs one check at a time; up to `VERIFY_CONCURRENCY` workers run side by side. It is started with only `PREVIEW_RUNTIME_JS_PATH` in its environment (none of the API's keys or URLs). In production, where `scripts/build.mjs` emits `dist/render-worker.js` beside `dist/index.js` (deploy both), it also runs under Node's permission model (`--permission`, or `--experimental-permission` on older Node 20/22): it may read only its own file, `backend/package.json`, `node_modules` and the preview bundle, and may not start processes. A Node without a permission model logs a warning and runs with the empty environment only; dev and tests run the TypeScript source through tsx and so skip the file restrictions. **The permission model has no network switch**, so the worker can still make outbound requests; run it where egress is restricted if that matters. Two inner layers remain as defence in depth: the gate builds everything the page can reach inside the window's own realm, and the policy gate rejects `.constructor` chains and `__proto__`.
+- **An edit is checked against the flows too.** After a committed edit that touched screens, components or hooks (and after the reply is posted, so it adds no wait), `reportFlowRegressions` replays the flows; only those failing are replayed on the app before the edit, and a flow that worked before and fails after is reported in chat ("Say "fix it" ..."). It is never repaired automatically: the person may have changed that part on purpose.
+- **A build's features are tried out.** After the screens are committed, `agent/flow-check.ts` plays the plan's user flows (`AppPlan.flows`, written by the planner) in the preview browser through `verify/flows.ts`: open a screen, tap by label, type, look for the result, on the in-memory seeded backend. Failed flows get up to 2 fix rounds through the normal edit path, aimed at the screens the flow went through; the chat then says what works now or plainly what still doesn't. It shares the responsive gate's browser and page limit, is skipped without a browser, and never fails or bills the build.
+- **A first build can get one design check (off by default; `DESIGN_POLISH=on`).** In the 2026-12-23 eval the fix pass made two of five apps worse, so it stays off until the reviewer is more reliable. When on, after the screens are built, `agent/design-polish.ts` screenshots the tab screens and the first screen (with the preview's fonts and icons), a vision reviewer on the fast model flags visible problems (no focal point, flat type, colour misuse, crowded spacing, generic structure, broken text), and one fix pass goes through the normal edit path and its gates. It is skipped without a browser, and never fails or bills the build.
+- **Each screen gets a hand-made example of the quality bar.** `agent/exemplars/` holds about ten complete screens (three dashboards, one per focal pattern; hero feed, photo grid, rich list, detail, profile, form, settings, welcome). `exemplarFor(layout, signature, screenId)` picks the one matching the screen's layout (a dashboard by the plan's focal pattern, a sign-in screen always the welcome one) and `verifiedNewScreenPrompt` includes it as a style example. Their test type-checks, policy-checks and renders each one, so the example can never teach code the gates reject.
 - **The editor can see what a screen shows, and checks its own work.** Before an edit, `verified-edit.ts` asks the render worker for a layout outline of the target screen (`describeScreenLayout` -> `outlineInWindow` in `render-core.ts`): each piece of visible text or image with the space left, right, above and below it summed from the margins and padding around it, its font size, whether it is centered sideways, an image's size and the `file:line` that wrote it (flex `gap` is not visible in jsdom) (a `kit/` file means a kit component drew it). jsdom has no layout, so this is not a screenshot: it cannot show overlap, wrapping or animation. The outline goes into the edit prompt with the source of the kit components named in it (`kitPartsBehind`), and the coder is told to write its own version in `components/` when a kit part's props cannot do what was asked. After the change the outline is taken again (line numbers ignored); a change that changes no file, or leaves the layout identical when the request is about how something looks (`asksAboutLook`), gets one retry, unbilled, with that fact added to the prompt. Only one kit component's source is included, and the reply check (`reply-check.ts`, unbilled, fast model) runs only when the layout can't confirm the change. The coder's `report_change` also carries an `outcome` (`done`, `partly`, `cannot`); `cannot` with no file changes is quoted as the reply, while a no-op that claims success is not believed. A still-identical screen is reported as such in the reply, and a change with no file changes is not committed, so the person is never told a no-op was done. The coder's `report_change` sentence is the reply text.
 
 Supporting pieces:
@@ -469,9 +459,9 @@ flowchart LR
     Compile --> Preview["Interactive Preview pane\n(components/workspace/preview-panel.tsx)"]
     Canvas --> Frame1["iframe running preview-runtime/\n(sandboxed, postMessage protocol)"]
     Preview --> Frame1
-    Doc --> Export["exportExpoProject()\nlib/device/export.ts"]
-    Export --> Metro["Real Expo/Metro process\nlib/device/lane.ts"]
-    Metro --> QR["QR code -> Expo Go on phone\ncomponents/workspace/expo-qr.tsx"]
+    Doc --> Modules["Per-file compile\nservices/device/runtime/modules.ts"]
+    Modules --> Runtime["Shared phone runtime\n(Expo Go or the Tendril app)"]
+    Runtime --> QR["QR code\ncomponents/workspace/expo-qr.tsx"]
 ```
 
 1. **Canvas / in-browser preview** — every project file is compiled client-side with
@@ -486,22 +476,14 @@ flowchart LR
 2. **Render gate** — the *same* preview bundle is mounted headless in jsdom as part of
    the verified-code pipeline (§4), so "does it render" is checked with the real
    runtime, not a mock.
-3. **Real device preview** — two flavours, both showing the app on a phone in Expo Go via a QR code:
-   - **Hosted (what "Test on your phone" uses, no shared Wi-Fi needed).** `lib/device/build.ts` runs
-     `expo export` on the project's current files (`export.ts` writes them out as an actual Expo project),
-     gzips the JS bundle and uploads only the files whose hash changed to object storage. The QR code
-     encodes `exp://<host>/api/device/:id/manifest`, a **public** route (`manifest.ts`) that answers with an
-     Expo Updates manifest. State lives in the `device_builds` row and is pushed to the browser by
-     `status-stream`. The manifest is a development one pointing at the project's own Metro behind this server
-     (`GET /api/device/:id/metro/*`, Fast Refresh over `/hot`), so edits show on the phone within a second
-     without reopening (see §3's "The phone runs a live preview"); the S3 build is the fallback.
-   - **Local lane (dev only, 404 in production).** `lib/device/lane.ts` runs one Metro process on port 8081 for
-     one project at a time (`GET/POST/DELETE /api/projects/:id/device`, or `backend/scripts/device-preview.ts`
-     from a terminal); the phone must be on the same network.
+3. **Real device preview** — the QR code (`GET /api/projects/:id/device-preview`) encodes
+   `exp://<host>/api/device/:id/manifest`, a **public** route (`manifest.ts`) whose Expo Updates manifest loads the
+   shared phone runtime; the runtime then fetches the project's compiled modules, and edits reach an open phone over
+   its `/live` socket (see §3's "The phone runs every project on one shared runtime"). No shared Wi-Fi needed.
 
    *Note*: `shared/app-project/scaffold.ts` is the shared source for `babel.config.js`,
-   `metro.config.js`, and `.gitignore`, consumed by both the local device preview lane
-   and the standalone project exports (ZIP download and GitHub push).
+   `metro.config.js`, and `.gitignore`, consumed by the Expo exports (the Tendril app's home screen, the parity
+   scripts) and the standalone project exports (ZIP download and GitHub push).
 
 ---
 
@@ -724,6 +706,11 @@ writing a plain Expo app would:
   `package.json` by default (`lib/app-project/templates.ts` `packageJson()`), since local state
   always needs it.
 
+**Added npm packages.** Beyond `ALLOWED_PACKAGES`, a project can add npm packages (`AppDoc.packages`, exact versions). They are installed once into a shared cache
+(`.device/_pkgs`, `--ignore-scripts`, no shell), checked by the same gates through `paths` into that cache, pre-bundled with esbuild for the web preview, the render checks
+and the phone (`_packages/<spec>.js`, which the phone runtime serves for the bare import), and kept in `package.json` by `pruneProject` for as long as a file imports them. A package with
+native code can't run in any preview app: such an app has no phone preview, but its store build installs the package. See `docs/codebase-walkthrough.md` section 15b.
+
 **Relations, uniqueness, derived values, queries.** A data-model field can be `type: "relation"` (`to`: the
 collection whose record id it holds; `onDelete`: `cascade`, `setNull` (default) or `restrict`). In the database
 that is a real foreign key (added `NOT VALID`, so rows from before it existed can't block it; every new write
@@ -850,9 +837,9 @@ flowchart TD
     User -->|"refetch invalidated query"| BuildsDB
 ```
 
-Build, web-deploy and device-build status is **pushed, not polled**. `db/sql/status-notify.sql`
+Build and web-deploy status is **pushed, not polled**. `db/sql/status-notify.sql`
 installs `AFTER INSERT OR UPDATE` triggers on `builds`, `web_deployments`, `web_deploy_runs`
-and `device_builds` that `pg_notify` the table and project id (never row data). One backend
+that `pg_notify` the table and project id (never row data). One backend
 `LISTEN` connection fans these out to open `status-stream` SSE connections; the browser then
 invalidates the matching React Query key and refetches through the normal authenticated GET.
 `LISTEN` needs a session-pinned connection, so the listener uses `DIRECT_URL` (a
@@ -948,8 +935,8 @@ mechanisms create tables, split by `drizzle.config.ts` `tablesFilter`:
   `provider_connections` / `app_backends` (backend-connect feature, secrets encrypted via `lib/crypto/secret-box.ts`),
   `builds` / `project_app_identities` / `expo_connections` / `web_deployments` / `web_deploy_runs`
   (Publish / EAS builds and web hosting: partial unique index `builds_one_active_per_target`, the
-  current-state deployment row plus its run history, encrypted Expo credentials), and `device_builds`
-  (one row per project's phone-preview build: platform, status, built version, error).
+  current-state deployment row plus its run history, encrypted Expo credentials). (`device_builds`, the per-project
+  phone build, was dropped by migration 0026 once the phone runtime replaced it.)
 - **Hand-applied SQL** (`backend/db/sql/*.sql`, applied by `npm run db:sql` → `backend/scripts/migrate-sql.mjs`,
   every file idempotent, so it is safe to run on every deploy):
 
@@ -982,7 +969,7 @@ mechanisms create tables, split by `drizzle.config.ts` `tablesFilter`:
   empty database, but `drizzle.config.ts` `tablesFilter` leaves them out of `drizzle-kit generate`,
   so a future change to either table needs hand-written SQL in `db/sql/` (as the two `projects`
   column files above did), not `npm run db:generate`.
-- **Retention.** Finished `agent_runs` rows are pruned after two days (`KEEP_FINISHED_S` in `run-store.ts`; their `agent_events` go with them by `on delete cascade`), which is why per-run cost views group `llm_usage` by `run_id` instead.
+- **Retention.** Finished `agent_runs` rows are pruned after two days by an hourly sweep across all projects (`pruneFinishedRuns`, started by `agent/dispatcher.ts`; `KEEP_FINISHED_S` in `run-store.ts`; their `agent_events` go with them by `on delete cascade`), which is why per-run cost views group `llm_usage` by `run_id` instead.
 
 ---
 
@@ -1005,11 +992,12 @@ Three separate image paths, easy to confuse:
      **final ImageKit URL immediately** (`/appforge/generated/<job id>.jpg?tr=w-800,q-80`), though no file exists there
      yet, and a row goes into `image_jobs` (at most 40 per build). The build carries on. A worker started from
      `index.ts` (`services/image-jobs/worker.ts`: polls every 5 s, 3 jobs at once, `for update skip locked` claims with a
-     3-minute lease, so a restart resumes) generates the image with Cloudflare Workers AI (`imagekit/generate.ts`,
-     FLUX.1 schnell), uploads it to exactly that path (`uniqueFileName: false`), adds it to `image_library`
+     3-minute lease, so a restart resumes) generates the image (`imagekit/generate.ts` `generateImage`: Cloudflare
+     Workers AI and the AI gateway, each the other's fallback), uploads it to exactly that path (`uniqueFileName: false`), adds it to `image_library`
      (`image-library/save.ts`) so the next app matches it for free, and marks the job done. A failure is retried twice
      (30 s, 2 min) and then marked `failed`; the daily free allowance running out holds the jobs until 00:01 UTC
-     without using an attempt. Portraits are never generated (a miss shows initials), and without Cloudflare and ImageKit
+     without using an attempt. Whatever the reason, a job still pending 30 minutes after it was queued is marked
+     `failed` ("timed out"), checked on every poll. Portraits are never generated (a miss shows initials), and without Cloudflare and ImageKit
      credentials nothing is queued, so a miss stays blank as before.
    - **The app copes with the file not existing yet.** The URL is baked into the app's data (local stores and
      backends copy it), so it never changes; instead the kit's `Photo`, `MediaCard` and `Hero` (`app-project/kit-media.ts`)
@@ -1026,7 +1014,7 @@ Three separate image paths, easy to confuse:
    array of `{ file, category, description?, tags? }`; there is no npm script for it, despite the usage line in its header). It
    uploads each photo to ImageKit under `/appforge/library/<category>` and inserts the rows.
 2. **Canvas image editor (user action).** The element editor's image section calls `/api/imagekit/generate`
-   (an AI image from a prompt and optional style preset, rendered by Cloudflare Workers AI, or pollinations.ai without it, and re-hosted on ImageKit),
+   (an AI image from a prompt and optional style preset, rendered by the image providers below, or pollinations.ai without them, and re-hosted on ImageKit),
    `/api/imagekit/transform` (computes an ImageKit URL for "remove background", "upscale", "blur" and the like, from
    plain language or structured options, with no upload) and `/api/imagekit/upload` (the user's own file). The chosen URL
    is saved as an `imageSrc` canvas edit, i.e. a codemod on the element with no model call, then verified and
@@ -1034,8 +1022,12 @@ Three separate image paths, easy to confuse:
 3. **Assets the creator attaches to the first prompt** are not images for the app's UI by default: they go to
    object storage (`projects.assets`), are signed for the chat, and are served by `/api/app-files/:projectId/*`.
 
-ImageKit credentials are `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT`; Cloudflare Workers AI needs
-`CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_WORKERS_AI_TOKEN` (10,000 free neurons a day, about 170 images). Without a private
+ImageKit credentials are `IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT`. Image generation has two
+providers behind `generateImage`: Cloudflare Workers AI (`CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_WORKERS_AI_TOKEN`, 10,000 free
+neurons a day, about 170 images) and the AI gateway's `/images/generations` (the chat `AI_API_KEY` and `AI_BASE_URL`, model
+`IMAGE_MODEL`, default `recraft/recraft-v4.1-flash-v2`, which returns WebP that ImageKit serves as JPEG; Meta's image models are geo-blocked from India). Production tries
+the gateway first and falls back to Cloudflare's free allowance; every other environment tries Cloudflare first, so local
+testing doesn't spend gateway credits. Without a private
 key, uploads return a simulated URL and generation returns the pollinations URL directly, so a fresh checkout still works.
 
 ---
@@ -1048,8 +1040,11 @@ key, uploads return a simulated URL and generation returns the pollinations URL 
 - **`backend/scripts/seed-image-library.ts`** — bulk imports a manifest of curated photos into
   ImageKit (`/appforge/library/<category>`) and Postgres `image_library`, idempotent on re-runs
   (`curate-and-seed.ts` and `build-authentic-catalog.ts` build the catalog it reads).
-- **`backend/scripts/device-preview.ts`** / **`backend/src/services/device/**`** — local Metro lane CLI for
-  real-device preview; `npm run device:deps` (`device-deps.ts`) installs the shared Expo dependency set it needs.
+- **`backend/scripts/device-deps.ts`** (`npm run device:deps`) installs the shared Expo dependency set, and
+  **`backend/scripts/device-runtime.ts`** (`npm run device:runtime`) builds the phone runtime from it; run both on
+  deploy when the dependency set changes.
+- **`backend/scripts/run-flows.ts`** (`node --env-file=.env --import tsx scripts/run-flows.ts <app.json> [flows.json]`) — plays user flows (`AppPlan.flows`) on a saved eval app in the preview browser through `services/verify/flows.ts`, with no model calls, and prints each flow's pass or the failing step with what was on the screen.
+- **`backend/scripts/verify-load.ts`** (`node --env-file=.env --import tsx scripts/verify-load.ts [projects] [screens]`) — verify throughput under load with no model calls: replays the newest `eval/runs` apps through the real gates as several projects building at once, and prints checks per minute, latency p50/p90 and a rough memory figure. Run it with different `VERIFY_CONCURRENCY` values before changing the default or the server size.
 - **`backend/scripts/eval-responsive.ts`** (`npm --workspace=backend run eval:responsive`) — free responsive baseline: opens every screen of the
   `eval/fixtures` apps and the last 10 saved `eval/runs/apps-*` in Chromium at each phone profile and counts overflow, clipped, under-bar, overlap and broken-word problems
   per profile (`measureResponsive` in `gates/responsive.ts`). `eval-apps` scoring also counts the static responsive layout rules per app
@@ -1057,7 +1052,9 @@ key, uploads return a simulated URL and generation returns the pollinations URL 
 - **`backend/scripts/eval.ts`**, **`eval-apps.ts`** (`npm --workspace=backend run eval:apps`) + **`backend/eval/**`** — evaluation harness that runs the agent
   against fixed project fixtures and measures first-pass vs. verified-and-committed
   success rate and time-to-verified (current baseline on the `notes` fixture: 42%
-  first-pass, 77% verified-and-committed, p50 21.1s).
+  first-pass, 77% verified-and-committed, p50 21.1s). `eval-apps` also plays each app's user flows on the
+  saved result (live runs and free `--replay`): a failing flow is a miss, the run prints "User flows passing",
+  and `eval/history.jsonl` records `flowsPassed`/`flowsTotal` per app (`--history` shows a flows % column).
 - **`backend/scripts/schema-diff.mjs`** (`npm run db:diff`) — read-only schema comparison of two
   Postgres databases, used before moving the platform database (see §9).
 - **`backend/vendor/type-bundle/`** — a pinned, isolated `node_modules` install the real `tsc`
@@ -1067,7 +1064,7 @@ key, uploads return a simulated URL and generation returns the pollinations URL 
 - **Step timing logs** (`backend/src/services/timing.ts`, `logTiming`) — one
   `[timing] <scope> <step> <ms>ms ...` line per measured step: every agent call
   (with tokens / time to first token), each verify attempt (model vs. per-gate time,
-  verify-lock wait), router / planning / generation / edit phases and run totals,
+  queue waits show inside each gate's time), router / planning / generation / edit phases and run totals,
   foundation / shell / per-screen build, version commit, device build, session lookup.
   `grep '\[timing\]'` the server log, or set `TIMING_LOG_FILE` to also append them
   to a file.
@@ -1081,8 +1078,7 @@ key, uploads return a simulated URL and generation returns the pollinations URL 
   bounded repair) exists to narrow what the model can break and to catch it
   deterministically when it does, rather than relying on prompt quality alone.
 - **Preview and "the real app" are the same code path.** There is no separate "demo
-  renderer" — the browser preview, the render gate, and (via export) the real Expo/
-  Metro build all run the same project files and the same `preview-runtime/` bundle
+  renderer" — the browser preview, the render gate, and the phone runtime all run the same project files and the same `preview-runtime/` bundle
   family. This is what makes the render gate meaningful.
 - **Look and feel is data, not prompt text.** A project's design language is either the
   built-in `DEFAULT_DESIGN_MD`, one of the ten presets in `shared/agent/design-presets/`, or the
@@ -1109,4 +1105,5 @@ Settings that are fine for local development but must change before real users a
 - **Custom SMTP for Supabase Auth (not done yet).** Supabase's built-in email sender allows only a few emails an hour, so confirmation emails, and with them sign-ups, would start failing at any real volume. Set up a sender such as Resend or Amazon SES (Authentication → SMTP Settings), with the sending domain's SPF/DKIM records, before turning "Confirm email" on in production.
 - **Sign-up limit across servers.** The 5-sign-ups-per-IP-per-hour limit (`controllers/auth.controller.ts`) is counted in one server's memory. With more than one backend instance, or a restart, the count is not shared; move it to Redis or the database if sign-up abuse shows up.
 - **Credit top-ups (built, untested against live Razorpay).** Packs are bought through Razorpay; `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` must be set on the server, and the webhook (`payment.captured`) pointed at `https://<api domain>/api/payments/webhook`. See `docs/codebase-walkthrough.md` §16b.
+- **AI photo charging (built 2026-12-24, untested live; revisit before paid launch).** Photos the AI gateway renders cost users a flat 1 credit each (`CREDITS_PER_IMAGE`; walkthrough §16b). One costs us about ₹0.65 (recraft-v4.1-flash-v2 at $0.007), so 1 credit (about ₹1) is roughly 1.5× cost against 4× for builds; the ledger keeps each entry's real `costInr` to compare. Open points: (1) a build can ask for up to 40 photos (`MAX_JOBS_PER_BUILD`), up to 40 credits on top of the build (about 15-30); decide whether the price, the cap or Cloudflare first in production should change; (2) the photo charge lands after the build, so a balance can go below zero (charges themselves are exact: each job records `paid`, `cost_inr` and `charged_at`, so a restart neither loses nor repeats one); (3) the cost we record is read from the gateway's `/models` list hourly; a photo whose price can't be read is still charged 1 credit, with no cost recorded.
 - **Email aliases.** `me+1@gmail.com` and `m.e@gmail.com` are separate accounts to Supabase but one inbox. A normalised email key with no free credits for a repeat would close this.

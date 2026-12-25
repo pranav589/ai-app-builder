@@ -7,6 +7,8 @@ import { getBrowser, openPhone } from "./gates/responsive"
 import { pathnameOf } from "./gates/render-host"
 
 const SETTLE_MS = 500
+// Photos come from the CDN when a shot is taken as seen: give them time to arrive and fade in.
+const PHOTO_SETTLE_MS = 2000
 const MAX_SHOTS = 3
 
 const INSTRUCTIONS = `You review screenshots of a phone app after someone asked to change how it looks.
@@ -18,17 +20,17 @@ A list continuing past the bottom edge or under the tab bar is scrolling, not cl
 let reviewer: Agent | null = null
 
 /** PNGs (base64) of up to a few screens as an iPhone draws them, or none when there is no browser: the review then simply doesn't happen. */
-export async function screenshotScreens(ws: Workspace, screens: string[]): Promise<string[]> {
+export async function screenshotScreens(ws: Workspace, screens: string[], { max = MAX_SHOTS, fonts = false } = {}): Promise<string[]> {
   const browser = await getBrowser()
   if (!browser) return []
   const profile = DEVICES.find((d) => d.id === "iphone-16") ?? DEVICES[0]
-  const phone = await openPhone(browser, ws, profile, false).catch(() => null)
+  const phone = await openPhone(browser, ws, profile, false, fonts).catch(() => null)
   if (!phone) return []
   try {
     const shots: string[] = []
-    for (const screen of screens.slice(0, MAX_SHOTS)) {
+    for (const screen of screens.slice(0, max)) {
       await phone.reset(pathnameOf(screen))
-      await phone.page.waitForTimeout(SETTLE_MS)
+      await phone.page.waitForTimeout(fonts ? PHOTO_SETTLE_MS : SETTLE_MS)
       shots.push((await phone.page.screenshot()).toString("base64"))
     }
     return shots
@@ -48,5 +50,41 @@ export async function reviewLook(request: string, shots: string[]): Promise<stri
     return /^FIX:/i.test(text) ? text.replace(/^FIX:\s*/i, "") : null
   } catch {
     return null
+  }
+}
+
+const DESIGN_INSTRUCTIONS = `You are a senior mobile product designer reviewing screenshots of a freshly built phone app, one image per screen, in the order listed. Report only problems from this list, each one concrete and visible in the image:
+- no focal point: nothing clearly leads, or two elements of the same size and weight compete
+- flat type: title, headings and body look almost the same size or weight
+- color misuse: the primary color floods a large area or sits on many elements at once, or a second saturated color appears
+- crowded or uneven spacing: items touching, sections not separated more than their items, content jammed against the screen edge
+- generic structure: a grid of identical icon + title + sentence cards, a card inside a card, a colored bar down the side of a card, emoji used as icons
+- broken: text cut off or overlapping, unreadable contrast, a control that looks wrong next to its neighbours
+Do not suggest extras, new features or taste preferences. A list running past the bottom edge is scrolling, not a problem. A gradient tile with an icon stands for a photo that is still loading, and is not a problem. Photo colors and sample data are not problems.
+Reply "OK" when no screen has a problem. Otherwise one line per screen with a problem, exactly: FIX <screen id>: <one or two sentences naming what is wrong and the concrete change>. At most three lines, worst first.`
+
+/** The "FIX <id>: ..." lines of a design review that name a known screen, worst first; empty when the review said OK or named nothing usable. */
+export function parseDesignVerdict(text: string, ids: string[]): { id: string; problem: string }[] {
+  const found: { id: string; problem: string }[] = []
+  for (const line of text.split("\n")) {
+    const m = /^FIX\s+([\w-]+)\s*:\s*(.+)$/i.exec(line.trim())
+    if (m && ids.includes(m[1]) && !found.some((f) => f.id === m[1])) found.push({ id: m[1], problem: m[2].trim() })
+  }
+  return found
+}
+
+let designReviewer: Agent | null = null
+
+/** What is visibly wrong with each of the freshly built screens (`shots[i]` is screen `screens[i]`), or nothing. A failure is not a verdict: the screens already passed their gates. */
+export async function reviewDesign(app: string, screens: { id: string; name: string; purpose: string }[], shots: string[]): Promise<{ id: string; problem: string }[]> {
+  if (!shots.length) return []
+  try {
+    designReviewer ??= new Agent({ name: "Design reviewer", model: getFastModel(), instructions: DESIGN_INSTRUCTIONS })
+    const listed = screens.slice(0, shots.length).map((s, i) => `${i + 1}. id "${s.id}": ${s.name}, ${s.purpose}`).join("\n")
+    const content = [{ type: "input_text", text: `App: ${app}\nScreens, in image order:\n${listed}` }, ...shots.map((p) => ({ type: "input_image", image: `data:image/png;base64,${p}` }))]
+    const out = await runAgent(designReviewer, [{ type: "message", role: "user", content }] as never)
+    return parseDesignVerdict(typeof out.finalOutput === "string" ? out.finalOutput : "", screens.map((s) => s.id))
+  } catch {
+    return []
   }
 }

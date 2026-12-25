@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm"
 import { db, projects } from "@/db"
 import { getLastMessageSender, getProjectForUser, getProjectStatusForUser, updateProjectTheme as dbUpdateTheme } from "../projects/projects.service"
-import { executeRun } from "./execute"
+import { wakeRunDispatcher } from "./dispatcher"
 import { parseElementRef } from "@app/shared/agent/element-context"
 import { saveMessage } from "./history"
 import { latestPlan, saveUserMessage, applyCanvasEdits as orchestratorCanvasEdits, repairFile } from "./orchestrator"
@@ -28,9 +28,8 @@ import { AgentConfigError } from "./config"
 import type { ElementEdit } from "@app/shared/preview/protocol"
 import { logTiming } from "../timing"
 import { withUsageContext } from "../usage/context"
-import { refreshDeviceBuild } from "../device/device.service"
+import { updatePhones } from "../device/device.service"
 import { syncBackendSchema } from "@/lib/app-backend/backend.service"
-import { touchLive } from "../device/hot"
 import { creditShortfall } from "../credits/credits.service"
 import { withUserLock } from "./user-lock"
 import { countFixAttempt, getDeviceErrorFix, markFixed, MAX_FIX_ATTEMPTS, noteFix, uncountFixAttempt } from "../device/errors"
@@ -155,9 +154,7 @@ export async function handleAgentAction(
     throw e
   }
 
-  // An edit on its way counts as use, so the project keeps its live phone preview while the agent works.
-  touchLive(projectId)
-  void executeRun(run.id).catch((e) => console.error("in-process agent run failed", run.id, e))
+  wakeRunDispatcher()
   logTiming(projectId, `agent request pre-run (action=${action})`, Date.now() - t0)
 
   const resp = await streamRun(run.id, { join: false, signal })
@@ -219,7 +216,7 @@ export async function handleCanvasEdits(
     await finishRun(lock.id, ok ? "succeeded" : "failed").catch((e) =>
       console.error("releasing canvas-edit lock failed", e)
     )
-    if (ok) refreshDeviceBuild(projectId)
+    if (ok) updatePhones(projectId)
   }
 }
 
@@ -232,7 +229,7 @@ export async function handleThemeSwitch(userId: string, projectId: string, theme
   if (!targetTheme) return { status: 404, body: { error: "That theme doesn't exist." } }
 
   await dbUpdateTheme(projectId, userId, themeId, targetTheme.colors.primary)
-  refreshDeviceBuild(projectId, { inPlace: true })
+  updatePhones(projectId)
   return { status: 200, body: { ok: true, themeId } }
 }
 
@@ -250,7 +247,7 @@ async function withRepairLock<T>(projectId: string, work: (runId: string) => Pro
     release()
     await finishRun(lock.id, ok ? "succeeded" : "failed").catch((e) => console.error("releasing repair lock failed", e))
     if (ok) {
-      refreshDeviceBuild(projectId)
+      updatePhones(projectId)
       void syncBackendSchema(projectId)
     }
   }

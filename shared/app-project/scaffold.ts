@@ -1,4 +1,5 @@
 import type { FileMap } from "@app/shared/verify/types"
+import { PACKAGE_FILES_DIR } from "./project"
 
 export const BABEL_CONFIG = `module.exports = function (api) {
   api.cache(true)
@@ -10,22 +11,21 @@ export const metroConfigGeneric = () => `const { getDefaultConfig } = require("e
 module.exports = getDefaultConfig(__dirname)
 `
 
-// DEVICE_ASSET_BASE is set only for the live preview's Metro (backend services/device/hot.ts): the phone
-// reaches that Metro through a path on the backend, and the plugin (device-assets.js, written next to the shared
-// install by the device export) makes asset URLs absolute so they keep that path.
-//
 // Every project bundles the same ~1,500 React Native and Expo files, so their compiled results are shared: a new
 // project's first bundle then only compiles its own code (7 s instead of 31 s, measured 2026-12-16). A few results
 // belong to one project, because they contain its path or URL: expo-router's route context (sharing it once served
 // another project's screens), the asset modules, worklets. Those always name the project id, so they are kept under a
-// key of its own. Nothing in the config may differ per project (the plugin's path included): it is part of every key.
+// key of its own. Nothing in the config may differ per project: it is part of every key.
+// Added npm packages are pre-bundled files in the project (PACKAGE_FILES_DIR), served for their bare import. Metro finds them
+// through this one resolver rather than a search path, so the config stays the same for every project.
 export const metroConfigForDevice = (projectId: string) => `const crypto = require("crypto")
+const fs = require("fs")
+const path = require("path")
 const { getDefaultConfig } = require("expo/metro-config")
 const projectId = ${JSON.stringify(projectId)}
-const assetBase = process.env.DEVICE_ASSET_BASE ?? ""
 const config = getDefaultConfig(__dirname)
-config.cacheVersion = assetBase ? "device-live" : "device-export"
-const ownKey = (key) => crypto.createHash("sha1").update(projectId + "|" + assetBase + "|").update(key).digest()
+config.cacheVersion = "device-export"
+const ownKey = (key) => crypto.createHash("sha1").update(projectId + "|").update(key).digest()
 const withoutMaps = (name, value) => (name === "map" || name === "functionMap" ? undefined : value)
 const isOwn = (result) => JSON.stringify(result, withoutMaps).includes(projectId)
 config.cacheStores = config.cacheStores.map((store) => ({
@@ -33,7 +33,17 @@ config.cacheStores = config.cacheStores.map((store) => ({
   set: (key, result) => store.set(isOwn(result) ? ownKey(key) : key, result),
   clear: () => store.clear(),
 }))
-if (assetBase) config.transformer.assetPlugins = [...(config.transformer.assetPlugins ?? []), require.resolve("../_deps/device-assets.js")]
+const resolveUpstream = config.resolver.resolveRequest
+const packagesDir = path.join(__dirname, ${JSON.stringify(PACKAGE_FILES_DIR)})
+config.resolver.resolveRequest = (context, moduleName, platform) => {
+  if (!moduleName.startsWith(".") && !path.isAbsolute(moduleName)) {
+    const filePath = path.join(packagesDir, moduleName + ".js")
+    // The guarded loader asks for the real package under its own name, which must not lead back to the loader.
+    const same = (a, b) => path.relative(a, b) === "" || a.toLowerCase() === b.toLowerCase()
+    if (!same(filePath, context.originModulePath) && fs.existsSync(filePath)) return { type: "sourceFile", filePath }
+  }
+  return (resolveUpstream ?? context.resolveRequest)(context, moduleName, platform)
+}
 module.exports = config
 `
 

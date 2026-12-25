@@ -6,6 +6,13 @@ vi.mock("../../services/current-user", async (orig) => ({
   getCurrentUser: vi.fn().mockResolvedValue({ id: "user_test_123", email: "test@example.com" }),
 }))
 
+const credits = vi.hoisted(() => ({ hasCredits: vi.fn(), chargeImage: vi.fn() }))
+vi.mock("../../services/credits/credits.service", async (orig) => ({
+  ...(await orig<typeof import("../../services/credits/credits.service")>()),
+  hasCredits: credits.hasCredits,
+  chargeImage: credits.chargeImage,
+}))
+
 const { app } = await import("../../index")
 
 const auth = { Authorization: "Bearer token" }
@@ -33,11 +40,22 @@ describe("ImageKit API", () => {
     expect(res.status).toBe(400)
   })
 
+  it("POST /api/imagekit/generate refuses a user with no credits left, before generating anything", async () => {
+    credits.hasCredits.mockResolvedValueOnce(false)
+    const res = await request(app).post("/api/imagekit/generate").set(auth).send({ prompt: "Cozy coffee cup" })
+    expect(res.status).toBe(402)
+    expect(res.body.outOfCredits).toBe(true)
+    expect(credits.chargeImage).not.toHaveBeenCalled()
+  })
+
   it("POST /api/imagekit/generate returns an ImageKit URL", async () => {
+    credits.hasCredits.mockResolvedValueOnce(true)
+    credits.chargeImage.mockResolvedValueOnce(0)
     const res = await request(app).post("/api/imagekit/generate").set(auth).send({ prompt: "Cozy coffee cup with foam art", style: "photo" })
     expect(res.status).toBe(200)
     expect(res.body.ok).toBe(true)
     expect(typeof res.body.imageUrl).toBe("string")
     expect(res.body.imageUrl.length).toBeGreaterThan(0)
+    expect(res.body.creditsUsed).toBe(0)
   }, 15000)
 })

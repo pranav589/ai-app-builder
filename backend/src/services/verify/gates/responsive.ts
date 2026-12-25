@@ -11,14 +11,20 @@
 
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
+import path from "node:path"
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core"
 
+import { previewFontCss, previewSystemFontCss } from "@app/shared/app-project/fonts"
 import { DEVICES, deviceMetrics, type DeviceProfile } from "@app/shared/preview/devices"
 import { BRIDGE_TAG, type FrameMessage, type HostMessage } from "@app/shared/preview/protocol"
 import type { Diagnostic, GateResult, Workspace } from "@app/shared/verify/types"
+import { getImageKitConfig } from "../../imagekit"
+import { withPackageModules } from "../../packages/packages.service"
 import { activeTheme, compileWorkspace, gateModel, handleHttp, handleRpc, makeSnapshot, pathnameOf, readsParams, sampleIds, screensToCheck, type Snapshot } from "./render-host"
 import { RUNTIME_JS_PATH } from "./render"
 import { MEASURE_SCRIPT } from "./responsive-measure"
+import { createLimiter } from "../../limiter"
+import { gateConcurrency } from "./concurrency"
 
 // Narrowest first, so a problem is reported at the smallest phone it shows on. There is no plain iPhone 16: the
 // large-text one is the same phone with the same insets and bigger text, so it finds everything the plain one would,
@@ -31,13 +37,16 @@ const PROFILES = [
 
 const PAGE_URL = "http://verify.invalid/"
 const PAGE_HTML = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><div id="root"></div></body></html>`
+// The same page with the icon font and the app's fonts, for a screenshot someone (or a model) looks at: layout checks don't need them, a picture does.
+const FONT_BASE = "http://verify.invalid/preview"
+const PAGE_HTML_WITH_FONTS = PAGE_HTML.replace("</head>", `<style>@font-face{font-family:Ionicons;src:url(${FONT_BASE}/Ionicons.ttf) format("truetype");font-display:block}${previewFontCss(`${FONT_BASE}/fonts`)}${previewSystemFontCss(`${FONT_BASE}/fonts`)}</style></head>`)
 const BUDGET_MS = Number(process.env.RESPONSIVE_BUDGET_MS) || 8000
 const READY_TIMEOUT_MS = 5000
 const SETTLE_MS = 150
 const MOUNT_TIMEOUT_MS = 3000
 const BASE_CACHE_SIZE = 30
 
-export type Issue = { code: "overflow" | "clipped" | "under_bar" | "overlap" | "broken_word"; text: string; other?: string | null; eid: string | null; amount: number; profile: string; screen: string }
+export type Issue = { code: "overflow" | "clipped" | "under_bar" | "overlap" | "broken_word" | "under_fab"; text: string; other?: string | null; eid: string | null; amount: number; profile: string; screen: string }
 
 /** Off in tests (they must not depend on a browser) and wherever RESPONSIVE_GATE=off. */
 export const responsiveEnabled = () => process.env.RESPONSIVE_GATE !== "off" && !(process.env.NODE_ENV === "test" && process.env.RESPONSIVE_GATE !== "on")
@@ -86,12 +95,15 @@ async function post(page: Page, msg: HostMessage) {
   await page.evaluate(`window.dispatchEvent(new MessageEvent("message", { data: ${JSON.stringify({ ...msg, __app: BRIDGE_TAG })}, source: window }))`).catch(() => {})
 }
 
-export type Phone = { page: Page; context: BrowserContext; snap: Snapshot; seed: Snapshot; reset: (route: string) => Promise<void> }
+/** An alert or action sheet the app raised, drawn by the host on a real preview; it waits until a button is chosen. */
+export type Dialog = { text: string[]; buttons: { text: string; cancel: boolean }[]; choose: (index: number) => void }
+export type Phone = { page: Page; context: BrowserContext; snap: Snapshot; seed: Snapshot; reset: (route: string) => Promise<void>; dialog: { open: Dialog | null }; visited: string[] }
 
 /** The preview bundle running the workspace's app in a fresh Chromium context sized like `profile`, ready for a route. Close `context` when done. */
-export async function openPhone(browser: Browser, ws: Workspace, profile: DeviceProfile, largeText: boolean): Promise<Phone> {
+/** asSeen: also load the icon font, the app's fonts and the app's photos (from the platform's own image CDN only), so a screenshot looks like the phone. */
+export async function openPhone(browser: Browser, ws: Workspace, profile: DeviceProfile, largeText: boolean, asSeen = false): Promise<Phone> {
   runtimeJs ??= readFileSync(RUNTIME_JS_PATH, "utf8")
-  const modules = compileWorkspace(ws)
+  const modules = compileWorkspace(await withPackageModules(ws))
   const theme = activeTheme(ws)
   const seed = makeSnapshot(ws)
   const model = gateModel(ws)
@@ -99,16 +111,34 @@ export async function openPhone(browser: Browser, ws: Workspace, profile: Device
   try {
     // Nothing leaves the page: a screen's remote photos simply stay empty, as in the render gate. The page itself is
     // served from a made-up address, since an init script only runs on a real navigation.
-    await context.route("**/*", (r) => (r.request().url() === PAGE_URL ? r.fulfill({ contentType: "text/html", body: PAGE_HTML }) : r.abort()))
+    const previewDir = path.dirname(RUNTIME_JS_PATH)
+    const photos = getImageKitConfig().urlEndpoint + "/"
+    await context.route("**/*", async (r) => {
+      const raw = r.request().url()
+      const url = new URL(raw)
+      if (raw === PAGE_URL) return r.fulfill({ contentType: "text/html", body: asSeen ? PAGE_HTML_WITH_FONTS : PAGE_HTML })
+      // Only the preview's own font files; a missing one is simply a missing font.
+      if (asSeen && url.hostname === "verify.invalid" && url.pathname.startsWith("/preview/")) return r.fulfill({ path: path.join(previewDir, url.pathname.slice("/preview/".length)) }).catch(() => r.abort())
+      // Photos are read from the platform's CDN only (GET, no body): a screen's code still can't reach anything else.
+      if (asSeen && r.request().method() === "GET" && raw.startsWith(photos)) return r.continue()
+      return r.abort()
+    })
     const page = await context.newPage()
     const snap: Snapshot = { collections: structuredClone(seed.collections), settings: { ...seed.settings }, user: seed.user }
     const pushData = () => post(page, { kind: "data", data: { collections: snap.collections, settings: snap.settings, user: snap.user, signedIn: !!snap.user } })
 
+    // Unanswered by the gates (the app just waits, as it would on a phone nobody touches); user flows answer it.
+    const dialog: Phone["dialog"] = { open: null }
+    // Every pathname the app shows, in order, so a user flow knows which screens it went through.
+    const visited: string[] = []
     let ready!: () => void
     const readyP = new Promise<void>((r) => (ready = r))
     await page.exposeFunction("__toHost", (m: FrameMessage) => {
       if (m.kind === "ready") return ready()
+      if (m.kind === "route") return void visited.push(m.pathname)
       if (m.kind !== "rpc") return
+      const answer = (result: unknown) => void post(page, { kind: "rpc-result", id: m.id, result })
+      if (m.method === "ui.alert" || m.method === "ui.actionSheet") return void (dialog.open = toDialog(m.method, m.args, answer))
       const run = m.method === "http" ? handleHttp(snap, model, m.args) : Promise.resolve().then(() => handleRpc(snap, m.method, m.args))
       run.then(
         (result) => {
@@ -120,7 +150,7 @@ export async function openPhone(browser: Browser, ws: Workspace, profile: Device
     })
     const cfg = { mode: "interactive", route: "/", platform: profile.platform, appName: "Verify", device: deviceMetrics(profile, largeText) }
     await page.addInitScript(
-      `window.__PREVIEW_CFG__ = ${JSON.stringify(cfg)}; window.addEventListener("message", (e) => { const m = e.data; if (m && m.__app === ${JSON.stringify(BRIDGE_TAG)} && (m.kind === "rpc" || m.kind === "ready")) window.__toHost(m) })`
+      `window.__PREVIEW_CFG__ = ${JSON.stringify(cfg)}; window.addEventListener("message", (e) => { const m = e.data; if (m && m.__app === ${JSON.stringify(BRIDGE_TAG)} && (m.kind === "rpc" || m.kind === "ready" || m.kind === "route")) window.__toHost(m) })`
     )
     await page.goto(PAGE_URL)
     await page.addScriptTag({ content: runtimeJs })
@@ -129,11 +159,27 @@ export async function openPhone(browser: Browser, ws: Workspace, profile: Device
     await post(page, { kind: "modules", modules, planned: [] })
     await post(page, { kind: "theme", theme, themes: [theme] })
     await pushData()
-    return { page, context, snap, seed, reset: async (route) => { await post(page, { kind: "reset", route }); await page.waitForSelector('[data-testid="pv-screen-body"]', { timeout: MOUNT_TIMEOUT_MS }).catch(() => {}) } }
+    const reset = async (route: string) => {
+      dialog.open = null
+      visited.length = 0
+      await post(page, { kind: "reset", route })
+      await page.waitForSelector('[data-testid="pv-screen-body"]', { timeout: MOUNT_TIMEOUT_MS }).catch(() => {})
+    }
+    return { page, context, snap, seed, dialog, visited, reset }
   } catch (e) {
     await context.close().catch(() => {})
     throw e
   }
+}
+
+function toDialog(method: string, args: Record<string, unknown>, answer: (index: number) => void): Dialog {
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? [v] : [])
+  if (method === "ui.alert") {
+    const buttons = (args.buttons as { text: string; style: string }[]).map((b) => ({ text: b.text, cancel: b.style === "cancel" }))
+    return { text: [...str(args.title), ...str(args.message)], buttons, choose: answer }
+  }
+  const options = (args.options as string[] | undefined) ?? []
+  return { text: [...str(args.title), ...str(args.message)], buttons: options.map((text, i) => ({ text, cancel: i === args.cancelButtonIndex })), choose: answer }
 }
 
 async function audit(browser: Browser, ws: Workspace, changed: string[] | undefined, deadline: number): Promise<{ issues: Issue[]; skipped: boolean }> {
@@ -184,6 +230,7 @@ const describe = (i: Issue): string => {
   if (i.code === "overflow") return `On a ${i.profile}, ${what} runs ${i.amount}pt past the edge of the screen. Size it from useLayout() or let it shrink (flex: 1, flexShrink: 1, numberOfLines) instead of a fixed width.`
   if (i.code === "clipped") return `On a ${i.profile}, ${what} is cut off by ${i.amount}pt: its box is too small for the text. Give the box room (minHeight and padding, not a fixed height) or limit the text with numberOfLines.`
   if (i.code === "overlap") return `On a ${i.profile}, ${what} is ${i.amount}% hidden behind "${i.other ?? "another box"}". Lay the two out one after the other in a column (gap or margin, not a negative margin or absolute position), and do not show the same title twice.`
+  if (i.code === "under_fab") return `On a ${i.profile}, ${what} is ${i.amount}% under the floating action button, so a tap there hits the button instead. When rows carry their own control on the right (a check, a toggle, a Settle button), drop the fab and put the add action in the header as an IconButton, or move the row's control to its left side.`
   if (i.code === "broken_word") return `On a ${i.profile}, the word "${i.text}" breaks across two lines: its box is too narrow. Give it more width (stack the items, let the row wrap, or use flex: 1 with minWidth) or shrink the text with adjustsFontSizeToFit.`
   return `On a ${i.profile}, ${what} sits ${i.amount}pt inside the status bar or home indicator area. Screen and ListScreen clear the safe areas; put it inside one, or add the inset from useSafeAreaInsets().`
 }
@@ -194,12 +241,12 @@ export async function measureResponsive(ws: Workspace): Promise<{ issues: Issue[
   return browser ? audit(browser, ws, undefined, Date.now() + 10 * 60_000) : null
 }
 
-let lock: Promise<unknown> = Promise.resolve()
+// Each check opens its own browser context in the one shared browser, so several can run at once. User flows share
+// these slots, so a build's flows and other projects' checks never open more pages than the box was sized for.
+export const phoneSlot = createLimiter(gateConcurrency())
 
 export function responsiveGate(ws: Workspace, changed?: string[], _key?: string, base?: Workspace): Promise<GateResult> {
-  const next = lock.then(() => check(ws, changed, base))
-  lock = next.catch(() => {})
-  return next
+  return phoneSlot(() => check(ws, changed, base))
 }
 
 async function check(ws: Workspace, changed: string[] | undefined, base: Workspace | undefined): Promise<GateResult> {

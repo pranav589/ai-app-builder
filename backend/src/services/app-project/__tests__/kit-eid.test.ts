@@ -79,8 +79,9 @@ describe("canvas inspector eid through a @/kit component", () => {
       // Only Text renders here; Sucrase reads named imports lazily, so the animated components' imports can be empty.
       "react-native-reanimated": {},
       "@/motion": {},
-      // The kit re-exports these; Text renders without touching either.
+      // The kit re-exports these; Text renders without touching any of them.
       "./media": {},
+      "./signature": {},
       "./style": style,
       "./tokens": loadModule(TOKENS_PATH, TOKENS_SOURCE, { "./style": style, react: React, "react-native": RNW, "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }, "expo-font": { isLoaded: () => true }, "@/fonts": { FONT_FACES: {}, FONT_FAMILY: { heading: null, body: null } }, "@/theme": theme.exports }),
     })

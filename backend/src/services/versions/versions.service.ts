@@ -7,7 +7,7 @@ import { getSnapshot, listSnapshots, restoreSnapshot } from "./store";
 import { diffWorkspaces } from "./diff";
 import { workspaceFromDoc } from "../verify/workspace";
 import { activeRun } from "../agent/run-store";
-import { refreshDeviceBuild } from "../device/device.service";
+import { updatePhones } from "../device/device.service";
 
 export class VersionNotFoundError extends Error {
   status = 404;
@@ -98,7 +98,7 @@ export async function restoreProjectVersion(
 
   // The restored version may have other collections or access rules than the database.
   await syncBackendSchema(projectId);
-  refreshDeviceBuild(projectId);
+  updatePhones(projectId);
 
   return { version: result.version };
 }
@@ -160,6 +160,6 @@ export async function undoChange(
     .where(eq(messages.id, messageId));
   // An undone access rule must be undone in the database too.
   await syncBackendSchema(projectId);
-  refreshDeviceBuild(projectId);
+  updatePhones(projectId);
   return { version: result.version };
 }
