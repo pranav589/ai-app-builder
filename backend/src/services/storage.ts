@@ -71,7 +71,9 @@ export async function getRelease(key: string): Promise<Buffer | null> {
     const out = await releases.s3.send(new GetObjectCommand({ Bucket: releases.Bucket, Key: key }));
     return Buffer.from(await out.Body!.transformToByteArray());
   } catch (err) {
-    if ((err as { name?: string }).name === "NoSuchKey") return null;
+    // S3-compatible stores differ on a missing key: NoSuchKey, NotFound, or only a 404 status.
+    const { name, $metadata } = err as { name?: string; $metadata?: { httpStatusCode?: number } };
+    if (name === "NoSuchKey" || name === "NotFound" || $metadata?.httpStatusCode === 404) return null;
     throw err;
   }
 }
