@@ -1,13 +1,14 @@
-// Drops optional capability packages (and their app.json plugins) that
-// nothing in the project actually imports. Every generated app's
-// package.json/app.json starts from the same fixed template
-// (lib/app-project/templates.ts packageJson/appJson), which lists every
-// capability an app could ever need -- camera, location, biometrics,
-// notifications, etc. Most apps use only a few of these, so left unpruned
-// every export ships permissions and native modules it never calls.
+// Keeps package.json and app.json in step with what the project actually imports, in both directions.
+// Every generated app's package.json/app.json starts from the same fixed template
+// (lib/app-project/templates.ts), which lists every capability an app could ever
+// need -- camera, location, biometrics, notifications, etc. Most apps use only a
+// few of these, so left unpruned every export ships permissions and native modules
+// it never calls. A later edit can start using one that was pruned earlier, so
+// whatever is used and missing is put back.
 //
-// The animation module (@/animation) and its Lottie packages are optional the same way, but are
-// decided by an import of the module rather than of the package, since the module itself imports them.
+// Platform modules that are optional (@/animation, @/notifications) are decided by
+// an import of the module rather than of its packages, since the module itself
+// imports them: an unused module's file is dropped along with its packages.
 //
 // Scoped to the packages that are purely opt-in from AI-written screen code.
 // The rest of the template (reanimated, worklets, gesture-handler,
@@ -20,38 +21,63 @@
 // false negative that breaks the build, so they're left alone.
 
 import { ANIMATION_MODULE, ANIMATION_PACKAGES, ANIMATION_PATH } from "@app/shared/animation/catalog"
+import { NOTIFICATIONS_MODULE, NOTIFICATIONS_PATH, PUSH_MODULE, PUSH_PATH } from "./notifications"
 import { importsOf, isCodeFile, type ProjectFiles } from "./project"
 
-/** Packages generated screens opt into individually, each tied to one capability. */
-const OPTIONAL_PACKAGES: Record<string, { plugin?: string }> = {
-  "expo-symbols": {},
-  "expo-glass-effect": {},
-  "expo-linear-gradient": {},
-  "expo-blur": {},
-  "expo-image": {},
-  "expo-haptics": {},
-  "expo-image-picker": { plugin: "expo-image-picker" },
-  "expo-location": { plugin: "expo-location" },
-  "expo-local-authentication": { plugin: "expo-local-authentication" },
-  "expo-notifications": { plugin: "expo-notifications" },
-  "expo-clipboard": {},
-  "expo-sharing": {},
+/**
+ * Packages generated screens opt into individually, each tied to one capability. `version` is what a new use adds.
+ * `needsTendrilApp`: doesn't (fully) work in Expo Go, so a phone preview opens in the Tendril app, which has every
+ * package and plugin here built in. Adding or updating a native one means a new Tendril app (services/device/tendril-app.ts).
+ */
+const OPTIONAL_PACKAGES: Record<string, { version?: string; plugin?: string; needsTendrilApp?: boolean }> = {
+  // Versions from Expo SDK 58's bundledNativeModules.json.
+  "expo-symbols": { version: "~58.0.5" },
+  "expo-glass-effect": { version: "~58.0.5" },
+  "expo-linear-gradient": { version: "~58.0.4" },
+  "expo-blur": { version: "~58.0.6" },
+  "expo-image": { version: "~58.0.18" },
+  "expo-haptics": { version: "~58.0.8" },
+  "expo-image-picker": { version: "~58.0.10", plugin: "expo-image-picker" },
+  "expo-location": { version: "~58.0.22", plugin: "expo-location" },
+  "expo-local-authentication": { version: "~58.0.3", plugin: "expo-local-authentication" },
+  "expo-notifications": { version: "~58.1.9", plugin: "expo-notifications" },
+  // Playing on in the background needs a service Expo Go doesn't have.
+  "expo-audio": { version: "~58.0.12", plugin: "expo-audio", needsTendrilApp: true },
+  "expo-clipboard": { version: "~58.0.4" },
+  "expo-sharing": { version: "~58.0.23" },
   // A font package is required only by the app's generated fonts module (fonts/index.ts), so only the chosen pairing's survive.
-  "@expo-google-fonts/inter": {},
-  "@expo-google-fonts/plus-jakarta-sans": {},
-  "@expo-google-fonts/manrope": {},
-  "@expo-google-fonts/fraunces": {},
-  "@expo-google-fonts/space-grotesk": {},
-  "@expo-google-fonts/nunito": {},
-  "@expo-google-fonts/playfair-display": {},
-  "@expo-google-fonts/oswald": {},
+  "@expo-google-fonts/inter": { version: "^0.4.2" },
+  "@expo-google-fonts/plus-jakarta-sans": { version: "^0.4.2" },
+  "@expo-google-fonts/manrope": { version: "^0.4.3" },
+  "@expo-google-fonts/fraunces": { version: "^0.4.1" },
+  "@expo-google-fonts/space-grotesk": { version: "^0.4.1" },
+  "@expo-google-fonts/nunito": { version: "^0.4.2" },
+  "@expo-google-fonts/playfair-display": { version: "^0.4.2" },
+  "@expo-google-fonts/oswald": { version: "^0.4.2" },
+  "lottie-react-native": { version: ANIMATION_PACKAGES["lottie-react-native"] },
+  "@lottiefiles/dotlottie-react": { version: ANIMATION_PACKAGES["@lottiefiles/dotlottie-react"] },
   // Added to the stored project only once a backend is connected (with its
   // client, agent/backend-conversion.ts), and not needed again once a
-  // disconnect converts every screen back off them.
+  // disconnect converts every screen back off them. No version: only dropped here.
   axios: {},
   "@tanstack/react-query": {},
   "@supabase/supabase-js": {},
 }
+
+/** The optional packages a new project's package.json starts with. */
+export const OPTIONAL_PACKAGE_VERSIONS: Record<string, string> = Object.fromEntries(
+  Object.entries(OPTIONAL_PACKAGES).flatMap(([name, { version }]) => (version ? [[name, version]] : []))
+)
+
+/** The build plugins of every optional package. */
+export const OPTIONAL_PLUGINS = Object.values(OPTIONAL_PACKAGES).flatMap(({ plugin }) => (plugin ? [plugin] : []))
+
+/** Platform modules that ship only when app code imports them. */
+const OPTIONAL_MODULES = [
+  { module: ANIMATION_MODULE, path: ANIMATION_PATH, packages: Object.keys(ANIMATION_PACKAGES) },
+  { module: NOTIFICATIONS_MODULE, path: NOTIFICATIONS_PATH, packages: ["expo-notifications"] },
+  { module: PUSH_MODULE, path: PUSH_PATH, packages: ["expo-notifications"] },
+]
 
 function packageRoot(spec: string): string {
   const parts = spec.split("/")
@@ -77,16 +103,23 @@ export function usedPackageRoots(files: ProjectFiles): Set<string> {
   return out
 }
 
+/** Whether an Android phone must open the app in the Tendril app instead of Expo Go. */
+export function needsTendrilApp(files: ProjectFiles): boolean {
+  // Expo Go has expo-notifications, but on Android it can't receive a push.
+  return usesModule(files, PUSH_MODULE) || [...usedPackageRoots(files)].some((name) => OPTIONAL_PACKAGES[name]?.needsTendrilApp)
+}
+
 type PackageJsonShape = { dependencies?: Record<string, string>; [key: string]: unknown }
 
-/** True when app code (not the animation module itself) imports "@/animation". */
-function usesAnimation(files: ProjectFiles): boolean {
+/** True when app code (not the module itself) imports `module`. */
+function usesModule(files: ProjectFiles, module: string): boolean {
+  const own = module.slice("@/".length) + "/"
   return Object.entries(files).some(
-    ([path, code]) => isCodeFile(path) && !path.startsWith("animation/") && importsOf(code).some((spec) => spec === ANIMATION_MODULE || spec.startsWith(ANIMATION_MODULE + "/"))
+    ([path, code]) => isCodeFile(path) && !path.startsWith(own) && importsOf(code).some((spec) => spec === module || spec.startsWith(module + "/"))
   )
 }
 
-function pruneDependencies(source: string, used: Set<string>, animation: boolean): string {
+function pruneDependencies(source: string, used: Set<string>): string {
   let pkg: PackageJsonShape
   try {
     pkg = JSON.parse(source) as PackageJsonShape
@@ -95,16 +128,16 @@ function pruneDependencies(source: string, used: Set<string>, animation: boolean
   }
   if (!pkg.dependencies) return source
   const dependencies = { ...pkg.dependencies }
-  for (const name of Object.keys(OPTIONAL_PACKAGES)) if (name in dependencies && !used.has(name)) delete dependencies[name]
-  // The animation packages go the other way too: a project built before the module existed has none until a screen first uses it.
-  for (const [name, version] of Object.entries(ANIMATION_PACKAGES)) {
-    if (!animation) delete dependencies[name]
-    else dependencies[name] ??= version
+  for (const [name, { version }] of Object.entries(OPTIONAL_PACKAGES)) {
+    if (!used.has(name)) delete dependencies[name]
+    else if (version) dependencies[name] ??= version
   }
   return JSON.stringify({ ...pkg, dependencies }, null, 2) + "\n"
 }
 
 type AppJsonShape = { expo?: { plugins?: unknown[]; [key: string]: unknown }; [key: string]: unknown }
+
+const pluginName = (p: unknown) => (typeof p === "string" ? p : Array.isArray(p) && typeof p[0] === "string" ? p[0] : undefined)
 
 function pruneAppJsonPlugins(source: string, used: Set<string>): string {
   let app: AppJsonShape
@@ -114,14 +147,16 @@ function pruneAppJsonPlugins(source: string, used: Set<string>): string {
     return source
   }
   if (!app.expo?.plugins) return source
-  const pluginToPackage = new Map(Object.entries(OPTIONAL_PACKAGES).filter(([, v]) => v.plugin).map(([pkg, v]) => [v.plugin as string, pkg]))
+  const pluginToPackage = new Map(Object.entries(OPTIONAL_PACKAGES).flatMap(([pkg, { plugin }]) => (plugin ? [[plugin, pkg]] : [])))
+  // A kept entry stays as it was, so options set on it ([name, options]) survive.
   const plugins = app.expo.plugins.filter((p) => {
-    const name = typeof p === "string" ? p : Array.isArray(p) ? p[0] : undefined
-    const pkg = typeof name === "string" ? pluginToPackage.get(name) : undefined
+    const pkg = pluginToPackage.get(pluginName(p) ?? "")
     return !pkg || used.has(pkg)
   })
-  if (plugins.length === app.expo.plugins.length) return source
-  return JSON.stringify({ ...app, expo: { ...app.expo, plugins } }, null, 2) + "\n"
+  const present = new Set(plugins.map(pluginName))
+  const missing = [...pluginToPackage].filter(([plugin, pkg]) => used.has(pkg) && !present.has(plugin)).map(([plugin]) => plugin)
+  if (!missing.length && plugins.length === app.expo.plugins.length) return source
+  return JSON.stringify({ ...app, expo: { ...app.expo, plugins: [...plugins, ...missing] } }, null, 2) + "\n"
 }
 
 /**
@@ -132,11 +167,20 @@ function pruneAppJsonPlugins(source: string, used: Set<string>): string {
  * `files` stays just the subset holding package.json/app.json.
  */
 export function pruneProject(files: ProjectFiles, usage: ProjectFiles = files): ProjectFiles {
-  const used = usedPackageRoots(usage)
-  const animation = usesAnimation(usage)
   const out = { ...files }
-  if (!animation) delete out[ANIMATION_PATH]
-  if (out["package.json"]) out["package.json"] = pruneDependencies(out["package.json"], used, animation)
+  const imported = { ...usage }
+  const modulePackages: string[] = []
+  for (const m of OPTIONAL_MODULES) {
+    if (usesModule(usage, m.module)) modulePackages.push(...m.packages)
+    else {
+      // Gone before imports are collected, or the module's own would keep its packages.
+      delete out[m.path]
+      delete imported[m.path]
+    }
+  }
+  const used = usedPackageRoots(imported)
+  for (const name of modulePackages) used.add(name)
+  if (out["package.json"]) out["package.json"] = pruneDependencies(out["package.json"], used)
   if (out["app.json"]) out["app.json"] = pruneAppJsonPlugins(out["app.json"], used)
   return out
 }

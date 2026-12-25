@@ -3,6 +3,9 @@
 // offering a new provider starts with one entry here plus a server adapter in
 // backend/src/services/app-backend/<id>/.
 
+/** The client module of an app that talks to its Supabase project directly. */
+export const SUPABASE_MODULE = "@/lib/supabase"
+
 /** Every service a provider may offer; each provider picks its own subset. */
 export const BACKEND_SERVICE_INFO = {
   postgres: {

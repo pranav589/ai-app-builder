@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from "express"
 import type { StoreSettingsUpdate } from "@app/shared/api-types"
 import { getStoreSettings, saveStoreImage, updateStoreSettings, type StoreImageKind } from "../services/store/store-settings.service"
+import { sendTestPush } from "../services/store/test-push"
 
 export async function getSettings(req: Request, res: Response, next: NextFunction) {
   try {
@@ -22,6 +23,7 @@ export async function putSettings(req: Request, res: Response, next: NextFunctio
       supportUrl: optionalString(body.supportUrl),
       splashBackground: optionalString(body.splashBackground),
       bundleId: optionalString(body.bundleId),
+      googleServices: optionalString(body.googleServices),
       permissionText,
     }
     res.json(await updateStoreSettings(String(req.params.projectId), req.user!.id, input))
@@ -39,6 +41,15 @@ export const uploadImage = (kind: StoreImageKind) => async (req: Request, res: R
     }
     const { warning } = await saveStoreImage(String(req.params.projectId), kind, req.file.buffer)
     res.json({ settings: await getStoreSettings(String(req.params.projectId), req.user!.id), warning })
+  } catch (err) {
+    next(err)
+  }
+}
+
+/** POST .../store-settings/test-push: a push to the creator's phone running the published app. */
+export async function testPush(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await sendTestPush(String(req.params.projectId), req.user!.id))
   } catch (err) {
     next(err)
   }

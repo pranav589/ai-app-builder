@@ -93,6 +93,8 @@ type Handlers = {
   inspect?: (enabled: boolean) => void
   deselect?: () => void
   selectParent?: () => void
+  openNotification?: (id: string) => void
+  permissionsChanged?: () => void
   applyEdit?: (edit: Extract<HostMessage, { kind: "apply-edit" }>["edit"]) => void
 }
 export const handlers: Handlers = {}
@@ -134,6 +136,12 @@ window.addEventListener("message", (e) => {
       break
     case "select-parent":
       handlers.selectParent?.()
+      break
+    case "open-notification":
+      handlers.openNotification?.(m.id)
+      break
+    case "permissions-changed":
+      handlers.permissionsChanged?.()
       break
   }
 })

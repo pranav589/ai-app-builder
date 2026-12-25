@@ -19,11 +19,26 @@ export const DEVICE_ERRORS = "device-errors.js"
 // `extra.deviceLive` ({url, build}) comes from the manifest (manifest.ts). Without it (a Metro lane,
 // or a manifest from before this existed) the entry is just the app's normal entry.
 export const liveEntrySource = `import Constants from "expo-constants"
-import { Alert, AppState, DevSettings, Dimensions, PixelRatio, Platform } from "react-native"
+import { isRunningInExpoGo, registerRootComponent, requireOptionalNativeModule } from "expo"
+import { createElement } from "react"
+import { Alert, AppState, DevSettings, Dimensions, PixelRatio, Platform, Text, View } from "react-native"
 import { initialWindowMetrics } from "react-native-safe-area-context"
 // First, so the handlers are in place before the app's own code runs.
 import "./${DEVICE_ERRORS}"
-import "expo-router/entry"
+
+// Not Constants.executionEnvironment: Expo Go 58 says "bare", like the Tendril app.
+const inExpoGo = isRunningInExpoGo()
+const needed = Constants.expoConfig?.extra?.tendrilApp
+const tooOld = !inExpoGo && Number(requireOptionalNativeModule("ExpoApplication")?.nativeBuildVersion ?? 0) < needed
+
+// Required, not imported: an app whose native parts are missing here crashes as soon as its code loads.
+if (needed && (inExpoGo || tooOld)) {
+  const title = inExpoGo ? "This app needs the Tendril app" : "Update the Tendril app"
+  const body = (inExpoGo ? "It uses features Expo Go doesn't have." : "This app uses features your Tendril app doesn't have yet.") + " Scan the QR code in your project with your phone's camera, then tap Get the Tendril app."
+  registerRootComponent(() =>
+    createElement(View, { style: { flex: 1, justifyContent: "center", padding: 32, gap: 12, backgroundColor: "#ffffff" } }, createElement(Text, { style: { fontSize: 22, fontWeight: "600", color: "#1c1c1c" } }, title), createElement(Text, { style: { fontSize: 16, lineHeight: 24, color: "#5f5e5b" } }, body))
+  )
+} else require("expo-router/entry")
 
 const live = Constants.expoConfig?.extra?.deviceLive
 // The newest build this app contains or has already announced. Sent on every connect, so the server can answer with one
@@ -44,7 +59,7 @@ function onBuild(msg) {
   const done = () => {
     telling = false
   }
-  Alert.alert("Update ready", "Your latest changes are ready. Close this app and open it again from Expo Go to see them.", [{ text: "OK", onPress: done }], { cancelable: true, onDismiss: done })
+  Alert.alert("Update ready", "Your latest changes are ready. Close this app and open it again from " + (inExpoGo ? "Expo Go" : "the Tendril app") + " to see them.", [{ text: "OK", onPress: done }], { cancelable: true, onDismiss: done })
 }
 
 // Tells the platform which phone this is, so the workspace can offer to preview as it.

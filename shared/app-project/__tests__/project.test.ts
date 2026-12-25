@@ -19,6 +19,14 @@ describe("autoImport", () => {
     expect(out).toContain(`import { useState } from "react"`)
   })
 
+  it("drops an appended import that a later edit added again", () => {
+    const code = `import { useRouter } from "expo-router";\nimport { View } from "react-native";\nimport { createStyles } from "@/theme";; import { View } from "react-native"\nexport default function A() {\n  return <View />\n}`
+    const out = autoImport(code)
+    expect(out.match(/import \{ View \}/g)).toHaveLength(1)
+    expect(out.split("\n")).toHaveLength(code.split("\n").length)
+    expect(out).toContain(`import { createStyles } from "@/theme";`)
+  })
+
   it("does nothing when everything used is already imported or declared", () => {
     const code = `import { useState } from "react"\nexport default function Home() {\n  const [n] = useState(0)\n  return null\n}`
     expect(autoImport(code)).toBe(code)

@@ -9,6 +9,7 @@ import { previewFontCss, previewSystemFontCss } from "@app/shared/app-project/fo
 import { compileForPreview, projectExports, type ProjectFiles } from "@app/shared/app-project/project"
 import { defaultDevice, deviceMetrics } from "@app/shared/preview/devices"
 import { BackendError, createBackend, type AppBackend } from "@/lib/backend"
+import { forgetPermissions } from "./preview-permissions"
 import {
   BRIDGE_TAG,
   type ElementEdit,
@@ -45,6 +46,7 @@ export type FrameHandlers = {
 type Entry = { handlers: React.RefObject<FrameHandlers>; mode: PreviewMode }
 
 type RuntimeContextValue = {
+  appId: string
   theme: AppTheme | null
   register: (win: Window, handlers: React.RefObject<FrameHandlers>, mode: PreviewMode) => () => void
   post: (win: Window, msg: HostMessage) => void
@@ -420,9 +422,12 @@ export function AppRuntimeProvider({
     }
   }, [])
 
-  const resetData = React.useCallback(() => backend.reset(), [backend])
+  const resetData = React.useCallback(() => {
+    forgetPermissions(appId)
+    return backend.reset()
+  }, [backend, appId])
 
-  const value = React.useMemo<RuntimeContextValue>(() => ({ theme, register, post, latest, resetData }), [theme, register, post, resetData])
+  const value = React.useMemo<RuntimeContextValue>(() => ({ appId, theme, register, post, latest, resetData }), [appId, theme, register, post, resetData])
   return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>
 }
 
@@ -465,6 +470,8 @@ export function RuntimeFrame({
   deselectKey,
   selectParentKey,
   resetKey,
+  tappedNotification,
+  permissionsKey,
   className,
   style,
 }: {
@@ -485,6 +492,10 @@ export function RuntimeFrame({
   selectParentKey?: unknown
   /** Changing it sends the app back to `route` without reloading. */
   resetKey?: unknown
+  /** A new object each time the person taps a notification banner. */
+  tappedNotification?: { id: string } | null
+  /** Changing it tells the app its permissions changed outside it. */
+  permissionsKey?: number
   className?: string
   style?: React.CSSProperties
 }) {
@@ -543,6 +554,16 @@ export function RuntimeFrame({
     const win = ref.current?.contentWindow
     if (win) post(win, { kind: "select-parent" })
   }, [selectParentKey, post])
+
+  React.useEffect(() => {
+    const win = ref.current?.contentWindow
+    if (win && tappedNotification) post(win, { kind: "open-notification", id: tappedNotification.id })
+  }, [tappedNotification, post])
+
+  React.useEffect(() => {
+    const win = ref.current?.contentWindow
+    if (win && permissionsKey) post(win, { kind: "permissions-changed" })
+  }, [permissionsKey, post])
 
   return (
     <iframe

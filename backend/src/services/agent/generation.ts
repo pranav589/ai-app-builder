@@ -18,6 +18,7 @@ import { appClientFor } from "@/lib/app-backend/clients"
 import { withDependencies } from "@/lib/app-project/api-client"
 import { compileManifest } from "@app/shared/manifest/compile"
 import { syncManifest } from "@app/shared/manifest/migrate"
+import { withFittedNotify } from "@app/shared/manifest/push"
 import { coderAdapter } from "@/lib/verify/coder"
 import { MAX_REPAIRS, runChange, type ModelAdapter } from "@/lib/verify/run"
 import { verifiedNewScreenPrompt } from "@/lib/verify/prompts"
@@ -76,9 +77,11 @@ async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart,
  * current), and `seeded`: the same model once a second call has written the
  * full seed records. Screens only need the schema to start writing, so they
  * don't wait for the seeds. Never fails: a broken schema answer falls back to
- * an empty data model, a broken seeds answer to the one example record each.
+ * an empty data model, a broken seeds answer to the one example record each. A
+ * fallback is stored without a hash, so the next build asks again instead of
+ * keeping it (a gateway outage or an empty AI wallet must not stick).
  */
-async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null): Promise<{ data: DataModel; motion?: MotionLevel; seeded: Promise<DataModel> }> {
+export async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null): Promise<{ data: DataModel; motion?: MotionLevel; seeded: Promise<DataModel> }> {
   const dHash = dataHash(plan)
   let data: DataModel
   let motion: MotionLevel | undefined
@@ -86,8 +89,9 @@ async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: st
     data = doc.data
   } else {
     const parsed = await foundationCall(run, plan, "schema", designDoc, doc.data)
-    const fresh = parsed?.data ? withAccountFeaturesIfSignIn(plan, normalizeDataModel(parsed.data, dHash)) : emptyDataModel(dHash)
-    data = doc.data ? mergeDataModels(doc.data, fresh, dHash) : fresh
+    const hash = parsed?.data ? dHash : ""
+    const fresh = parsed?.data ? withAccountFeaturesIfSignIn(plan, normalizeDataModel(parsed.data, hash)) : emptyDataModel(hash)
+    data = doc.data ? mergeDataModels(doc.data, fresh, hash) : fresh
     motion = parsed?.motion ? asMotionLevel(parsed.motion) : undefined
   }
   // Collections still on a single example record (just written, or left so
@@ -102,15 +106,15 @@ async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: st
 /**
  * The theme package. Kept when the design is unchanged (a plan tweak that
  * doesn't touch the design keeps the creator's chosen theme). Never fails:
- * falls back to themes derived from the plan.
+ * falls back to themes derived from the plan, without a hash (see buildData).
  */
-async function buildThemes(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null): Promise<ThemePackage> {
+export async function buildThemes(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null): Promise<ThemePackage> {
   const tHash = themeHash(plan)
   if (doc.themes?.hash === tHash && doc.themes.themes.length) return doc.themes
   const parsed = await foundationCall(run, plan, "themes", designDoc)
   const list = parsed?.themes ? normalizeThemes(parsed.themes, plan) : fallbackThemes(plan)
   const keep = doc.themes?.activeId
-  return { themes: list, activeId: list.some((t) => t.id === keep) ? keep! : list[0].id, hash: tHash, motion: parsed?.motion ? asMotionLevel(parsed.motion) : undefined }
+  return { themes: list, activeId: list.some((t) => t.id === keep) ? keep! : list[0].id, hash: parsed?.themes ? tHash : "", motion: parsed?.motion ? asMotionLevel(parsed.motion) : undefined }
 }
 
 /**
@@ -506,6 +510,8 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   }
   let platform = platformFor(themes)
   const manifest = syncManifest({ ...doc, data }, plan)
+  // The app's database sends pushes from the data model, the root layout opens them from the manifest: same taps.
+  data = withFittedNotify(data, manifest.screens)
   // The data layer (a hook per collection, with a store behind it until a backend is connected) is written from the
   // data model, so every screen below is told the same hooks. A new app gets all of them; an app that has some gets
   // the missing ones; an older app that reads its stores directly keeps doing so.
@@ -529,7 +535,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // every screen's verdict waits for them (the render gate runs screens
   // against the seed data), so no screen is ever checked against examples only.
   const seedsLanded = seeded.then((full) => {
-    data = full
+    data = withFittedNotify(full, manifest.screens)
     platform = platformFor(themes)
     files = { ...platform, ...shellFiles, ...generated, ...sideFiles }
     run.emit({ type: "foundation", themes, data })

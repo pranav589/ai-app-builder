@@ -14,6 +14,8 @@ import { z } from "zod"
 
 import { ICONS } from "@app/shared/app-project/icons"
 import { ALLOWED_PACKAGES } from "@app/shared/app-project/project"
+import { MAX_NOTIFY, notifyRuleProblems } from "@app/shared/app-runtime/notify-rule"
+import { reminderRuleProblems } from "@app/shared/app-runtime/reminder-rule"
 import type { Diagnostic, JsonPatchOp } from "@app/shared/verify/types"
 
 const SCREEN_ID = /^[a-z][a-z0-9-]*$/
@@ -54,6 +56,36 @@ const accessSetting = z.union([
   z.object({ read: accessRule, create: accessRule, update: accessRule, delete: accessRule }).strict(),
 ])
 
+const fieldName = z.string().max(40)
+const reminderRule = z
+  .object({
+    time: fieldName.optional(),
+    days: fieldName.optional(),
+    date: fieldName.optional(),
+    minutesBefore: z.union([z.number().int().min(0), fieldName]).optional(),
+    on: fieldName.optional(),
+    skip: fieldName.optional(),
+    title: z.string().max(80).optional(),
+    body: z.string().max(160).optional(),
+    opens: screenId.optional(),
+  })
+  .strict()
+
+const notifyRule = z
+  .object({
+    on: z.enum(["create", "update"]),
+    to: z.array(z.string().max(130)).min(1).max(2),
+    when: z
+      .object({ field: fieldName.optional(), becomes: z.union([z.string().max(60), z.number(), z.boolean()]).optional(), mutual: z.literal(true).optional() })
+      .strict()
+      .optional(),
+    title: z.string().min(1).max(80),
+    body: z.string().max(160).optional(),
+    opens: screenId.optional(),
+    openId: fieldName.optional(),
+  })
+  .strict()
+
 export const manifestCollectionSchema = z
   .object({
     label: z.string().min(1).max(40),
@@ -62,6 +94,8 @@ export const manifestCollectionSchema = z
     access: accessSetting.optional(),
     unique: z.array(z.array(z.string()).min(1).max(3)).max(4).optional(),
     derived: z.record(z.string(), derivedField).optional(),
+    reminder: reminderRule.optional(),
+    notify: z.array(notifyRule).max(MAX_NOTIFY).optional(),
   })
   .strict()
 
@@ -120,6 +154,12 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
   if (m.navigation.tabs.length === 1) out.push(issue("/navigation/tabs", "tab_count", "Use 0 or 2-5 tabs, not 1."))
 
   for (const [name, c] of Object.entries(m.collections)) {
+    if (c.reminder) {
+      const at = `/collections/${name}/reminder`
+      for (const problem of reminderRuleProblems(c.reminder, Object.entries(c.fields).map(([f, d]) => ({ name: f, type: d.type })))) out.push(issue(at, "reminder_rule", problem))
+      const { opens } = c.reminder
+      if (opens && !m.screens[opens]) out.push(issue(at, "reminder_screen", `"opens" names the screen "${opens}", which does not exist. Screens: ${screenIds.join(", ") || "none"}.`))
+    }
     for (const f of Object.keys(c.fields)) {
       if (f === "id" || f === "createdAt" || f === "updatedAt" || f === "ownerId") out.push(issue(`/collections/${name}/fields/${f}`, "reserved_field", `"${f}" is added automatically; remove it from the manifest.`))
     }
@@ -129,8 +169,28 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
       }
     })
   }
-  out.push(...relationIssues(m))
+  out.push(...relationIssues(m), ...notifyIssues(m))
   return { manifest: out.length ? undefined : m, diagnostics: out }
+}
+
+/** Notify rules: recipients, conditions and texts must resolve, and a tap must open a screen with the id it expects. */
+function notifyIssues(m: AppManifest): Diagnostic[] {
+  const all = Object.entries(m.collections).map(([name, c]) => ({ name, access: c.access, fields: Object.entries(c.fields).map(([f, d]) => ({ name: f, ...d })) }))
+  return all.flatMap((c) =>
+    (m.collections[c.name].notify ?? []).flatMap((rule, i) => {
+      const at = `/collections/${c.name}/notify/${i}`
+      const out = notifyRuleProblems(rule, c, all).map((problem) => issue(at, "notify_rule", problem))
+      if (!rule.opens) return out
+      const screen = m.screens[rule.opens]
+      const params = Object.entries(screen?.params ?? {})
+      const about = rule.openId && rule.openId !== "id" ? c.fields.find((f) => f.name === rule.openId)?.to : c.name
+      if (!screen) out.push(issue(at, "notify_screen", `"opens" names the screen "${rule.opens}", which does not exist. Screens: ${Object.keys(m.screens).join(", ") || "none"}.`))
+      else if (params.length && (params.length > 1 || params[0][0] !== "id" || params[0][1] !== "string")) out.push(issue(at, "notify_screen", `"opens" must name a screen that takes no params or only a string "id"; "${rule.opens}" takes more.`))
+      else if (params.length && screen.collection && about && screen.collection !== about)
+        out.push(issue(at, "notify_screen", `"${rule.opens}" shows a "${screen.collection}" record, but it would be given the id of a "${about}" one. Set "openId" to the relation field that points at "${screen.collection}".`))
+      return out
+    })
+  )
 }
 
 /** Relations, unique sets and derived fields: every reference must resolve, with messages the AI can act on. */

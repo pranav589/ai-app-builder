@@ -558,6 +558,8 @@ export const projectStoreSettings = pgTable("project_store_settings", {
   ascAppId: text("asc_app_id"),
   /** Keyed by permission id from shared/app-project/store-readiness.ts. */
   permissionText: jsonb("permission_text").$type<Record<string, string>>().notNull().default({}),
+  /** The creator's google-services.json, for push on Android. Not a secret: every installed app carries it. */
+  googleServices: text("google_services"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

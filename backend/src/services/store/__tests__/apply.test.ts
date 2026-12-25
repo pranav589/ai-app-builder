@@ -5,7 +5,7 @@ import { applyStoreSettings, type StoreAppConfig } from "../apply"
 const base = JSON.stringify({
   expo: { name: "Notes", slug: "notes", plugins: ["expo-router", "expo-image-picker", ["expo-location", { isAndroidBackgroundLocationEnabled: false }]] },
 })
-const none: StoreAppConfig = { displayName: null, hasIcon: false, hasSplash: false, splashBackground: null, permissionText: {} }
+const none: StoreAppConfig = { displayName: null, hasIcon: false, hasSplash: false, splashBackground: null, permissionText: {}, hasGoogleServices: false }
 const expoOf = (json: string) => JSON.parse(json).expo
 
 describe("applyStoreSettings", () => {
@@ -34,6 +34,11 @@ describe("applyStoreSettings", () => {
     const withSplash = JSON.stringify({ expo: { plugins: [["expo-splash-screen", { backgroundColor: "#000000" }]] } })
     const expo = expoOf(applyStoreSettings(withSplash, { ...none, hasSplash: true, splashBackground: "#1A1A2E" }))
     expect(expo.plugins).toEqual([["expo-splash-screen", { image: "./assets/store/splash.png", backgroundColor: "#1A1A2E" }]])
+  })
+
+  it("points Android at the exported google-services.json, keeping the other android settings", () => {
+    const withAndroid = JSON.stringify({ expo: { android: { package: "com.asha.photos" } } })
+    expect(expoOf(applyStoreSettings(withAndroid, { ...none, hasGoogleServices: true })).android).toEqual({ package: "com.asha.photos", googleServicesFile: "./google-services.json" })
   })
 
   it("leaves app.json alone when it isn't valid JSON", () => {

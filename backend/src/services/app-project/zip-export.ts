@@ -1,11 +1,13 @@
 import JSZip from "jszip"
 import type { FileMap } from "@app/shared/verify/types"
 import { readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
+import { withCurrentPlatform } from "@/lib/agent/verify-glue"
 import { workspaceFromDoc } from "@/lib/verify/workspace"
 import { readmeFile, scaffoldFiles } from "@app/shared/app-project/scaffold"
 import { withBackend, type WithBackend } from "./with-backend"
 import { getProvider } from "@/lib/app-backend/registry"
 import { TENDRIL_META_PATH, tendrilMetaFile } from "./tendril-meta"
+import { notificationConfig } from "./notification-config"
 import { storeExportFiles } from "../store/store-settings.service"
 
 /** Files that aren't text (app icon, splash image), by path. Kept apart from FileMap, which is text everywhere else. */
@@ -35,8 +37,10 @@ export function assertProjectBuilt(previewScreens: unknown) {
  * README that explains both.
  */
 export async function buildExportFileMap(projectId: string, projectName: string, doc: AppDoc, opts: { selfHost?: boolean } = {}): Promise<ExportBundle> {
-  const { files } = workspaceFromDoc(doc)
-  assertAppBuilt(files)
+  const stored = workspaceFromDoc(doc)
+  assertAppBuilt(stored.files)
+  // Without this a fix to a platform file would only reach the app after its next edit.
+  const { files } = withCurrentPlatform(stored)
   const backend = await withBackend(projectId, files)
   const extra = opts.selfHost ? backendExport(backend, doc) : null
   const exported: FileMap = { ...backend.files, ...scaffoldFiles(null), "README.md": readmeFile(projectName, extra?.readme ?? "") }
@@ -45,7 +49,9 @@ export async function buildExportFileMap(projectId: string, projectName: string,
   if (meta) exported[TENDRIL_META_PATH] = meta
   const store = await storeExportFiles(projectId, exported["app.json"] ?? "")
   if (exported["app.json"]) exported["app.json"] = store.appJson
-  const binaries = store.binaries
+  const notifications = notificationConfig(exported, doc.themes)
+  if (notifications.appJson) exported["app.json"] = notifications.appJson
+  const binaries = { ...store.binaries, ...notifications.binaries }
   if (!extra) return { files: exported, binaries }
   const tsconfig = excludeFromTsconfig(exported["tsconfig.json"])
   return { files: { ...exported, ...extra.files, ...(tsconfig ? { "tsconfig.json": tsconfig } : {}) }, binaries }

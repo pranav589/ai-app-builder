@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import { supabaseProvider } from "@/lib/app-backend/supabase"
 import { buildExportFileMap, excludeFromTsconfig, zipFileMap } from "../zip-export"
+import { PLATFORM_KIT_FILES } from "../platform-kits"
 import { withBackend } from "../with-backend"
 
 vi.mock("../with-backend", () => ({ withBackend: vi.fn() }))
@@ -38,6 +39,12 @@ describe("zip-export", () => {
     expect(result["README.md"]).toContain("# My Cool App")
     expect(result["README.md"]).not.toContain("Supabase")
     expect(Object.keys(result).some((p) => p.startsWith("server/"))).toBe(false)
+  })
+
+  it("ships the current platform files, not the copies stored at the app's last edit", async () => {
+    vi.mocked(withBackend).mockImplementation(async (_id, files) => notConnected(files))
+    const { files: result } = await buildExportFileMap("p1", "My Cool App", docOf({ "app/index.tsx": "x", "kit/index.tsx": "old" }))
+    expect(result["kit/index.tsx"]).toBe(PLATFORM_KIT_FILES["kit/index.tsx"])
   })
 
   it("a connected app's ZIP/GitHub export also gets the self-host server, env templates and README steps", async () => {

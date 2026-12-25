@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "836186861902",
+    "project_id": "tendril-9d173",
+    "storage_bucket": "tendril-9d173.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:836186861902:android:d396e30f15932df358ae1f",
+        "android_client_info": {
+          "package_name": "com.tendril.preview.trial"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAyev5iWMHHS6tDALH55w9c-OvprAPov1A"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:836186861902:android:3d4d71072d10a0f858ae1f",
+        "android_client_info": {
+          "package_name": "in.co.tendril.preview"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAyev5iWMHHS6tDALH55w9c-OvprAPov1A"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

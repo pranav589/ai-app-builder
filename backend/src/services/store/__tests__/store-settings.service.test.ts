@@ -92,6 +92,13 @@ describe("storeExportFiles", () => {
     expect(JSON.parse(out.appJson).expo.icon).toBe("./assets/store/icon.png")
   })
 
+  it("ships the Firebase file and points Android at it", async () => {
+    m.row = { iconKey: null, splashKey: null, displayName: null, splashBackground: null, permissionText: {}, googleServices: '{"project_info":{}}' }
+    const out = await storeExportFiles("p1", appJson)
+    expect(out.binaries["google-services.json"]?.toString()).toBe('{"project_info":{}}')
+    expect(JSON.parse(out.appJson).expo.android.googleServicesFile).toBe("./google-services.json")
+  })
+
   it("leaves out an image storage can't return, and doesn't point app.json at it", async () => {
     m.row = { iconKey: "store/p1/icon.png", splashKey: null, displayName: null, splashBackground: null, permissionText: {} }
     m.getObjectBuffer.mockRejectedValueOnce(new Error("NoSuchKey"))

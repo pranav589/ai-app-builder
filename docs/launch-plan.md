@@ -24,7 +24,7 @@ Legend: ✅ have, 🟡 partial, ❌ missing.
 | 11 | Lock-in / ownership | ✅ | ZIP export, GitHub push/pull/import, self-host export with real source, `.tendril/project.json` round trip | Import of arbitrary Expo Router repos (future). "Your code stays yours after you stop paying" is not stated anywhere |
 | 12 | Support / billing trust | ❌ | Nothing. The home page footer's Privacy and Terms links point to `#` (`frontend/app/page.tsx:53-54`) | A working support address, a billing-dispute path, real Terms/Privacy/Refund pages. Cheap but needed before taking money |
 | 12b | (Ours, not in the research) Operating Tendril with paying users | ❌ | `console.error` only; no error tracking or structured logs in backend/frontend `package.json` | Error tracking for Tendril itself, an AI-spend alert, confirmed Supabase DB backups. Without these, a broken build or a cost spike is found by users first |
-| 13 | Payments, push, maps, camera, AI APIs inside generated apps | ❌ | `expo-notifications`, `expo-image-picker`, `expo-location` are allowed packages | Router/prompt tell users push, camera, payments, maps "can't be done yet". No token storage/sender, no RevenueCat/Stripe pattern, no map package, no AI API for generated apps |
+| 13 | Payments, push, maps, camera, AI APIs inside generated apps | ❌ | Local reminders built (`@/notifications`), not yet tested on a phone; `expo-image-picker`, `expo-location` are allowed packages | Router/prompt tell users push, camera, payments, maps "can't be done yet". No token storage/sender, no RevenueCat/Stripe pattern, no map package, no AI API for generated apps |
 | 14 | Automated testing / regression | ❌ | Render gate (mount, blank-screen, loop detection, button clicks) is a smoke test only | No saved user flows, no Maestro/Detox, no screenshot diffs, no "test my app" button |
 | 15 | Post-launch: crash monitoring, health | ❌ | Version history, OTA | Crash reports from published apps, analytics for creators |
 | 16 | Competition from Cursor/Copilot | n/a | Strategy question, not a feature | Position around reliability + shipping, not generation speed |
@@ -186,7 +186,22 @@ Goal: marketing proof against credit-burn and "vibe-coded apps leak data". Pain 
 
 ### Phase L4: Generated-app power (≈4–6 weeks, order by user demand) — v1.3+
 From roadmap Phase C; each is large and optional for launch. Pain #13.
-- L4.1 **Push notifications**: token storage + send service in `app-runtime`; remove "push notifications" from the router/prompt "can't do" list when it lands.
+- L4.1a **Reminders** (local notifications, no server): built on `feature/notifications`; needs a phone test in Expo Go and an APK.
+- L4.1b **Push notifications** (Android first): the Tendril app, which phones need to test push, is built on `feature/push-notifications` (2026-12-17); the rules (`notify` on a collection) and sending from the app's Supabase and registering the phone in the app are built (2026-12-18), tested live on 2026-12-18 (Supabase + Tendril app on a real phone: push arrives open, in the background and closed, and the tap opens the photo). The Firebase step in Publish (upload google-services.json, test push) is built (2026-12-18). On 2026-12-22 a published APK (Snapshelf, the creator's own Firebase project and Expo key) got the test push on a real phone. An Android emulator got nothing although Firebase accepted the push: it's a device problem, so test on a phone. The AI adds the rules itself (2026-12-18). Test round 2026-12-22 on real prompts: a photo app's like and comment pushes arrive and the tap opens the post (after fixes to rebuilt manifests, missing tap targets and which id a comments screen takes).
+  - **Pending: two-person apps (dating matches, chats), test section E skipped.** A generated dating app only works for one person:
+    - Nothing creates a signed-in person's own profile record, so Discover shows only sample people and "my profile" falls back to someone else's (`?? profiles[0]`).
+    - Every like shows "It's a match!", because swipes are private and the app can't see the other person's.
+    - Matches and messages are private, so each person sees only their own side of a chat. Access is only private / shared / open, with no "these two people".
+    - The match rule fires on a pass too: it needs `when: { field: "action", becomes: "like" }`.
+
+    Needed:
+    - One profile per account, made at sign-up.
+    - Records readable by the two people involved, with the match created by the database on a mutual like.
+    - AI rules and a check: never show another person's record as "mine", and match rules must check for a like.
+
+    Retest: section E (match push only on a mutual like, never on a pass). Do this before promoting dating or chat apps.
+
+  Original note: token storage + send service in `app-runtime`; remove "push notifications" from the router/prompt "can't do" list when it lands.
 - L4.2 **Payments pattern** (RevenueCat first for in-app purchase because Apple requires IAP for digital goods; Stripe only for physical goods/web).
 - L4.3 **Maps and camera** packages into `ALLOWED_PACKAGES` with type bundle, preview shims, permission texts, and policy-gate coverage. Check Expo Go compatibility per package.
 - L4.4 **Built-in AI/image APIs** for generated apps, metered through credits.

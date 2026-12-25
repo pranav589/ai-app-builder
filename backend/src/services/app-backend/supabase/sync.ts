@@ -6,7 +6,8 @@ import { modelSchemaHash } from "@app/shared/app-runtime/data-model"
 import type { AppEnv } from "../contract"
 import { effectiveFields, parentsFirst, seedIfEmpty, syncSchema as syncProxiedSchema } from "../postgres-data/data"
 import { withDirect } from "../postgres-data/pool"
-import { directTableName, schemaSql, storageSql } from "./schema-sql"
+import { schemaSql, storageSql } from "./schema-sql"
+import { directTableName } from "./table-names"
 
 /**
  * A direct app's tables, access rules and file bucket, then sample records in the tables just made: one its users have

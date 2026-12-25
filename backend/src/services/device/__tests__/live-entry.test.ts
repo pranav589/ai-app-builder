@@ -22,9 +22,12 @@ function load(extra: unknown = { deviceErrors: { url: "https://api.test/api/devi
 
 describe("the phone's entry, when a new build lands", () => {
   type FakeSocket = { url: string; onopen: () => void; onclose: () => void; onmessage: (e: { data: string }) => void; close: () => void; send: (data: string) => void }
-  function loadEntry(dev: boolean, deviceLive: object = { url: "ws://x/live", build: "b1" }) {
+  function loadEntry(dev: boolean, deviceLive: object = { url: "ws://x/live", build: "b1" }, { tendrilApp, expoGo = true, version = "1" }: { tendrilApp?: number; expoGo?: boolean; version?: string } = {}) {
     const sockets: FakeSocket[] = []
     const alert = vi.fn()
+    const require = vi.fn()
+    let screen: (() => unknown) | undefined
+    const createElement = (type: unknown, _props: unknown, ...children: unknown[]) => ({ type, children })
     let appState = (_: string) => {}
     const body = liveEntrySource.replace(/^import .*$/gm, "")
     const Socket = function (this: FakeSocket, url: string) {
@@ -36,8 +39,8 @@ describe("the phone's entry, when a new build lands", () => {
     const AppState = { addEventListener: (_: string, listener: typeof appState) => void (appState = listener) }
     const Dimensions = { get: () => ({ width: 411.4, height: 914 }) }
     const initialWindowMetrics = { insets: { top: 35.6, bottom: 24 } }
-    new Function("Constants", "Alert", "AppState", "DevSettings", "Dimensions", "PixelRatio", "Platform", "initialWindowMetrics", "WebSocket", "__DEV__", body)(
-      { expoConfig: { extra: { deviceLive } }, deviceName: "Pixel 8" },
+    new Function("Constants", "Alert", "AppState", "DevSettings", "Dimensions", "PixelRatio", "Platform", "initialWindowMetrics", "WebSocket", "__DEV__", "require", "isRunningInExpoGo", "requireOptionalNativeModule", "registerRootComponent", "createElement", "View", "Text", body)(
+      { expoConfig: { extra: { deviceLive, tendrilApp } }, deviceName: "Pixel 8" },
       { alert },
       AppState,
       { reload: vi.fn() },
@@ -46,11 +49,32 @@ describe("the phone's entry, when a new build lands", () => {
       { OS: "android", Version: 34 },
       initialWindowMetrics,
       Socket,
-      dev
+      dev,
+      require,
+      () => expoGo,
+      () => ({ nativeBuildVersion: version }),
+      (component: () => unknown) => void (screen = component),
+      createElement,
+      "View",
+      "Text"
     )
     const build = (id: string, live = false) => sockets.at(-1)!.onmessage({ data: JSON.stringify({ type: "build", id, live }) })
-    return { alert, build, sockets, appState: (s: string) => appState(s) }
+    return { alert, build, sockets, appState: (s: string) => appState(s), require, message: () => screen && JSON.stringify(screen()) }
   }
+
+  it("loads the app where it can run, and says which app to get where it would crash", () => {
+    for (const opts of [{}, { expoGo: false }, { tendrilApp: 2, expoGo: false, version: "2" }]) {
+      const { require, message } = loadEntry(true, undefined, opts)
+      expect(require).toHaveBeenCalledWith("expo-router/entry")
+      expect(message()).toBeUndefined()
+    }
+    const inExpoGo = loadEntry(true, undefined, { tendrilApp: 1 })
+    expect(inExpoGo.require).not.toHaveBeenCalled()
+    expect(inExpoGo.message()).toContain("This app needs the Tendril app")
+    const old = loadEntry(true, undefined, { tendrilApp: 2, expoGo: false })
+    expect(old.require).not.toHaveBeenCalled()
+    expect(old.message()).toContain("Update the Tendril app")
+  })
 
   it("a development app says so only once its project has no live preview to get edits from", () => {
     const { alert, build } = loadEntry(true)
@@ -169,6 +193,6 @@ describe("the device entry", () => {
   it("loads the error reporter before the app's own entry", () => {
     const reporter = liveEntrySource.indexOf(`import "./${DEVICE_ERRORS}"`)
     expect(reporter).toBeGreaterThan(-1)
-    expect(reporter).toBeLessThan(liveEntrySource.indexOf('import "expo-router/entry"'))
+    expect(reporter).toBeLessThan(liveEntrySource.indexOf('require("expo-router/entry")'))
   })
 })

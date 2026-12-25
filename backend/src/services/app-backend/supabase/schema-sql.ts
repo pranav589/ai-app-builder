@@ -3,6 +3,8 @@ import type { AccessRule, DataCollection, DataModel, DerivedField } from "@app/s
 import { hasAccounts } from "../../app-project/auth-layer"
 import { effectiveFields, parentsFirst, PG_TYPE, type EffectiveField } from "../postgres-data/data"
 import { MAX_UPLOAD, UPLOAD_TYPES } from "../uploads"
+import { pushSql } from "./push-sql"
+import { directTableName, limit, table } from "./table-names"
 
 // The schema of an app that talks to its Supabase project directly. Such an app holds only the publishable key, so
 // everything that protects its data is in this SQL: grants decide which columns a client may write, row level
@@ -13,13 +15,6 @@ import { MAX_UPLOAD, UPLOAD_TYPES } from "../uploads"
 export const BUCKET = "app-files"
 const ACTIONS = ["read", "create", "update", "delete"] as const
 
-/** The Postgres table a collection lives in. `prefix` is set for apps moved from the proxied layout, whose installed builds still use the old names. */
-export function directTableName(collection: string, prefix = "") {
-  return `${prefix}${collection.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`
-}
-
-const table = (collection: string, prefix: string) => `public."${directTableName(collection, prefix)}"`
-const limit = (name: string) => name.slice(0, 63)
 const ON_DELETE = { cascade: "cascade", setNull: "set null", restrict: "restrict" } as const
 
 /** Adds a constraint only when it isn't there yet (Postgres has no "add constraint if not exists"). */
@@ -138,11 +133,11 @@ begin
   return new;
 end $$;`
 
-/** The tables, keys, grants, policies and computed columns for an app's data model. */
+/** The tables, keys, grants, policies, computed columns and push notifications for an app's data model. */
 export function schemaSql(model: DataModel, prefix = ""): string {
   const collections = parentsFirst(model.collections)
   const derived = collections.flatMap((c) => Object.entries(c.derived ?? {}).flatMap(([name, d]) => derivedSql(c, name, d, model, prefix)))
-  return [TOUCH, ...collections.map((c) => tableSql(c, prefix)), ...derived, "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
+  return [TOUCH, ...collections.map((c) => tableSql(c, prefix)), ...derived, ...pushSql(model, prefix), "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
 }
 
 /**

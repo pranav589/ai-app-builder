@@ -10,7 +10,7 @@ import { BlurView } from "expo-blur"
 import { StatusBar } from "expo-status-bar"
 import {
   Avatar, AvatarStack, Badge, Button, Card, Chip, Divider, EmptyState, Glass, HScroll, Hero, Icon, IconButton, ListItem, MediaCard,
-  Photo, PriceTag, ProgressBar, Rating, Row, Screen, SearchField, Section, Stack, Stat, StatHero, StickyCTA, Text, TextField, Toggle, useTokens,
+  Photo, PriceTag, ProgressBar, Rating, Row, Screen, SearchField, Section, Stack, Stat, StatHero, StickyCTA, Text, TextField, TimeField, Toggle, useTokens,
 } from "@/kit"
 
 const PHOTO = "https://picsum.photos/seed/parity/800/600"
@@ -21,6 +21,7 @@ export default function ParityHome() {
   const [on, setOn] = React.useState(true)
   const [chip, setChip] = React.useState("All")
   const [query, setQuery] = React.useState("")
+  const [time, setTime] = React.useState("20:00")
 
   return (
     <Screen footer={<StickyCTA label="Reserve" onPress={() => {}} leading={<PriceTag amount={129} prefix="$" unit="night" />} />}>
@@ -68,6 +69,7 @@ export default function ParityHome() {
         <SearchField value={query} onChangeText={setQuery} placeholder="Search" />
         <TextField label="Name" value={name} onChangeText={setName} placeholder="Your name" />
         <Toggle label="Notifications" description="Remind me the day before" value={on} onValueChange={setOn} />
+        <TimeField label="Reminder time" value={time} onChange={setTime} />
         <ProgressBar value={0.6} />
         <Row gap="lg"><Stat label="Nights" value={4} /><Stat label="Total" value="$516" caption="incl. fees" size="lg" /></Row>
       </Section>

@@ -23,6 +23,7 @@
     "db:sql": "npm --workspace=backend run db:sql",
     "db:diff": "npm --workspace=backend run db:diff",
     "device:deps": "npm --workspace=backend run device:deps",
+    "tendril-app": "npm --workspace=backend run tendril-app --",
     "build:preview": "npm --workspace=frontend run build:preview",
     "watch:preview": "npm --workspace=frontend run watch:preview"
   },

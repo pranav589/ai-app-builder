@@ -285,6 +285,16 @@ export interface StoreSettingsView {
   bundleIdLocked: boolean
   /** The permissions this app asks for, so the dialog shows only those. */
   permissions: { id: string; label: string; hint: string }[]
+  /** Present when the app sends push notifications: its rules in plain words, and the Firebase setup Android needs. */
+  push: {
+    rules: string[]
+    /** The Android package the Firebase app must be registered with. */
+    packageName: string
+    /** From the uploaded google-services.json; null when none is uploaded. */
+    firebaseProject: string | null
+    /** Why the uploaded file doesn't fit the app (e.g. the bundle ID changed since). */
+    firebaseProblem: string | null
+  } | null
   readiness: { id: string; level: "error" | "warn"; message: string }[]
 }
 
@@ -296,6 +306,8 @@ export interface StoreSettingsUpdate {
   splashBackground?: string
   permissionText?: Record<string, string>
   bundleId?: string
+  /** The text of google-services.json; "" removes it. */
+  googleServices?: string
 }
 
 export type OtaUpdateStatus = "queued" | "dispatching" | "publishing" | "ready" | "failed"

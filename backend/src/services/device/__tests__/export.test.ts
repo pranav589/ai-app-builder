@@ -136,7 +136,7 @@ describe("syncExpoProject", () => {
     installSharedDeps()
     const { dir } = syncExpoProject("proj1", { "package.json": JSON.stringify({ main: "expo-router/entry" }) }, tmp)
     expect(JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).main).toBe("device-entry.js")
-    expect(fs.readFileSync(path.join(dir, "device-entry.js"), "utf8")).toContain(`import "expo-router/entry"`)
+    expect(fs.readFileSync(path.join(dir, "device-entry.js"), "utf8")).toContain(`require("expo-router/entry")`)
   })
 
   it("adds the error reporter to the phone preview's export", () => {
