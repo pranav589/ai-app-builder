@@ -183,6 +183,13 @@
       "when": 1798115529633,
       "tag": "0025_rich_sprite",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798183586772,
+      "tag": "0026_burly_the_hand",
+      "breakpoints": true
     }
   ]
 }

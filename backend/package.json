@@ -16,6 +16,7 @@
     "db:sql": "node --env-file=.env scripts/migrate-sql.mjs",
     "db:diff": "node scripts/schema-diff.mjs",
     "device:deps": "node --import tsx scripts/device-deps.ts",
+    "device:runtime": "node --import tsx scripts/device-runtime.ts",
     "tendril-app": "node --env-file=.env --import tsx scripts/tendril-app.ts",
     "probe-project": "node --env-file=.env --import tsx scripts/probe-project.ts",
     "eval:apps": "node --env-file=.env --import tsx scripts/eval-apps.ts",

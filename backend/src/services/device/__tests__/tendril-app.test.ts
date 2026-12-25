@@ -4,7 +4,7 @@ import { expect, it } from "vitest"
 
 import { packageJson } from "@/lib/app-project/templates"
 import { EXPO_GO_PACKAGES } from "@app/shared/app-project/native-catalog"
-import { liveEntrySource } from "../live-entry"
+import { tendrilAppSource } from "../live-entry"
 import { shellFiles } from "../tendril-shell"
 import { openPageHtml } from "../open-page"
 import { openInTendrilLink, TENDRIL_APP, tendrilAppConfig } from "../tendril-app"
@@ -36,7 +36,7 @@ it("opens the home screen on every start, from an address the build decides", ()
 it("the home screen is an Expo project of its own sources, which never goes back from itself", () => {
   const files = shellFiles()
   expect(Object.keys(files)).toEqual(expect.arrayContaining(["app/index.tsx", "app/scan.tsx", "app/settings.tsx", "lib/host.ts", "package.json", "app.json"]))
-  expect(liveEntrySource).toContain("tendril-shell")
+  expect(tendrilAppSource).toContain("tendril-shell")
 })
 
 it("pins the launcher to the version its patch is made for", () => {

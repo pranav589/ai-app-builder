@@ -176,21 +176,6 @@ export interface WebDeployRunRow {
   updatedAt: Date | string
 }
 
-export type DeviceBuildStatus = "building" | "ready" | "failed"
-
-export interface DeviceBuildRow {
-  id: string
-  projectId: string
-  status: DeviceBuildStatus
-  downloadUrl: string | null
-  manifestUrl: string | null
-  /** Phone types the starting live preview hasn't compiled yet: no QR for them until it has. */
-  preparing?: ("android" | "ios")[]
-  error: string | null
-  createdAt: Date | string
-  updatedAt: Date | string
-}
-
 export type PushStep = "resolving-repo" | "reading-branch" | "building-tree" | "committing" | "updating-branch"
 
 export interface WorkspaceResponse {

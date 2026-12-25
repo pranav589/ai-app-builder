@@ -10,7 +10,6 @@ alter table if exists public.app_backends enable row level security;
 alter table if exists public.app_snapshots enable row level security;
 alter table if exists public.builds enable row level security;
 alter table if exists public.credit_ledger enable row level security;
-alter table if exists public.device_builds enable row level security;
 alter table if exists public.device_errors enable row level security;
 alter table if exists public.expo_connections enable row level security;
 alter table if exists public.github_connections enable row level security;

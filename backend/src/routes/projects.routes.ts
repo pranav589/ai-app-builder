@@ -57,16 +57,10 @@ projectsRouter.delete("/:projectId/backend", requireUser, requireTrustedOriginJs
 projectsRouter.post("/:projectId/backend/data", requireUser, requireTrustedOriginJson, requireProjectOwner, backendController.postBackendData)
 
 // Device preview
-projectsRouter.get("/:projectId/device", requireUser, deviceController.getMetroLane)
-projectsRouter.post("/:projectId/device", requireUser, requireTrustedOrigin, deviceController.postMetroLane)
-projectsRouter.delete("/:projectId/device", requireUser, requireTrustedOrigin, deviceController.deleteMetroLane)
-projectsRouter.get("/:projectId/device-build", requireUser, deviceController.getDeviceBuild)
+projectsRouter.get("/:projectId/device-preview", requireUser, deviceController.getDevicePreview)
 projectsRouter.get("/:projectId/device-phone", requireUser, requireProjectOwner, deviceController.getDevicePhone)
 projectsRouter.get("/:projectId/device-errors", requireUser, requireProjectOwner, deviceController.getDeviceErrors)
 projectsRouter.delete("/:projectId/device-errors", requireUser, requireTrustedOrigin, requireProjectOwner, deviceController.deleteDeviceErrors)
-projectsRouter.post("/:projectId/device-build", requireUser, requireTrustedOrigin, deviceController.postDeviceBuild)
-projectsRouter.post("/:projectId/device-build/live", requireUser, requireTrustedOrigin, deviceController.postLivePreview)
-projectsRouter.delete("/:projectId/device-build", requireUser, requireTrustedOrigin, deviceController.deleteDeviceBuild)
 
 // Build / deploy status push (SSE)
 projectsRouter.get("/:projectId/status-stream", requireUser, requireProjectOwner, projectEventsController.streamProjectStatus)

@@ -1,6 +1,7 @@
-// Phase 10: exports a project's current files as a real, standalone Expo
-// SDK 58 project at .device/<projectId>/, so it can run through a real
-// Metro bundler and open on a real phone via Expo Go. This app's own
+// Exports a project's current files as a real, standalone Expo SDK 58 project
+// at .device/<projectId>/, for what still needs a real Metro build: the Tendril
+// app's home screen (tendril-shell.ts) and the parity scripts. A project's
+// phone preview doesn't: it runs on the shared runtime (runtime/). This app's own
 // projects are already real Expo Router projects (unlike the POC, which had
 // its own in-memory router), so the files need no remapping: every path in
 // `files` is already where a real Expo project expects it.
@@ -21,15 +22,13 @@ import { withDependencies } from "@/lib/app-project/api-client"
 import { packageJson } from "@/lib/app-project/templates"
 import { scaffoldFiles } from "@app/shared/app-project/scaffold"
 import type { FileMap } from "@app/shared/verify/types"
-import { assetPluginSource, DEVICE_ASSET_PLUGIN, DEVICE_ENTRY, DEVICE_ERRORS, errorReporterSource, liveEntrySource } from "./live-entry"
+import { DEVICE_ENTRY, DEVICE_ERRORS, deviceEntrySource, errorReporterSource } from "./live-entry"
 
 // The backend runs from backend/, but the exports and the shared Expo install live at the repo root (gitignored there).
 export const DEVICE_ROOT = path.resolve(process.cwd(), "..", ".device")
 /** Metro's transform cache, kept here (not in the OS temp dir) so a reboot or tmp cleanup doesn't make the next bundle re-transform React Native and Expo from scratch. */
 export const METRO_CACHE_DIR = path.join(DEVICE_ROOT, "_cache", "metro")
 export const SDK_DEPS_DIR = path.join(DEVICE_ROOT, "_deps", "sdk-58")
-/** scripts/device-preview.ts always starts Metro on this port, so the bundle gate and the QR dialog can both assume it without asking the running process. */
-export const METRO_PORT = 8081
 /** Matches templates.ts's pinned `expo: "~58.0.25"`. Metro computes both of these for a dev manifest via @expo/config's full resolution; a hosted build's hand-written manifest (lib/device/manifest.ts) has to set them itself since it only has the project's raw app.json. */
 export const SDK_VERSION = "58.0.0"
 export const SDK_RUNTIME_VERSION = `exposdk:${SDK_VERSION}`
@@ -74,8 +73,8 @@ export function exportExpoProject(projectId: string, files: FileMap, deviceRoot 
   return syncExpoProject(projectId, files, deviceRoot).dir
 }
 
-/** Top-level entries that aren't project files: the shared install's link, Metro's own state (and the types Expo generates), the lane's state file. */
-const NOT_PROJECT_FILES = new Set(["node_modules", ".expo", "expo-env.d.ts", "device-lane.json"])
+/** Top-level entries that aren't project files: the shared install's link, Expo's own state (and the types it generates). */
+const NOT_PROJECT_FILES = new Set(["node_modules", ".expo", "expo-env.d.ts"])
 
 /** Expo's CLI rewrites these on every start (adds .expo to .gitignore, tweaks tsconfig include), so once written they're left alone: comparing would call them changed every time. Neither affects the bundle. */
 const EXPO_EDITED = new Set([".gitignore", "tsconfig.json"])
@@ -88,37 +87,26 @@ function listProjectFiles(dir: string, rel = ""): string[] {
   })
 }
 
-/** The device build's entry (loads the live-reload client, then the app's own router entry). */
+/** The device build's entry (the error reporter and the Tendril app check, then the app's own router entry). */
 function withDeviceEntry(files: FileMap): FileMap {
   const pkg = files["package.json"]
   if (!pkg) return files
   return {
     ...files,
     "package.json": JSON.stringify({ ...JSON.parse(pkg), main: DEVICE_ENTRY }, null, 2) + "\n",
-    [DEVICE_ENTRY]: liveEntrySource,
+    [DEVICE_ENTRY]: deviceEntrySource,
     [DEVICE_ERRORS]: errorReporterSource,
   }
 }
 
 /**
  * Like exportExpoProject, but also says which files actually changed. Only changed
- * files are written and only vanished ones removed: a running Metro watches this
- * directory, so wiping and rewriting it would make every edit look like a rebuild
- * of the whole app.
+ * files are written and only vanished ones removed, so Metro's cache (keyed by file)
+ * stays good for the next export.
  */
 export function syncExpoProject(projectId: string, files: FileMap, deviceRoot = DEVICE_ROOT): { dir: string; changed: string[] } {
   const sdkDepsDir = path.join(deviceRoot, "_deps", "sdk-58")
-  if (!fs.existsSync(path.join(sdkDepsDir, "node_modules"))) throw new DeviceDepsMissingError()
-  // The install only changes when device:deps reruns. Exporting against a stale
-  // one ships whatever versions npm resolved back then: a native module's JS
-  // (e.g. react-native-worklets) one patch off from the copy built into Expo Go
-  // crashes the app on launch, after the export itself succeeded.
-  const installed = fs.existsSync(path.join(sdkDepsDir, "package.json")) ? fs.readFileSync(path.join(sdkDepsDir, "package.json"), "utf8") : ""
-  if (installed !== sharedDepsPackageJson()) throw new DeviceDepsMissingError(true)
-
-  // One copy for all projects: its path is part of Metro's cache keys (metroConfigForDevice).
-  const assetPlugin = path.join(deviceRoot, "_deps", DEVICE_ASSET_PLUGIN)
-  if (!fs.existsSync(assetPlugin) || fs.readFileSync(assetPlugin, "utf8") !== assetPluginSource) writeFile(assetPlugin, assetPluginSource)
+  assertSharedDeps(sdkDepsDir)
 
   // This writes a local dev export, never deployed output; turbopackIgnore
   // stops the build from tracing (and bundling) the whole project just
@@ -141,45 +129,31 @@ export function syncExpoProject(projectId: string, files: FileMap, deviceRoot = 
     }
   }
 
-  const nodeModules = path.join(outDir, "node_modules")
-  if (!fs.existsSync(path.join(nodeModules, "expo"))) {
-    fs.rmSync(nodeModules, { force: true, recursive: true })
-    // "junction" needs no elevated privileges on Windows; ignored (a plain symlink) elsewhere.
-    try {
-      fs.symlinkSync(path.join(sdkDepsDir, "node_modules"), nodeModules, "junction")
-    } catch {
-      fs.cpSync(path.join(sdkDepsDir, "node_modules"), nodeModules, { recursive: true })
-    }
-  }
-
+  linkSharedDeps(outDir, sdkDepsDir)
   return { dir: outDir, changed }
 }
 
-// ---------------------------------------------------------------- device-lane state
-//
-// scripts/device-preview.ts and the Next.js dev server are separate
-// processes; the only way the server's "Test on your phone" dialog
-// (components/workspace/expo-qr.tsx) can know Metro is actually running,
-// and at what URL, is this small state file the script writes while it's up
-// and removes when it stops.
-
-export type DeviceLaneState = { url: string; startedAt: string }
-
-const statePath = (projectId: string) => path.join(/*turbopackIgnore: true*/ DEVICE_ROOT, projectId, "device-lane.json")
-
-export function writeDeviceLaneState(projectId: string, state: DeviceLaneState) {
-  writeFile(statePath(projectId), JSON.stringify(state, null, 2) + "\n")
+/** Throws DeviceDepsMissingError unless `npm run device:deps` has installed the current dependency set. */
+export function assertSharedDeps(sdkDepsDir = SDK_DEPS_DIR) {
+  if (!fs.existsSync(path.join(sdkDepsDir, "node_modules"))) throw new DeviceDepsMissingError()
+  // The install only changes when device:deps reruns. Exporting against a stale
+  // one ships whatever versions npm resolved back then: a native module's JS
+  // (e.g. react-native-worklets) one patch off from the copy built into Expo Go
+  // crashes the app on launch, after the export itself succeeded.
+  const installed = fs.existsSync(path.join(sdkDepsDir, "package.json")) ? fs.readFileSync(path.join(sdkDepsDir, "package.json"), "utf8") : ""
+  if (installed !== sharedDepsPackageJson()) throw new DeviceDepsMissingError(true)
 }
 
-export function clearDeviceLaneState(projectId: string) {
-  fs.rmSync(statePath(projectId), { force: true })
-}
-
-/** Null when nothing is running (no script started, or it already stopped). */
-export function readDeviceLaneState(projectId: string): DeviceLaneState | null {
+/** Points `dir`/node_modules at the shared install. */
+export function linkSharedDeps(dir: string, sdkDepsDir = SDK_DEPS_DIR) {
+  const nodeModules = path.join(dir, "node_modules")
+  if (fs.existsSync(path.join(nodeModules, "expo"))) return
+  fs.rmSync(nodeModules, { force: true, recursive: true })
+  fs.mkdirSync(dir, { recursive: true })
+  // "junction" needs no elevated privileges on Windows; ignored (a plain symlink) elsewhere.
   try {
-    return JSON.parse(fs.readFileSync(statePath(projectId), "utf8"))
+    fs.symlinkSync(path.join(sdkDepsDir, "node_modules"), nodeModules, "junction")
   } catch {
-    return null
+    fs.cpSync(path.join(sdkDepsDir, "node_modules"), nodeModules, { recursive: true })
   }
 }

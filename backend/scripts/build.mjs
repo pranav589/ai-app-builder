@@ -9,11 +9,13 @@ import { build } from "esbuild"
 
 await build({
   // The render gate's child process (src/services/verify/gates/render.ts) runs its own bundle, so the screens it
-  // executes live outside the server's process; the typecheck gate's worker thread (typecheck.ts) does too.
+  // executes live outside the server's process; the typecheck gate's worker thread (typecheck.ts) and the phone
+  // runtime's compile thread (device/runtime/compile.ts) do too.
   entryPoints: {
     index: "src/server.ts",
     "render-worker": "src/services/verify/gates/render-worker.ts",
     "typecheck-worker": "src/services/verify/gates/typecheck-worker.ts",
+    "compile-worker": "src/services/device/runtime/compile-worker.ts",
   },
   outdir: process.env.BUILD_OUTDIR || "dist",
   bundle: true,

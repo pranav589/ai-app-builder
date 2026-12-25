@@ -4,7 +4,7 @@ import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import type { GithubPullResult } from "@app/shared/api-types"
 import type { FileChange } from "@app/shared/verify/types"
 import { activeRun } from "../agent/run-store"
-import { refreshDeviceBuild } from "../device/device.service"
+import { updatePhones } from "../device/device.service"
 import { commitSnapshot } from "../versions/store"
 import { formatDiagnostics, verifyChange } from "../verify/pipeline"
 import { docFromWorkspace, workspaceFromDoc } from "../verify/workspace"
@@ -89,6 +89,6 @@ export async function pullFromGithub(userId: string, projectId: string): Promise
 
   const { version } = await commitSnapshot(projectId, docFromWorkspace(doc, verdict.ws!), { author: userId, intent })
   await advance()
-  refreshDeviceBuild(projectId)
+  updatePhones(projectId)
   return { status: "pulled", version, changed: pulled.map((c) => c.path), skipped }
 }

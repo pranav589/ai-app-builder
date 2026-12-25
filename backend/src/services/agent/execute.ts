@@ -18,7 +18,7 @@ import { checkRequestedApis } from "./api-gate"
 import { logTiming } from "../timing"
 import { reportError } from "../ops/monitoring"
 import { nothingWaived, withUsageContext } from "../usage/context"
-import { refreshDeviceBuild } from "../device/device.service"
+import { updatePhones } from "../device/device.service"
 import { chargeRun, freeRepairCount } from "../credits/credits.service"
 import { pendingJobCount } from "../image-jobs/queue"
 import { gatewayRendersFirst } from "../imagekit/generate"
@@ -141,7 +141,7 @@ export async function executeRun(row: AgentRunRow): Promise<void> {
     run.emit({ type: "done" })
     await run.close()
     logTiming(projectId, `run total (task=${input.task} action=${input.action})`, Date.now() - t0, ok ? "ok" : "failed")
-    if (ok) refreshDeviceBuild(projectId)
+    if (ok) updatePhones(projectId)
   }
 }
 

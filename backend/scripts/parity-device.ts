@@ -6,9 +6,9 @@ import path from "node:path"
 import { promisify } from "node:util"
 
 import type { DeviceProfile } from "@app/shared/preview/devices"
-import { METRO_PORT } from "../src/services/device/export"
 
 const run = promisify(execFile)
+const METRO_PORT = 8081
 const SDK = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? path.join(process.env.LOCALAPPDATA ?? "", "Android", "Sdk")
 const ADB = path.join(SDK, "platform-tools", process.platform === "win32" ? "adb.exe" : "adb")
 

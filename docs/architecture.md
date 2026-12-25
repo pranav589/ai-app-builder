@@ -94,7 +94,7 @@ The architecture is cleanly separated into three npm workspaces:
 |---|---|---|
 | Pages (Next.js, SSR) | `frontend/app/page.tsx`, `app/workspace/[projectId]/page.tsx`, `app/p/[slug]/page.tsx` | Three routes. `/` is the marketing home with the prompt box (and the design picker popover) and the creator's project cards or the public gallery. `/workspace/:id` is `force-dynamic`: it fetches `GET /api/projects/:id/workspace` through `serverFetch` (forwarding the session cookie; a 401 redirects home, a miss is a 404) and hands `{ project, messages }` to `WorkspaceShell`. `/p/:slug` loads the public preview payload and runs the app in `PublicAppPlayer`. |
 | Workspace UI | `frontend/components/workspace/**` | Chat, Canvas, Preview, Code, Changes, Versions panes, plus the dialogs (backend connect, GitHub push, publish, design, Expo connect) and the canvas element editor (`element-editor/`, including its image section) |
-| Live status in the browser | `frontend/hooks/use-project-status-stream.ts` | One `EventSource` on `status-stream`, mounted once per workspace, so the build, web-deploy and device-build queries use `staleTime: Infinity` and refetch only on a change. A `{table}` event invalidates that table's query key, a `{resync}` event (and every reconnect after the first open) invalidates all three. Notifications are debounced: it waits for 300 ms of quiet, never more than 1 s, so one change that touches several rows refetches once |
+| Live status in the browser | `frontend/hooks/use-project-status-stream.ts` | One `EventSource` on `status-stream`, mounted once per workspace, so the build and web-deploy queries use `staleTime: Infinity` and refetch only on a change. A `{table}` event invalidates that table's query key, a `{resync}` event (and every reconnect after the first open) invalidates all three. Notifications are debounced: it waits for 300 ms of quiet, never more than 1 s, so one change that touches several rows refetches once |
 | Client API & Query Layer | `frontend/lib/api-client.ts`, `frontend/components/query-provider.tsx` | React Query + Axios client for all client component data queries and mutations |
 | Express API & Routing | `backend/src/routes/**`, `backend/src/controllers/**` | REST endpoints, authentication middleware, request validation, error formatting |
 | Agent orchestrator | `backend/src/services/agent/**` | `execute.ts` (one run end to end), `router.ts` (fast classify), `api-gate.ts`, `planning.ts`, `generation.ts` (foundation + shell + per-screen build), `verified-edit.ts`, `repair.ts`, `backend-conversion.ts`, `run-store.ts` (DB mutex + SSE event log). The agents themselves are defined in `agents.ts` (§3a) |
@@ -113,7 +113,7 @@ The architecture is cleanly separated into three npm workspaces:
 | Animation module | `shared/animation/catalog.ts`, `backend/src/services/app-project/animation.ts` | Curated Lottie illustrations (`@/animation`), picked by name from a catalog the prompts list and the typechecker enforces |
 | Reminders module | `backend/src/services/app-project/notifications.ts`, `notification-config.ts` | Local notifications (`@/notifications`): the root layout schedules each collection with a `reminder` rule and the module keeps the phone matching |
 | Preview runtime | `frontend/preview-runtime/` + `shared/preview/**` | Sandboxed iframe runtime: file-based router, RN/Expo shims, element inspector |
-| Device preview | `backend/src/services/device/**` | Exports a project as a real Expo project, runs a local Metro lane, QR-to-Expo-Go |
+| Device preview | `backend/src/services/device/**` | One shared phone runtime per platform, the project's code compiled per file and pushed to open phones, QR-to-Expo-Go or the Tendril app |
 | Project Export (ZIP & GitHub) | `backend/src/services/github/**`, `backend/src/services/app-project/zip-export.ts` | Exports runnable Expo project as ZIP or pushes directly to GitHub with real-time SSE progress |
 | Backend integration | `backend/src/services/app-backend/**` (neutral core + one folder per provider), `shared/app-backend/providers.ts`, `frontend/lib/backend/**` | Connects a project to a real Postgres/Auth/Storage backend on a pluggable provider (Supabase today) |
 | Platform identity | `backend/src/services/identity/**` | The builder's own sign-in behind an `IdentityProvider` interface (Supabase Auth password check + our own session table) |
@@ -173,7 +173,7 @@ sequenceDiagram
     G->>S: commitSnapshot() + syncBackendSchema()
     S-->>W: SSE: done, new preview_screens
     W->>W: AppRuntimeProvider recompiles + re-renders iframes
-    Ex->>Ex: refreshDeviceBuild() keeps the phone preview current
+    Ex->>Ex: updatePhones() sends the edit to open phones
 ```
 
 The `task` an agent run executes is one of `plan` (router, API gate, planner, then a targeted edit or an approval), `generate` (build from the approved plan) or `backend` (provision and convert). `agent.service.ts` picks it from the action and the project's phase (see `docs/api-reference.md`, "Agent").
@@ -235,87 +235,55 @@ Key properties of this flow:
   in-memory stream, so a client reconnect (or a page it opens from a second tab)
   can resume mid-run. With the inline runner, a flush wakes the SSE follower in-process
   instead of it waiting for its next poll.
-- **The phone runs a live preview: edits arrive by Fast Refresh.** The manifest Expo Go opens is a
-  *development* manifest (`manifest.ts` `buildDevDeviceManifest`, the shape `expo start` serves), so Expo Go
-  runs the development bundle with Fast Refresh on. That bundle comes from a long-lived Metro dev server for
-  the project (`hot.ts`: at most `DEVICE_MAX_BUNDLERS`, default 3; stopped 10 min after its last phone
-  leaves), which listens on localhost only. The phone reaches it through this server:
-  - **Bundle and assets**: `GET /api/device/:id/metro/*` (`metro-proxy.ts`) forwards to that Metro, streaming
-    and gzipping (a dev bundle is ~10 MB, ~1.8 MB gzipped). Only the entry bundle, its source map and
-    `assets/` are reachable; Metro's other endpoints (open-in-editor, debugger) act on this machine.
-  - **Assets need absolute URLs.** In development, React Native/expo-asset builds an asset URL from the
-    bundle's *origin root*, which would lose the `/api/device/:id/metro` prefix. The device-only Metro config
-    (`metroConfigForDevice` in `shared/app-project/scaffold.ts`) loads an asset plugin (`device-assets.js`,
-    written once by `export.ts` to `.device/_deps/`) that prefixes `httpServerLocation` with `DEVICE_ASSET_BASE` when `hot.ts` sets it;
-    expo-asset uses an absolute location as-is. A different base (e.g. the LAN address changed) restarts Metro.
-  - **Projects share Metro's transform cache.** They all bundle the same ~1,500 React Native and Expo files, so a
-    new project's first bundle only compiles its own code. A compiled result that names its project (expo-router's
-    route context, asset modules) is stored under a key of that project's own, so one project can't be served
-    another's routes. The config must therefore not differ per project in anything Metro hashes into its cache keys.
-  - **Both phone types are warmed**: once the first platform's bundle is built (and the QR shown), the other one's is
-    built too, since nothing says which phone will scan.
-    Until a phone type's bundle exists, the status lists it in `preparing` and the dialog shows no QR for it: a
-    scan would otherwise leave the phone waiting on a blank screen.
-  - **Packager check**: before loading, React Native requires `GET <origin>/status` to say
-    `packager-status:running`; the backend answers that at its root for every project.
-  - **Fast Refresh socket**: React Native always opens HMR at `<origin>/hot`, which says nothing about the
-    project. `hmr-proxy.ts` (attached in `live-socket.ts`) reads the phone's first message,
-    `register-entrypoints`, whose bundle URL names the project, rewrites it to the localhost URL Metro knows
-    the bundle by, and then joins the two sockets (with a 30 s ping so idle proxies don't drop it).
-
-  Anything that changes a project's files (a run, repair, canvas edit, theme switch, version restore, backend
-  connect/disconnect) calls `refreshDeviceBuild` (`services/device/device.service.ts`), debounced so a burst is
-  one update. For a project with a live Metro it only writes the changed files into the export
-  (`syncExpoProject`); Metro's file watcher turns that into a Fast Refresh update on every connected phone
-  (measured ~0.25 s from write to update on the socket), with the app's state kept. App config (`app.json`,
-  `package.json`) is only read at load, so a change there sends `{type:"reload"}` over the device entry's own
-  socket (`WS /api/device/:id/live`, `live-entry.ts`) and the app calls `DevSettings.reload()`.
-  - The phone also reports its own errors: the device export (and only it) adds `device-errors.js`, which posts
-    uncaught and boundary-caught errors to `POST /api/device/:id/errors` (public like the manifest, own 16 KB body
+- **The phone runs every project on one shared runtime: no Metro, no export per project.**
+  `npm run device:runtime` builds one Expo development bundle per platform (`services/device/runtime/build.ts`):
+  React Native, Expo, every shared-install package, React Refresh and a small module loader
+  (`runtime/entry.ts`). Its version is a hash of its source files, so the phone downloads it once per version. It has
+  to be rebuilt on the server after `device:deps` changes; until it exists the QR dialog says the phone preview isn't
+  set up (`reason: "no_runtime"`).
+  - **The manifest points at it** (`buildRuntimeDeviceManifest`, launch asset `runtime-<version>-<platform>`), and on
+    start it fetches the project's code from `GET /api/device/:id/modules`. Each file is compiled on its own on the
+    server (`runtime/compile-core.ts`: babel-preset-expo, the worklets plugin, the React Compiler when app.json turns it on),
+    cached by content hash in memory and on disk (`.device/_cache/runtime-modules/`, pruned after 30 days), about 1 ms warm.
+    Compiling runs in a worker thread (`compile-worker.ts`, posted to by `compile.ts`; `scripts/build.mjs` emits
+    `dist/compile-worker.js`): a project's first compile takes several seconds, which on the main thread stalled every
+    request, and the disk cache makes the first catch-up after a restart about 1 s instead of 7-9 s. The loader evaluates the CommonJS modules, builds expo-router's route
+    context from `app/`, and renders `ExpoRoot`. Measured on a real phone: about 2 s from scan to app with the runtime
+    cached. An import the runtime doesn't hold only logs `device-runtime missing` (a survey of all 94 apps found none).
+  - **Each phone is on a revision** (`runtime/live.ts`): the content hash of one platform's modules plus app.json. The
+    modules route answers `{rev, modules}`, and the server keeps the last 64 revisions in memory. The phone says
+    `{type:"have", rev}` on the `/live` socket after it loads and whenever the socket reopens.
+  - **Edits**: anything that changes a project's files (a run, repair, canvas edit, theme switch, version restore,
+    backend connect/disconnect, GitHub pull) calls `updatePhones` (`device.service.ts`), debounced 150 ms. For each
+    connected phone that has loaded, it sends what takes that phone from its own revision to the current one:
+    `{type:"modules", rev, changed, removed}`. The phone re-runs the changed modules up to the nearest module that
+    exports only components, then calls React Refresh, so state is kept. A new or removed route, an app.json change or
+    a revision the server no longer has (it restarted with different code) sends `{type:"reload"}` instead. Updates to
+    one project run one at a time, so a phone can't get older code after newer.
+  - **A phone that was away** (backgrounded, offline, the server restarted) reconnects, says its revision, and gets
+    the same diff (`catchUpPhone`). Nothing has to stay open: not the project's page, not the dialog.
+  - **One runtime for Expo Go and the Tendril app.** It also holds the packages only the Tendril app has native code
+    for; its package table requires each one on first use, so Expo Go never loads them, and an app that imports one is
+    opened in the Tendril app (whose expo-updates caches the runtime the same way). The manifest then carries the
+    Tendril app version and Expo project id; an app opened in the wrong one shows which app to get.
+  - **A file that doesn't compile** becomes a module that throws its Babel error when it runs, so the app opens and the
+    phone shows and reports that error when the screen is reached.
+  - The phone also reports its own errors (`device-errors.js`, from `live-entry.ts`, which the runtime entry inlines):
+    uncaught and boundary-caught errors go to `POST /api/device/:id/errors` (public like the manifest, own 16 KB body
     limit, 60 reports a minute per project). They are stored deduped in `device_errors` and shown in the phone
     dialog; "Fix this error" sends one to the same repair path as a preview crash (free, gated), at most twice per error.
-  - Opening the QR dialog (`GET /api/projects/:id/device-build`) starts the project's Metro and has it build
-    the bundle, so the scan waits for neither (cold Metro start ~5 s, first dev bundle ~13 s).
-  - **When every live preview is taken, projects wait in line** (`queue.ts`, in memory, first come first served).
-    Opening the QR dialog joins; its status request, repeated every 10 s, keeps the place, and 90 s without one
-    gives it up. Every 5 s, and on each request, the next in line gets a slot if one is free, or takes it from a
-    project with no phone that went unused for 2 min or, failing that, one *with* a phone that had no edit, load or
-    agent run started for 3 min. Nobody is interrupted while nobody waits, and nobody (a direct scan included) gets in ahead
-    of the line. A project that made way only comes back when asked (the dialog's Resume, or its next edit), or
-    two idle projects would keep taking the slot from each other. If everyone with a slot keeps editing, the line
-    doesn't move.
-  - **The project's page has to stay open.** Each open workspace holds one status stream (`isProjectOpen` in
-    `project-events.ts`); 15 s after the last one closes (back, tab or browser closed) the project's Metro stops, phone or
-    not, and a phone's own request can't start it again: it gets the last build. The dialog says so. Reopening the page and the
-    dialog, or the next edit while a phone is connected, starts it again.
-  - **A phone that lost its Metro** (it made way, its page was closed, or this server restarted) still has its entry socket, which
-    reconnects (`phones.ts`; the development manifest marks its URL `?dev=1`). With no slot free, its next edit shows
-    the same "Update ready" notice as the production fallback below, once that build is done. The edit also asks for a
-    live preview again, and once the bundle is built the phone gets `{type:"reload"}`, because React Native never
-    reconnects Fast Refresh by itself.
-  - **Fallback: the production build.** The `expo export` → S3 build still runs (first QR, and 20 s after
-    edits settle). When the live preview can't start (no slot, deps missing, Metro failing), the manifest route serves
-    that build instead. A production bundle can't reload itself in Expo Go (tested on a real phone:
-    `DevSettings.reload()` is empty, `ExpoUpdates.reload()` restarts from the cache, `fetchUpdateAsync()` is
-    refused), so every time a newer build lands the entry shows an "Update ready" notice and the person reopens
-    (into the live preview, if a slot is free by then). An edit made while a build runs is built after it.
-    The phone also reconnects when the app comes back to the foreground and says which build it knows
-    (`catchUpMessage`), so a build that landed while it was away is announced then.
-    This is also what the QR opens while the project waits in line, so nobody waits to see their app.
-  - `exportExpoProject` only writes files that changed (`syncExpoProject`), because the running Metro
-    watches that directory. A build uploads only files whose hash changed since the previous build
-    (`locations.json` beside `hashes.json`, read by `manifest.ts`). Builds are never deleted, which this relies on.
-  - Metro processes and sockets live in one process, like agent runs.
+  - Phones and revisions live in one process, like agent runs. `expo export` is still used, but only to build the
+    runtime itself, the Tendril app's home screen (`tendril-shell.ts`) and the store builds (EAS).
 - **Apps Expo Go can't run open in the Tendril app.** Expo Go's native side is fixed: push on Android, audio that plays on in
   the background and similar aren't in it. The Tendril app ("Tendril Preview", Android only for now) is one Expo development build with
-  every optional native package built in, shared by all projects; it loads the same manifest, Metro and stored build.
+  every optional native package built in, shared by all projects; it loads the same manifest and runtime.
   - **One list decides.** `OPTIONAL_PACKAGES` in `shared/app-project/prune.ts` marks the packages that need it, and everything asks
     `needsTendrilApp(files)`. Every other app stays on Expo Go.
   - **Its versions come from that same list** (`services/device/tendril-app.ts`, `backend/scripts/tendril-app.ts`), so the native side
     matches what projects are bundled with. A native change or an Expo upgrade means raising `TENDRIL_APP.version`, building and
     uploading the app, and only then deploying the server, which asks phones for that version.
   - **It carries the native catalog too** (`EXPO_GO_PACKAGES`, since version 2), so catalog packages run for real there. The manifest asks for the oldest app that has what the project uses (`tendrilAppNeeded`: 1, or 2 with a catalog package). The APK is stored through `RELEASES_*` when set, a bucket separate from the app files, since Supabase objects stop at 50 MB.
-  - **Its home screen is a JavaScript app too** (version 3): `backend/tendril-shell/` is exported and stored like a project but at a fixed address (`/api/device/tendril-shell/manifest`), and the patched launcher opens it on every start, so scanner, history and settings change without a new APK. It talks to the native side only through the small `TendrilHost` module. The old native home stays as the fallback when the address can't be reached.
+  - **Its home screen is a JavaScript app too** (version 3): `backend/tendril-shell/` is exported and stored like a project but at a fixed address (`/api/device/tendril-shell/manifest`), and the patched launcher opens it on every start, so scanner, history and settings change without a new APK. It talks to the native side only through the small `TendrilHost` module. A project link that starts the app lands on the home screen first; `app/+native-intent.tsx` opens the project from it instead of letting Expo Router show "Unmatched Route". The old native home stays as the fallback when the address can't be reached.
   - **Community libraries** (version 5): vision-camera, mmkv, ble-plx, image-crop-picker and vector-icons are built in (`COMMUNITY_PACKAGES`), and the release workflow opens a probe project that imports every released package on an emulator before it uploads a build; `/admin/native-packages` is where an admin approves what the gate held back.
   - **It grows by itself** (version 5 and later): a native package asked for in chat that no Tendril app has is queued (`native_package_requests`) and checked against a gate (downloads, age, licence, no config plugin, not deprecated); a package that passes is approved, any other waits for an admin. Approved packages are batched into one build a day: the server sends a `repository_dispatch` to GitHub, `.github/workflows/tendril-app.yml` builds the app on Expo (the same signing key), starts it on an emulator, uploads it and calls `/api/native-releases/callback`, which marks the packages `released`. A build that never reports back times out after 3 hours, and the projects using a released package are told in their chat. Released packages extend the native catalog from the database (`services/native-releases/catalog.ts`), and phones update themselves to the new app.
   - **It updates itself** (version 4): the shell asks `/api/device/tendril-app/latest` and `TendrilHost.installUpdate` downloads the APK, checks its SHA-256 and passes it to Android's `PackageInstaller`; the person confirms once. Apps older than 4 are reinstalled from the link in the QR dialog.
@@ -491,9 +459,9 @@ flowchart LR
     Compile --> Preview["Interactive Preview pane\n(components/workspace/preview-panel.tsx)"]
     Canvas --> Frame1["iframe running preview-runtime/\n(sandboxed, postMessage protocol)"]
     Preview --> Frame1
-    Doc --> Export["exportExpoProject()\nlib/device/export.ts"]
-    Export --> Metro["Real Expo/Metro process\nlib/device/lane.ts"]
-    Metro --> QR["QR code -> Expo Go on phone\ncomponents/workspace/expo-qr.tsx"]
+    Doc --> Modules["Per-file compile\nservices/device/runtime/modules.ts"]
+    Modules --> Runtime["Shared phone runtime\n(Expo Go or the Tendril app)"]
+    Runtime --> QR["QR code\ncomponents/workspace/expo-qr.tsx"]
 ```
 
 1. **Canvas / in-browser preview** — every project file is compiled client-side with
@@ -508,22 +476,14 @@ flowchart LR
 2. **Render gate** — the *same* preview bundle is mounted headless in jsdom as part of
    the verified-code pipeline (§4), so "does it render" is checked with the real
    runtime, not a mock.
-3. **Real device preview** — two flavours, both showing the app on a phone in Expo Go via a QR code:
-   - **Hosted (what "Test on your phone" uses, no shared Wi-Fi needed).** `lib/device/build.ts` runs
-     `expo export` on the project's current files (`export.ts` writes them out as an actual Expo project),
-     gzips the JS bundle and uploads only the files whose hash changed to object storage. The QR code
-     encodes `exp://<host>/api/device/:id/manifest`, a **public** route (`manifest.ts`) that answers with an
-     Expo Updates manifest. State lives in the `device_builds` row and is pushed to the browser by
-     `status-stream`. The manifest is a development one pointing at the project's own Metro behind this server
-     (`GET /api/device/:id/metro/*`, Fast Refresh over `/hot`), so edits show on the phone within a second
-     without reopening (see §3's "The phone runs a live preview"); the S3 build is the fallback.
-   - **Local lane (dev only, 404 in production).** `lib/device/lane.ts` runs one Metro process on port 8081 for
-     one project at a time (`GET/POST/DELETE /api/projects/:id/device`, or `backend/scripts/device-preview.ts`
-     from a terminal); the phone must be on the same network.
+3. **Real device preview** — the QR code (`GET /api/projects/:id/device-preview`) encodes
+   `exp://<host>/api/device/:id/manifest`, a **public** route (`manifest.ts`) whose Expo Updates manifest loads the
+   shared phone runtime; the runtime then fetches the project's compiled modules, and edits reach an open phone over
+   its `/live` socket (see §3's "The phone runs every project on one shared runtime"). No shared Wi-Fi needed.
 
    *Note*: `shared/app-project/scaffold.ts` is the shared source for `babel.config.js`,
-   `metro.config.js`, and `.gitignore`, consumed by both the local device preview lane
-   and the standalone project exports (ZIP download and GitHub push).
+   `metro.config.js`, and `.gitignore`, consumed by the Expo exports (the Tendril app's home screen, the parity
+   scripts) and the standalone project exports (ZIP download and GitHub push).
 
 ---
 
@@ -748,7 +708,7 @@ writing a plain Expo app would:
 
 **Added npm packages.** Beyond `ALLOWED_PACKAGES`, a project can add npm packages (`AppDoc.packages`, exact versions). They are installed once into a shared cache
 (`.device/_pkgs`, `--ignore-scripts`, no shell), checked by the same gates through `paths` into that cache, pre-bundled with esbuild for the web preview, the render checks
-and the phone (`_packages/<spec>.js`, resolved by one fixed Metro resolver), and kept in `package.json` by `pruneProject` for as long as a file imports them. A package with
+and the phone (`_packages/<spec>.js`, which the phone runtime serves for the bare import), and kept in `package.json` by `pruneProject` for as long as a file imports them. A package with
 native code can't run in any preview app: such an app has no phone preview, but its store build installs the package. See `docs/codebase-walkthrough.md` section 15b.
 
 **Relations, uniqueness, derived values, queries.** A data-model field can be `type: "relation"` (`to`: the
@@ -877,9 +837,9 @@ flowchart TD
     User -->|"refetch invalidated query"| BuildsDB
 ```
 
-Build, web-deploy and device-build status is **pushed, not polled**. `db/sql/status-notify.sql`
+Build and web-deploy status is **pushed, not polled**. `db/sql/status-notify.sql`
 installs `AFTER INSERT OR UPDATE` triggers on `builds`, `web_deployments`, `web_deploy_runs`
-and `device_builds` that `pg_notify` the table and project id (never row data). One backend
+that `pg_notify` the table and project id (never row data). One backend
 `LISTEN` connection fans these out to open `status-stream` SSE connections; the browser then
 invalidates the matching React Query key and refetches through the normal authenticated GET.
 `LISTEN` needs a session-pinned connection, so the listener uses `DIRECT_URL` (a
@@ -975,8 +935,8 @@ mechanisms create tables, split by `drizzle.config.ts` `tablesFilter`:
   `provider_connections` / `app_backends` (backend-connect feature, secrets encrypted via `lib/crypto/secret-box.ts`),
   `builds` / `project_app_identities` / `expo_connections` / `web_deployments` / `web_deploy_runs`
   (Publish / EAS builds and web hosting: partial unique index `builds_one_active_per_target`, the
-  current-state deployment row plus its run history, encrypted Expo credentials), and `device_builds`
-  (one row per project's phone-preview build: platform, status, built version, error).
+  current-state deployment row plus its run history, encrypted Expo credentials). (`device_builds`, the per-project
+  phone build, was dropped by migration 0026 once the phone runtime replaced it.)
 - **Hand-applied SQL** (`backend/db/sql/*.sql`, applied by `npm run db:sql` → `backend/scripts/migrate-sql.mjs`,
   every file idempotent, so it is safe to run on every deploy):
 
@@ -1080,8 +1040,9 @@ key, uploads return a simulated URL and generation returns the pollinations URL 
 - **`backend/scripts/seed-image-library.ts`** — bulk imports a manifest of curated photos into
   ImageKit (`/appforge/library/<category>`) and Postgres `image_library`, idempotent on re-runs
   (`curate-and-seed.ts` and `build-authentic-catalog.ts` build the catalog it reads).
-- **`backend/scripts/device-preview.ts`** / **`backend/src/services/device/**`** — local Metro lane CLI for
-  real-device preview; `npm run device:deps` (`device-deps.ts`) installs the shared Expo dependency set it needs.
+- **`backend/scripts/device-deps.ts`** (`npm run device:deps`) installs the shared Expo dependency set, and
+  **`backend/scripts/device-runtime.ts`** (`npm run device:runtime`) builds the phone runtime from it; run both on
+  deploy when the dependency set changes.
 - **`backend/scripts/run-flows.ts`** (`node --env-file=.env --import tsx scripts/run-flows.ts <app.json> [flows.json]`) — plays user flows (`AppPlan.flows`) on a saved eval app in the preview browser through `services/verify/flows.ts`, with no model calls, and prints each flow's pass or the failing step with what was on the screen.
 - **`backend/scripts/verify-load.ts`** (`node --env-file=.env --import tsx scripts/verify-load.ts [projects] [screens]`) — verify throughput under load with no model calls: replays the newest `eval/runs` apps through the real gates as several projects building at once, and prints checks per minute, latency p50/p90 and a rough memory figure. Run it with different `VERIFY_CONCURRENCY` values before changing the default or the server size.
 - **`backend/scripts/eval-responsive.ts`** (`npm --workspace=backend run eval:responsive`) — free responsive baseline: opens every screen of the
@@ -1117,8 +1078,7 @@ key, uploads return a simulated URL and generation returns the pollinations URL 
   bounded repair) exists to narrow what the model can break and to catch it
   deterministically when it does, rather than relying on prompt quality alone.
 - **Preview and "the real app" are the same code path.** There is no separate "demo
-  renderer" — the browser preview, the render gate, and (via export) the real Expo/
-  Metro build all run the same project files and the same `preview-runtime/` bundle
+  renderer" — the browser preview, the render gate, and the phone runtime all run the same project files and the same `preview-runtime/` bundle
   family. This is what makes the render gate meaningful.
 - **Look and feel is data, not prompt text.** A project's design language is either the
   built-in `DEFAULT_DESIGN_MD`, one of the ten presets in `shared/agent/design-presets/`, or the

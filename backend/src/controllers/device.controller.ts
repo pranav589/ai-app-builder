@@ -1,110 +1,28 @@
 import type { Request, Response, NextFunction } from "express"
-import {
-  getDeviceBuildStatus,
-  stopDeviceBuild,
-  getMetroLaneStatus,
-  getOpenPage,
-  getPublicDeviceManifest,
-  liveMetroPort,
-  resumeLivePreview,
-  startMetroLane,
-  stopMetroLane,
-  triggerDeviceBuild,
-} from "../services/device/device.service"
+import fs from "node:fs"
+import { getDevicePreview as devicePreview, getOpenPage, getPublicDeviceManifest, getRuntimeModules } from "../services/device/device.service"
 import { connectedPhone } from "../services/device/phones"
 import { clearDeviceErrors, listDeviceErrors, parseReport, recordDeviceError } from "../services/device/errors"
 import { logTiming } from "@/lib/timing"
-import { isPhoneMetroPath, proxyToMetro } from "../services/device/metro-proxy"
 import { encodeManifest, type DeviceManifestPlatform } from "../services/device/manifest"
 import { openPageHtml } from "../services/device/open-page"
 import { tendrilAppDownloadUrl, tendrilAppLatest } from "../services/device/tendril-app"
 import { getShellManifest as shellManifest } from "../services/device/tendril-shell"
+import { packageAsset, runtimeFile } from "../services/device/runtime/files"
 
 function parsePlatform(req: Request): DeviceManifestPlatform {
   const header = String(req.headers["expo-platform"] || req.headers["exponent-platform"] || "").toLowerCase()
   return header === "ios" ? "ios" : "android"
 }
 
-export async function getMetroLane(req: Request, res: Response, next: NextFunction) {
+export async function getDevicePreview(req: Request, res: Response, next: NextFunction) {
   try {
-    const projectId = String(req.params.projectId || "")
-    const status = await getMetroLaneStatus(req.user!.id, projectId)
+    const status = await devicePreview(req.user!.id, String(req.params.projectId || ""), req.headers.host)
     if (!status) {
       res.status(404).json({ error: "Project not found." })
       return
     }
     res.json(status)
-  } catch (err) {
-    next(err)
-  }
-}
-
-export async function postMetroLane(req: Request, res: Response, next: NextFunction) {
-  try {
-    const projectId = String(req.params.projectId || "")
-    const result = await startMetroLane(req.user!.id, projectId)
-    if (!result) {
-      res.status(404).json({ error: "Project not found." })
-      return
-    }
-    res.json(result)
-  } catch (err) {
-    next(err)
-  }
-}
-
-export async function deleteMetroLane(req: Request, res: Response, next: NextFunction) {
-  try {
-    const projectId = String(req.params.projectId || "")
-    const result = await stopMetroLane(req.user!.id, projectId)
-    if (!result) {
-      res.status(404).json({ error: "Project not found." })
-      return
-    }
-    res.json(result)
-  } catch (err) {
-    next(err)
-  }
-}
-
-export async function getDeviceBuild(req: Request, res: Response, next: NextFunction) {
-  try {
-    const projectId = String(req.params.projectId || "")
-    const host = req.headers.host
-    const status = await getDeviceBuildStatus(req.user!.id, projectId, host)
-    if (!status) {
-      res.status(404).json({ error: "Project not found." })
-      return
-    }
-    res.json(status)
-  } catch (err) {
-    next(err)
-  }
-}
-
-export async function postLivePreview(req: Request, res: Response, next: NextFunction) {
-  try {
-    const status = await resumeLivePreview(req.user!.id, String(req.params.projectId || ""), req.headers.host)
-    if (!status) {
-      res.status(404).json({ error: "Project not found." })
-      return
-    }
-    res.json(status)
-  } catch (err) {
-    next(err)
-  }
-}
-
-export async function postDeviceBuild(req: Request, res: Response, next: NextFunction) {
-  try {
-    const projectId = String(req.params.projectId || "")
-    const platform = req.body?.platform === "ios" ? "ios" : "android"
-    const result = await triggerDeviceBuild(req.user!.id, projectId, platform, req.headers.host)
-    if (!result) {
-      res.status(404).json({ error: "Project not found." })
-      return
-    }
-    res.json(result)
   } catch (err) {
     next(err)
   }
@@ -133,14 +51,14 @@ export async function getManifest(req: Request, res: Response, next: NextFunctio
   try {
     const projectId = String(req.params.projectId || "")
     const platform = parsePlatform(req)
-    const found = await getPublicDeviceManifest(projectId, platform, req.headers.host)
-    if (!found) {
+    const manifest = await getPublicDeviceManifest(projectId, platform, req.headers.host)
+    if (!manifest) {
       res.status(404).send("Not found.")
       return
     }
 
-    logTiming(projectId, `device-manifest ${platform}`, 0, `live=${found.live}`)
-    const { contentType, body } = encodeManifest(found.manifest, req.headers.accept)
+    logTiming(projectId, `device-manifest ${platform}`, 0)
+    const { contentType, body } = encodeManifest(manifest, req.headers.accept)
     res.setHeader("expo-protocol-version", "0")
     res.setHeader("expo-sfv-version", "0")
     res.setHeader("cache-control", "private, max-age=0")
@@ -229,42 +147,47 @@ export async function deleteDeviceErrors(req: Request, res: Response, next: Next
   }
 }
 
-/** The live preview's bundle and assets, from the project's Metro (public like the manifest: Expo Go can't send a login). */
-export async function proxyMetro(req: Request, res: Response, next: NextFunction) {
-  try {
-    const projectId = String(req.params.projectId || "")
-    // The raw target (path and query) as the phone sent it: Metro parses asset paths out of the query itself.
-    const prefix = `${req.baseUrl}/${encodeURIComponent(projectId)}/metro/`
-    const target = req.originalUrl.startsWith(prefix) ? req.originalUrl.slice(prefix.length) : ""
-    if (!isPhoneMetroPath(target)) {
-      res.status(404).send("Not found.")
-      return
-    }
-    proxyToMetro(req, res, await liveMetroPort(projectId, req.headers.host), target)
-  } catch (err) {
-    next(err)
+// The runtime and the shared install live under .device, which sendFile refuses by default as a dot-folder. Caching is
+// set through sendFile, so it only applies to a file actually sent: a cached failure would outlive the fix.
+const UNDER_DEVICE = { dotfiles: "allow" } as const
+
+/** The phone runtime's bundle and assets. The version is in the path, so a phone may keep them for good. */
+export function getRuntimeFile(req: Request, res: Response) {
+  const rel = ([] as string[]).concat(req.params.path ?? []).join("/")
+  const file = runtimeFile(String(req.params.version), String(req.params.platform), rel)
+  if (!file) {
+    res.status(404).send("Not found.")
+    return
   }
+  const forGood = { ...UNDER_DEVICE, maxAge: "365d", immutable: true }
+  if (file.endsWith(".js") && fs.existsSync(`${file}.gz`) && req.acceptsEncodings("gzip")) {
+    res.type("application/javascript").sendFile(`${file}.gz`, { ...forGood, headers: { "content-encoding": "gzip" } })
+    return
+  }
+  res.sendFile(file, forGood)
 }
 
-export async function deleteDeviceBuild(req: Request, res: Response, next: NextFunction) {
+/** A package file the app's code requires by name, such as a font. */
+export function getRuntimeAsset(req: Request, res: Response) {
+  const file = packageAsset(String(req.query.path ?? ""))
+  if (!file) {
+    res.status(404).send("Not found.")
+    return
+  }
+  res.sendFile(file, { ...UNDER_DEVICE, maxAge: "1d" })
+}
+
+/** The project's code for a phone on the runtime. Public like the manifest: Expo Go can't send a login. */
+export async function getModules(req: Request, res: Response, next: NextFunction) {
   try {
-    const projectId = String(req.params.projectId || "")
-    const result = await stopDeviceBuild(req.user!.id, projectId, req.headers.host)
-    if (!result) {
+    const modules = await getRuntimeModules(String(req.params.projectId || ""), req.query.platform === "ios" ? "ios" : "android")
+    if (!modules) {
       res.status(404).json({ error: "Project not found." })
       return
     }
-    res.json(result)
+    res.setHeader("cache-control", "no-store")
+    res.json(modules)
   } catch (err) {
     next(err)
   }
-}
-
-/**
- * Metro's own answer to `GET /status`: React Native checks it at the dev server's root before loading a
- * development bundle and refuses to start without it. Each project's Metro is behind this server, so
- * this server answers for them; a Metro that can't start shows up as the bundle request failing instead.
- */
-export function packagerStatus(_req: Request, res: Response) {
-  res.type("text/plain").send("packager-status:running")
 }

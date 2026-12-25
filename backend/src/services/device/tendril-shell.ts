@@ -67,11 +67,5 @@ export async function publishShell(): Promise<string> {
 export async function getShellManifest(): Promise<object | null> {
   const latest = await getObjectJson<{ prefix: string }>(LATEST_KEY)
   if (!latest) return null
-  const manifest = await buildDeviceManifest({ s3Prefix: latest.prefix, platform: "android", projectId: SHELL_PROJECT, projectName: "Tendril", liveUrl: "", errorsUrl: "", tendrilApp: SHELL_NEEDS_APP })
-  if (!manifest) return null
-  // There is no live preview or error list behind the shell: leaving these out keeps its entry from connecting to an empty address.
-  const { expoClient } = (manifest as { extra: { expoClient: { extra: Record<string, unknown> } } }).extra
-  delete expoClient.extra.deviceLive
-  delete expoClient.extra.deviceErrors
-  return manifest
+  return buildDeviceManifest({ s3Prefix: latest.prefix, platform: "android", projectId: SHELL_PROJECT, projectName: "Tendril", tendrilApp: SHELL_NEEDS_APP })
 }
