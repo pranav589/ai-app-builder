@@ -9,6 +9,7 @@ import { PUSH_PATH } from "@app/shared/app-project/notifications"
 import { ANIMATION_PATH, ANIMATION_SOURCE } from "./animation"
 import { KIT_PATH, KIT_SOURCE } from "./kit"
 import { MEDIA_PATH, MEDIA_SOURCE } from "./kit-media"
+import { SIGNATURE_PATH, SIGNATURE_SOURCE } from "./kit-signature"
 import { STYLE_PATH, STYLE_SOURCE } from "./kit-style"
 import { TOKENS_PATH, TOKENS_SOURCE } from "./kit-tokens"
 import { NOTIFICATIONS_PATH, NOTIFICATIONS_SOURCE } from "./notifications"
@@ -17,10 +18,11 @@ import { MOTION_LEVEL_PATH, MOTION_PATH, MOTION_SOURCE, motionLevelSource } from
 import { themeDevice } from "./templates"
 import { TOAST_PATH, TOAST_SOURCE } from "./toast"
 
-/** The kits' constant source files (the component kit is split across kit/index, kit/media and kit/tokens), by project path. */
+/** The kits' constant source files (the component kit is split across kit/index, kit/media, kit/signature and kit/tokens), by project path. */
 export const PLATFORM_KIT_FILES: Record<string, string> = {
   [KIT_PATH]: KIT_SOURCE,
   [MEDIA_PATH]: MEDIA_SOURCE,
+  [SIGNATURE_PATH]: SIGNATURE_SOURCE,
   [TOKENS_PATH]: TOKENS_SOURCE,
   [MOTION_PATH]: MOTION_SOURCE,
   [ANIMATION_PATH]: ANIMATION_SOURCE,
@@ -63,8 +65,8 @@ function propsReference(source: string): string {
 const exportsOf = (source: string) => [...source.matchAll(/^export\s+(?:async\s+)?(?:function|type|const)\s+([A-Za-z_$][\w$]*)/gm)].map((m) => m[1])
 
 // "@/kit" re-exports the media components and the tokens, so the coder sees one kit.
-export const KIT_PROPS_REFERENCE = [KIT_SOURCE, MEDIA_SOURCE, TOKENS_SOURCE].map(propsReference).join("\n")
-export const KIT_EXPORTS = [KIT_SOURCE, MEDIA_SOURCE, TOKENS_SOURCE].flatMap(exportsOf)
+export const KIT_PROPS_REFERENCE = [KIT_SOURCE, MEDIA_SOURCE, SIGNATURE_SOURCE, TOKENS_SOURCE].map(propsReference).join("\n")
+export const KIT_EXPORTS = [KIT_SOURCE, MEDIA_SOURCE, SIGNATURE_SOURCE, TOKENS_SOURCE].flatMap(exportsOf)
 export const MOTION_PROPS_REFERENCE = propsReference(MOTION_SOURCE)
 export const MOTION_EXPORTS = exportsOf(MOTION_SOURCE)
 export const ANIMATION_PROPS_REFERENCE = propsReference(ANIMATION_SOURCE)

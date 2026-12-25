@@ -19,7 +19,7 @@ vi.mock("@/db", async () => {
   }
 })
 
-const { chargeRun } = await import("../credits.service")
+const { chargeImage, chargeProjectPhotos, chargeRun } = await import("../credits.service")
 
 const filterSql = () => new PgDialect().sqlToQuery(costQuery.mock.calls[0][0])
 
@@ -46,5 +46,52 @@ describe("chargeRun", () => {
   it("counts every screen when nothing failed", async () => {
     await chargeRun("r1", "p1", { all: false, screens: new Set() })
     expect(filterSql().sql).not.toContain("screen_id")
+  })
+})
+
+describe("photo charges", () => {
+  // Runs the transaction against a fake: `photos` are the delivered, uncharged jobs the claim returns.
+  const run = (photos: { costInr: number | null }[] = []) => {
+    const rows: unknown[] = []
+    const claimed: unknown[] = []
+    transaction.mockImplementation(async (fn: (tx: object) => Promise<unknown>) =>
+      fn({
+        insert: () => ({ values: (v: unknown) => void rows.push(v) }),
+        update: () => ({
+          set: (v: unknown) => ({
+            where: () =>
+              Object.assign(Promise.resolve(undefined), {
+                returning: async () => (claimed.push(v), photos),
+              }),
+          }),
+        }),
+      }),
+    )
+    return { rows, claimed }
+  }
+
+  it("charges the project's owner one credit per delivered photo, in one entry with what they cost us", async () => {
+    const { rows, claimed } = run([{ costInr: 0.65 }, { costInr: 0.65 }, { costInr: null }])
+    expect(await chargeProjectPhotos("p1")).toBe(3)
+    expect(claimed).toHaveLength(1)
+    expect(rows).toEqual([{ userId: "u1", amount: -3, kind: "images", projectId: "p1", costInr: 1.3 }])
+  })
+
+  it("leaves the cost empty when no photo's price is known", async () => {
+    const { rows } = run([{ costInr: null }])
+    await chargeProjectPhotos("p1")
+    expect(rows).toEqual([{ userId: "u1", amount: -1, kind: "images", projectId: "p1", costInr: null }])
+  })
+
+  it("charges nothing when there is no uncharged photo, so a second pass never charges twice", async () => {
+    const { rows } = run([])
+    expect(await chargeProjectPhotos("p1")).toBe(0)
+    expect(rows).toEqual([])
+  })
+
+  it("charges the given user for an image made in the editor, with no project", async () => {
+    const { rows } = run()
+    expect(await chargeImage("u2", 0.65)).toBe(1)
+    expect(rows).toEqual([{ userId: "u2", amount: -1, kind: "images", projectId: null, costInr: 0.65 }])
   })
 })

@@ -66,7 +66,7 @@ describe("exportExpoProject", () => {
       return ids.map((id) => {
         const source = fs.readFileSync(path.join(exportExpoProject(id, { "app/home.tsx": "" }, tmp), "metro.config.js"), "utf8")
         const mod = { exports: {} as { cacheVersion: string; cacheStores: Store[] } }
-        const req = (name: string) => (name === "expo/metro-config" ? { getDefaultConfig: () => ({ cacheStores: [shared], transformer: {} }) } : load(name))
+        const req = (name: string) => (name === "expo/metro-config" ? { getDefaultConfig: () => ({ cacheStores: [shared], transformer: {}, resolver: {} }) } : load(name))
         new Function("require", "module", "__dirname", source)(req, mod, tmp)
         return { version: mod.exports.cacheVersion, store: mod.exports.cacheStores[0] }
       })

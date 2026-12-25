@@ -5,11 +5,12 @@
 
 import { MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
-import { ANIMATION_RULES, CRAFT_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, REMINDER_RULE_DOC, TECH_RULES } from "@/lib/agent/prompts"
+import { ANIMATION_RULES, CRAFT_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, packagesBlock, REMINDER_RULE_DOC, TECH_RULES } from "@/lib/agent/prompts"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
 import { designDocBlock } from "@app/shared/agent/default-design"
 import { artDirectionLines, LAYOUT_ARCHETYPES, LAYOUT_RECIPES, type ArtDirection } from "@app/shared/agent/design"
-import type { PlanScreen } from "@app/shared/agent/types"
+import { describeFlow } from "@app/shared/agent/flows"
+import type { PlanScreen, UserFlow } from "@app/shared/agent/types"
 import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
 import type { AppManifest } from "@app/shared/manifest/schema"
 
@@ -176,7 +177,9 @@ const hooksBlock = (hooks?: string) =>
     ? `\nData hooks (use these for the app's data; each is a file you can edit, e.g. to add an action):\n${hooks}\n`
     : ""
 
-export function verifiedEditPrompt(instruction: string, files: { path: string; code: string }[], ctx: { manifest: AppManifest; components: string; data: DataModel; hooks?: string; stores?: string; designDoc?: string | null; history?: string; apiSamples?: string; layout?: string; kitParts?: string }) {
+/** npm packages added to this app: the TECH rules list only the built-in ones, so the model is told these are allowed too. */
+
+export function verifiedEditPrompt(instruction: string, files: { path: string; code: string }[], ctx: { manifest: AppManifest; components: string; data: DataModel; hooks?: string; stores?: string; designDoc?: string | null; history?: string; apiSamples?: string; layout?: string; kitParts?: string; packages?: Record<string, string> }) {
   const { manifest } = ctx
   const screens = Object.entries(manifest.screens)
     .map(([id, s]) => `- ${id} (${s.presentation}${s.params ? `, params: ${JSON.stringify(s.params)}` : ""}${s.collection ? `, about "${s.collection}"` : ""}): ${s.title}`)
@@ -198,7 +201,7 @@ ${screens || "(none yet)"}
 Shared components available: ${ctx.components || "none"}
 Data collections:
 ${describeDataModel(ctx.data)}
-${hooksBlock(ctx.hooks)}${storesBlock(ctx.stores)}
+${hooksBlock(ctx.hooks)}${storesBlock(ctx.stores)}${packagesBlock(ctx.packages)}
 ${designDocBlock(ctx.designDoc)}
 ${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${layoutBlock(ctx.layout, ctx.kitParts)}${styleBlock(files)}
 Current files to change:
@@ -217,7 +220,7 @@ export function verifiedNewScreenPrompt(
   spec: PlanScreen,
   screenId: string,
   path: string,
-  ctx: { manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel; design?: ArtDirection; designDoc?: string | null; apiSamples?: string }
+  ctx: { packages?: Record<string, string>; manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel; design?: ArtDirection; designDoc?: string | null; apiSamples?: string; exemplar?: string; flows?: UserFlow[] }
 ) {
   const { manifest } = ctx
   const screens = Object.entries(manifest.screens)
@@ -234,7 +237,7 @@ ${screens}
 
 Data collections (use these exact names and fields):
 ${describeDataModel(ctx.data)}
-${hooksBlock(ctx.hooks)}${
+${hooksBlock(ctx.hooks)}${packagesBlock(ctx.packages)}${
   ctx.contracts
     ? `
 Route params (every screen in this build is written at the same time as the others, so callers and this screen must follow these exactly):
@@ -249,14 +252,28 @@ ${designDocBlock(ctx.designDoc)}
 ${ctx.apiSamples ?`\n${ctx.apiSamples}\n` : ""}
 Screen to write: "${spec.name}" (id ${screenId}, ${spec.presentation}), file ${path}
 Purpose: ${spec.purpose}
-${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${spec.layout ? `Layout: ${spec.layout} -- ${LAYOUT_ARCHETYPES[spec.layout]}\nBuild it as: ${LAYOUT_RECIPES[spec.layout]}\n` : ""}It must include:
+${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${spec.layout ? `Layout: ${spec.layout} -- ${LAYOUT_ARCHETYPES[spec.layout]}\nBuild it as: ${LAYOUT_RECIPES[spec.layout]}\n` : ""}${ctx.exemplar ? `\nA hand-made screen showing the quality bar for this kind of screen. It uses inline sample data; yours reads the app's hooks and navigates with go(). Match its craft (one focal element, clear type steps, token spacing, which kit components carry the hierarchy), not its content, names or colors:\n<example>\n${ctx.exemplar.trim()}\n</example>\n\n` : ""}It must include:
 ${spec.keyElements.map((e) => `- ${e}`).join("\n") || "- the elements its purpose needs"}
 Navigates to: ${spec.navigatesTo.map((id) => `/${id}`).join(", ") || "nothing specific"}
 Motion level: ${ctx.motion} (see MOTION for what that calls for).
-
+${flowsBlock(ctx.flows)}
 Call write_file for "${path}", plus a new write_file call for each part you split out of a long screen (under components/${screenId}/). If this screen needs live data from a public keyless HTTP API the user named, also write one new hook, hooks/use<Name>.ts, that fetches it (see Data and state), and have the screen import that hook; don't ask the user whether to add it. No patch_manifest call (the manifest already declares this screen), no edit_file or delete_file, and no changes to existing files.
 
 Return the change now.`
+}
+
+/**
+ * The plan's user flows are played in the preview once every screen is built, tapping and typing by label. Every
+ * screen sees all of them because a flow crosses screens: the coder can't tell which steps land on its screen from
+ * the plan alone, but can tell from its own buttons and fields.
+ */
+function flowsBlock(flows: UserFlow[] | undefined): string {
+  if (!flows?.length) return ""
+  return `
+User flows (played in the preview once every screen is built, by tapping and typing like a person):
+${flows.map((f) => `- ${describeFlow(f)}`).join("\n")}
+Every step that happens on this screen must work here: a tapped label is the button's visible text or an IconButton's label, exactly as written; a field typed into has that label; what a step expects to see after saving is shown where it says, from the real data (the hook's create/update, not local state that is lost on navigation).
+`
 }
 
 /** Sent after a failed verification, instead of the previous reply: the model gets the diagnostics and one more try. */

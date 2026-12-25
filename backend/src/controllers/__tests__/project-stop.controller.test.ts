@@ -7,7 +7,6 @@ const m = vi.hoisted(() => ({
   getBuild: vi.fn(),
   cancelActiveBuild: vi.fn(),
   cancelWebDeployment: vi.fn(),
-  cancelDeviceBuild: vi.fn(),
   listBuildsForProject: vi.fn(),
   limit: vi.fn(),
   getGithubAccess: vi.fn(),
@@ -28,7 +27,6 @@ vi.mock("../../services/publish/web-deploy", async (orig) => ({
 }))
 vi.mock("../../services/github/connect", async (orig) => ({ ...(await orig<typeof import("../../services/github/connect")>()), getAccess: m.getGithubAccess }))
 vi.mock("../../services/github/api", async (orig) => ({ ...(await orig<typeof import("../../services/github/api")>()), cancelWorkflowRun: m.cancelWorkflowRun }))
-vi.mock("../../services/device/build", async (orig) => ({ ...(await orig<typeof import("../../services/device/build")>()), cancelDeviceBuild: m.cancelDeviceBuild }))
 vi.mock("@/db", async (orig) => ({
   ...(await orig<typeof import("@/db")>()),
   db: { select: () => ({ from: () => ({ where: () => ({ limit: m.limit }) }) }) },
@@ -122,33 +120,5 @@ describe("DELETE /api/projects/:id/publish/web", () => {
   it("409s when nothing is running", async () => {
     m.cancelWebDeployment.mockResolvedValue(null)
     expect((await stop()).status).toBe(409)
-  })
-})
-
-describe("DELETE /api/projects/:id/device-build", () => {
-  const stop = () => request(app).delete("/api/projects/p1/device-build").set(auth)
-
-  it("stops the build and answers with the new status", async () => {
-    m.cancelDeviceBuild.mockResolvedValue(true)
-    // Ownership check, then the status lookup reads the project and the build row.
-    m.limit
-      .mockResolvedValueOnce([{ id: "p1" }])
-      .mockResolvedValueOnce([{ currentVersion: 1 }])
-      .mockResolvedValueOnce([{ status: "failed", error: "Stopped by you.", builtVersion: null }])
-    const res = await stop()
-    expect(res.status).toBe(200)
-    expect(res.body).toMatchObject({ status: "failed", error: "Stopped by you." })
-  })
-
-  it("409s when no build is running", async () => {
-    m.cancelDeviceBuild.mockResolvedValue(false)
-    m.limit.mockResolvedValueOnce([{ id: "p1" }])
-    expect((await stop()).status).toBe(409)
-  })
-
-  it("404s for a project the user does not own", async () => {
-    m.limit.mockResolvedValueOnce([])
-    expect((await stop()).status).toBe(404)
-    expect(m.cancelDeviceBuild).not.toHaveBeenCalled()
   })
 })

@@ -48,7 +48,18 @@ export function rawUsageOf(result: { rawResponses: { providerData?: unknown }[] 
  */
 export function recordModelCall(agent: Agent, raw: RawUsage | undefined, ms: number): void {
   if (!raw) return
-  db.insert(llmUsage)
+  const write = db
+    .insert(llmUsage)
     .values(usageRow(raw, { agent: agent.name, model: modelNameOf(agent.model), ms }))
-    .catch((e) => console.warn("recording model usage failed", e instanceof Error ? e.message : e))
+    .then(
+      () => {},
+      (e) => console.warn("recording model usage failed", e instanceof Error ? e.message : e)
+    )
+  writing.add(write)
+  void write.finally(() => writing.delete(write))
 }
+
+const writing = new Set<Promise<void>>()
+
+/** Resolves once every usage row already sent has been written, for a caller about to move rows between runs. */
+export const usageFlushed = (): Promise<unknown> => Promise.all([...writing])

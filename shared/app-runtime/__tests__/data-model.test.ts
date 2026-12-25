@@ -19,6 +19,13 @@ describe("generateDataTypes", () => {
     expect(out).toContain("export type Collections = Record<string, never>")
   })
 
+  it("lets a create leave out photos, which are filled in after the record is saved", () => {
+    const model = { ...emptyDataModel(), collections: [{ name: "recipes", label: "Recipes", fields: [{ name: "name", type: "string" as const }, { name: "photo", type: "image" as const }], seed: [] }] }
+    const out = generateDataTypes(model)
+    expect(out).toContain(`export type RecipeInput = Omit<Recipe, "id" | "ownerId" | "createdAt" | "updatedAt" | "photo"> & Partial<Pick<Recipe, "photo">>`)
+    expect(out).toContain("photo: string")
+  })
+
   it("emits one record type per collection with id/createdAt/updatedAt plus its fields", () => {
     const model = {
       ...emptyDataModel(),

@@ -3,6 +3,9 @@ import path from "node:path"
 import { expect, it } from "vitest"
 
 import { packageJson } from "@/lib/app-project/templates"
+import { EXPO_GO_PACKAGES } from "@app/shared/app-project/native-catalog"
+import { tendrilAppSource } from "../live-entry"
+import { shellFiles } from "../tendril-shell"
 import { openPageHtml } from "../open-page"
 import { openInTendrilLink, TENDRIL_APP, tendrilAppConfig } from "../tendril-app"
 
@@ -15,6 +18,25 @@ it("the Tendril app is built with the versions projects are bundled with", () =>
 it("the Tendril app is built with the plugin of every optional package", () => {
   const plugins = JSON.parse(config["app.json"]).expo.plugins
   expect(plugins).toEqual(expect.arrayContaining(["expo-notifications", "expo-audio", "expo-location"]))
+})
+
+it("the Tendril app carries the native catalog, with the plugins of the ones that need one", () => {
+  const deps = JSON.parse(config["package.json"]).dependencies
+  expect(deps["@shopify/react-native-skia"]).toBeUndefined()
+  expect(deps).toMatchObject({ "@stripe/stripe-react-native": EXPO_GO_PACKAGES["@stripe/stripe-react-native"], "expo-contacts": EXPO_GO_PACKAGES["expo-contacts"] })
+  expect(JSON.parse(config["app.json"]).expo.plugins).toEqual(expect.arrayContaining(["expo-contacts", "expo-calendar"]))
+})
+
+it("opens the home screen on every start, from an address the build decides", () => {
+  const expo = JSON.parse(config["app.json"]).expo
+  expect(expo.extra.tendrilShellUrl).toMatch(/\/api\/device\/tendril-shell\/manifest$/)
+  expect(expo.plugins).toContainEqual(["expo-dev-client", expect.objectContaining({ launchMode: "launcher" })])
+})
+
+it("the home screen is an Expo project of its own sources, which never goes back from itself", () => {
+  const files = shellFiles()
+  expect(Object.keys(files)).toEqual(expect.arrayContaining(["app/index.tsx", "app/scan.tsx", "app/settings.tsx", "lib/host.ts", "package.json", "app.json"]))
+  expect(tendrilAppSource).toContain("tendril-shell")
 })
 
 it("pins the launcher to the version its patch is made for", () => {

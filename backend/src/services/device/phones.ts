@@ -1,13 +1,14 @@
-// The phones that have a project open, through the device entry's own socket (live-entry.ts). It carries what Fast
-// Refresh can't deliver, and stays connected (or reconnects) when the project's Metro stops or this server restarts.
+// The phones that have a project open on the runtime, through their socket (live-socket.ts, runtime/entry.ts): which
+// platform's code each runs, and which revision of it (runtime/live.ts).
 
 import { parseDevice } from "./errors"
 import type { PhoneInfo } from "@app/shared/preview/device-info"
+import type { RuntimePlatform } from "./runtime/build"
 
-export type PhoneMessage = { type: "reload" } | { type: "build"; id: string; live: boolean }
+export type PhoneMessage = { type: "reload" } | { type: "modules"; rev: string; changed: Record<string, string>; removed: string[] }
 
-/** `devHost`: the host the phone reached this server at, set only when it runs the live preview's development bundle. */
-type Phone = { send: (message: PhoneMessage) => void; devHost?: string; info?: PhoneInfo }
+/** `rev`: the revision the phone last said it has, or was sent since; undefined until it has loaded. */
+export type Phone = { send: (message: PhoneMessage) => void; platform: RuntimePlatform; rev?: string; info?: PhoneInfo }
 
 const phones = new Map<string, Set<Phone>>()
 
@@ -21,16 +22,9 @@ export function subscribe(projectId: string, phone: Phone): () => void {
   }
 }
 
-/** "reload": load the app again (only a development app can). "build": production build `id` landed; `live` says the
- *  project has a live preview, so a phone on that one needs nothing. */
-export function notifyPhones(projectId: string, message: PhoneMessage) {
-  for (const { send } of phones.get(projectId) ?? []) send(message)
-}
-
-/** The host a phone on the live preview's bundle reached this server at; undefined when no such phone is connected. */
-export function devPhoneHost(projectId: string): string | undefined {
-  for (const { devHost } of phones.get(projectId) ?? []) if (devHost) return devHost
-  return undefined
+/** The project's connected phones that have loaded its code. */
+export function loadedPhones(projectId: string): Phone[] {
+  return [...(phones.get(projectId) ?? [])].filter((phone) => phone.rev)
 }
 
 const inset = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 200 ? Math.round(v) : null)

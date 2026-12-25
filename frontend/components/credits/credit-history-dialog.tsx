@@ -1,6 +1,6 @@
 "use client"
 
-import { Gift, Hammer, Plus } from "lucide-react"
+import { Gift, Hammer, Image as ImageIcon, Plus } from "lucide-react"
 
 import type { CreditLedgerEntry } from "@app/shared/api-types"
 import { BuyCreditsButton } from "@/components/credits/buy-credits-dialog"
@@ -14,6 +14,7 @@ const KINDS = {
   signup: { Icon: Gift, label: () => "Free credits for joining" },
   topup: { Icon: Plus, label: () => "Credits added" },
   usage: { Icon: Hammer, label: (e: CreditLedgerEntry) => e.projectName ?? "A deleted project" },
+  images: { Icon: ImageIcon, label: (e: CreditLedgerEntry) => (e.projectId ? `AI photos for ${e.projectName ?? "a deleted project"}` : "AI image in the editor") },
 }
 
 export function CreditHistoryDialog({ open, onOpenChange, balance }: { open: boolean; onOpenChange: (open: boolean) => void; balance: number }) {
@@ -26,7 +27,7 @@ export function CreditHistoryDialog({ open, onOpenChange, balance }: { open: boo
         <DialogHeader>
           <DialogTitle>Credits</DialogTitle>
           <DialogDescription>
-            You have <strong className="font-medium text-foreground">{balance}</strong> {balance === 1 ? "credit" : "credits"}. Planning chats and builds use them; repair attempts and failed runs are free.
+            You have <strong className="font-medium text-foreground">{balance}</strong> {balance === 1 ? "credit" : "credits"}. Planning chats, builds and AI-made photos use them; repair attempts, failed runs and photos that fail are free.
           </DialogDescription>
         </DialogHeader>
         <BuyCreditsButton />

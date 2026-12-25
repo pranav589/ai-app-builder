@@ -31,7 +31,7 @@ export function expoChildEnv(source: NodeJS.ProcessEnv = process.env, extra: Nod
 }
 
 /**
- * Metro and exports yield CPU to the API, so other users' requests stay quick while one bundles; and on Linux they are
+ * Exports yield CPU to the API, so other users' requests stay quick while one bundles; and on Linux they are
  * what the kernel kills first when memory runs out, never the API (whose death would drop every user's runs). Their
  * own workers inherit both. Raising oom_score_adj needs no privileges.
  */

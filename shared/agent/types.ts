@@ -49,7 +49,25 @@ export type AppPlan = {
   design: DesignDirection
   navigation: string
   screens: PlanScreen[]
+  /** npm packages beyond the built-in ones that the app needs, as "name" or "name@version" (installed before the build). */
+  packages?: string[]
+  /** What a person does with the app, step by step, played in the preview after a build to prove the features work. */
+  flows?: UserFlow[]
 }
+
+/**
+ * One step of a user flow. Targets are what a person sees: a button's or field's label, or a piece of text. `see` and
+ * `notSee` match text anywhere on the screen (any case); `tap` and `type` match a label or text exactly (any case).
+ */
+export type FlowStep =
+  | { open: string }
+  | { tap: string }
+  | { type: string; into: string }
+  | { see: string }
+  | { notSee: string }
+
+/** A feature as a person uses it, e.g. "Add a habit": open the list, tap Add, type a name, save, see it in the list. */
+export type UserFlow = { name: string; steps: FlowStep[] }
 
 /** Project lifecycle, stored in projects.status. */
 export type AgentPhase = "draft" | "planning" | "awaiting_approval" | "generating" | "ready"
@@ -141,5 +159,6 @@ export type AgentEvent =
    * calls that fixed our own failed drafts and were not charged; absent on events stored before it existed.
    * `failedWork` says part or all of the run failed and was left out of `used`.
    */
-  | { type: "credits"; used: number; freeRepairs?: number; failedWork?: boolean }
+  /** photosPending: AI photos the build still has rendering, charged separately when they finish. */
+  | { type: "credits"; used: number; freeRepairs?: number; failedWork?: boolean; photosPending?: number }
   | { type: "done" }

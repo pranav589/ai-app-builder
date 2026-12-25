@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { TagStreamFilter, componentsHash, parseEditTag, parsePlannerReply, screenBuildHash, shellHash, themeHash } from "@/lib/agent/protocol"
+import { TagStreamFilter, componentsHash, normalizePlan, parseEditTag, parsePlannerReply, screenBuildHash, shellHash, themeHash } from "@/lib/agent/protocol"
 import type { AppPlan, PlanScreen } from "@app/shared/agent/types"
 
 describe("parsePlannerReply", () => {
@@ -152,5 +152,58 @@ describe("TagStreamFilter", () => {
     let out = f.push("Great! <approve/>")
     out += f.end()
     expect(out).toBe("Great! ")
+  })
+})
+
+describe("normalizePlan flows", () => {
+  const base = {
+    appName: "Habits",
+    screens: [
+      { id: "Habit List", name: "Habits", presentation: "tab" },
+      { id: "habit-edit", name: "Edit habit", presentation: "modal" },
+    ],
+  }
+  const addHabit = {
+    name: "Add a habit",
+    steps: [{ open: "Habit List" }, { tap: "Add habit" }, { type: "Read", into: "Habit name" }, { tap: "Save habit" }, { see: "Read" }],
+  }
+
+  it("keeps playable flows and rewrites open to the normalized screen id", () => {
+    const plan = normalizePlan({ ...base, flows: [addHabit, { name: "By name", steps: [{ open: "Edit habit" }] }] })
+    expect(plan?.flows?.[0].steps[0]).toEqual({ open: "habit-list" })
+    expect(plan?.flows?.[0].steps).toHaveLength(5)
+    expect(plan?.flows?.[1].steps[0]).toEqual({ open: "habit-edit" })
+  })
+
+  it("drops a flow with an unknown screen or a malformed step, keeping the plan", () => {
+    const plan = normalizePlan({
+      ...base,
+      flows: [
+        { name: "Ghost", steps: [{ open: "settings" }, { tap: "Save" }] },
+        { name: "Two actions", steps: [{ open: "habit-edit" }, { tap: "Save", see: "Saved" }] },
+        { name: "Typing without a field", steps: [{ open: "habit-edit" }, { type: "Read" }] },
+        addHabit,
+      ],
+    })
+    expect(plan?.flows?.map((f) => f.name)).toEqual(["Add a habit"])
+  })
+
+  it("ignores keys the tool call sent as null", () => {
+    const plan = normalizePlan({ ...base, flows: [{ name: "Nulls", steps: [{ open: "habit-edit", tap: null }, { tap: "Save habit", see: null }] }] })
+    expect(plan?.flows?.[0].steps).toEqual([{ open: "habit-edit" }, { tap: "Save habit" }])
+  })
+
+  it("leaves flows out when none survive or they are not a list", () => {
+    expect(normalizePlan({ ...base, flows: [{ name: "Empty", steps: [] }] })?.flows).toBeUndefined()
+    expect(normalizePlan({ ...base, flows: "nope" })).not.toBeNull()
+    expect(normalizePlan({ ...base, flows: "nope" })?.flows).toBeUndefined()
+  })
+})
+
+describe("normalizePlan input", () => {
+  it("accepts a plan sent as a JSON string", () => {
+    const plan = { appName: "Habits", screens: [{ name: "Home", presentation: "tab" }] }
+    expect(normalizePlan(JSON.stringify(plan))?.screens[0].id).toBe("home")
+    expect(normalizePlan("not json")).toBeNull()
   })
 })

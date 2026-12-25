@@ -38,6 +38,11 @@ export type AppDoc = {
   backend: BackendConfig
   /** Verified-engine apps only (Phase 6); migrated lazily on first open (lib/manifest/migrate.ts fromLegacy). */
   manifest?: AppManifest
+  /**
+   * npm packages added beyond ALLOWED_PACKAGES, by exact version. Kept here rather than only in package.json because
+   * every rebuild regenerates package.json from the template; they are merged back from this field.
+   */
+  packages?: Record<string, string>
 }
 
 /** Every project file the runtime needs to compile: platform/shared files plus each finished screen. */
@@ -71,6 +76,7 @@ export function readAppDoc(raw: unknown): AppDoc {
       data: d.data,
       backend: d.backend ?? { provider: "local" },
       manifest: d.manifest,
+      packages: d.packages && typeof d.packages === "object" ? d.packages : undefined,
     }
   }
   return { v: 2, screens: [], backend: { provider: "local" } }

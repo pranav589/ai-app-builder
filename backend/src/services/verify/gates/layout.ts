@@ -22,6 +22,8 @@ const MAX_FIXED_WIDTH = 300
 // What the notch, status bar, home indicator and 44pt tap size look like when copied from one phone as an inset.
 const INSET_NUMBERS = new Set([54, 47, 44, 34])
 const INSET_KEYS = new Set(["paddingTop", "marginTop", "top", "paddingBottom", "marginBottom", "bottom"])
+// Containers that lay their children out one after another: a gradient placed directly in one is a block on its own.
+const FLOW = new Set(["Screen", "Stack", "Row", "Section", "Card"])
 const numeric = (e: ts.Expression | undefined) => (e && ts.isNumericLiteral(e) ? Number(e.text) : undefined)
 const isPercent = (e: ts.Expression | undefined) => !!e && ts.isStringLiteralLike(e) && e.text.endsWith("%")
 
@@ -85,8 +87,8 @@ const importedComponents = (sf: ts.SourceFile) => {
   return out
 }
 
-/** The JSX a screen's default export returns, one entry per return statement (nested functions excluded). */
-function returnedJsx(sf: ts.SourceFile): ts.Node[] {
+/** The file's top-level functions by name, and the default export among them. */
+function fileFunctions(sf: ts.SourceFile): { main?: ts.FunctionLikeDeclaration; fns: Map<string, ts.FunctionLikeDeclaration> } {
   const fns = new Map<string, ts.FunctionLikeDeclaration>()
   let main: ts.FunctionLikeDeclaration | undefined
   let exportedName: string | undefined
@@ -103,17 +105,29 @@ function returnedJsx(sf: ts.SourceFile): ts.Node[] {
       else if (ts.isArrowFunction(s.expression) || ts.isFunctionExpression(s.expression)) main = s.expression
     }
   }
-  const fn = main ?? (exportedName ? fns.get(exportedName) : undefined)
+  return { main: main ?? (exportedName ? fns.get(exportedName) : undefined), fns }
+}
+
+/** What a function returns, one entry per return statement (nested functions excluded). */
+function returnsOf(fn: ts.FunctionLikeDeclaration | undefined): ts.Node[] {
   if (!fn?.body) return []
-  if (!ts.isBlock(fn.body)) return [fn.body]
+  if (!ts.isBlock(fn.body)) return [unparen(fn.body)]
   const out: ts.Node[] = []
   const walk = (n: ts.Node) => {
     if (ts.isFunctionLike(n)) return
-    if (ts.isReturnStatement(n) && n.expression) out.push(n.expression)
+    if (ts.isReturnStatement(n) && n.expression) out.push(unparen(n.expression))
     ts.forEachChild(n, walk)
   }
   walk(fn.body)
   return out
+}
+
+/** The element an inline style object belongs to (`<LinearGradient style={{ ... }}>`, also inside a style array), if any. */
+function styleOwner(n: ts.ObjectLiteralExpression): string | undefined {
+  let p: ts.Node = n.parent
+  if (ts.isArrayLiteralExpression(p)) p = p.parent
+  if (!ts.isJsxExpression(p) || !ts.isJsxAttribute(p.parent) || p.parent.name.getText() !== "style") return undefined
+  return tag(p.parent.parent.parent as ts.JsxOpeningLikeElement)
 }
 
 const unparen = (n: ts.Node): ts.Node => (ts.isParenthesizedExpression(n) ? unparen(n.expression) : n)
@@ -138,6 +152,8 @@ export function layoutViolations(file: string, code: string): Violation[] {
         add(n, "layout_footer", `<StickyCTA> is the screen's pinned bottom bar: pass it as the footer of the Screen or ListScreen (<Screen footer={<StickyCTA ... />}>), not as a sibling after it.`)
       if (isScreenFile && KIT_ROOTS.has(name) && isFalse(attr(o, "padded")) && (name === "ListScreen" || !isFalse(attr(o, "scroll"))))
         add(n, "layout_padded", `<${name} padded={false}> leaves every section without a screen margin, so the content sits on different edges. Remove it: <Hero rounded={false}> and <HScroll> already reach the screen edges inside the padded screen. (padded={false} is only for a <Screen scroll={false}> that is one full-bleed visual.)`)
+      if (name === "LinearGradient" && ts.isJsxSelfClosingElement(n) && ts.isJsxElement(n.parent) && isEmptyBlock(n, n.parent))
+        add(n, "layout_empty_gradient", `A gradient with nothing on it reads as an image that failed to load, not as decoration. Remove it, or put it behind the content it belongs to (text or a photo on top of it, or a Hero / StatHero). A welcome or sign-in screen opens with the Wordmark and a big headline, not a colored box.`)
       if (isScreenFile && (name === "KeyboardAvoidingView" || name === "SafeAreaView") && !above.some((a) => tag(a) === "Modal"))
         add(n, "layout_keyboard", `<${name}> isn't needed: Screen and ListScreen already handle the safe areas and keep the footer above the keyboard. Remove it and put the content in <Screen>.`)
     }
@@ -152,7 +168,8 @@ export function layoutViolations(file: string, code: string): Violation[] {
     if (ts.isObjectLiteralExpression(n)) {
       const props = new Map(n.properties.filter(ts.isPropertyAssignment).map((p) => [p.name.getText().replace(/["']/g, ""), p.initializer] as const))
       const pos = props.get("position")
-      if (isScreenFile && pos && ts.isStringLiteralLike(pos) && pos.text === "absolute" && props.has("bottom"))
+      // A scrim anchored to a photo's bottom edge is how the rules say to put text on a photo, not a hand-made bar.
+      if (isScreenFile && pos && ts.isStringLiteralLike(pos) && pos.text === "absolute" && props.has("bottom") && styleOwner(n) !== "LinearGradient")
         add(n, "layout_absolute", `Nothing in a screen is positioned at the bottom by hand: a floating add button is the Screen's fab prop, a persistent bar its dock prop, a pinned action or composer its footer prop.`)
       for (const key of ["width", "minWidth"]) {
         const w = numeric(props.get(key))
@@ -176,12 +193,23 @@ export function layoutViolations(file: string, code: string): Violation[] {
   visit(sf)
 
   if (isScreenFile) {
-    const local = importedComponents(sf)
-    for (const node of returnedJsx(sf).map(unparen)) {
+    const imported = importedComponents(sf)
+    const { main, fns } = fileFunctions(sf)
+    // A screen may hand its whole body to a component of the same file (<NoteEditor note={note} />); that one's root counts.
+    const rootsOk = (name: string, seen: Set<string>): boolean => {
+      if (seen.has(name)) return false
+      const returns = returnsOf(fns.get(name)).filter((r) => opening(r) || ts.isJsxFragment(r))
+      return returns.length > 0 && returns.every((r) => isRoot(r, new Set([...seen, name])))
+    }
+    const isRootTag = (name: string, seen: Set<string>) => KIT_ROOTS.has(name) || imported.has(name) || (fns.has(name) && rootsOk(name, seen))
+    const isRoot = (node: ts.Node, seen: Set<string>): boolean => {
       const o = opening(node)
-      const ok = o
-        ? KIT_ROOTS.has(tag(o)) || local.has(tag(o))
-        : ts.isJsxFragment(node) && node.children.some((c) => { const co = opening(c); return !!co && (KIT_ROOTS.has(tag(co)) || local.has(tag(co))) })
+      if (o) return isRootTag(tag(o), seen)
+      return ts.isJsxFragment(node) && node.children.some((c) => { const co = opening(c); return !!co && isRootTag(tag(co), seen) })
+    }
+    for (const node of returnsOf(main)) {
+      const o = opening(node)
+      const ok = isRoot(node, new Set())
       if (!o && !ts.isJsxFragment(node)) continue
       if (!ok) {
         add(node, "layout_root", `The screen's root must be <Screen> or <ListScreen> from "@/kit", not ${o ? `<${tag(o)}>` : "a fragment"}: it owns the safe areas, the scrolling body, the header, the footer and the floating button. Move a fixed top into header, a pinned bottom bar into footer, and drop the wrapper.`)
@@ -190,6 +218,26 @@ export function layoutViolations(file: string, code: string): Violation[] {
     }
   }
   return out
+}
+
+/** A gradient drawn as a block of its own: the only child of its box, or set straight into a layout container. A progress fill (a style with a width) or a thin rule is not one. */
+function isEmptyBlock(g: ts.JsxSelfClosingElement, parent: ts.JsxElement): boolean {
+  const style = attr(g, "style")?.initializer
+  let fillOrRule = false
+  const scan = (n: ts.Node) => {
+    if (ts.isObjectLiteralExpression(n))
+      for (const p of n.properties)
+        if (ts.isPropertyAssignment(p)) {
+          const key = p.name.getText().replace(/["']/g, "")
+          const h = numeric(p.initializer)
+          if (key === "width" || (key === "height" && h !== undefined && h <= 16)) fillOrRule = true
+        }
+    ts.forEachChild(n, scan)
+  }
+  if (style) scan(style)
+  if (fillOrRule) return false
+  const content = parent.children.filter((c) => !(ts.isJsxText(c) && !c.text.trim()))
+  return content.length === 1 || FLOW.has(tag(parent.openingElement))
 }
 
 function containsJsx(n: ts.Node): boolean {

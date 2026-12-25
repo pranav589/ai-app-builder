@@ -9,6 +9,7 @@ import { previewFontCss, previewSystemFontCss } from "@app/shared/app-project/fo
 import { compileForPreview, projectExports, type ProjectFiles } from "@app/shared/app-project/project"
 import { defaultDevice, deviceMetrics } from "@app/shared/preview/devices"
 import { BackendError, createBackend, type AppBackend } from "@/lib/backend"
+import { usePackageBundles } from "@/hooks/use-package-bundles"
 import { forgetPermissions } from "./preview-permissions"
 import {
   BRIDGE_TAG,
@@ -117,6 +118,13 @@ function useCompiled(files: ProjectFiles) {
   }, [files])
 }
 
+/** While added packages are still loading, the previous modules stay: a screen run without one would crash for a moment. */
+function useHeldModules(next: Record<string, string>, settled: boolean) {
+  const held = React.useRef(next)
+  if (settled) held.current = next
+  return held.current
+}
+
 export function AppRuntimeProvider({
   appId,
   theme,
@@ -147,7 +155,9 @@ export function AppRuntimeProvider({
 }) {
   const backend: AppBackend = React.useMemo(() => createBackend(appId, backendConfig), [appId, backendConfig])
   const model = React.useMemo(() => dataModel ?? emptyDataModel(), [dataModel])
-  const modules = useCompiled(files)
+  const compiled = useCompiled(files)
+  const { bundles, settled } = usePackageBundles(files)
+  const modules = useHeldModules(React.useMemo(() => ({ ...compiled, ...bundles }), [compiled, bundles]), settled)
   const frames = React.useRef(new Map<Window, Entry>())
   const latest = React.useRef({ modules, planned, snapshot: EMPTY_SNAPSHOT, theme, themes })
   latest.current = { ...latest.current, modules, planned, theme, themes }

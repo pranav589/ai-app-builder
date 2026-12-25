@@ -271,8 +271,11 @@ export type Collections = Record<string, never>
       const extra = [...computed, ...expanded].join("\n")
       // What a create takes: the declared fields only. The server (or the local store) fills in the rest.
       const omitted = ["id", "ownerId", "createdAt", "updatedAt", ...Object.keys(c.derived ?? {}), ...c.fields.filter((f) => f.type === "relation" && f.to).map((f) => `${f.name}_`)]
+      // A photo is filled in after the record is saved (seed images, an upload), never by the code that creates it.
+      const images = c.fields.filter((f) => f.type === "image").map((f) => JSON.stringify(f.name))
+      const input = `Omit<${name}, ${[...omitted.map((k) => JSON.stringify(k)), ...images].join(" | ")}>${images.length ? ` & Partial<Pick<${name}, ${images.join(" | ")}>>` : ""}`
       // An update clears a field with null: undefined never reaches a server (JSON drops it), so it would change nothing.
-      return `export type ${name} = {\n  id: string\n${fields}${extra ? `\n${extra}` : ""}\n  ownerId?: string | null\n  createdAt: string\n  updatedAt?: string\n}\n\nexport type ${name}Input = Omit<${name}, ${omitted.map((k) => JSON.stringify(k)).join(" | ")}>\n\nexport type ${name}Patch = { [K in keyof ${name}Input]?: ${name}Input[K] | null }`
+      return `export type ${name} = {\n  id: string\n${fields}${extra ? `\n${extra}` : ""}\n  ownerId?: string | null\n  createdAt: string\n  updatedAt?: string\n}\n\nexport type ${name}Input = ${input}\n\nexport type ${name}Patch = { [K in keyof ${name}Input]?: ${name}Input[K] | null }`
     })
     .join("\n\n")
   const map = m.collections.map((c) => `  ${JSON.stringify(c.name)}: ${collectionTypeName(c.name)}`).join("\n")

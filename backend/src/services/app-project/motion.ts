@@ -66,8 +66,8 @@ export type SegmentedTabsProps = { options: string[]; value: string; onChange: (
 
 const LEVELS: Record<MotionLevel, Omit<MotionTokens, "level" | "reduced">> = {
   subtle: { spring: { damping: 26, stiffness: 280, mass: 1 }, bouncy: { damping: 20, stiffness: 260, mass: 1 }, duration: 220, distance: 8, stagger: 35, pressScale: 0.98 },
-  expressive: { spring: { damping: 20, stiffness: 220, mass: 1 }, bouncy: { damping: 13, stiffness: 190, mass: 1 }, duration: 320, distance: 18, stagger: 55, pressScale: 0.96 },
-  bold: { spring: { damping: 16, stiffness: 170, mass: 1 }, bouncy: { damping: 10, stiffness: 150, mass: 1 }, duration: 420, distance: 32, stagger: 75, pressScale: 0.93 },
+  expressive: { spring: { damping: 20, stiffness: 220, mass: 1 }, bouncy: { damping: 13, stiffness: 190, mass: 1 }, duration: 320, distance: 18, stagger: 55, pressScale: 0.97 },
+  bold: { spring: { damping: 16, stiffness: 170, mass: 1 }, bouncy: { damping: 10, stiffness: 150, mass: 1 }, duration: 420, distance: 32, stagger: 75, pressScale: 0.95 },
 }
 
 export function useMotion(): MotionTokens {
@@ -81,10 +81,12 @@ const MAX_STAGGER = 8
 export function Reveal({ children, from = "up", delay = 0, index, style, ...rest }: RevealProps) {
   const m = useMotion()
   const wait = delay + (index === undefined ? 0 : Math.min(index, MAX_STAGGER) * m.stagger)
-  const p = useSharedValue(m.reduced ? 1 : 0)
+  // A list recycles its rows: one scrolled in from far down mounts again and must not replay its entrance, only the first screenful is revealed.
+  const instant = m.reduced || (index !== undefined && index >= MAX_STAGGER)
+  const p = useSharedValue(instant ? 1 : 0)
   React.useEffect(() => {
-    if (!m.reduced) p.set(withDelay(wait, withSpring(1, m.spring)))
-  }, [p, wait, m.reduced, m.spring])
+    if (!instant) p.set(withDelay(wait, withSpring(1, m.spring)))
+  }, [p, wait, instant, m.spring])
   const d = m.distance
   const anim = useAnimatedStyle(() => {
     const v = p.get()

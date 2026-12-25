@@ -42,6 +42,7 @@ export async function repairFile(run: LiveRun, projectId: string, path: string, 
     data: doc.data ?? emptyDataModel(),
     hooks: describeExistingDataLayer(ws.files, doc.data ?? emptyDataModel()),
     stores: describeStores(ws.files),
+    packages: doc.packages,
   })
   const result = await runChange(ws, prompt, coderAdapter, {
     debugFail: verifyDebugFail(),

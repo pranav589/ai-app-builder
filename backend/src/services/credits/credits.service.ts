@@ -1,6 +1,6 @@
 import { and, count, eq, isNull, notInArray, or, sql } from "drizzle-orm"
 
-import { creditLedger, db, llmUsage, projects, users } from "@/db"
+import { creditLedger, db, imageJobs, llmUsage, projects, users } from "@/db"
 import type { Waived } from "../usage/context"
 
 /** What a user is charged is the gateway's cost times this, so it also pays for hosting, builds and the repairs we absorb (about 30% of a build's AI cost). */
@@ -63,4 +63,54 @@ export async function chargeRun(runId: string, projectId: string, waived?: Waive
     await tx.update(users).set({ credits: sql`${users.credits} - ${amount}` }).where(eq(users.id, userId))
     return amount
   })
+}
+
+/** What a user pays for one AI photo the gateway rendered: a flat price, whatever the gateway charged us for it. */
+export const CREDITS_PER_IMAGE = 1
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+/** One ledger entry for `images` paid photos and the matching balance change. */
+async function writeImagesCharge(tx: Tx, userId: string, images: number, costInr: number | null, projectId: string | null): Promise<number> {
+  const amount = images * CREDITS_PER_IMAGE
+  await tx.insert(creditLedger).values({ userId, amount: -amount, kind: "images", projectId, costInr })
+  await tx.update(users).set({ credits: sql`${users.credits} - ${amount}` }).where(eq(users.id, userId))
+  return amount
+}
+
+/** Charges a user for one paid AI image made in the editor. Returns the credits taken. */
+export async function chargeImage(userId: string, costInr: number | null): Promise<number> {
+  return db.transaction((tx) => writeImagesCharge(tx, userId, 1, costInr, null))
+}
+
+/**
+ * Charges a project's owner for every delivered paid photo not charged yet, as one ledger entry (with what they cost
+ * us). The photos are marked charged in the same transaction that takes the credits, so each is charged exactly once
+ * whatever restarts in between. A project with no owner (an eval) has its photos marked but nobody charged. Returns
+ * the credits taken.
+ */
+export async function chargeProjectPhotos(projectId: string): Promise<number> {
+  const owner = await ownerOf(projectId)
+  return db.transaction(async (tx) => {
+    const photos = await tx
+      .update(imageJobs)
+      .set({ chargedAt: sql`now()` })
+      .where(and(eq(imageJobs.projectId, projectId), eq(imageJobs.status, "done"), eq(imageJobs.paid, true), isNull(imageJobs.chargedAt)))
+      .returning({ costInr: imageJobs.costInr })
+    if (!photos.length || !owner) return 0
+    const known = photos.filter((p) => p.costInr !== null)
+    const costInr = known.length ? known.reduce((sum, p) => sum + p.costInr!, 0) : null
+    return writeImagesCharge(tx, owner, photos.length, costInr, projectId)
+  })
+}
+
+async function ownerOf(projectId: string): Promise<string | null> {
+  const [row] = await db.select({ userId: projects.userId }).from(projects).where(eq(projects.id, projectId)).limit(1)
+  return row?.userId ?? null
+}
+
+/** Whether the user has any credits left: what a paid single action (an AI image in the editor) needs to start. */
+export async function hasCredits(userId: string): Promise<boolean> {
+  const [row] = await db.select({ credits: users.credits }).from(users).where(eq(users.id, userId)).limit(1)
+  return (row?.credits ?? 0) > 0
 }

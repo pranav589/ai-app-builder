@@ -198,6 +198,32 @@ export default function Home() {
     expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
   }, 20000)
 
+  it("type-checks and mounts the focal patterns and the wordmark, and rejects a wrong prop", async () => {
+    const code = `import { useState } from "react"
+import { Bento, ProgressRing, Screen, SegmentBar, TrendHero, WeekStrip, Wordmark } from "@/kit"
+
+export default function Home() {
+  const [day, setDay] = useState(2)
+  const days = ["M", "T", "W"].map((label, i) => ({ label, date: 15 + i, done: i < 2 }))
+  return (
+    <Screen>
+      <Wordmark name="Bloom" icon="leaf" size="lg" />
+      <WeekStrip days={days} selected={day} onSelect={setDay} />
+      <ProgressRing value={0.6} label="3/5" caption="habits today" />
+      <TrendHero label="Balance" value="$12,480" delta={-4.2} goodWhenDown series={[8, 9, 7]} seriesLabel="Last 3 weeks" />
+      <SegmentBar total="$1,284" segments={[{ label: "Food", value: 420, display: "$420" }, { label: "Rent", value: 800 }]} />
+      <Bento items={[{ label: "Streak", value: 14, icon: "flame" }, { label: "Workouts", value: 3 }]} />
+    </Screen>
+  )
+}
+`
+    const ws = baseWorkspace(code)
+    expect((await typecheckGate(ws, undefined, "kit-test-signature")).diagnostics.filter((d) => d.severity === "error")).toEqual([])
+    expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
+    const wrong = baseWorkspace(code.replace('value={0.6}', 'value="60%"'))
+    expect((await typecheckGate(wrong, undefined, "kit-test-signature-wrong")).diagnostics.some((d) => d.severity === "error")).toBe(true)
+  }, 30000)
+
   it("type-checks and mounts a full-bleed ListScreen with sections", async () => {
     const code = `import { ListScreen, Text } from "@/kit"
 
@@ -225,13 +251,14 @@ const sections: { title: string; data: Row[] }[] = [
 ]
 
 export default function Home() {
-  return <ListScreen padded={false} sections={sections} keyExtractor={(r: Row) => r.id} renderItem={(r: Row) => <View style={{ paddingHorizontal: 16 }}><Text>{r.name}</Text></View>} />
+  const { margin } = useLayout()
+  return <ListScreen padded={false} sections={sections} keyExtractor={(r: Row) => r.id} renderItem={(r: Row) => <View style={{ paddingHorizontal: margin }}><Text>{r.name}</Text></View>} />
 }
-`.replace('import { ListScreen, Text }', 'import { View } from "react-native"\nimport { ListScreen, Text }')
+`.replace('import { ListScreen, Text }', 'import { View } from "react-native"\nimport { ListScreen, Text, useLayout }')
     const outline = await describeScreenLayout(baseWorkspace(code), "app/home.tsx")
     const leftOf = (text: string) => Number(new RegExp(`"${text}" left (\\d+)`).exec(outline)?.[1])
-    expect(leftOf("Flour")).toBe(16)
-    expect(leftOf("Ingredients")).toBe(16)
+    expect(leftOf("Flour")).toBeGreaterThanOrEqual(16)
+    expect(leftOf("Ingredients")).toBe(leftOf("Flour"))
     expect(outline).toMatch(/Ingredients.*kit\/index\.tsx/)
     expect(outline).toMatch(/Flour.*app\/home\.tsx/)
   }, 20000)

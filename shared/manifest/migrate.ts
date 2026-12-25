@@ -115,6 +115,8 @@ function patchForAddedScreens(manifest: AppManifest, referencePlan: AppPlan, add
   for (const s of added) {
     const takesId = s.presentation !== "tab" && (s.presentation === "modal" || referencePlan.screens.some((o) => o.navigatesTo.includes(s.id)))
     // The same record routeContracts tells the screens about, so later edits read what the screens were written for.
+    // Only a screen about a record takes its id: the rest are told "no params", and an id they were never written to
+    // read made every go() to them (sign-in, checkout, history) fail the type check.
     const record = takesId ? screenRecord(s, collections) : undefined
     ops.push({
       op: "add",
@@ -122,7 +124,7 @@ function patchForAddedScreens(manifest: AppManifest, referencePlan: AppPlan, add
       value: {
         title: s.name,
         presentation: s.presentation,
-        ...(takesId ? { params: { id: "string" as const } } : {}),
+        ...(record ? { params: { id: "string" as const } } : {}),
         ...(s.presentation === "tab" ? { icon: guessIcon(s) } : {}),
         ...(record ? { collection: record.collection } : {}),
       },

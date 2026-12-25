@@ -222,6 +222,7 @@ Don't claim: automated testing, one-click App Store, payments, push, until they 
 - **First-pass rate (42% on one fixture)** is a cost problem as much as a quality one, because repair rounds are free to users but not to us. Measure cost per verified commit in L0.6 before setting the L1.3 margin.
 - **Apple scrutiny of apps that run generated code (2.5.2)**: Tendril itself is a web/platform tool and exports real source, which is the right stance; keep "real source export" central.
 - **Single-process agent runs**: a backend restart or deploy (a systemd/pm2 restart on the VPS) during a build fails the run and the user must click Retry (chosen deliberately, 2026-12-03). Fine at beta scale; revisit if deploys during builds become common.
+- **AI photo pricing (to revisit, 2026-12-24):** gateway-rendered photos cost users a flat 1 credit each; one costs us about ₹0.65 ($0.007), so the margin is about 1.5× against 4× for builds. A build can queue up to 40, up to 40 credits on top of the build (15-30); before the paid launch decide whether the price, the cap or Cloudflare's free allowance first in production should change. Also known: the photo charge comes after the build, so a balance can go negative. Details in `architecture.md` §12 **(you)**.
 - **Docs sync** (CLAUDE.md): each item updates `architecture.md`, `codebase-walkthrough.md`, `api-reference.md` as applicable.
 - Estimates are rough and exclude time waiting on accounts (Razorpay, Apple, Google Play).
 

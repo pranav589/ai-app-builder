@@ -44,7 +44,7 @@ const count = (issues: Issue[]) => {
     const key = `${i.profile}|${i.screen}|${i.code}|${i.text}`
     if (seen.has(key)) continue
     seen.add(key)
-    const row = tally.get(i.profile) ?? { overflow: 0, clipped: 0, under_bar: 0, overlap: 0, broken_word: 0 }
+    const row = tally.get(i.profile) ?? { overflow: 0, clipped: 0, under_bar: 0, overlap: 0, broken_word: 0, under_fab: 0 }
     row[i.code]++
     tally.set(i.profile, row)
   }
@@ -72,7 +72,7 @@ async function main() {
     console.log(`${problems ? "✗" : "✓"} ${name.padEnd(48)} ${problems ? `${problems} problem(s)` : "clean"}${r.skipped ? " (ran out of time)" : ""}`)
   }
   console.log(`\nChecked ${checked} app(s). Problems per phone profile:`)
-  for (const [profile, row] of tally) console.log(`  ${profile.padEnd(48)} overflow ${row.overflow}  clipped ${row.clipped}  under-bar ${row.under_bar}  overlap ${row.overlap}  broken-word ${row.broken_word}`)
+  for (const [profile, row] of tally) console.log(`  ${profile.padEnd(48)} overflow ${row.overflow}  clipped ${row.clipped}  under-bar ${row.under_bar}  overlap ${row.overlap}  broken-word ${row.broken_word}  under-fab ${row.under_fab}`)
   if (!tally.size) console.log("  none")
 }
 

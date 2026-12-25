@@ -11,7 +11,7 @@ import { record, type ToolCallLog } from "@/lib/verify/tools"
 import { ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS } from "@app/shared/agent/design"
 import { DESIGN_PRESETS, getDesignPreset } from "@app/shared/agent/design-presets"
 import { FONT_PAIRING_IDS } from "@app/shared/app-project/fonts"
-import { normalizePlan, type EditRequest } from "./protocol"
+import { MAX_PACKAGES, normalizePlan, type EditRequest } from "./protocol"
 import type { AppPlan } from "@app/shared/agent/types"
 
 /**
@@ -62,6 +62,27 @@ const planInputSchema = z.object({
       })
     )
     .min(1),
+  packages: z.array(z.string()).max(MAX_PACKAGES).optional().describe(`npm packages the app needs beyond the built-in ones, as "name" or "name@1.2.3". Only when the person asked for one or no built-in does the job.`),
+  flows: z
+    .array(
+      z.object({
+        name: z.string(),
+        steps: z
+          .array(
+            z.object({
+              open: z.string().optional(),
+              tap: z.string().optional(),
+              type: z.string().optional(),
+              into: z.string().optional(),
+              see: z.string().optional(),
+              notSee: z.string().optional(),
+            })
+          )
+          .describe(`Each step has exactly one action: {"open": screenId}, {"tap": label}, {"type": text, "into": field label}, {"see": text} or {"notSee": text}.`),
+      })
+    )
+    .optional()
+    .describe("2-4 things a person does with the app, step by step, played in the preview after the build to prove the core features work."),
 })
 
 /** Reused by both the planner (propose a plan) and the planFixer (submit a corrected plan). */
@@ -81,7 +102,11 @@ export const submitFixTool = tool({
   execute: record("submit_fix"),
 })
 
-export const requestEditParams = z.object({ targets: z.array(z.string()).describe("Screen ids and/or file paths to change."), instruction: z.string() })
+export const requestEditParams = z.object({
+  targets: z.array(z.string()).describe("Screen ids and/or file paths to change."),
+  instruction: z.string(),
+  packages: z.array(z.string()).max(MAX_PACKAGES).optional().describe(`npm packages the change needs beyond the built-in ones, as "name" or "name@1.2.3".`),
+})
 export const requestEditTool = tool({
   name: "request_edit",
   description: "Apply a change to screens or components that already exist, without changing the plan or rebuilding the app.",
@@ -127,7 +152,7 @@ export function toolCallsToPlannerReply(log: ToolCallLog): { plan: AppPlan | nul
   }
   if (editCall) {
     const a = editCall.args as EditRequest
-    return { plan: null, planInvalid: false, approved: !!approveCall, edit: { targets: a.targets, instruction: a.instruction } }
+    return { plan: null, planInvalid: false, approved: !!approveCall, edit: { targets: a.targets, instruction: a.instruction, packages: a.packages } }
   }
   return { plan: null, planInvalid: false, approved: !!approveCall, edit: null }
 }

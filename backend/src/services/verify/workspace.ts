@@ -17,7 +17,7 @@ export function workspaceFromDoc(doc: AppDoc): Workspace {
   const files: FileMap = { ...(doc.files ?? {}) }
   for (const s of doc.screens) if (s.path && s.code !== undefined) files[s.path] = s.code
   if (doc.themes && files[THEMES_PATH]) files[THEMES_PATH] = withActiveTheme(files[THEMES_PATH], doc.themes.activeId)
-  return { files, manifest: doc.manifest, queryClientModule: appClientFor(doc.backend)?.queryClientModule }
+  return { files, manifest: doc.manifest, queryClientModule: appClientFor(doc.backend)?.queryClientModule, packages: doc.packages }
 }
 
 const THEMES_PATH = "theme/themes.json"
@@ -193,6 +193,7 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
     if (diagnostics.length) return { changed: [...changed], diagnostics }
   }
 
-  // Kept: a second change set on this result (a repair round) must still compile the connected layout.
-  return { ws: { manifest, files, queryClientModule: base.queryClientModule }, changed: [...changed].sort(), diagnostics: [] }
+  // Everything but files and manifest is kept: a repair round must still compile the connected layout, and the
+  // import and type checks must still see the app's added packages.
+  return { ws: { ...base, manifest, files }, changed: [...changed].sort(), diagnostics: [] }
 }

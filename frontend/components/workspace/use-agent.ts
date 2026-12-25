@@ -73,7 +73,7 @@ export function useAgent({
   const [designDoc, setDesignDoc] = React.useState(initialDesignDoc)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<AgentError | null>(null)
-  const [credits, setCredits] = React.useState<{ used: number; freeRepairs: number; failedWork?: boolean } | null>(null)
+  const [credits, setCredits] = React.useState<{ used: number; freeRepairs: number; failedWork?: boolean; photosPending?: number } | null>(null)
   const [themes, setThemes] = React.useState<ThemePackage | null>(initialThemes)
   const [dataModel, setDataModel] = React.useState<DataModel | null>(initialData)
   const [files, setFiles] = React.useState<Record<string, string>>(initialFiles)
@@ -207,7 +207,7 @@ export function useAgent({
           setStreaming(null)
           break
         case "credits":
-          setCredits({ used: e.used, freeRepairs: e.freeRepairs ?? 0, failedWork: e.failedWork })
+          setCredits({ used: e.used, freeRepairs: e.freeRepairs ?? 0, failedWork: e.failedWork, photosPending: e.photosPending })
           break
         case "done":
           setStatus(null)

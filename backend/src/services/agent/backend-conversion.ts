@@ -25,7 +25,7 @@ import { uiFreezeGate } from "@/lib/verify/gates/ui-freeze"
 import { runChange } from "@/lib/verify/run"
 import { docFromWorkspace } from "@/lib/verify/workspace"
 import { commitSnapshot } from "@/lib/versions/store"
-import { refreshDeviceBuild } from "../device/device.service"
+import { updatePhones } from "../device/device.service"
 import { loadProject } from "./history"
 import type { LiveRun } from "./registry"
 import { waiveRun } from "../usage/context"
@@ -100,7 +100,7 @@ export async function convertBackend(run: LiveRun | null, projectId: string, pre
   let message: string | undefined
   if (targets.length) {
     say(run, direction === "connect" ? "Switching the app's screens to the connected backend" : "Switching the app's screens back to local storage")
-    const ws: Workspace = { files, manifest: doc.manifest, queryClientModule: to?.queryClientModule }
+    const ws: Workspace = { files, manifest: doc.manifest, queryClientModule: to?.queryClientModule, packages: doc.packages }
     const targetFiles = targets.map((path) => ({ path, code: files[path] }))
     const platform = platformVersions(targets, data, to ?? "local", projectId)
     const prompt = conversionPrompt(to, targetFiles, data, Object.entries(platform).map(([path, code]) => ({ path, code })))
@@ -121,7 +121,7 @@ export async function convertBackend(run: LiveRun | null, projectId: string, pre
   // unchanged -- this never sets it itself.
   const updatedDoc = docFromWorkspace(doc, { files, manifest: doc.manifest })
   const { doc: committedDoc } = await commitSnapshot(projectId, updatedDoc, { intent: direction === "connect" ? "Connected backend" : "Disconnected backend" })
-  refreshDeviceBuild(projectId)
+  updatePhones(projectId)
 
   // The client builds its preview and code tab from the event stream, not a
   // fresh read of the commit, so without these it keeps the pre-conversion

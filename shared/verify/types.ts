@@ -11,6 +11,10 @@ export interface Workspace {
   files: FileMap
   /** The connected backend client's module, absent while data stays on the device; the compiled root layout wraps the app in its queryClient. */
   queryClientModule?: string
+  /** Extra npm packages the project may import, by exact version (AppDoc.packages). */
+  packages?: Record<string, string>
+  /** The pre-bundled code of the added packages the files import, by module key. Filled in by the render gates for the run, never stored. */
+  packageModules?: Record<string, string>
 }
 
 export type FileChange =

@@ -76,6 +76,20 @@ describe("responsive gate", () => {
     expect((await codes(screen(`<View style={{ width: 120 }}><Text>Soup and salad with bread</Text></View>`))).codes).not.toContain("responsive_broken_word")
   }, 60000)
 
+  it("flags a row's own button hidden under the floating add button, but not whole rows under it", async (ctx) => {
+    if (!available) return ctx.skip()
+    const list = (trailing: string) => `import { ListScreen, ListItem, Button } from "@/kit"
+const ROWS = Array.from({ length: 14 }, (_, i) => ({ id: String(i), name: "Habit " + i }))
+export default function Home() {
+  return <ListScreen fab={{ icon: "add", label: "Add habit", onPress: () => {} }} data={ROWS} keyExtractor={(r) => r.id} renderItem={(r) => <ListItem title={r.name}${trailing} />} />
+}
+`
+    const r = await codes(list(` onPress={() => {}} trailing={<Button label="Done" variant="secondary" onPress={() => {}} />}`))
+    expect(r.codes).toContain("responsive_under_fab")
+    expect(r.messages.join(" ")).toContain("in the header as an IconButton")
+    expect((await codes(list(` onPress={() => {}}`))).codes).not.toContain("responsive_under_fab")
+  }, 60000)
+
   it("finds nothing wrong with the kit's own components (the parity fixture) at any phone size", async (ctx) => {
     if (!available) return ctx.skip()
     const ws = baseWorkspace(`import ParityHome from "@/components/ParityHome"\nexport default function Home() {\n  return <ParityHome />\n}\n`)

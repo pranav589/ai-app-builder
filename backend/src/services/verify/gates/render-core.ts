@@ -131,6 +131,13 @@ async function createEnv(): Promise<Env> {
 }
 
 // ---------------------------------------------------------------- the gate
+/**
+ * What settle() watches: how many elements and how much text, not the markup. An animation (a progress ring, a
+ * looping pulse, a Lottie) rewrites inline styles and SVG attributes on every frame, so the markup never stops
+ * changing and every mount would wait out MOUNT_WAIT_MS; a screen still loading or rendering changes its elements.
+ */
+const pageShape = (body: HTMLElement, errors: number) => `${body.getElementsByTagName("*").length}:${body.textContent?.length ?? 0}:${errors}`
+
 /** Waits until the page has stopped changing (as `fingerprint` sees it). A cold window compiles every module on its first mount, which a fixed pause could end before the screen had rendered or failed. */
 async function settle(fingerprint: () => string): Promise<void> {
   let last = ""
@@ -217,7 +224,7 @@ async function check(ws: Workspace, changed: string[] | undefined, crashFirstScr
     }
     try {
       env.post({ kind: "reset", route })
-      await settle(() => `${env.win.document.body.innerHTML.length}:${errors.length}`)
+      await settle(() => pageShape(env.win.document.body, errors.length))
       // The screen's own content, excluding header/tab-bar chrome (router.tsx testID="pv-screen-body"); a blank check against the whole page would always see the header's title text.
       const body = env.win.document.querySelector('[data-testid="pv-screen-body"]')
       const pressables = body ? [...body.querySelectorAll('[role="button"]')] : []

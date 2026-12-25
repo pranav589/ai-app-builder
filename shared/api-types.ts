@@ -176,21 +176,6 @@ export interface WebDeployRunRow {
   updatedAt: Date | string
 }
 
-export type DeviceBuildStatus = "building" | "ready" | "failed"
-
-export interface DeviceBuildRow {
-  id: string
-  projectId: string
-  status: DeviceBuildStatus
-  downloadUrl: string | null
-  manifestUrl: string | null
-  /** Phone types the starting live preview hasn't compiled yet: no QR for them until it has. */
-  preparing?: ("android" | "ios")[]
-  error: string | null
-  createdAt: Date | string
-  updatedAt: Date | string
-}
-
 export type PushStep = "resolving-repo" | "reading-branch" | "building-tree" | "committing" | "updating-branch"
 
 export interface WorkspaceResponse {
@@ -252,7 +237,8 @@ export interface DeviceErrorEntry {
 /** One change to a user's credit balance (signup grant, top-up, or the charge for a run). `amount` is signed. */
 export interface CreditLedgerEntry {
   id: number
-  kind: "signup" | "topup" | "usage"
+  /** images: AI photos, a build's seed photos as one entry or one image made in the editor. */
+  kind: "signup" | "topup" | "usage" | "images"
   amount: number
   projectId: string | null
   /** null when the entry isn't tied to a project, or the project has since been deleted. */
@@ -377,3 +363,18 @@ export type GithubPullResult =
   /** The repo moved on, but only files Tendril doesn't pull (config, docs, CI) changed. */
   | { status: "no_app_changes"; skipped: string[] }
   | { status: "pulled"; version: number; changed: string[]; skipped: string[] }
+
+/** A native package people asked for that no Tendril app has yet, as GET /api/native-releases lists it. */
+export interface NativePackageRequestEntry {
+  name: string
+  version: string
+  /** pending: the gate wants a person's decision; building: in a Tendril app build that has started. */
+  status: "pending" | "approved" | "building" | "released" | "rejected"
+  /** Why the gate didn't approve it on its own. */
+  reasons: string[]
+  requestCount: number
+  /** The Tendril app version that carries it, once a build has started for it. */
+  since: number | null
+  firstRequestedAt: string
+  lastRequestedAt: string
+}

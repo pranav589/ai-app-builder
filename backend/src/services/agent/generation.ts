@@ -20,13 +20,17 @@ import { compileManifest } from "@app/shared/manifest/compile"
 import { syncManifest } from "@app/shared/manifest/migrate"
 import { withFittedNotify } from "@app/shared/manifest/push"
 import { coderAdapter } from "@/lib/verify/coder"
+import { polishDesign } from "./design-polish"
+import { playFlows, repairFlows } from "./flow-check"
 import { MAX_REPAIRS, runChange, type ModelAdapter } from "@/lib/verify/run"
 import { verifiedNewScreenPrompt } from "@/lib/verify/prompts"
+import { exemplarFor } from "./exemplars"
 import { typecheckGate } from "@/lib/verify/gates/typecheck"
 import { toolCallsToFileMap, type ToolCallLog } from "@/lib/verify/tools"
 import { commitSnapshot } from "@/lib/versions/store"
 import { getAgents, heartbeat, runWithTools } from "./agents"
 import { regenOutcome, screenSideFiles, storedSideFiles, withAccountFeaturesIfSignIn } from "./generation-guard"
+import { addRequestedPackages } from "./add-packages"
 import { latestPlan, loadProject, saveDoc, saveMessage, saveScreens, setPhase, userMessagesText } from "./history"
 import { gatewayFailedIds } from "./retry-screens"
 import { fillSeedImages } from "./seed-images"
@@ -53,6 +57,8 @@ import { emitAttempts, verifyDebugFail } from "./verify-glue"
 import { apiSamplesFor } from "../api-probe/sample"
 import { logTiming } from "../timing"
 import { settleScreen, waiveRun, withUsageContext } from "../usage/context"
+import { silentRun } from "./run-store"
+import { adoptPrebuildUsage, foundationKey, hasPrebuild, keepPrebuild, takePrebuild } from "./prebuild"
 
 // ---------------------------------------------------------------- foundation
 
@@ -142,10 +148,10 @@ const MAX_FIXES = 2
  * Missing imports that can be inferred (well-known APIs, the project's own
  * components) are added first, with no AI round trip.
  */
-function inspectFile(path: string, code: string, files: ProjectFiles): { code: string; problems: string[] } {
+function inspectFile(path: string, code: string, files: ProjectFiles, packages?: Record<string, string>): { code: string; problems: string[] } {
   const exports = projectExports(files)
   const fixed = autoImport(code, exports)
-  const problems = checkFile(path, fixed, files)
+  const problems = checkFile(path, fixed, files, { packages })
   if (!problems.some((p) => p.startsWith("Syntax error"))) {
     const missing = undefinedNames(path, fixed)
     if (missing.length) {
@@ -175,11 +181,12 @@ async function checkAndFix(
   files: ProjectFiles,
   label: string,
   reported: string[] = [],
-  extra?: (code: string) => Promise<string[]>
+  extra?: (code: string) => Promise<string[]>,
+  packages?: Record<string, string>
 ): Promise<{ code: string; problems: string[] }> {
   const { fixer } = getAgents()
   const inspect = async (candidate: string) => {
-    const r = inspectFile(path, candidate, files)
+    const r = inspectFile(path, candidate, files, packages)
     return { code: r.code, problems: [...r.problems, ...(extra ? await extra(r.code) : [])] }
   }
   let { code: current, problems } = await inspect(code)
@@ -303,6 +310,7 @@ async function buildShell(
   platform: ProjectFiles,
   plannedPaths: string[],
   designDoc: string | null,
+  packages: Record<string, string> | undefined,
   keep?: { components: ProjectFiles; layouts: ProjectFiles }
 ): Promise<ProjectFiles> {
   const templates = templateShell(plan)
@@ -310,7 +318,7 @@ async function buildShell(
   const hb = heartbeat(run, () => (keep ? "Updating navigation" : "Setting up navigation and components"))
   let toolCalls: ToolCallLog = []
   try {
-    ;({ toolCalls } = await withUsageContext({ step: "shell" }, () => runWithTools(shell, keep ? layoutsPrompt(plan, theme, keep.layouts, keep.components, designDoc) : shellPrompt(plan, theme, designDoc))))
+    ;({ toolCalls } = await withUsageContext({ step: "shell" }, () => runWithTools(shell, keep ? layoutsPrompt(plan, theme, keep.layouts, keep.components, designDoc) : shellPrompt(plan, theme, designDoc, packages))))
   } catch (e) {
     console.warn("shell generation failed", e instanceof Error ? e.message : e)
   } finally {
@@ -327,7 +335,7 @@ async function buildShell(
   // Each file is checked (and repaired if needed) independently, so in parallel.
   const checked = await Promise.all(
     Object.entries(generated).map(async ([path, code]) => {
-      const r = await checkAndFix(run, path, code, all, path.replace(/^components\//, ""))
+      const r = await checkAndFix(run, path, code, all, path.replace(/^components\//, ""), [], undefined, packages)
       if (blocking(r.problems).length) {
         console.warn("dropping shell file", path, r.problems)
         return null
@@ -346,17 +354,17 @@ async function buildShell(
  * `t.shadow.sm`, when shadows live in useTokens()) crashed every screen that used it. Fixed like any shell file, or
  * dropped, as buildShell does, so no screen is built on it.
  */
-export async function typecheckComponents(run: LiveRun, projectKey: string, shell: ProjectFiles, files: ProjectFiles): Promise<ProjectFiles> {
+export async function typecheckComponents(run: LiveRun, projectKey: string, shell: ProjectFiles, files: ProjectFiles, packages?: Record<string, string>): Promise<ProjectFiles> {
   const paths = Object.keys(shell).filter((p) => p.startsWith("components/") && /\.tsx?$/.test(p))
   if (!paths.length) return shell
   const errorsIn = (r: Awaited<ReturnType<typeof typecheckGate>>, path: string) =>
     r.diagnostics.filter((d) => d.severity === "error" && d.file === path).map((d) => `Type error at line ${d.line} (${d.code}): ${d.message}`)
-  const first = await typecheckGate({ files }, paths, projectKey)
+  const first = await typecheckGate({ files, packages }, paths, projectKey)
   const out = { ...shell }
   for (const path of paths) {
     if (!errorsIn(first, path).length) continue
-    const recheck = async (code: string) => errorsIn(await typecheckGate({ files: { ...files, [path]: code } }, [path], projectKey), path)
-    const r = await checkAndFix(run, path, shell[path], files, path.replace(/^components\//, ""), [], recheck)
+    const recheck = async (code: string) => errorsIn(await typecheckGate({ files: { ...files, [path]: code }, packages }, [path], projectKey), path)
+    const r = await checkAndFix(run, path, shell[path], files, path.replace(/^components\//, ""), [], recheck, packages)
     if (blocking(r.problems).length) {
       console.warn("dropping shell component", path, r.problems)
       delete out[path]
@@ -374,9 +382,54 @@ const STYLE_REF_LIMIT = 12_000
 const GATEWAY_RECOVERY_MS = 20_000
 const SCREEN_CONCURRENCY =Math.max(1, Math.min(6, Number(process.env.AI_SCREEN_CONCURRENCY) || 3))
 
+/** The shell for `plan` on top of what the app already has. Designed against the plan's own palette, which is what the theme package's first theme is anyway. */
+function shellFor(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null, keep?: { components: ProjectFiles; layouts: ProjectFiles }) {
+  const designTheme = baseThemeFromPlan(plan)
+  return buildShell(
+    run,
+    plan,
+    designTheme,
+    // Only the file paths matter for checking the shell's imports.
+    { ...platformFiles(plan, { themes: [designTheme], activeId: designTheme.id, hash: "" }, doc.data ?? emptyDataModel()), ...PLATFORM_KIT_FILES },
+    plan.screens.map(screenPath),
+    designDoc,
+    doc.packages,
+    keep
+  )
+}
+
+/** A new app's whole foundation, its three parts started at once. */
+function startFoundation(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null) {
+  return { themes: buildThemes(run, plan, doc, designDoc), data: buildData(run, plan, doc, designDoc), shell: shellFor(run, plan, doc, designDoc) }
+}
+export type Foundation = ReturnType<typeof startFoundation>
+
+/** Nothing built yet: no data model, shell or screen code to keep or merge with, so the foundation depends only on the plan. */
+const isNewApp = (doc: AppDoc) => !doc.data && !doc.shellHash && !doc.screens.some((s) => s.code)
+
+/**
+ * Starts a new app's foundation while its plan card waits for approval (prebuild.ts). Approving the same plan then
+ * starts from it instead of from nothing: about 10-30 s of every first build. Does nothing for an app that already
+ * has a foundation, or when this plan's is already under way.
+ */
+export async function prebuildFoundation(projectId: string): Promise<void> {
+  const [plan, project] = await Promise.all([latestPlan(projectId), loadProject(projectId)])
+  const doc = readAppDoc(project.previewScreens)
+  if (!plan || project.status !== "awaiting_approval" || !isNewApp(doc)) return
+  const key = foundationKey(plan, project.designDoc, doc.packages)
+  if (hasPrebuild(projectId, key)) return
+  const usageRunId = `prebuild-${projectId}-${Date.now()}`
+  // Its own usage context: not the planning run's (whose bill is settled when it ends), nor any of its waivers.
+  const foundation = withUsageContext({ runId: usageRunId, projectId, step: "prebuild", waived: undefined, screenId: undefined, repair: undefined }, () =>
+    startFoundation(silentRun(projectId), plan, doc, project.designDoc)
+  )
+  keepPrebuild(projectId, { key, usageRunId, foundation })
+}
+
 export async function runGeneration(run: LiveRun, projectId: string) {
   const plan = await latestPlan(projectId)
   if (!plan) throw new Error("There is no plan to build yet.")
+  await addRequestedPackages(run, projectId, plan.packages)
   const project = await loadProject(projectId)
   // Started now so the request overlaps the foundation work; every screen build then reads the same samples. The API can have
   // come in any message, and one the person was already told is broken (and moved on from) is left out.
@@ -409,6 +462,8 @@ export async function runGeneration(run: LiveRun, projectId: string) {
       : { id: s.id, name: s.name, state: "pending", specHash: hash, path }
   })
   const todo = screens.filter((s) => s.state !== "ready").map((s) => s.id)
+  const prebuilt = isNewApp(doc) ? takePrebuild(projectId, foundationKey(plan, project.designDoc, doc.packages)) : undefined
+  if (prebuilt) logTiming(projectId, "prebuild used", 0)
 
   const progress = (): BuildProgress => ({ screens: screens.map(({ id, name, state }) => ({ id, name, state })) })
   await saveDoc(projectId, { ...doc, screens }, { status: "generating", screensCount: screens.length })
@@ -425,20 +480,18 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   run.emit({ type: "build_start", message: buildMsg, screens })
 
   // Data, themes and the shell don't depend on each other: build them in
-  // parallel. The shell is designed against the plan's own palette, which
-  // is what the theme package's first theme is anyway.
-  const designTheme = baseThemeFromPlan(plan)
+  // parallel, or pick up the ones started while the plan waited for approval.
   const t0 = Date.now()
   run.emit({
     type: "status",
     text: keepShell ? "Creating the theme package and app data" : keepComponents ? "Updating navigation, themes and data" : "Setting up themes, data and navigation",
   })
-  const themesReady = buildThemes(run, plan, doc, project.designDoc).then((t) => {
+  const themesReady = (prebuilt?.foundation.themes ?? buildThemes(run, plan, doc, project.designDoc)).then((t) => {
     logTiming(projectId, "foundation themes", Date.now() - t0)
     return t
   })
   const [{ data: schemaData, motion: dataMotion, seeded }, shellBuilt] = await Promise.all([
-    buildData(run, plan, doc, project.designDoc).then((r) => {
+    (prebuilt?.foundation.data ?? buildData(run, plan, doc, project.designDoc)).then((r) => {
       logTiming(projectId, "foundation schema", Date.now() - t0)
       const seeded = r.seeded.then(async (full) => {
         logTiming(projectId, "foundation seeds", Date.now() - t0)
@@ -451,18 +504,18 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     }),
     keepShell
       ? Object.fromEntries(Object.entries(doc.files!).filter(([p]) => SHELL_PATH.test(p)))
-      : buildShell(
-          run,
-          plan,
-          designTheme,
-          // Only the file paths matter for checking the shell's imports.
-          { ...platformFiles(plan, { themes: [designTheme], activeId: designTheme.id, hash: "" }, doc.data ?? emptyDataModel()), ...PLATFORM_KIT_FILES },
-          screens.map((s) => s.path!),
-          project.designDoc,
-          // Same design: keep the components (screens are built on them) and redo only the layouts.
-          keepComponents
-            ? { components: oldComponents, layouts: Object.fromEntries(Object.entries(doc.files ?? {}).filter(([p]) => LAYOUT_PATH.test(p))) }
-            : undefined
+      : (
+          prebuilt?.foundation.shell ??
+          shellFor(
+            run,
+            plan,
+            doc,
+            project.designDoc,
+            // Same design: keep the components (screens are built on them) and redo only the layouts.
+            keepComponents
+              ? { components: oldComponents, layouts: Object.fromEntries(Object.entries(doc.files ?? {}).filter(([p]) => LAYOUT_PATH.test(p))) }
+              : undefined
+          )
         ).then((r) => {
           logTiming(projectId, "shell (layouts+components)", Date.now() - t0, `files=${Object.keys(r).length}`)
           return r
@@ -525,7 +578,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   const generated = compileManifest(manifest, { queryClientModule: client?.queryClientModule, files: { ...platform, ...sideFiles } })
   let files: ProjectFiles = { ...platform, ...shellBuilt, ...generated, ...sideFiles }
   // Kept components were checked when they were written.
-  const shellFiles = keepComponents ? shellBuilt : await typecheckComponents(run, projectId, shellBuilt, files)
+  const shellFiles = keepComponents ? shellBuilt : await typecheckComponents(run, projectId, shellBuilt, files, doc.packages)
   files = { ...platform, ...shellFiles, ...generated, ...sideFiles }
   await saveDoc(projectId, { ...doc, screens, themes, data, files, manifest, shellHash: sHash, componentsHash: cHash })
   run.emit({ type: "files", files })
@@ -621,7 +674,10 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         motion: themes.motion ?? "subtle",
         design: plan.design,
         designDoc: project.designDoc,
+        packages: doc.packages,
         apiSamples: await apiSamples,
+        exemplar: exemplarFor(spec.layout, plan.design?.signature, screenId),
+        flows: plan.flows,
       })
       const model: ModelAdapter = async (turns, onDelta) => {
         const reply = await coderAdapter(turns, onDelta)
@@ -629,7 +685,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         allFiles["data/seed.json"] = files["data/seed.json"]
         return reply
       }
-      const result = await runChange({ files: allFiles }, prompt, model, {
+      const result = await runChange({ files: allFiles, packages: doc.packages }, prompt, model, {
         debugFail: verifyDebugFail(),
         projectKey: projectId,
         onDelta: (delta) => {
@@ -728,6 +784,8 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     await Promise.all(Array.from({ length: Math.min(SCREEN_CONCURRENCY, again.length) }, redo))
   }
   await Promise.all([saveChain, themesLanded, seedsLanded])
+  // Every prebuilt part has landed by now; its calls are billed with this build.
+  if (prebuilt && run.runId) await adoptPrebuildUsage(prebuilt.usageRunId, run.runId)
   // Not one screen came out: the setup calls around them bought nothing either.
   if (todo.length && failures + kept.length === todo.length) waiveRun()
   logTiming(projectId, "screens (all)", Date.now() - tBuild, `count=${todo.length} concurrency=${SCREEN_CONCURRENCY}`)
@@ -746,9 +804,16 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // without this it would show the pre-prune files until reopened.
   logTiming(projectId, "commit-snapshot", Date.now() - tCommit)
   if (committedDoc.files && committedDoc.files !== files) run.emit({ type: "files", files: committedDoc.files })
+  // Played before "ready" so the summary can say the features work; a flow check never fails the build.
+  let flows: Awaited<ReturnType<typeof playFlows>> = null
+  if (todo.length && !failures) {
+    run.emit({ type: "status", text: "Trying the app out", since: Date.now() })
+    flows = await playFlows(projectId).catch((e) => (console.warn(`[build ${projectId}] user flows failed to run`, e instanceof Error ? e.message : e), null))
+  }
   await setPhase(projectId, "ready")
   run.emit({ type: "phase", phase: "ready" })
   const done = screens.filter((s) => s.state === "ready").length
+  const flowsNote = flows?.length && flows.every((f) => f.ok) ? ` I tried it the way a person would (${flows.map((f) => f.flow.toLowerCase()).join(", ")}), and it works.` : ""
   const keptNote = kept.length ? ` Kept the previous version of ${kept.join(", ")}.` : ""
   const summary = await saveMessage(projectId, {
     sender: "assistant",
@@ -756,8 +821,11 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     text:
       (failures
         ? `${done} of ${screens.length} screens are ready. ${failures === 1 ? "One screen" : `${failures} screens`} didn't come out right; say "retry" and I'll rebuild ${failures === 1 ? "it" : "them"}.`
-        : `All ${screens.length} screens are written in React Native and wired together. Tap through the app in **Preview**, see the code in **Code**, try other looks from the **theme menu** above the canvas, or select a screen and choose **Edit with AI**.`) + keptNote,
+        : `All ${screens.length} screens are written in React Native and wired together.${flowsNote} Tap through the app in **Preview**, see the code in **Code**, try other looks from the **theme menu** above the canvas, or select a screen and choose **Edit with AI**.`) + keptNote,
     version,
   })
   run.emit({ type: "message_done", message: summary })
+  const broken = flows?.filter((f) => !f.ok) ?? []
+  if (broken.length) await repairFlows(run, projectId, broken).catch((e) => console.warn(`[build ${projectId}] flow repair failed`, e instanceof Error ? e.message : e))
+  if (todo.length && !failures) await polishDesign(run, projectId).catch((e) => console.warn(`[build ${projectId}] design polish failed`, e instanceof Error ? e.message : e))
 }

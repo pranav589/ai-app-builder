@@ -1,10 +1,12 @@
 import { and, desc, eq } from "drizzle-orm"
 
-import { db, messages, projects } from "@/db"
+import { db, messages, projects, type AgentRunRow } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { AgentConfigError } from "./config"
-import { latestPlan, NEW_SCREEN_NUDGE, routeMessage, runGeneration, runPlanning, runVerifiedEdit, setPhase } from "./orchestrator"
-import { claimRun, createEventSink, finishRun, holdRun, type RunInput } from "./run-store"
+import { addRequestedPackages } from "./add-packages"
+import { packagesInMessage } from "./package-mentions"
+import { latestPlan, NEW_SCREEN_NUDGE, prebuildFoundation, routeMessage, runGeneration, runPlanning, runVerifiedEdit, setPhase } from "./orchestrator"
+import { createEventSink, finishRun, holdRun, type RunInput } from "./run-store"
 import { asksForFullRebuild, asksForRetry, failedScreens } from "./retry-screens"
 import { DEFAULT_BACKEND_PROVIDER, parseServices } from "@app/shared/app-backend/providers"
 import { syncBackendSchema } from "@/lib/app-backend/backend.service"
@@ -16,8 +18,10 @@ import { checkRequestedApis } from "./api-gate"
 import { logTiming } from "../timing"
 import { reportError } from "../ops/monitoring"
 import { nothingWaived, withUsageContext } from "../usage/context"
-import { refreshDeviceBuild } from "../device/device.service"
+import { updatePhones } from "../device/device.service"
 import { chargeRun, freeRepairCount } from "../credits/credits.service"
+import { pendingJobCount } from "../image-jobs/queue"
+import { gatewayRendersFirst } from "../imagekit/generate"
 
 export function friendlyError(e: unknown) {
   if (e instanceof AgentConfigError) return "The AI agent isn't configured on the server yet."
@@ -31,15 +35,12 @@ export function friendlyError(e: unknown) {
 }
 
 /**
- * Runs one queued agent run to the end, inside the server that opened it (there is no job queue). Everything is
- * persisted as it goes, so the browser can come and go. Returns false when the run was not ours to take (another
- * execution already holds it).
+ * Runs one agent run, already claimed by the dispatcher, to the end. Everything is persisted as it goes, so the
+ * browser can come and go.
  */
-export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: boolean }> {
-  const tClaim = Date.now()
-  const row = await claimRun(runId)
-  if (!row) return { taken: false }
-  logTiming(row.projectId, "claim-run", Date.now() - tClaim)
+export async function executeRun(row: AgentRunRow): Promise<void> {
+  const runId = row.id
+  logTiming(row.projectId, "run-queue-wait", Date.now() - row.createdAt.getTime())
 
   const projectId = row.projectId
   const input = row.input as RunInput
@@ -70,6 +71,8 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
       // about, exactly as if this didn't run.
       // "Retry" after a build that lost screens is a build, whatever the planner would make of it: the screens
       // that failed are known, and leaving it to the model to call a tool once left the chat saying "rebuilding" with nothing rebuilt.
+      // A package the person named outright (a link, an install command) is added whichever way the message is handled.
+      await step("packages", () => addMentionedPackages(run, projectId))
       let handled: boolean
       if (await step("retry-check", () => retryRequested(projectId))) {
         await step("generation", () => runGeneration(run, projectId))
@@ -82,7 +85,7 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
           const phase = await fallbackPhase(projectId, "plan")
           await setPhase(projectId, phase)
           run.emit({ type: "phase", phase })
-          return { taken: true, ok }
+          return
         }
         const hasAssistant = await db
           .select({ id: messages.id })
@@ -91,6 +94,8 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
           .limit(1)
         const { approved, edit } = await step("planning", () => runPlanning(run, projectId, { first: hasAssistant.length === 0, apiSamples: api.samples }))
         if (approved) await step("generation", () => runGeneration(run, projectId))
+        // A plan waiting for approval: its foundation starts now, in the background, so approving it is quicker.
+        else if (!edit) void prebuildFoundation(projectId).catch((e) => console.warn("prebuilding the foundation failed", projectId, e))
         // Changes to built screens skip the plan and the full build.
         else if (edit) {
           const { needsPlan } = await step("edit", () => dispatchEdit(run, projectId, edit, { escalate: true }))
@@ -129,13 +134,15 @@ export async function executeRun(runId: string): Promise<{ taken: boolean; ok?: 
     // Shown so the user sees what the "repairs are free" promise saved them.
     const freeRepairs = ok ? await freeRepairCount(runId).catch(() => 0) : 0
     const failedWork = ok && (waived.all || waived.screens.size > 0)
-    if (used || freeRepairs || failedWork) run.emit({ type: "credits", used, freeRepairs, ...(failedWork && { failedWork }) })
+    // Photos still rendering are charged when they finish; say so only where they are paid for (the gateway renders them).
+    const photosPending = ok && gatewayRendersFirst() ? await pendingJobCount(projectId).catch(() => 0) : 0
+    if (used || freeRepairs || failedWork || photosPending)
+      run.emit({ type: "credits", used, freeRepairs, ...(failedWork && { failedWork }), ...(photosPending && { photosPending }) })
     run.emit({ type: "done" })
     await run.close()
     logTiming(projectId, `run total (task=${input.task} action=${input.action})`, Date.now() - t0, ok ? "ok" : "failed")
-    if (ok) refreshDeviceBuild(projectId)
+    if (ok) updatePhones(projectId)
   }
-  return { taken: true, ok }
 }
 
 
@@ -148,8 +155,18 @@ async function retryRequested(projectId: string): Promise<boolean> {
   return (await latestPlan(projectId)) !== null
 }
 
+/** Adds the packages the latest message names, once the app exists (before that, the plan carries them). */
+async function addMentionedPackages(run: LiveRun, projectId: string) {
+  const [last] = await db.select({ sender: messages.sender, text: messages.text }).from(messages).where(eq(messages.projectId, projectId)).orderBy(desc(messages.createdAt)).limit(1)
+  if (last?.sender !== "user") return
+  const [project] = await db.select({ previewScreens: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1)
+  if (!readAppDoc(project?.previewScreens).screens.some((s) => s.state === "ready")) return
+  await addRequestedPackages(run, projectId, packagesInMessage(last.text))
+}
+
 /** Sends an edit through the change gateway. */
 async function dispatchEdit(run: LiveRun, projectId: string, edit: EditRequest, opts: { escalate?: boolean } = {}) {
+  await addRequestedPackages(run, projectId, edit.packages)
   return runVerifiedEdit(run, projectId, edit, opts)
 }
 
