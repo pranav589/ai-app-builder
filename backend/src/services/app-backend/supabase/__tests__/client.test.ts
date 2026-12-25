@@ -7,12 +7,13 @@ import { CLIENT_SOURCE } from "../client/files"
 const uploaded: { path: string; contentType: string }[] = []
 let onAuth: (event: string) => void
 const queryClient = { setQueryData: vi.fn(), resetQueries: vi.fn(), invalidateQueries: vi.fn() }
+const queryClientOptions = vi.fn()
 
 function load() {
   const packages: Record<string, unknown> = {
     "@react-native-async-storage/async-storage": { default: {} },
     "react-native": { AppState: { addEventListener: () => {} } },
-    "@tanstack/react-query": { QueryClient: function () { return queryClient } },
+    "@tanstack/react-query": { QueryClient: function (options: unknown) { queryClientOptions(options); return queryClient } },
     "./supabase-config": { SUPABASE_URL: "", SUPABASE_PUBLISHABLE_KEY: "" },
     "@supabase/supabase-js": {
       createClient: () => ({
@@ -50,6 +51,13 @@ vi.stubGlobal("FileReader", class {
 })
 
 beforeEach(() => void (uploaded.length = 0))
+
+describe("query client", () => {
+  it("tries a failed request at most 3 more times, and not again on every mount", () => {
+    load()
+    expect(queryClientOptions).toHaveBeenCalledWith({ defaultOptions: { queries: { retry: 3, retryOnMount: false } } })
+  })
+})
 
 describe("uploads", () => {
   it("sends a picked photo to the user's own folder, typed by what it is", async () => {
