@@ -14,6 +14,7 @@ import { z } from "zod"
 
 import { ICONS } from "@app/shared/app-project/icons"
 import { ALLOWED_PACKAGES } from "@app/shared/app-project/project"
+import { FIELD_TYPES } from "@app/shared/app-runtime/data-model"
 import { MAX_NOTIFY, notifyRuleProblems } from "@app/shared/app-runtime/notify-rule"
 import { reminderRuleProblems } from "@app/shared/app-runtime/reminder-rule"
 import type { Diagnostic, JsonPatchOp } from "@app/shared/verify/types"
@@ -23,7 +24,7 @@ const ICON_NAMES = new Set(ICONS.map((i) => i.ion))
 
 const screenId = z.string().regex(SCREEN_ID, "must be kebab-case, starting with a lowercase letter")
 const paramType = z.enum(["string", "number"])
-const fieldType = z.enum(["string", "text", "number", "boolean", "date", "image", "enum", "relation"])
+const fieldType = z.enum(FIELD_TYPES)
 
 export const manifestScreenSchema = z
   .object({

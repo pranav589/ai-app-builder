@@ -37,7 +37,7 @@ const OAUTH_PROVIDERS = [
 export function AuthDialog({ open, onClose }: Props) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="gap-6 rounded-3xl p-8 sm:max-w-md">
+      <DialogContent className="gap-6 rounded-3xl p-6 sm:max-w-md sm:p-8">
         <DialogHeader className="items-center gap-3 text-center">
           <span className="flex size-11 items-center justify-center rounded-(--r-md) bg-primary text-primary-foreground">
             <Sparkles className="size-5" />

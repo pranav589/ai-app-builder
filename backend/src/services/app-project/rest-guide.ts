@@ -6,7 +6,7 @@ const REST_ROUTES = `  GET    /collections/:name       -> the collection's recor
   PATCH  /collections/:name/:id   -> update it; body is the patch, answers the updated record
   DELETE /collections/:name/:id   -> remove it
   POST   /collections/:name/query -> body { where?, sort?, limit?, cursor?, expand? } -> { items, nextCursor? }
-      where: { field: value | { eq, ne, gt, gte, lt, lte, in, contains, isNull } }, every entry must match (at most 6); "$me" is allowed for ownerId only (the signed-in user's own records)
+      where: { field: value | { eq, ne, gt, gte, lt, lte, in, contains, isNull } }, every entry must match (at most 6); "$me" is allowed for ownerId only (the signed-in user's own records); list, json and location fields take only isNull
       sort: [{ field, dir: "asc"|"desc" }] by createdAt, updatedAt or a number/date field (default newest first); limit 1-100 (default 30); cursor: the previous page's nextCursor
       expand: relation field names (at most 3) whose parent record comes embedded on each item as "<field>_"
       Computed fields (marked "Computed" in the data model) arrive on every record, read-only.

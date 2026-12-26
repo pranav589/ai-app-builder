@@ -47,7 +47,7 @@ export function SiteHeader() {
             <AccountMenu />
           ) : (
             <Button
-              className="hidden h-11 rounded-(--r-sm) px-6 text-base sm:inline-flex"
+              className="h-10 rounded-(--r-sm) px-4 text-sm sm:h-11 sm:px-6 sm:text-base"
               onClick={() => openAuthDialog()}
             >
               Get started

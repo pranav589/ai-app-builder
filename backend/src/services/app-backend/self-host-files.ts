@@ -34,6 +34,7 @@ const COMMON: [string, string][] = [
   ["src/services/app-backend/contract.ts", "server/contract.ts"],
   ["../shared/app-runtime/data-model-types.ts", "server/data-model-types.ts"],
   ["../shared/app-runtime/access.ts", "server/access.ts"],
+  ["../shared/app-runtime/field-values.ts", "server/field-values.ts"],
   ["../shared/app-runtime/query.ts", "server/query.ts"],
 ]
 
@@ -41,6 +42,7 @@ const COMMON: [string, string][] = [
 const REWRITES: [string, string][] = [
   ['"@app/shared/app-runtime/data-model-types"', '"./data-model-types"'],
   ['"@app/shared/app-runtime/access"', '"./access"'],
+  ['"@app/shared/app-runtime/field-values"', '"./field-values"'],
   ['"@app/shared/app-runtime/query"', '"./query"'],
   ['"../postgres-data/data"', '"./data"'],
   ['"./postgres-data/data"', '"./data"'],

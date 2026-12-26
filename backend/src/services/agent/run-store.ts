@@ -37,6 +37,8 @@ export type RunInput = {
   provider?: BackendProviderId
   services?: string[]
   userId?: string
+  /** The creator's IANA timezone, which the sample times the AI writes are given in. */
+  timeZone?: string
 }
 
 const newId = () => `run-${Date.now()}-${randomBytes(4).toString("hex")}`

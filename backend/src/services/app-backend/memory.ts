@@ -1,4 +1,5 @@
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
+import { holdsDate } from "@app/shared/app-runtime/field-values"
 import { encodeCursor, type Clause, type NormalizedQuery, type Scalar, type SortKey } from "@app/shared/app-runtime/query"
 import { AppBackendError, type AppRecord, type AppServices, type AppUser, type QueryPage, type Scope } from "./contract"
 
@@ -21,7 +22,10 @@ const gone = () => new AppBackendError("That item no longer exists.", 404)
 export function memoryServices(state: MemoryState, model: DataModel | null | undefined): AppServices {
   const collectionOf = (name: string) => model?.collections.find((c) => c.name === name)
   const rowsOf = (name: string) => (state.collections[name] ??= [])
-  const isDate = (collection: string, field: string) => field === "createdAt" || field === "updatedAt" || collectionOf(collection)?.fields.find((f) => f.name === field)?.type === "date"
+  const isDate = (collection: string, field: string) => {
+    const type = collectionOf(collection)?.fields.find((f) => f.name === field)?.type
+    return field === "createdAt" || field === "updatedAt" || (!!type && holdsDate(type))
+  }
   let version = 0
 
   // ---- reading

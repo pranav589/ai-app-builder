@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import type postgres from "postgres"
 
 import type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete } from "@app/shared/app-runtime/data-model-types"
+import { asList, asLocation, holdsDate } from "@app/shared/app-runtime/field-values"
 import { encodeCursor, type NormalizedQuery } from "@app/shared/app-runtime/query"
 import { AppBackendError, type AppDataApi, type AppEnv, type AppRecord, type Scope } from "../contract"
 import { appSql, withDirect } from "./pool"
@@ -57,9 +58,13 @@ export const PG_TYPE: Record<FieldType, string> = {
   number: "numeric",
   boolean: "boolean",
   date: "timestamptz",
+  datetime: "timestamptz",
   image: "text",
   enum: "text",
   relation: "text",
+  list: "text[]",
+  json: "jsonb",
+  location: "jsonb",
 }
 
 // These names are the record's own fixed columns (or the catch-all); a data
@@ -146,12 +151,20 @@ begin
     alter table ${table} rename column data to extra;
   end if;
 end $$;`
-  const casts: Record<FieldType, string> = { string: "", text: "", number: "::numeric", boolean: "::boolean", date: "::timestamptz", image: "", enum: "", relation: "" }
+  const casts: Record<FieldType, string> = { string: "", text: "", number: "::numeric", boolean: "::boolean", date: "::timestamptz", datetime: "::timestamptz", image: "", enum: "", relation: "", list: "", json: "", location: "" }
   const backfills = fields.map((f) => {
     const raw = `extra->>'${f.name}'`
+    const json = `extra->'${f.name}'`
     // A field left blank (e.g. no expiry date set) stored "" in the old blob; casting "" straight
     // to numeric/boolean/timestamptz errors, so an empty string becomes null instead, same as unset.
-    const value = casts[f.type] ? `nullif(${raw}, '')${casts[f.type]}` : raw
+    const value =
+      f.type === "list"
+        ? `case when jsonb_typeof(${json}) = 'array' then array(select jsonb_array_elements_text(${json})) end`
+        : f.type === "json" || f.type === "location"
+          ? json
+          : casts[f.type]
+            ? `nullif(${raw}, '')${casts[f.type]}`
+            : raw
     return `update ${table} set "${f.column}" = ${value} where "${f.column}" is null and extra ? '${f.name}';`
   })
   return [rename, ...backfills].join("\n")
@@ -287,9 +300,19 @@ export function toColumnValue(type: FieldType, v: unknown): unknown {
   // data, or a field the data model calls "date" that doesn't actually hold
   // one) throws RangeError mid-insert and aborts the whole provisioning
   // transaction. Checking it here turns that into a dropped value instead.
-  if (type === "date" && (typeof v !== "string" || Number.isNaN(new Date(v).getTime()))) return null
+  if (holdsDate(type) && (typeof v !== "string" || Number.isNaN(new Date(v).getTime()))) return null
+  // Sent as text, which Postgres reads as the column's own type (text[] or jsonb), so no cast is needed in the SQL.
+  if (type === "list") return pgTextArray(asList(v) ?? [])
+  if (type === "location") {
+    const point = asLocation(v)
+    return point ? JSON.stringify(point) : null
+  }
+  if (type === "json") return JSON.stringify(v)
   return v
 }
+
+/** A text[] literal: each item quoted, with backslashes and quotes escaped. */
+const pgTextArray = (items: string[]) => `{${items.map((x) => `"${x.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`).join(",")}}`
 
 /** Splits a full record's values into its declared columns (in the model's order) plus anything left over, for an insert. */
 function splitRecord(fields: EffectiveField[], values: Record<string, unknown>) {
@@ -325,7 +348,7 @@ function toRecord(row: Record<string, unknown>, fields: EffectiveField[], derive
   const out: AppRecord = { ...((row.extra as Record<string, unknown> | null) ?? {}) }
   for (const f of fields) {
     const v = row[f.column]
-    out[f.name] = v === null || v === undefined ? null : f.type === "number" ? Number(v) : f.type === "date" ? new Date(v as string).toISOString() : v
+    out[f.name] = v === null || v === undefined ? null : f.type === "number" ? Number(v) : holdsDate(f.type) ? new Date(v as string).toISOString() : v
   }
   for (const [name, d] of Object.entries(derived ?? {})) {
     const v = row[`_d_${name}`]
@@ -454,7 +477,7 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
         ownerId: { expr: "t.owner_id", date: false },
         createdAt: { expr: "t.created_at", date: true },
         updatedAt: { expr: "t.updated_at", date: true },
-        ...Object.fromEntries(fields.map((f) => [f.name, { expr: `t."${f.column}"`, date: f.type === "date" }])),
+        ...Object.fromEntries(fields.map((f) => [f.name, { expr: `t."${f.column}"`, date: holdsDate(f.type) }])),
       }
       try {
         const rows = await withCurrentSchema(collection, () => {

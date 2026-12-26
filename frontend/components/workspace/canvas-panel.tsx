@@ -5,6 +5,7 @@ import { AlertTriangle, Check, Clock, Hand, Loader2, Maximize, Minus, MousePoint
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
+import { useIsMobile } from "@/hooks/use-mobile"
 import type { ElementEdit, SelectedElement } from "@app/shared/preview/protocol"
 import { DEVICE_HEIGHT, DEVICE_WIDTH, SCREEN_HEIGHT, SCREEN_WIDTH } from "./dummy-data"
 import { ElementEditor } from "./element-editor"
@@ -14,6 +15,7 @@ import { ThemeSwitcher } from "./theme-switcher"
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
 import type { ScreenNode } from "./types"
 
+type Point = { x: number; y: number }
 type Camera = { x: number; y: number; zoom: number }
 type Tool = "select" | "hand"
 type Drag =
@@ -50,6 +52,8 @@ export type InlineEditing = {
   onAskAI: (instruction: string) => void
   aiDisabled: boolean
 }
+
+const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const isTyping = (t: EventTarget | null) =>
@@ -187,6 +191,10 @@ export function CanvasPanel({
   const [drag, setDrag] = React.useState<Drag | null>(null)
   const dragRef = React.useRef<Drag | null>(null)
   const fitted = React.useRef(false)
+  // Fingers currently down, so two of them pinch-zoom instead of dragging.
+  const pointers = React.useRef(new Map<number, Point>())
+  const pinch = React.useRef<{ dist: number; center: Point } | null>(null)
+  const isMobile = useIsMobile()
 
   const inlineRef = React.useRef(inline)
   inlineRef.current = inline
@@ -195,6 +203,7 @@ export function CanvasPanel({
 
   // What the screen in Edit Mode reports back, each routed to that screen.
   const editingId = inline.screenId
+  const editingScreen = screens.find((s) => s.id === editingId)
   const { onSelectElement, onDeselect, onRect } = inline
   const frameHandlers = React.useMemo<FrameHandlers>(
     () => ({
@@ -205,23 +214,27 @@ export function CanvasPanel({
     [editingId, onSelectElement, onDeselect, onRect]
   )
 
-  const fit = React.useCallback(() => {
+  // On a phone, fitting every screen shrinks each to a thumbnail, so it opens on one screen (pan for the rest);
+  // `all` is the Fit button, which still shows the whole board.
+  const fit = React.useCallback((all = !isMobile) => {
     const el = viewportRef.current
     if (!el || screens.length === 0) return
     const { width, height } = el.getBoundingClientRect()
     if (!width || !height) return
-    const minX = Math.min(...screens.map((s) => s.x))
-    const minY = Math.min(...screens.map((s) => s.y)) - LABEL_HEIGHT * 2
-    const maxX = Math.max(...screens.map((s) => s.x + SCREEN_WIDTH))
-    const maxY = Math.max(...screens.map((s) => s.y + SCREEN_HEIGHT))
-    const pad = 64
+    const shown = all ? screens : screens.slice(0, 1)
+    const minX = Math.min(...shown.map((s) => s.x))
+    const minY = Math.min(...shown.map((s) => s.y)) - LABEL_HEIGHT * 2
+    const maxX = Math.max(...shown.map((s) => s.x + SCREEN_WIDTH))
+    const maxY = Math.max(...shown.map((s) => s.y + SCREEN_HEIGHT))
+    // Below the tools row and above the zoom bar on a phone.
+    const pad = isMobile ? 40 : 64
     const zoom = clamp(Math.min((width - pad * 2) / (maxX - minX), (height - pad * 2) / (maxY - minY), 1), MIN_ZOOM, MAX_ZOOM)
     setCam({
       zoom,
       x: (width - (maxX - minX) * zoom) / 2 - minX * zoom,
       y: (height - (maxY - minY) * zoom) / 2 - minY * zoom,
     })
-  }, [screens])
+  }, [screens, isMobile])
 
   // Fit the screens once the canvas has a size, and again whenever screens are added or removed.
   const fitRef = React.useRef(fit)
@@ -240,7 +253,7 @@ export function CanvasPanel({
   }, [])
   React.useEffect(() => {
     if (fitted.current) fitRef.current()
-  }, [screens.length])
+  }, [screens.length, isMobile])
 
   const zoomAt = React.useCallback((factor: number, px?: number, py?: number) => {
     const el = viewportRef.current
@@ -288,7 +301,7 @@ export function CanvasPanel({
         if (inlineRef.current.screenId) inlineRef.current.onDeselect()
         else onSelect(null)
       }
-      if (e.key === "!" || (e.shiftKey && e.code === "Digit1")) fit()
+      if (e.key === "!" || (e.shiftKey && e.code === "Digit1")) fit(true)
     }
     const up = (e: KeyboardEvent) => e.code === "Space" && setSpaceHeld(false)
     window.addEventListener("keydown", down)
@@ -311,6 +324,20 @@ export function CanvasPanel({
     const screenEl = target.closest<HTMLElement>("[data-screen-id]")
     viewportRef.current?.focus({ preventScroll: true })
 
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()]
+      setDragState(null)
+      pinch.current = { dist: distance(a, b), center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }
+      return
+    }
+
+    // A finger on a screen pans the canvas (it's the only way to scroll on a phone); screens are moved with a mouse.
+    if (screenEl && e.pointerType === "touch") {
+      onSelect(screenEl.dataset.screenId!)
+      setDragState({ mode: "pan", pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, cam, moved: true })
+      return
+    }
     if (screenEl && !panning && e.button === 0) {
       const id = screenEl.dataset.screenId!
       const s = screens.find((x) => x.id === id)
@@ -323,6 +350,22 @@ export function CanvasPanel({
   }
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    const p = pinch.current
+    if (p && pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()]
+      const dist = distance(a, b)
+      const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+      const rect = viewportRef.current!.getBoundingClientRect()
+      const c = camRef.current
+      const zoom = clamp(c.zoom * (dist / p.dist), MIN_ZOOM, MAX_ZOOM)
+      // Keep the point under the fingers fixed, and follow them as they drift.
+      const wx = (p.center.x - rect.left - c.x) / c.zoom
+      const wy = (p.center.y - rect.top - c.y) / c.zoom
+      setCam({ zoom, x: center.x - rect.left - wx * zoom, y: center.y - rect.top - wy * zoom })
+      pinch.current = { dist, center }
+      return
+    }
     const d = dragRef.current
     if (!d || d.pointerId !== e.pointerId) return
     const dx = e.clientX - d.startX
@@ -345,6 +388,12 @@ export function CanvasPanel({
   }
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    pointers.current.delete(e.pointerId)
+    if (pinch.current) {
+      if (pointers.current.size < 2) pinch.current = null
+      setDragState(null)
+      return
+    }
     const d = dragRef.current
     if (!d || d.pointerId !== e.pointerId) return
     // A click on empty canvas clears the selection.
@@ -416,12 +465,30 @@ export function CanvasPanel({
                     />
                   </PhoneFrame>
                 </div>
-                {el && !drag && <EditorPopover zoom={cam.zoom} element={el} screenName={s.name} inline={inline} />}
+                {el && !drag && !isMobile && <EditorPopover zoom={cam.zoom} element={el} screenName={s.name} inline={inline} />}
               </div>
             )
           })}
         </div>
       </div>
+
+      {isMobile && editingScreen && inline.element && (
+        <div data-canvas-ui className="absolute inset-x-0 bottom-0 z-20 flex justify-center [&>[role=dialog]]:w-full [&>[role=dialog]]:rounded-b-none [&>[role=dialog]]:border-x-0 [&>[role=dialog]]:border-b-0">
+          <ElementEditor
+            key={`${inline.element.eid}|${inline.element.text ?? ""}|${inline.element.imageSrc ?? ""}`}
+            element={inline.element}
+            screenName={editingScreen.name}
+            onSelectParent={inline.onSelectParent}
+            advanced={inline.advanced}
+            onAdvancedChange={inline.onAdvancedChange}
+            onClose={inline.onDeselect}
+            onChange={inline.onChange}
+            onViewCode={inline.onViewCode}
+            onAskAI={inline.onAskAI}
+            disabledAI={inline.aiDisabled}
+          />
+        </div>
+      )}
 
       {screens.length === 0 && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-center">
@@ -484,7 +551,7 @@ export function CanvasPanel({
           <Plus />
         </Button>
         <span className="mx-0.5 h-5 w-px bg-border" />
-        <Button variant="ghost" size="icon-sm" aria-label="Fit screens (Shift+1)" title="Fit (Shift+1)" onClick={fit}>
+        <Button variant="ghost" size="icon-sm" aria-label="Fit screens (Shift+1)" title="Fit (Shift+1)" onClick={() => fit(true)}>
           <Maximize />
         </Button>
       </div>

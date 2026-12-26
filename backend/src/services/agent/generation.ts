@@ -52,6 +52,7 @@ import {
 } from "./protocol"
 import { toolCallsToFoundation } from "./tools"
 import type { LiveRun } from "./registry"
+import { sampleClock } from "./time-zone"
 import type { AppPlan, BuildProgress, GeneratedScreen } from "@app/shared/agent/types"
 import { emitAttempts, verifyDebugFail } from "./verify-glue"
 import { apiSamplesFor } from "../api-probe/sample"
@@ -68,7 +69,7 @@ async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart,
   const hb = heartbeat(run, () => "Creating the theme package and app data")
   try {
     const base = fallbackThemes(plan)[0]
-    const { toolCalls } = await withUsageContext({ step: `foundation:${part}` }, () => runWithTools(foundation, foundationPrompt(plan, base, new Date().toISOString().slice(0, 10), part, existing, designDoc)))
+    const { toolCalls } = await withUsageContext({ step: `foundation:${part}` }, () => runWithTools(foundation, foundationPrompt(plan, base, sampleClock(run.timeZone), part, existing, designDoc)))
     return toolCallsToFoundation(toolCalls)
   } catch (e) {
     console.warn(`foundation (${part}) generation failed, using fallbacks`, e instanceof Error ? e.message : e)

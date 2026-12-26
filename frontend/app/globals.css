@@ -156,6 +156,17 @@ html[data-radius="round"] {
   [aria-disabled="true"] {
     cursor: not-allowed;
   }
+  /* iOS Safari zooms the page when a field under 16px is focused, and never zooms back. */
+  @media (pointer: coarse) {
+    input:not([type="checkbox"], [type="radio"], [type="range"]),
+    textarea,
+    select {
+      font-size: max(16px, 1em);
+    }
+  }
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
   /* Chrome and Safari ignore the standard properties once ::-webkit-scrollbar exists, so style those for hover and rounding. */
   @supports selector(::-webkit-scrollbar) {
     * { scrollbar-width: auto; scrollbar-color: auto; }

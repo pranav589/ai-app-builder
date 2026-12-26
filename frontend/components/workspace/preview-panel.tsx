@@ -268,7 +268,7 @@ export function PreviewPanel({
           onNotifications={setNotifications}
         />
         <div className="flex shrink-0 justify-center px-3 pb-3">
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center justify-center gap-1">
               {(() => {
                 const deployment = webDeployQuery.data?.deployment
                 if (!deployment) return null

@@ -224,7 +224,9 @@ export function useAgent({
   const agentMutation = useMutation({
     mutationFn: async (req: Request) => {
       try {
-        return await apiClient.post<ReadableStream>(`/api/projects/${projectId}/agent`, req, { adapter: "fetch", responseType: "stream" })
+        // The creator's timezone: the sample times the AI writes are in it, so the app's database stores the moment they meant.
+        const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+        return await apiClient.post<ReadableStream>(`/api/projects/${projectId}/agent`, { ...req, timeZone }, { adapter: "fetch", responseType: "stream" })
       } catch (err) {
         // With responseType "stream" a refusal (402 out of credits, 409 busy) arrives as an unread body: read it so its message reaches the user.
         if (isApiError(err) && err.response?.data instanceof ReadableStream) {

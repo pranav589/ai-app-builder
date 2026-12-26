@@ -45,7 +45,7 @@ export async function executeRun(row: AgentRunRow): Promise<void> {
   const projectId = row.projectId
   const input = row.input as RunInput
   const release = holdRun(runId)
-  const run = await createEventSink(runId, projectId)
+  const run = { ...(await createEventSink(runId, projectId)), timeZone: input.timeZone }
   let ok = true
   let failure: string | undefined
   const t0 = Date.now()
