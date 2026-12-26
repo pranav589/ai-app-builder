@@ -62,6 +62,8 @@ const planInputSchema = z.object({
         layout: z.enum(LAYOUT_ARCHETYPE_IDS).optional(),
         within: z.array(z.string()).optional(),
         group: z.string().optional(),
+        top: z.string().optional(),
+        topLabel: z.string().optional(),
       })
     )
     .min(1),

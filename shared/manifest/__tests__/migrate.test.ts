@@ -294,4 +294,15 @@ describe("version 2", () => {
     expect(flat.screens["habit-detail"].within).toBeUndefined()
     expect(screenFile(flat, "habit-detail")).toBe("app/habit-detail.tsx")
   })
+
+  it("takes top tabs and the main destination's top label from the plan", () => {
+    const toppedPlan: AppPlan = { ...plan, screens: plan.screens.map((s) => (s.id === "habit-detail" ? { ...s, top: "home" } : s.id === "home" ? { ...s, topLabel: "Today" } : s)) }
+    const topped = syncManifest(doc, toppedPlan)
+    expect(topped.screens.home.topLabel).toBe("Today")
+    expect(validateManifest(topped).diagnostics).toEqual([])
+    expect(screenFile(topped, "habit-detail")).toBe("app/(tabs)/(home)/(top)/habit-detail.tsx")
+    const flat = syncManifest({ ...doc, manifest: topped }, plan)
+    expect(flat.screens.home.topLabel).toBeUndefined()
+    expect(screenFile(flat, "habit-detail")).toBe("app/habit-detail.tsx")
+  })
 })

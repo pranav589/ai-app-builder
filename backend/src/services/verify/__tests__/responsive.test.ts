@@ -53,6 +53,17 @@ describe("responsive gate", () => {
     expect((await codes(wide.replace("Plan", "Plans"), wide)).ok).toBe(true)
   }, 60000)
 
+  it("doesn't measure a pager's other pages, laid out off screen and hidden, but still a small hidden box that overflows", async (ctx) => {
+    if (!available) return ctx.skip()
+    const pages = `<View style={{ height: 40 }}>
+        <View aria-hidden style={{ position: "absolute", left: -400, width: 360 }}><View style={{ width: 360 }}><Text>Other page</Text></View></View>
+        <Text>Shown page</Text>
+      </View>`
+    expect((await codes(screen(pages))).ok).toBe(true)
+    const icon = `<View style={{ flexDirection: "row" }}><View style={{ width: 300 }} /><View aria-hidden style={{ width: 100, height: 20, backgroundColor: "#ddd" }} /></View>`
+    expect((await codes(screen(icon))).codes).toContain("responsive_overflow")
+  }, 60000)
+
   it("flags text cut off by a box with a fixed height and hidden overflow", async (ctx) => {
     if (!available) return ctx.skip()
     const r = await codes(screen(`<View style={{ height: 10, overflow: "hidden" }}><Text variant="heading">Cut off heading</Text></View>`))

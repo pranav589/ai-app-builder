@@ -269,6 +269,27 @@ describe("normalizePlan navigation", () => {
     expect(plan.screens.find((s) => s.id === "cook")?.within).toBeUndefined()
   })
 
+  it("makes stack screens top tabs of the tab named, at most 4, labelling the tab's own view only when it has some", () => {
+    const plan = normalizePlan({
+      appName: "Bookings",
+      screens: [
+        { name: "Bookings", presentation: "tab", topLabel: "Upcoming" },
+        { name: "Profile", presentation: "tab", topLabel: "Me" },
+        ...["Past", "Cancelled", "Drafts", "Shared", "Archived"].map((name) => ({ name, presentation: "stack", top: "Bookings" })),
+        { name: "Detail", presentation: "stack", top: "detail", within: ["bookings"] },
+        { name: "Sheet", presentation: "modal", top: "bookings" },
+      ],
+    })!
+    const byId = new Map(plan.screens.map((s) => [s.id, s]))
+    expect(plan.screens.filter((s) => s.top === "bookings").map((s) => s.id)).toEqual(["past", "cancelled", "drafts", "shared"])
+    expect(byId.get("archived")?.top).toBeUndefined()
+    expect(byId.get("bookings")?.topLabel).toBe("Upcoming")
+    expect(byId.get("profile")?.topLabel).toBeUndefined()
+    expect(byId.get("detail")).toMatchObject({ within: ["bookings"] })
+    expect(byId.get("detail")?.top).toBeUndefined()
+    expect(byId.get("sheet")?.top).toBeUndefined()
+  })
+
   it("uses a drawer only with 2-8 tabs", () => {
     expect(normalizePlan({ appName: "Recipes", drawer: true, screens })?.drawer).toBe(true)
     expect(normalizePlan({ appName: "Recipes", drawer: true, screens: [{ name: "Browse", presentation: "tab" }] })?.drawer).toBeUndefined()
@@ -288,5 +309,13 @@ describe("screenBuildHash and navigation", () => {
     const drawer = { ...plan, drawer: true }
     expect(screenBuildHash(drawer, plan.screens[0])).not.toBe(screenBuildHash(plan, plan.screens[0]))
     expect(screenBuildHash(drawer, recipe)).toBe(screenBuildHash(plan, recipe))
+  })
+
+  it("rebuilds a screen that becomes a top tab, and its tab, but not for a new top label", () => {
+    const topped = { ...plan, screens: [plan.screens[0], plan.screens[1], { ...recipe, top: "browse" }] }
+    expect(screenBuildHash(topped, topped.screens[2])).not.toBe(screenBuildHash(plan, recipe))
+    expect(screenBuildHash(topped, topped.screens[0])).not.toBe(screenBuildHash(plan, plan.screens[0]))
+    expect(screenBuildHash(topped, { ...topped.screens[0], topLabel: "All" })).toBe(screenBuildHash(topped, topped.screens[0]))
+    expect(screenBuildHash(topped, plan.screens[1])).toBe(screenBuildHash(plan, plan.screens[1]))
   })
 })

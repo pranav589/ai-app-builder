@@ -280,8 +280,8 @@ flowchart TD
 | `shared/manifest/schema.ts` | Zod schema for `AppManifest` — screens, navigation, collections, with ownership awareness |
 | `shared/manifest/migrate.ts` | `fromLegacy` / `ensureManifest` / `syncManifest` / `upgradeManifest` — builds/refreshes a manifest from the older `AppPlan` + `AppDoc` shape (version 2; a stored version 1 manifest is upgraded by its number alone); a rebuild's new data model replaces the manifest's collections, and `ensureManifest` repairs a manifest missing some |
 | `shared/manifest/screen-record.ts` | `screenRecord`: which record a screen is opened with (a list of a post's comments takes the post's id), shared by `routeContracts` (what screens are written against) and the manifest's screen `collection` (what edits read) |
-| `shared/manifest/routes.ts` | `screenFile`: where a manifest screen's file sits (main destinations in `app/(tabs)/` or `app/(drawer)/`, a tab's own stack in `app/(tabs)/(<tab>)/`, a group in `app/(<group>)/`). Every folder is a route group, so URLs stay `/<id>` |
-| `shared/manifest/compile.ts` | `compileManifest` — deterministically **generates** `app/_layout.tsx`, the tabs or drawer layout, the nested stack layouts (a tab's own stack, a group's), `app/index.tsx`, `lib/nav.ts`, `data/types.ts` from the manifest. In an app with sign-in, `app/index.tsx` sends a signed-out person to sign-in and a signed-in one into the app; the workspace preview launches there (`homeScreenId` reads the home screen back for the canvas highlight). This output is never AI-written. |
+| `shared/manifest/routes.ts` | `screenFile`: where a manifest screen's file sits (main destinations in `app/(tabs)/` or `app/(drawer)/`, a tab's own stack in `app/(tabs)/(<tab>)/`, a tab's top tabs in `app/(tabs)/(<tab>)/(top)/`, a group in `app/(<group>)/`). Every folder is a route group, so URLs stay `/<id>` |
+| `shared/manifest/compile.ts` | `compileManifest` — deterministically **generates** `app/_layout.tsx`, the tabs or drawer layout, the nested stack layouts (a tab's own stack, a group's), the top-tabs layout (`expo-router/js-top-tabs`), `app/+native-intent.tsx` while a screen sits in several tabs' stacks (a link that launches the app opens it in the first tab's copy, not the one expo-router would pick by group name), `app/index.tsx`, `lib/nav.ts`, `data/types.ts` from the manifest. In an app with sign-in, `app/index.tsx` sends a signed-out person to sign-in and a signed-in one into the app; the workspace preview launches there (`homeScreenId` reads the home screen back for the canvas highlight). This output is never AI-written. |
 | `lib/app-project/kit.ts` | `@/kit` — the typed component library the AI is steered toward: `Screen`, `ListScreen`, `SearchField`, `Stack`, `Text`, `Button`, `Card`, etc. |
 | `lib/app-project/motion.ts` | `@/motion` — the motion kit (`Reveal`, `Stagger`, `PressableScale`, `AnimatedNumber`, `Skeleton`, `ParallaxScroll`, `SwipeRow`, `Sheet`, `SegmentedTabs`, `useMotion`) and the per-project `motion/level.ts` file |
 | `lib/app-project/animation.ts` | `@/animation` — `Animation` (a named Lottie illustration with an icon fallback and a still frame for reduce-motion), `weatherAnimation` and `AnimationCredits` (the CC BY 4.0 attribution line); its source is generated from `shared/animation/catalog.ts` |
@@ -383,7 +383,7 @@ flowchart TD
 | `preview-runtime/router/root-frame.tsx` | Inside expo-router, around the root layout: the drawn phone's safe area (expo-router's web build sets zero), navigation colours from the app's theme, the `route` message to the host, and the saved navigation state a rebuilt tree is reset to |
 | `preview-runtime/router/stack.tsx` | The app's `Stack` drawn by expo-router's JS stack with the shown phone's push and modal transitions (native-stack options translated: `contentStyle`, `presentation`, `animation`) |
 | `preview-runtime/router/tabs.tsx` | `Tabs` with the phone's insets, and `NativeTabs` as expo-router tabs with the iOS floating glass bar or the Material 3 bar; a trigger is what makes a route a tab, and only a trigger whose route file exists is declared (a tab still building would make expo-router warn) |
-| `preview-runtime/router/exports.ts` | What app code gets for `expo-router`, `expo-router/native-tabs` and `expo-router/drawer`: expo-router with the preview's `Stack`, `Tabs`, `NativeTabs` and `SplashScreen`, and the real (CSS-animated on the web) `Drawer` |
+| `preview-runtime/router/exports.ts` | What app code gets for `expo-router`, `expo-router/native-tabs`, `expo-router/drawer` and `expo-router/js-top-tabs`: expo-router with the preview's `Stack`, `Tabs`, `NativeTabs` and `SplashScreen`, the real (CSS-animated on the web) `Drawer`, and the real `TopTabs` (`react-native-tab-view`, which swipes with its PanResponder pager on the web) |
 | `preview-runtime/modules.ts` | Dynamic module resolution + a dev JSX factory that stamps every element with `data-eid="file:line:Tag"` so it can be targeted by the inspector/codemod. `zustand`, `axios` and `@tanstack/react-query` are real packages here (not stand-ins); `@/lib/api` (once connected) redirects to `shims/api.ts`, the same way `@/lib/backend` redirects to `shims/backend.ts` for a legacy app |
 | `preview-runtime/shims/api.ts` | `@/lib/api` in the preview: `api.get/post/patch/put/delete` send an `"http"` RPC to the host instead of a real HTTP call, answered the same way every other data call is (`app-runtime.tsx` `handleRpc`'s `"http"` case). `GET /auth/me` in a canvas (`static`) frame answers the data model's sample user when nobody is signed in, so protected screens render instead of redirecting to sign-in; the phone preview (`interactive`) answers `null` like the real app |
 | `preview-runtime/inspect.ts` | Hover/select/tap highlighting, optimistic local preview of an edit before it's committed |
@@ -1472,7 +1472,7 @@ A fixed rule list, in order:
 11. **Responsive layout** (`gates/responsive.ts`, `responsive-measure.ts`, `responsive_*`) — the
    same screens opened in Chromium at 360 and 375pt and at 393pt with large text (one page per check, switched between
    phones by the `device` host message, `Phone.switchDevice`), reporting
-   `responsive_overflow`, `responsive_clipped`, `responsive_under_bar`, `responsive_overlap` (text mostly hidden behind a box that scrolls with it, found by hit-testing the text) `responsive_broken_word` (a word split across two lines; measured with slightly widened letters because the page has no network and lays text out in a narrower system font) and `responsive_under_fab` (a control narrower than 60% of the screen, such as a row's check or Settle button, at least 40% under the kit's floating button, found through its `testID="kit-fab"`; the fix is an `IconButton` in the header or the control on the row's left) with the phone size and
+   `responsive_overflow`, `responsive_clipped` (neither looks at a pager's off-screen `aria-hidden` pages, such as the other top tabs), `responsive_under_bar`, `responsive_overlap` (text mostly hidden behind a box that scrolls with it, found by hit-testing the text) `responsive_broken_word` (a word split across two lines; measured with slightly widened letters because the page has no network and lays text out in a narrower system font) and `responsive_under_fab` (a control narrower than 60% of the screen, such as a row's check or Settle button, at least 40% under the kit's floating button, found through its `testID="kit-fab"`; the fix is an `IconButton` in the header or the control on the row's left) with the phone size and
    the measured amount, so the repair loop can say "on a 360pt-wide phone 'Brown Butter Squash
    Pasta' runs 22pt past the edge". Only a problem the edit added blocks (the base workspace is
    audited too, cached by a hash of the layout files). Shares the in-memory backend with the
@@ -1928,12 +1928,17 @@ the strict manifest yet.
 The plan also decides where screens sit: `"within": ["home"]` opens Recipe Detail inside the
 Recipes tab (the tab bar stays under it; `normalizePlan` adds any other tab that opens it
 straight from its own screen, so opening it there never jumps tabs), `"group": "auth"` keeps the way in in a stack of
-its own, and `"drawer": true` turns the tabs into a side drawer's items. `normalizePlan`
+its own, `"top": "bookings"` makes a stack screen a top tab beside the Bookings tab's own screen
+(Upcoming | Past; the tab's own view takes its label from `"topLabel"`, at most 4 others per tab),
+and `"drawer": true` turns the tabs into a side drawer's items. `normalizePlan`
 (`agent/protocol.ts`) drops a placement the manifest wouldn't accept, and `syncManifest`
 copies them into the manifest on every build, so they are the plan's to change (the edit
 coder is told to leave them). Moving a screen doesn't rebuild it (`screenBuildHash` leaves
 the placement out); turning tabs into a drawer rebuilds the main screens, which then leave
-their big title to the drawer's header. The drawer's header and item labels take the app's font only
+their big title to the drawer's header. A screen that becomes a top tab, and the tab it sits
+beside, are rebuilt the same way: the top-tabs layout names the section above the strip
+(or the drawer's header does), so they leave out their own big title; a new top label only
+recompiles the layout. The drawer's header and item labels take the app's font only
 once `useFontsReady` says it has loaded: Android keeps a title's first measured width, so a
 title drawn first in the system font was cut off when the wider font arrived.
 
