@@ -27,7 +27,9 @@ function agent() {
   return coder
 }
 
-const toInput = (turns: Turn[]) => turns.map((t) => (t.role === "user" ? user(t.content) : assistant(t.content)))
+/** The coder agents' input. A user turn in parts becomes one message with a text part each. */
+export const toAgentInput = (turns: Turn[]) =>
+  turns.map((t) => (t.role === "assistant" ? assistant(t.content) : user(typeof t.content === "string" ? t.content : t.content.map((text) => ({ type: "input_text" as const, text })))))
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -54,7 +56,7 @@ export const coderAdapter: ModelAdapter = async (turns, onDelta) => {
     const started = Date.now()
     try {
       const context: ToolCallLog = []
-      const input = toInput(compact ? [...turns, { role: "user", content: compactNudge(compact) }] : turns)
+      const input = toAgentInput(compact ? [...turns, { role: "user", content: compactNudge(compact) }] : turns)
       const result = await runAgent(agent(), input, { maxTurns: 1, context })
       const text = typeof result.finalOutput === "string" ? result.finalOutput : ""
       if (onDelta) {

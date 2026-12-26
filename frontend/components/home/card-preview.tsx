@@ -8,22 +8,32 @@ import { ScreenView } from "@/components/workspace/screen-mock"
 import { plannedRoutesFromScreens, projectFilesFromDoc, readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { activeThemeOf } from "@app/shared/app-runtime/theme"
 
-/** True once the element has scrolled into view; stays true afterward. */
+// Cards flying past during a scroll must not mount a runtime (fonts, images,
+// data calls); only ones that stay visible this long do.
+const MOUNT_DWELL_MS = 250
+
+/** True while the element has been in view for MOUNT_DWELL_MS; false again once it leaves. */
 function useInView<T extends HTMLElement>() {
   const ref = React.useRef<T>(null)
   const [inView, setInView] = React.useState(false)
   React.useEffect(() => {
     const el = ref.current
-    if (!el || inView) return
+    if (!el) return
+    let timer: ReturnType<typeof setTimeout> | undefined
     const io = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting) setInView(true)
+        clearTimeout(timer)
+        if (entry.isIntersecting) timer = setTimeout(() => setInView(true), MOUNT_DWELL_MS)
+        else setInView(false)
       },
-      { rootMargin: "200px" }
+      { rootMargin: "100px" }
     )
     io.observe(el)
-    return () => io.disconnect()
-  }, [inView])
+    return () => {
+      clearTimeout(timer)
+      io.disconnect()
+    }
+  }, [])
   return { ref, inView }
 }
 
@@ -47,8 +57,8 @@ function PlaceholderPreview() {
 }
 
 /**
- * A live mini render of a project's first screen, lazily mounted only once
- * the card scrolls into view. Always reflects the latest generated screens
+ * A live mini render of a project's first screen, mounted only while the card
+ * is in view (and unmounted when it scrolls away). Always reflects the latest generated screens
  * (no captured/stale screenshot) by reusing the same sandboxed runtime the
  * workspace preview and canvas use.
  */

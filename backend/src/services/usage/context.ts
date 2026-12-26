@@ -2,7 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks"
 
 /** Which run and build step a model call belongs to. Carried implicitly because the adapters that make the calls are never handed any of it. */
 /** `repair` marks a call that only fixes our own failed draft: it is recorded but never billed (services/credits). */
-export type UsageContext = { runId?: string; projectId?: string; step?: string; screenId?: string; repair?: boolean; waived?: Waived }
+/** `background` marks a build's work (many calls nobody waits on one by one), which yields to an edit or a reply (limiter.ts). */
+export type UsageContext = { runId?: string; projectId?: string; step?: string; screenId?: string; repair?: boolean; waived?: Waived; background?: boolean }
 
 /** The work a run paid the model for but did not deliver; its calls are not billed (services/credits). */
 export type Waived = { all: boolean; screens: Set<string> }
@@ -16,6 +17,8 @@ export function withUsageContext<T>(patch: UsageContext, fn: () => T): T {
 }
 
 export const currentUsageContext = (): UsageContext => store.getStore() ?? {}
+
+export const inBackground = (): boolean => store.getStore()?.background === true
 
 /** The run delivered nothing that was asked for. A no-op outside a run. */
 export function waiveRun(): void {

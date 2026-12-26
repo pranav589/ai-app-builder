@@ -112,6 +112,7 @@ The architecture is cleanly separated into three npm workspaces:
 | Motion kit | `backend/src/services/app-project/motion.ts`, `platform-kits.ts` | Animation primitives (`@/motion`) on Reanimated 4 + gesture-handler 3, scaled to a per-app motion level |
 | Animation module | `shared/animation/catalog.ts`, `backend/src/services/app-project/animation.ts` | Curated Lottie illustrations (`@/animation`), picked by name from a catalog the prompts list and the typechecker enforces |
 | Reminders module | `backend/src/services/app-project/notifications.ts`, `notification-config.ts` | Local notifications (`@/notifications`): the root layout schedules each collection with a `reminder` rule and the module keeps the phone matching |
+| Formatting module | `backend/src/services/app-project/format.ts` | Shared date, money and name helpers (`@/format`), so every screen formats the same way |
 | Preview runtime | `frontend/preview-runtime/` + `shared/preview/**` | Sandboxed iframe runtime: file-based router, RN/Expo shims, element inspector |
 | Device preview | `backend/src/services/device/**` | One shared phone runtime per platform, the project's code compiled per file and pushed to open phones, QR-to-Expo-Go or the Tendril app |
 | Project Export (ZIP & GitHub) | `backend/src/services/github/**`, `backend/src/services/app-project/zip-export.ts` | Exports runnable Expo project as ZIP or pushes directly to GitHub with real-time SSE progress |
@@ -182,7 +183,7 @@ The `task` an agent run executes is one of `plan` (router, API gate, planner, th
 
 A one-page picture of the whole flow (intake, pre-flight, the agents, the gates, results) is in [`agent-architecture.png`](./agent-architecture.png); its editable source is [`agent-architecture.excalidraw`](./agent-architecture.excalidraw) (open it at excalidraw.com or in the Excalidraw VS Code extension).
 
-Every model-backed step is an `@openai/agents` `Agent` configured in `backend/src/services/agent/agents.ts` (plus `verify/coder.ts` and `verify/conversion-coder.ts`). They talk to one OpenAI-compatible gateway (`AI_BASE_URL`, `AI_API_KEY`) in chat-completions form, so there is no Responses API. **Prompt caching:** the gateway caches only on its Anthropic-native `/messages` endpoint (its `/chat/completions` ignores `cache_control`, and drops a system prompt sent as content parts). So the OpenAI client gets a custom `fetch` (`agent/messages-api.ts`) that sends every Claude (`anthropic/*`) chat call to `/messages` instead, with cache breakpoints on the last tool, the instructions and the last message, and turns the reply (plain or streamed) back into chat-completions form, keeping the gateway's INR `cost` fields. The agents, `ToolCallStreamAccumulator` and usage recording don't know the difference. Measured: the coder's ~31k-token instructions and tools cost ~12x less from the second call on (`llm_usage.cached_tokens`). `AI_MESSAGES_API=off` goes back to `/chat/completions`. Three model tiers are chosen by env (`agent/config.ts`):
+Every model-backed step is an `@openai/agents` `Agent` configured in `backend/src/services/agent/agents.ts` (plus `verify/coder.ts` and `verify/conversion-coder.ts`). They talk to one OpenAI-compatible gateway (`AI_BASE_URL`, `AI_API_KEY`) in chat-completions form, so there is no Responses API. **Prompt caching:** the gateway caches only on its Anthropic-native `/messages` endpoint (its `/chat/completions` ignores `cache_control`, and drops a system prompt sent as content parts). So the OpenAI client gets a custom `fetch` (`agent/messages-api.ts`) that sends every Claude (`anthropic/*`) chat call to `/messages` instead, with cache breakpoints on the last tool, the instructions, the head of a first message sent in parts, and the last message, and turns the reply (plain or streamed) back into chat-completions form, keeping the gateway's INR `cost` fields. The agents, `ToolCallStreamAccumulator` and usage recording don't know the difference. Measured: the coder's ~31k-token instructions and tools cost ~12x less from the second call on (`llm_usage.cached_tokens`). A new screen's prompt (`verifiedNewScreenPrompt`) is sent in two parts: a head every screen of the build shares (screen list, hooks, components, the ~30k-character design document, flows) and the screen's own brief (data model with its seed examples, style reference, layout, exemplar), so screens after the first read the head from the cache too. The data model sits in the brief because its seed records land mid-build. `AI_MESSAGES_API=off` goes back to `/chat/completions`. Three model tiers are chosen by env (`agent/config.ts`):
 
 | Tier | Env | Falls back to | Used by |
 |---|---|---|---|
@@ -190,7 +191,7 @@ Every model-backed step is an `@openai/agents` `Agent` configured in `backend/sr
 | fast | `AI_MODEL_FAST` | main | Router, Design picker, Plan fixer, Foundation, Code fixer, Backend conversion coder |
 | coder | `AI_MODEL_CODER` | main | Verified coder |
 
-`AI_REASONING_EFFORT` (`none` … `high`, default `low`) caps hidden reasoning, which was the largest share of time-to-first-token. `AI_TOOL_CALLING=off` attaches no tools at all and is a debugging kill switch only, not a working fallback. `AI_SCREEN_CONCURRENCY` (1 to 6, default 3) sets how many screens build at once.
+`AI_REASONING_EFFORT` (`none` … `high`, default `low`) caps hidden reasoning, which was the largest share of time-to-first-token. `AI_TOOL_CALLING=off` attaches no tools at all and is a debugging kill switch only, not a working fallback. `AI_SCREEN_CONCURRENCY` (1 to 6, default 3) sets how many screens of one build are written at once; builds share the model-call and check capacity with everyone else's edits on a lower priority (see the run queue below).
 
 | Agent | Tier, max tokens | Tools (what each does) | Job, and where it runs |
 |---|---|---|---|
@@ -222,7 +223,7 @@ Key properties of this flow:
   minute (its memory shows up after it starts), up to a ceiling of `AGENT_MAX_RUNS` (default 10) per process. One run
   may always start when none is running. All model calls share one cap, `AI_MAX_CONCURRENT_CALLS` (default 16;
   the gateway answered 12 at once and returned 429s at 24, measured 2026-12-26): `limitFetch` (`lib/limiter.ts`) wraps
-  the OpenAI client's fetch in `agent/config.ts` and holds a slot until a streamed reply ends. It is woken when a run opens or
+  the OpenAI client's fetch in `agent/config.ts` and holds a slot until a streamed reply ends. **Builds yield to people waiting:** a build's calls (the `generation` step, and the early foundation while a plan awaits approval) carry `background` in the usage context (`usage/context.ts`). They may use at most three quarters of the call slots, and a waiting edit, router or planner call is served before them, so a few big builds never hold up someone's quick change. The same way, `verifyChange` lets a build's checks through at most `2 × VERIFY_CONCURRENCY` at a time across all builds, while an edit's check is not held back. A plan builds at most 20 screens (`MAX_SCREENS`), `AI_SCREEN_CONCURRENCY` at a time. The dispatcher is woken when a run opens or
   finishes and polls every 2 s besides. While a run waits, its SSE stream shows how many requests are ahead
   of it. No Redis: the `agent_runs` table is the queue. A restart keeps the runs still waiting (nothing has
   been spent on them) and the next server starts them; runs that were already executing are ended with
@@ -413,6 +414,13 @@ Supporting pieces:
     banner posts `open-notification` back to the frame.
 
   There is no push (server-sent) notification support yet.
+
+- **`lib/app-project/format.ts`** (`@/format`) — dates, money and names formatted the same way on every
+  screen: `dayKey`, `startOfDay`, `startOfWeek`, `sameDay`, `daysBetween`, `timeAgo`, `formatDate`,
+  `formatTime`, `formatMoney` (ISO currency code), `formatNumber`, `pluralize`, `initialsOf`. Screens are
+  written in parallel, so before it each wrote its own helpers (27 of 98 dev apps repeated one). Always
+  present, like `@/toast`, so it isn't pruned. The coder gets only its doc comments and signatures
+  (`FORMAT_REFERENCE`), and `FORMAT_RULES` tells it to use them instead of its own.
 - **`shared/app-project/prune.ts`** — the generated `package.json`/`app.json` template
   (`lib/app-project/templates.ts`) lists every optional capability an app could need
   (camera roll, location, biometrics, notifications, clipboard, sharing, linking, blur,

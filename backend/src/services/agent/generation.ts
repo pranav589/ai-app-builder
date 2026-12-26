@@ -420,7 +420,7 @@ export async function prebuildFoundation(projectId: string): Promise<void> {
   if (hasPrebuild(projectId, key)) return
   const usageRunId = `prebuild-${projectId}-${Date.now()}`
   // Its own usage context: not the planning run's (whose bill is settled when it ends), nor any of its waivers.
-  const foundation = withUsageContext({ runId: usageRunId, projectId, step: "prebuild", waived: undefined, screenId: undefined, repair: undefined }, () =>
+  const foundation = withUsageContext({ runId: usageRunId, projectId, step: "prebuild", waived: undefined, screenId: undefined, repair: undefined, background: true }, () =>
     startFoundation(silentRun(projectId), plan, doc, project.designDoc)
   )
   keepPrebuild(projectId, { key, usageRunId, foundation })

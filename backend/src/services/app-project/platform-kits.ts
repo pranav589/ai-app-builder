@@ -7,6 +7,7 @@
 import { FONTS_PATH, fontsSource } from "@app/shared/app-project/fonts"
 import { PUSH_PATH } from "@app/shared/app-project/notifications"
 import { ANIMATION_PATH, ANIMATION_SOURCE } from "./animation"
+import { FORMAT_PATH, FORMAT_SOURCE } from "./format"
 import { KIT_PATH, KIT_SOURCE } from "./kit"
 import { MEDIA_PATH, MEDIA_SOURCE } from "./kit-media"
 import { SIGNATURE_PATH, SIGNATURE_SOURCE } from "./kit-signature"
@@ -27,6 +28,7 @@ export const PLATFORM_KIT_FILES: Record<string, string> = {
   [MOTION_PATH]: MOTION_SOURCE,
   [ANIMATION_PATH]: ANIMATION_SOURCE,
   [TOAST_PATH]: TOAST_SOURCE,
+  [FORMAT_PATH]: FORMAT_SOURCE,
   [NOTIFICATIONS_PATH]: NOTIFICATIONS_SOURCE,
   [PUSH_PATH]: PUSH_SOURCE,
 }
@@ -73,3 +75,10 @@ export const ANIMATION_PROPS_REFERENCE = propsReference(ANIMATION_SOURCE)
 export const ANIMATION_EXPORTS = exportsOf(ANIMATION_SOURCE)
 export const NOTIFICATIONS_PROPS_REFERENCE = propsReference(NOTIFICATIONS_SOURCE)
 export const NOTIFICATIONS_EXPORTS = exportsOf(NOTIFICATIONS_SOURCE)
+// Its props region holds the helpers' bodies too: the coder gets their doc comments and signatures only.
+export const FORMAT_REFERENCE = propsReference(FORMAT_SOURCE)
+  .split("\n")
+  .filter((line) => /^(\/\*\*|export )/.test(line))
+  .map((line) => line.replace(/ \{$/, ""))
+  .join("\n")
+export const FORMAT_EXPORTS = exportsOf(FORMAT_SOURCE)

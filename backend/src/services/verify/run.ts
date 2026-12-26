@@ -13,7 +13,8 @@ import { currentUsageContext, withUsageContext } from "../usage/context"
 
 export const MAX_REPAIRS = 3
 
-export type Turn = { role: "user" | "assistant"; content: string }
+/** A user turn in parts is sent as separate blocks: the first one is cached on its own (agent/messages-api.ts), so a long head every call of a build shares is read from the cache. */
+export type Turn = { role: "user"; content: string | string[] } | { role: "assistant"; content: string }
 
 export type ModelReply = {
   /** The tagged-text reply, when the model didn't call a tool (or tool-calling is off). */
@@ -76,7 +77,7 @@ export function onDraft(draft: { cs: ChangeSet; ws: Workspace }, next: ChangeSet
   }
 }
 
-export async function runChange(base: Workspace, userPrompt: string, model: ModelAdapter, opts: RunOpts = {}): Promise<RunResult> {
+export async function runChange(base: Workspace, userPrompt: string | string[], model: ModelAdapter, opts: RunOpts = {}): Promise<RunResult> {
   const maxRepairs = opts.maxRepairs ?? MAX_REPAIRS
   const emit = opts.onState ?? (() => {})
   const turns: Turn[] = [{ role: "user", content: userPrompt }]

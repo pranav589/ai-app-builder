@@ -24,6 +24,19 @@ describe("toMessagesRequest", () => {
     expect(req).not.toHaveProperty("temperature")
   })
 
+  it("caches the head of a first message sent in parts, so calls sharing it read it from the cache", () => {
+    const req = toMessagesRequest({
+      model: "anthropic/claude-haiku-5.5",
+      messages: [
+        { role: "user", content: [{ type: "text", text: "The app's design document." }, { type: "text", text: "Write the home screen." }] },
+        { role: "assistant", content: "Done." },
+        { role: "user", content: "Fix the import." },
+      ],
+    })
+    expect(req.messages[0].content.map((b) => b.cache_control)).toEqual([{ type: "ephemeral" }, undefined])
+    expect(req.messages[2].content[0].cache_control).toEqual({ type: "ephemeral" })
+  })
+
   it("turns tool calls and their results into tool_use and one merged tool_result turn", () => {
     const req = toMessagesRequest({
       model: "anthropic/claude-haiku-5.5",
