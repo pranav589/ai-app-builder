@@ -151,6 +151,39 @@ async function settle(fingerprint: () => string): Promise<void> {
 }
 
 
+// How far up the React tree a button's handlers are read: the pressable itself, the kit component around it and
+// the screen's own component that passed the handler down are all within a few fibers.
+const HANDLER_DEPTH = 12
+
+/**
+ * What a press would run: the source of every onPress up a button's React fibers. Rows of one list run the same
+ * code with different data, so they share a key and only the first is pressed (each press is a full remount); two
+ * buttons built from one component but given different handlers (a Delete and a Share row) keep different keys.
+ * A button whose fibers can't be read gets a key of its own, so it is always pressed.
+ */
+function handlerKey(el: Element, index: number): string {
+  type Fiber = { memoizedProps?: { onPress?: unknown } | null; return?: Fiber | null }
+  try {
+    const fiberKey = Object.keys(el).find((k) => k.startsWith("__reactFiber$"))
+    let fiber = fiberKey ? ((el as unknown as Record<string, Fiber>)[fiberKey] ?? null) : null
+    const parts: string[] = []
+    for (let depth = 0; fiber && depth < HANDLER_DEPTH; depth++, fiber = fiber.return ?? null) {
+      const onPress = fiber.memoizedProps?.onPress
+      if (typeof onPress === "function") parts.push(Function.prototype.toString.call(onPress))
+    }
+    return parts.length ? parts.join("\n") : `#${index}`
+  } catch {
+    // The props are the app's own objects (a getter or a Proxy can throw): such a button is simply pressed.
+    return `#${index}`
+  }
+}
+
+/** The index of the first button of each distinct handler key, in page order. */
+export function distinctPresses(keys: string[]): number[] {
+  const seen = new Set<string>()
+  return keys.flatMap((k, i) => (seen.has(k) ? [] : (seen.add(k), [i])))
+}
+
 /** Throws from the first checked screen, to prove this gate blocks it (render.ts decides when: VERIFY_DEBUG_INJECT=crash, never in production). */
 const debugInject = (code: string): string => `throw new Error("VERIFY_DEBUG_INJECT=crash");\n${code}`
 
@@ -240,7 +273,7 @@ async function check(ws: Workspace, changed: string[] | undefined, crashFirstScr
       if (card && !errors.length) errors.push({ message: card.textContent ?? "The app failed to start." })
       const blank = !errors.length && !!body && !body.textContent?.trim() && !body.querySelector("input, textarea, img")
       for (const l of logged) if (/Maximum update depth|Too many re-renders|VirtualizedLists should never be nested/.test(l)) errors.push({ message: l.slice(0, 300) })
-      return { errors, blank, buttons: pressables.length, pressedLabel }
+      return { errors, blank, buttons: press === undefined ? pressables.map(handlerKey) : [], pressedLabel }
     } finally {
       console.error = consoleError
       env.current = null
@@ -272,7 +305,7 @@ async function check(ws: Workspace, changed: string[] | undefined, crashFirstScr
     if (ids.length) describe(screen, `with an id that doesn't exist`, await mount(`${route}?id=missing-00000000`))
 
     if (diagnostics.length === before) {
-      for (let i = 0; i < Math.min(onOpen.buttons, MAX_PRESSES_PER_SCREEN); i++) {
+      for (const i of distinctPresses(onOpen.buttons).slice(0, MAX_PRESSES_PER_SCREEN)) {
         const r = await mount(route, i)
         if (r.errors.length) {
           describe(screen, `press "${r.pressedLabel ?? `button ${i + 1}`}"`, { ...r, blank: false })

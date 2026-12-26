@@ -1,5 +1,6 @@
 import { reportMessage } from "./monitoring"
-import { runningRuns } from "../agent/dispatcher"
+import { modelCallLoad } from "../agent/config"
+import { runCapacity, runningRuns } from "../agent/dispatcher"
 import { waitingRunCount } from "../agent/run-store"
 import { takeVerifyLoad } from "../verify/pipeline"
 
@@ -8,7 +9,7 @@ const CHECK_EVERY_MS = 60_000
 const LOW_MB = 300
 
 // process.availableMemory() also respects a container's or cgroup's memory limit on Linux.
-const freeMemoryMb = () => Math.round(process.availableMemory() / 1048576)
+export const freeMemoryMb = () => Math.round(process.availableMemory() / 1048576)
 
 export const isLowMemory = (freeMb: number) => freeMb < LOW_MB
 
@@ -17,13 +18,16 @@ export type MemoryStats = {
   freeMb: number
   runsRunning: number
   runsWaiting: number
+  /** Runs that could be going now: free memory and AGENT_MAX_RUNS decide (agent/dispatcher.ts). */
+  runCap: number
+  modelCalls: { running: number; waiting: number }
   verify: ReturnType<typeof takeVerifyLoad>
 }
 
 // One line carries load as well as memory: queue lengths and verify times are what say when this box is too small
 // (docs/architecture.md, scale-out triggers).
 export const memoryLine = (s: MemoryStats) =>
-  `[mem] api rss=${s.rssMb}MB free=${s.freeMb}MB runs=${s.runsRunning} running, ${s.runsWaiting} waiting verify=${s.verify.running} running, ${s.verify.finished}/min p90=${(s.verify.p90Ms / 1000).toFixed(1)}s max=${(s.verify.maxMs / 1000).toFixed(1)}s`
+  `[mem] api rss=${s.rssMb}MB free=${s.freeMb}MB runs=${s.runsRunning} running, ${s.runsWaiting} waiting cap=${s.runCap} ai=${s.modelCalls.running} running, ${s.modelCalls.waiting} waiting verify=${s.verify.running} running, ${s.verify.finished}/min p90=${(s.verify.p90Ms / 1000).toFixed(1)}s max=${(s.verify.maxMs / 1000).toFixed(1)}s`
 
 /** Logs the server's memory once a minute (watch it with journalctl), and reports when free memory runs low. */
 export function startMemoryWatch() {
@@ -35,6 +39,8 @@ export function startMemoryWatch() {
       freeMb: freeMemoryMb(),
       runsRunning: runningRuns(),
       runsWaiting,
+      runCap: runCapacity(),
+      modelCalls: modelCallLoad(),
       verify: takeVerifyLoad(),
     }
     console.log(memoryLine(stats))

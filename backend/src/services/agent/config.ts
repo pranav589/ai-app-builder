@@ -1,6 +1,7 @@
 import OpenAI from "openai"
 import { OpenAIChatCompletionsModel, setTracingDisabled } from "@openai/agents"
 
+import { createLimiter, limitFetch } from "../limiter"
 import { messagesFetch } from "./messages-api"
 
 // The AI gateway (AI_BASE_URL) is OpenAI-compatible and serves /chat/completions
@@ -32,8 +33,18 @@ function createClient(maxRetries: number) {
     throw new AgentConfigError("AI_API_KEY, AI_BASE_URL and AI_MODEL must be set")
   }
   // The gateway can sit silent for a long time before the first token, so the timeout is generous.
-  return new OpenAI({ apiKey, baseURL, timeout: 180_000, maxRetries, fetch: messagesFetch() })
+  return new OpenAI({ apiKey, baseURL, timeout: 180_000, maxRetries, fetch: limitFetch(modelCalls, messagesFetch()) })
 }
+
+/**
+ * Model calls at once across every run, so more runs at once can't trip the gateway's rate limit. Measured on the
+ * gateway 2026-12-26 with 1-token calls: 12 at once all answered, at 24 two of them got a 429. Calls over the cap
+ * wait in order; a 429 that still gets through is retried (verify/retry.ts).
+ */
+const modelCalls = createLimiter(Math.max(1, Number(process.env.AI_MAX_CONCURRENT_CALLS) || 16))
+
+/** Model calls going now and waiting for a slot, for the [mem] line. */
+export const modelCallLoad = () => modelCalls.load()
 
 // One retry covers transient gateway errors.
 const getClient = () => (client ??= createClient(1))

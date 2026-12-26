@@ -108,3 +108,5 @@ export type HostMessage =
   | { kind: "open-notification"; id: string }
   /** The person allowed notifications from the host's own panel. */
   | { kind: "permissions-changed" }
+  /** Switches the phone being drawn without reloading the bundle (the responsive gate checks every size in one page). Follow with a reset. */
+  | { kind: "device"; platform: FrameConfig["platform"]; device: DeviceMetrics }

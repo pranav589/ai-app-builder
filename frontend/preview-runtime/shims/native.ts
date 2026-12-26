@@ -5,7 +5,7 @@
 
 import * as React from "react"
 import * as RNW from "react-native-web"
-import { config, rpc, dataArrived, dataStore } from "../bridge"
+import { config, onDevice, rpc, dataArrived, dataStore } from "../bridge"
 
 type AlertButton = { text?: string; style?: "default" | "cancel" | "destructive"; onPress?: () => void }
 
@@ -75,6 +75,7 @@ export const Platform = {
   Version: config.platform === "ios" ? "26.0" : 34,
   select: <T,>(o: Record<string, T>) => (config.platform in o ? o[config.platform] : "native" in o ? o.native : o.default),
 }
+onDevice(() => Object.assign(Platform, { OS: config.platform, Version: config.platform === "ios" ? "26.0" : 34 }))
 
 // ---------------------------------------------------------------- expo-haptics
 
@@ -227,6 +228,12 @@ export const Constants = {
   platform: { ios: config.platform === "ios" ? {} : undefined, android: config.platform === "android" ? {} : undefined },
   statusBarHeight: config.device.insets.top,
 }
+onDevice(() =>
+  Object.assign(Constants, {
+    platform: { ios: config.platform === "ios" ? {} : undefined, android: config.platform === "android" ? {} : undefined },
+    statusBarHeight: config.device.insets.top,
+  })
+)
 
 // The app's faces are @font-face rules in the frame (previewFontCss), loaded by the browser on first use. Reporting them
 // as loaded only once they are keeps the preview like the phone, where text is not drawn until its font is in.

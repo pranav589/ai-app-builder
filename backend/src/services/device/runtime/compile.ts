@@ -1,11 +1,12 @@
 // The phone runtime's compiler, off the API's main thread: Babel is synchronous, and a project compiled cold (its first
 // open, or the first phone back after a restart) took about 9 s a platform, during which every user's requests waited
-// (measured 2026-12-25). One thread, started on first use and kept; one that dies fails its batches and is replaced on
-// the next one.
+// (measured 2026-12-25). One thread, started on first use and stopped after 5 idle minutes; one that dies fails its
+// batches and is replaced on the next one.
 
 import { fileURLToPath } from "node:url"
 import type { Worker } from "node:worker_threads"
 
+import { idleRelease } from "../../idle-release"
 import { spawnWorkerThread } from "../../worker-thread"
 import type { CompileOptions } from "./compile-core"
 import type { CompileJob, CompileReply } from "./compile-worker"
@@ -13,16 +14,27 @@ import type { CompileJob, CompileReply } from "./compile-worker"
 // scripts/build.mjs puts compile-worker.js beside the server bundle; from source (dev, tests) the TypeScript file runs through tsx.
 const WORKER_FILE = fileURLToPath(new URL(import.meta.url.endsWith(".js") ? "./compile-worker.js" : "./compile-worker.ts", import.meta.url))
 
+// Babel and its in-memory cache stay loaded in the thread; once phones stop asking, the thread goes. Compiled files are
+// also on disk (compile-core.ts), so the next thread starts warm.
+const IDLE_MS = 5 * 60 * 1000
+
 type Pending = { resolve: (codes: string[]) => void; reject: (e: Error) => void }
 let worker: { thread: Worker; pending: Map<number, Pending> } | null = null
 let nextId = 0
 
 function start() {
   const w = { thread: spawnWorkerThread(WORKER_FILE), pending: new Map<number, Pending>() }
+  const idle = idleRelease(IDLE_MS, () => {
+    if (w.pending.size || worker !== w) return
+    worker = null
+    void w.thread.terminate()
+  })
   w.thread.on("message", (reply: CompileReply) => {
     w.pending.get(reply.id)?.resolve(reply.codes)
     w.pending.delete(reply.id)
-    if (!w.pending.size) w.thread.unref()
+    if (w.pending.size) return
+    w.thread.unref()
+    idle.touch()
   })
   const gone = (e?: unknown) => {
     if (worker === w) worker = null
