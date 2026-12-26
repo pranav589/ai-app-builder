@@ -5,7 +5,8 @@ import { readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
 import { emptyDataModel, normalizeDataModel, withSeeds, type DataModel } from "@app/shared/app-runtime/data-model"
 import { blankImageDescriptions } from "@app/shared/app-runtime/image-fields"
 import { asMotionLevel, baseThemeFromPlan, fallbackThemes, normalizeThemes, type AppTheme, type MotionLevel, type ThemePackage } from "@app/shared/app-runtime/theme"
-import { autoImport, checkFile, projectExports, screenPath, type ProjectFiles } from "@app/shared/app-project/project"
+import { autoImport, checkFile, projectExports, type ProjectFiles } from "@app/shared/app-project/project"
+import { planPlacement, screenFile } from "@app/shared/manifest/routes"
 import { undefinedNames } from "@/lib/app-project/analyze"
 import { applyHunks } from "@/lib/app-project/patch"
 import { ICONS } from "@app/shared/app-project/icons"
@@ -38,7 +39,6 @@ import {
   fixPrompt,
   foundationPrompt,
   type FoundationPart,
-  layoutsPrompt,
   routeContracts,
   shellPrompt,
 } from "./prompts"
@@ -232,78 +232,10 @@ const blocking = (problems: string[]) => problems.filter((p) => !p.startsWith("F
 
 // ---------------------------------------------------------------- app shell
 
-const SHELL_PATH = /^(app\/_layout\.tsx|app\/\(tabs\)\/_layout\.tsx|components\/[\w-]+\.tsx?)$/
+// The layouts are compiled from the manifest (compileManifest), so the AI's shell is only the app's own components.
+const SHELL_PATH = /^components\/[\w-]+\.tsx?$/
 
-/** Fallback layouts (root stack with its modals, native tabs), used only where the AI's shell didn't produce a working file. */
-function templateShell(plan: AppPlan): ProjectFiles {
-  const modals = plan.screens.filter((s) => s.presentation === "modal")
-  const out: ProjectFiles = {
-    "app/_layout.tsx": `import { Stack } from "expo-router"
-import { GestureHandlerRootView } from "react-native-gesture-handler"
-import { SafeAreaProvider } from "react-native-safe-area-context"
-import { ThemeProvider, useTheme } from "@/theme"
-
-// The theme background on the root view and the stack's content keeps the window's white from showing for a frame while a screen is pushed or popped.
-function RootStack() {
-  const t = useTheme()
-  return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: t.colors.background }}>
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.colors.background } }}>
-${modals.map((s) => `        <Stack.Screen name="${s.id}" options={{ presentation: "modal" }} />`).join("\n")}
-      </Stack>
-    </GestureHandlerRootView>
-  )
-}
-
-export default function RootLayout() {
-  return (
-    <ThemeProvider>
-      <SafeAreaProvider>
-        <RootStack />
-      </SafeAreaProvider>
-    </ThemeProvider>
-  )
-}
-`,
-  }
-  const tabs = plan.screens.filter((s) => s.presentation === "tab")
-  if (tabs.length) {
-    // Native tabs with icons picked from the shared vocabulary by name.
-    const icon = (s: (typeof tabs)[number]) => {
-      const words = `${s.id} ${s.name}`.toLowerCase()
-      return ICONS.find((i) => words.includes(i.md.split("_")[0]) || words.includes(i.sf.split(".")[0])) ?? ICONS[0]
-    }
-    out["app/(tabs)/_layout.tsx"] = `import { NativeTabs } from "expo-router/native-tabs"
-import { useTheme } from "@/theme"
-
-export default function TabsLayout() {
-  const t = useTheme()
-  return (
-    <NativeTabs tintColor={t.colors.primary} backgroundColor={t.colors.surface} indicatorColor={t.colors.primarySoft} iconColor={{ default: t.colors.textMuted, selected: t.colors.primary }} labelStyle={{ default: { color: t.colors.textMuted }, selected: { color: t.colors.primary } }}>
-${tabs
-  .map((s) => {
-    const i = icon(s)
-    return `      <NativeTabs.Trigger name="${s.id}">
-        <NativeTabs.Trigger.Label>${s.name.replace(/[<>{}]/g, "")}</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: "${i.sf}", selected: "${i.sfSelected}" }} md="${i.md}" />
-      </NativeTabs.Trigger>`
-  })
-  .join("\n")}
-    </NativeTabs>
-  )
-}
-`
-  }
-  return out
-}
-
-const LAYOUT_PATH = /^(app\/_layout\.tsx|app\/\(tabs\)\/_layout\.tsx)$/
-
-/**
- * Layouts and the app's own shared components, written by the AI; files are
- * checked in parallel. With `keep`, the components stay as they are and only
- * the layouts are written (a navigation change with the same design).
- */
+/** The app's own shared components, written by the AI; files are checked in parallel. */
 async function buildShell(
   run: LiveRun,
   plan: AppPlan,
@@ -311,28 +243,22 @@ async function buildShell(
   platform: ProjectFiles,
   plannedPaths: string[],
   designDoc: string | null,
-  packages: Record<string, string> | undefined,
-  keep?: { components: ProjectFiles; layouts: ProjectFiles }
+  packages: Record<string, string> | undefined
 ): Promise<ProjectFiles> {
-  const templates = templateShell(plan)
   const { shell } = getAgents()
-  const hb = heartbeat(run, () => (keep ? "Updating navigation" : "Setting up navigation and components"))
+  const hb = heartbeat(run, () => "Setting up components")
   let toolCalls: ToolCallLog = []
   try {
-    ;({ toolCalls } = await withUsageContext({ step: "shell" }, () => runWithTools(shell, keep ? layoutsPrompt(plan, theme, keep.layouts, keep.components, designDoc) : shellPrompt(plan, theme, designDoc, packages))))
+    ;({ toolCalls } = await withUsageContext({ step: "shell" }, () => runWithTools(shell, shellPrompt(plan, theme, designDoc, packages))))
   } catch (e) {
     console.warn("shell generation failed", e instanceof Error ? e.message : e)
   } finally {
     hb.stop()
   }
-  const hasTabs = plan.screens.some((s) => s.presentation === "tab")
-  const allowed = keep ? LAYOUT_PATH : SHELL_PATH
-  const generated = Object.fromEntries(
-    Object.entries(toolCallsToFileMap(toolCalls)).filter(([p]) => allowed.test(p) && (hasTabs || !p.startsWith("app/(tabs)/")))
-  )
-  // Screens don't exist yet, but layouts may reference their files.
+  const generated = Object.fromEntries(Object.entries(toolCallsToFileMap(toolCalls)).filter(([p]) => SHELL_PATH.test(p)))
+  // Screens don't exist yet, but components may reference their files.
   const placeholders = Object.fromEntries(plannedPaths.map((p) => [p, ""]))
-  const all: ProjectFiles = { ...platform, ...placeholders, ...keep?.components, ...generated }
+  const all: ProjectFiles = { ...platform, ...placeholders, ...generated }
   // Each file is checked (and repaired if needed) independently, so in parallel.
   const checked = await Promise.all(
     Object.entries(generated).map(async ([path, code]) => {
@@ -344,9 +270,7 @@ async function buildShell(
       return [path, r.code] as const
     })
   )
-  const out: ProjectFiles = { ...keep?.components, ...Object.fromEntries(checked.filter((x): x is readonly [string, string] => !!x)) }
-  for (const [path, code] of Object.entries(templates)) out[path] ??= code
-  return out
+  return Object.fromEntries(checked.filter((x): x is readonly [string, string] => !!x))
 }
 
 /**
@@ -384,7 +308,7 @@ const GATEWAY_RECOVERY_MS = 20_000
 const SCREEN_CONCURRENCY =Math.max(1, Math.min(6, Number(process.env.AI_SCREEN_CONCURRENCY) || 3))
 
 /** The shell for `plan` on top of what the app already has. Designed against the plan's own palette, which is what the theme package's first theme is anyway. */
-function shellFor(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null, keep?: { components: ProjectFiles; layouts: ProjectFiles }) {
+function shellFor(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | null) {
   const designTheme = baseThemeFromPlan(plan)
   return buildShell(
     run,
@@ -392,10 +316,9 @@ function shellFor(run: LiveRun, plan: AppPlan, doc: AppDoc, designDoc: string | 
     designTheme,
     // Only the file paths matter for checking the shell's imports.
     { ...platformFiles(plan, { themes: [designTheme], activeId: designTheme.id, hash: "" }, doc.data ?? emptyDataModel()), ...PLATFORM_KIT_FILES },
-    plan.screens.map(screenPath),
+    plan.screens.map((s) => screenFile(planPlacement(plan), s.id)),
     designDoc,
-    doc.packages,
-    keep
+    doc.packages
   )
 }
 
@@ -441,10 +364,10 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   const sHash = shellHash(plan)
   const cHash = componentsHash(plan)
 
-  // The shell is two parts: shared components (follow the design) and layouts
-  // (follow the tab/modal structure). A navigation change only redoes the layouts.
+  // The shell is the shared components, which follow the design; the layouts are compiled from the manifest, so a
+  // navigation change with the same design needs no AI shell at all.
   const keepShell = doc.shellHash === sHash && !!doc.files?.["app/_layout.tsx"]
-  const oldComponents = Object.fromEntries(Object.entries(doc.files ?? {}).filter(([p]) => /^components\/[\w-]+\.tsx?$/.test(p)))
+  const oldComponents = Object.fromEntries(Object.entries(doc.files ?? {}).filter(([p]) => SHELL_PATH.test(p)))
   const keepComponents =
     keepShell ||
     (Object.keys(oldComponents).length > 0 &&
@@ -452,14 +375,16 @@ export async function runGeneration(run: LiveRun, projectId: string) {
       (doc.componentsHash ? doc.componentsHash === cHash : doc.themes?.hash === themeHash(plan)))
 
   // Keep screens whose own spec, components and routes haven't changed; (re)build the rest, in plan order.
+  const placement = planPlacement(plan)
   let screens: GeneratedScreen[] = plan.screens.map((s) => {
     const hash = screenBuildHash(plan, s)
     const prev = previous.get(s.id)
-    const path = screenPath(s)
+    const path = screenFile(placement, s.id)
     // Screens built before screenBuildHash existed carry the older, stricter hash.
     const current = prev?.specHash === hash || (prev?.specHash === screenSpecHash(plan, s, sHash) && keepShell)
-    return prev && prev.state === "ready" && current && keepComponents && prev.code && prev.path === path
-      ? { ...prev, name: s.name, specHash: hash }
+    // A screen that only moved (pushed within a tab, under a drawer) keeps its code: its address is "/<id>" anywhere.
+    return prev && prev.state === "ready" && current && keepComponents && prev.code
+      ? { ...prev, name: s.name, specHash: hash, path }
       : { id: s.id, name: s.name, state: "pending", specHash: hash, path }
   })
   const todo = screens.filter((s) => s.state !== "ready").map((s) => s.id)
@@ -503,22 +428,10 @@ export async function runGeneration(run: LiveRun, projectId: string) {
       })
       return { data: r.data, motion: r.motion, seeded }
     }),
-    keepShell
-      ? Object.fromEntries(Object.entries(doc.files!).filter(([p]) => SHELL_PATH.test(p)))
-      : (
-          prebuilt?.foundation.shell ??
-          shellFor(
-            run,
-            plan,
-            doc,
-            project.designDoc,
-            // Same design: keep the components (screens are built on them) and redo only the layouts.
-            keepComponents
-              ? { components: oldComponents, layouts: Object.fromEntries(Object.entries(doc.files ?? {}).filter(([p]) => LAYOUT_PATH.test(p))) }
-              : undefined
-          )
-        ).then((r) => {
-          logTiming(projectId, "shell (layouts+components)", Date.now() - t0, `files=${Object.keys(r).length}`)
+    keepComponents
+      ? Promise.resolve(oldComponents)
+      : (prebuilt?.foundation.shell ?? shellFor(run, plan, doc, project.designDoc)).then((r) => {
+          logTiming(projectId, "shell (components)", Date.now() - t0, `files=${Object.keys(r).length}`)
           return r
         }),
   ])
@@ -639,7 +552,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
 
   const buildScreenBody = async (screenId: string, n: number, isLead = false) => {
     const spec = plan.screens.find((s) => s.id === screenId)!
-    const path = screenPath(spec)
+    const path = screenFile(placement, spec.id)
     // A finished screen keeps the rest consistent; before one exists, the lead's draft does.
     const verified = screens.find((s) => s.state === "ready" && s.code && s.id !== screenId)?.code
     const reference = verified ?? (lead?.code || undefined)

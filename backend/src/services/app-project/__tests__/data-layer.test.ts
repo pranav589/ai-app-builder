@@ -33,6 +33,8 @@ const data = normalizeDataModel(
         fields: [
           { name: "author", type: "relation", to: "profiles" },
           { name: "text", type: "text" },
+          // A create leaves a photo out (it comes later), so the local store's new record must still type-check.
+          { name: "photo", type: "image" },
         ],
         derived: { likeCount: { count: "likes.post" }, liked: { exists: "likes.post", by: "owner" } },
         access: "shared",
@@ -380,6 +382,9 @@ describe("messages after a write", () => {
       expect(out["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, mode, "p1")["hooks/usePosts.ts"])
       expect(out["hooks/useLikes.ts"]).toBeUndefined()
     }
+    // Version 5 changed only the local store: an untouched version 4 app takes it with its next edit.
+    const v4 = dataLayerFiles(data, "local", "p1", 4)
+    expect(upgradedHooks(v4, data, "local", "p1")["stores/usePostsStore.ts"]).toBe(dataLayerFiles(data, "local", "p1")["stores/usePostsStore.ts"])
     const older = dataLayerFiles(data, "local", "p1", 1)
     expect(swapDataLayer(older, data, "local", restClient, "p1")["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, restClient, "p1")["hooks/usePosts.ts"])
     // Repairing a connection starts from the client the hooks already use.

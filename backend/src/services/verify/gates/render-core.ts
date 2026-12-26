@@ -258,7 +258,7 @@ async function check(ws: Workspace, changed: string[] | undefined, crashFirstScr
     try {
       env.post({ kind: "reset", route })
       await settle(() => pageShape(env.win.document.body, errors.length))
-      // The screen's own content, excluding header/tab-bar chrome (router.tsx testID="pv-screen-body"); a blank check against the whole page would always see the header's title text.
+      // The screen's own content, excluding header/tab-bar chrome (preview-runtime/router/screens.tsx testID="pv-screen-body"); a blank check against the whole page would always see the header's title text.
       const body = env.win.document.querySelector('[data-testid="pv-screen-body"]')
       const pressables = body ? [...body.querySelectorAll('[role="button"]')] : []
       let pressedLabel: string | undefined

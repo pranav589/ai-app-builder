@@ -48,6 +48,7 @@ const planInputSchema = z.object({
     })
     .optional(),
   navigation: z.string().optional(),
+  drawer: z.boolean().optional(),
   screens: z
     .array(
       z.object({
@@ -59,6 +60,8 @@ const planInputSchema = z.object({
         presentation: z.enum(["tab", "stack", "modal"]).optional(),
         icon: z.string().optional(),
         layout: z.enum(LAYOUT_ARCHETYPE_IDS).optional(),
+        within: z.array(z.string()).optional(),
+        group: z.string().optional(),
       })
     )
     .min(1),

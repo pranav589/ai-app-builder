@@ -114,6 +114,7 @@ const PACKAGES: Record<string, () => unknown> = {
   "expo-router": () => lateModules["expo-router"],
   "expo-router/native-tabs": () => lateModules["expo-router/native-tabs"],
   "expo-router/unstable-native-tabs": () => lateModules["expo-router/unstable-native-tabs"],
+  "expo-router/drawer": () => lateModules["expo-router/drawer"],
   "expo-symbols": () => withDefault({ SymbolView: ui.SymbolView }),
   "expo-glass-effect": () => withDefault({ GlassView: ui.GlassView, GlassContainer: ui.GlassContainer, isLiquidGlassAvailable: () => config.platform === "ios", isGlassEffectAPIAvailable: () => config.platform === "ios" }),
   "expo-status-bar": () => withDefault({ StatusBar: ui.StatusBar, setStatusBarStyle: ui.setStatusBarStyle, setStatusBarHidden() {}, useVerticalBarEdgeIOS: () => "top" }),

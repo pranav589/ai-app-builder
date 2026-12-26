@@ -188,6 +188,45 @@ describe("applyChangeSet with a manifest patch", () => {
   })
 })
 
+describe("applyChangeSet moving screens", () => {
+  const withDetail: AppManifest = { ...manifest, screens: { ...manifest.screens, detail: { title: "Detail", presentation: "stack" } } }
+  const base: Workspace = { manifest: withDetail, files: { "app/(tabs)/home.tsx": "home", "app/(tabs)/profile.tsx": "profile", "app/detail.tsx": "detail" } }
+  const within = cs({ manifestPatch: [{ op: "add", path: "/screens/detail/within", value: ["home"] }] })
+
+  it("moves the files of a screen pushed within a tab, and of the tab, into the tab's own stack", () => {
+    const r = applyChangeSet(base, within)
+    expect(r.diagnostics).toEqual([])
+    expect(r.ws?.files).toMatchObject({ "app/(tabs)/(home)/detail.tsx": "detail", "app/(tabs)/(home)/home.tsx": "home", "app/(tabs)/profile.tsx": "profile" })
+    expect(r.ws?.files["app/(tabs)/(home)/_layout.tsx"]).toContain('anchor: "home"')
+    expect(r.ws?.files).not.toHaveProperty(["app/detail.tsx"])
+    expect(r.ws?.files).not.toHaveProperty(["app/(tabs)/home.tsx"])
+  })
+
+  it("removes the tab's stack layout once nothing is pushed within it, and moves the files back", () => {
+    const nested = applyChangeSet(base, within).ws!
+    const r = applyChangeSet(nested, cs({ manifestPatch: [{ op: "remove", path: "/screens/detail/within" }] }))
+    expect(r.diagnostics).toEqual([])
+    expect(Object.keys(r.ws!.files).filter((p) => p.includes("(home)"))).toEqual([])
+    expect(r.ws?.files).toMatchObject({ "app/detail.tsx": "detail", "app/(tabs)/home.tsx": "home" })
+  })
+
+  it("lets the screens follow their files into the doc", () => {
+    const doc: AppDoc = {
+      v: 2,
+      backend: { provider: "local" },
+      manifest: withDetail,
+      screens: [
+        { id: "home", name: "Home", state: "ready", path: "app/(tabs)/home.tsx", code: "home" },
+        { id: "profile", name: "Profile", state: "ready", path: "app/(tabs)/profile.tsx", code: "profile" },
+        { id: "detail", name: "Detail", state: "ready", path: "app/detail.tsx", code: "detail" },
+      ],
+    }
+    const next = docFromWorkspace(doc, applyChangeSet(workspaceFromDoc(doc), within).ws!)
+    expect(next.screens.map((s) => s.path)).toEqual(["app/(tabs)/(home)/home.tsx", "app/(tabs)/profile.tsx", "app/(tabs)/(home)/detail.tsx"])
+    expect(Object.keys(next.files ?? {})).not.toContain("app/(tabs)/(home)/home.tsx")
+  })
+})
+
 describe("docFromWorkspace with a manifest", () => {
   const doc: AppDoc = { v: 2, backend: { provider: "local" }, screens: [{ id: "home", name: "Home", state: "ready", path: "app/home.tsx", code: "old" }], manifest }
 

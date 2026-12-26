@@ -25,6 +25,7 @@ export const ALLOWED_PACKAGES = [
   "react-native",
   "expo-router",
   "expo-router/native-tabs",
+  "expo-router/drawer",
   "expo-status-bar",
   "expo-symbols",
   "expo-glass-effect",

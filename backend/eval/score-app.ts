@@ -82,6 +82,8 @@ export function scoreApp(plan: AppPlan | null, doc: AppDoc, expects: AppExpectat
   }
   if (expects.membersOnly && !collections.some((c) => isMemberRule(resolveAccess(c.access).read)))
     misses.push("no members-only collection (read limited to a group's members)")
+  if (expects.tabStack && !Object.values(doc.manifest?.screens ?? {}).some((s) => s.within))
+    misses.push("no screen opens inside its tab (manifest \"within\")")
   const design = scoreDesign(plan, doc)
   if (design.layoutViolations.length) misses.push(`layout: ${design.layoutViolations.join(", ")}`)
   return { screensPlanned, screensReady, gatewayLost, misses, design }

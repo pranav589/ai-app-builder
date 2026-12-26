@@ -23,3 +23,4 @@
 {"at":"2026-12-26T10:12:26.643Z","commit":"47e745e","dirty":true,"apps":[{"id":"event-discovery","result":"pass","screensReady":5,"screensPlanned":5,"firstPassScreens":4,"ms":90116,"flowsPassed":2,"flowsTotal":2}]}
 {"at":"2026-12-26T11:35:07.859Z","commit":"64d3cf0","dirty":true,"apps":[{"id":"group-chat","result":"pass","screensReady":6,"screensPlanned":6,"firstPassScreens":8,"ms":122465,"flowsPassed":2,"flowsTotal":2}]}
 {"at":"2026-12-26T11:41:15.451Z","commit":"64d3cf0","dirty":true,"apps":[{"id":"group-chat","result":"fail","screensReady":6,"screensPlanned":6,"firstPassScreens":9,"ms":157446,"flowsPassed":0,"flowsTotal":1}]}
+{"at":"2026-12-26T14:23:42.843Z","commit":"d1aaccb","dirty":true,"apps":[{"id":"recipe-tabs","result":"pass","screensReady":3,"screensPlanned":3,"firstPassScreens":4,"ms":275477,"flowsPassed":2,"flowsTotal":2}]}

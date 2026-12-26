@@ -129,3 +129,40 @@ describe("applyPatch", () => {
     expect(JSON.stringify(base)).toBe(before)
   })
 })
+
+describe("validateManifest nested navigation", () => {
+  const withScreens = (screens: Record<string, unknown>, navigation?: Record<string, unknown>) => ({
+    ...base,
+    screens: { ...base.screens, ...screens },
+    navigation: { ...base.navigation, ...navigation },
+  })
+
+  it("accepts a stack screen within a tab and one in a group", () => {
+    const m = withScreens({ "habit-detail": { title: "Habit", presentation: "stack", within: ["home"] }, "sign-in": { title: "Sign in", presentation: "stack", group: "auth" } })
+    expect(validateManifest(m).diagnostics).toEqual([])
+  })
+
+  it("rejects within naming something that isn't a main destination", () => {
+    const { diagnostics } = validateManifest(withScreens({ "habit-detail": { title: "Habit", presentation: "stack", within: ["home", "habit-detail"] } }))
+    expect(diagnostics.map((d) => d.code)).toContain("within_target")
+  })
+
+  it("rejects nesting a tab or modal screen, both fields at once, and the main navigation's folder as a group", () => {
+    const codes = validateManifest(
+      withScreens({
+        "add-habit": { title: "Add", presentation: "modal", group: "flows" },
+        "habit-detail": { title: "Habit", presentation: "stack", within: ["home"], group: "auth" },
+        "sign-in": { title: "Sign in", presentation: "stack", group: "tabs" },
+      })
+    ).diagnostics.map((d) => d.code)
+    expect(codes).toEqual(expect.arrayContaining(["nesting_presentation", "nesting_both", "group_name"]))
+  })
+
+  it("allows up to 8 drawer items but no drawer with fewer than 2", () => {
+    const screens = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`s${i}`, { title: `S${i}`, presentation: "tab", icon: "home-outline" }]))
+    const ids = Object.keys(screens)
+    expect(validateManifest({ ...base, screens, navigation: { tabs: ids, initial: "s0", drawer: true } }).diagnostics).toEqual([])
+    expect(validateManifest({ ...base, screens, navigation: { tabs: ids, initial: "s0" } }).diagnostics.map((d) => d.code)).toContain("tab_count")
+    expect(validateManifest({ ...base, screens, navigation: { tabs: [], initial: "s0", drawer: true } }).diagnostics.map((d) => d.code)).toContain("tab_count")
+  })
+})
