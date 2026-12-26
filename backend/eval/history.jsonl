@@ -18,3 +18,5 @@
 {"at":"2026-12-24T18:32:46.546Z","commit":"6dc1f1d","dirty":true,"apps":[{"id":"fitness-tracker","result":"fail","screensReady":3,"screensPlanned":4,"firstPassScreens":3,"ms":96987},{"id":"recipe-book","result":"fail","screensReady":4,"screensPlanned":4,"firstPassScreens":3,"ms":100624,"flowsPassed":2,"flowsTotal":2}]}
 {"at":"2026-12-26T07:22:28.777Z","commit":"a0ce8f3","dirty":true,"apps":[{"id":"habit-tracker","result":"pass","screensReady":3,"screensPlanned":3,"firstPassScreens":1,"ms":305347,"flowsPassed":2,"flowsTotal":2}]}
 {"at":"2026-12-26T07:53:53.759Z","commit":"a0ce8f3","dirty":true,"apps":[{"id":"expense-splitter","result":"pass","screensReady":4,"screensPlanned":4,"firstPassScreens":1,"ms":164584,"flowsPassed":2,"flowsTotal":2}]}
+{"at":"2026-12-26T09:01:10.357Z","commit":"5659565","dirty":true,"apps":[{"id":"fitness-tracker","result":"pass","screensReady":4,"screensPlanned":4,"firstPassScreens":3,"ms":136547,"flowsPassed":2,"flowsTotal":2}]}
+{"at":"2026-12-26T09:29:10.022Z","commit":"5659565","dirty":true,"apps":[{"id":"threaded-comments","result":"pass","screensReady":4,"screensPlanned":4,"firstPassScreens":2,"ms":109422}]}

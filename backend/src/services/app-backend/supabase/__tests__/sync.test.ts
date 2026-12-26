@@ -49,6 +49,21 @@ describe("syncSchema", () => {
     expect([await count("items"), await count("tags")]).toEqual([0, 1])
   }, 60_000)
 
+  it("makes and seeds a relation to its own collection and two collections pointing at each other", async () => {
+    const comments = collection("comments", [{ name: "text", type: "string" }, { name: "parent", type: "relation", to: "comments", onDelete: "cascade" }], [
+      { id: "c2", text: "reply", parent: "c1" },
+      { id: "c1", text: "top" },
+    ])
+    const teams = collection("teams", [{ name: "lead", type: "relation", to: "people" }], [{ id: "t1", lead: "p1" }])
+    const people = collection("people", [{ name: "team", type: "relation", to: "teams" }], [{ id: "p1", team: "t1" }])
+    await sync(model(comments, teams, people))
+    expect((await held.db.query("select id, parent from comments order by id")).rows).toEqual([{ id: "c1", parent: null }, { id: "c2", parent: "c1" }])
+    expect((await held.db.query("select lead from teams")).rows).toEqual([{ lead: "p1" }])
+    expect((await held.db.query("select team from people")).rows).toEqual([{ team: "t1" }])
+    await held.db.exec("delete from comments where id = 'c1'")
+    expect(await count("comments")).toBe(0)
+  }, 60_000)
+
   it("undoes everything when it fails partway, so a retry starts clean", async () => {
     const notes = (list: string) => model(collection("notes", [{ name: "list", type: "relation", to: "lists" }], [{ id: "n1", list }]))
     await expect(sync(notes("nowhere"))).rejects.toThrow(/foreign key/)

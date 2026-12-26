@@ -70,33 +70,17 @@ export function withSeeds(model: DataModel, raw: unknown): DataModel {
 
 /**
  * Makes a model's relations, unique sets, derived fields and notify rules consistent, quietly dropping what can't be:
- * a relation to a missing collection (or to itself, or one that closes a cycle) becomes a plain string,
+ * a relation to a missing collection becomes a plain string (one to its own collection, or one that closes a cycle, is fine),
  * a seed value pointing at a record the parent's seed doesn't have is cleared, and a unique set or derived
  * field that names something missing is removed. The AI's output is never trusted to be consistent.
  */
 export function repairRelations(input: DataCollection[]): DataCollection[] {
   const names = new Set(input.map((c) => c.name))
   const toString = (f: DataField): DataField => ({ name: f.name, type: "string", label: f.label })
-  let cols = input.map((c) => ({
+  const cols = input.map((c) => ({
     ...c,
-    fields: c.fields.map((f) => (f.type === "relation" && (!f.to || !names.has(f.to) || f.to === c.name) ? toString(f) : f)),
+    fields: c.fields.map((f) => (f.type === "relation" && (!f.to || !names.has(f.to)) ? toString(f) : f)),
   }))
-
-  // A cycle of relations can't be created or seeded parents-first, so the field that closes it becomes a string.
-  const byName = new Map(cols.map((c) => [c.name, c]))
-  const state = new Map<string, "open" | "done">()
-  const broken = new Set<string>()
-  const visit = (name: string) => {
-    state.set(name, "open")
-    for (const f of byName.get(name)!.fields) {
-      if (f.type !== "relation" || !f.to) continue
-      if (state.get(f.to) === "open") broken.add(`${name}.${f.name}`)
-      else if (!state.has(f.to)) visit(f.to)
-    }
-    state.set(name, "done")
-  }
-  for (const c of cols) if (!state.has(c.name)) visit(c.name)
-  if (broken.size) cols = cols.map((c) => ({ ...c, fields: c.fields.map((f) => (broken.has(`${c.name}.${f.name}`) ? toString(f) : f)) }))
 
   const ids = new Map(cols.map((c) => [c.name, new Set(c.seed.map((r) => String(r.id)))]))
   return cols.map((c) => {
@@ -264,7 +248,8 @@ export type Collections = Record<string, never>
   const types = m.collections
     .map((c) => {
       const name = collectionTypeName(c.name)
-      const fields = c.fields.map((f) => `  ${f.name}: ${fieldTsType(f)}`).join("\n")
+      // A link to its own kind is empty on the records at the top of the tree (a comment that isn't a reply).
+      const fields = c.fields.map((f) => (f.type === "relation" && f.to === c.name ? `  ${f.name}?: string | null` : `  ${f.name}: ${fieldTsType(f)}`)).join("\n")
       const computed = Object.entries(c.derived ?? {}).map(([n, d]) => `  readonly ${n}?: ${"count" in d ? "number" : "boolean"}`)
       // A query with `expand: ["author"]` embeds the parent record under "author_".
       const expanded = c.fields.filter((f) => f.type === "relation" && f.to).map((f) => `  readonly ${f.name}_?: ${collectionTypeName(f.to!)} | null`)

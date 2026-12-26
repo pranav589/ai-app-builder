@@ -7,6 +7,7 @@ import {
   DESIGN_PICKER_INSTRUCTIONS,
   EDIT_INSTRUCTIONS,
   FOUNDATION_INSTRUCTIONS,
+  PLAN_FIXER_INSTRUCTIONS,
   PLANNER_INSTRUCTIONS,
   SHELL_INSTRUCTIONS,
 } from "./prompts"
@@ -75,7 +76,7 @@ function buildAgents(mode: ToolCallingMode) {
   })
   const planFixer = new Agent({
     name: "Plan fixer",
-    instructions: "You repair a malformed app plan. Call submit_fix once with the corrected plan: same content, valid shape.",
+    instructions: PLAN_FIXER_INSTRUCTIONS,
     model: fast,
     modelSettings: { maxTokens: 6000, reasoning, providerData },
     ...withTools({ tools: [submitFixTool], toolUseBehavior: stopAfterToolCalls }),

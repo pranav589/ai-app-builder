@@ -200,7 +200,6 @@ function relationIssues(m: AppManifest): Diagnostic[] {
   const names = Object.keys(collections)
   const known = names.join(", ") || "none"
   const seedIds = Object.fromEntries(names.map((n) => [n, new Set(collections[n].seed.map((r) => String(r.id)))]))
-  const edges = new Map<string, string[]>()
 
   for (const [name, c] of Object.entries(collections)) {
     for (const [fname, f] of Object.entries(c.fields)) {
@@ -211,9 +210,7 @@ function relationIssues(m: AppManifest): Diagnostic[] {
       }
       if (!f.to) out.push(issue(at, "relation_target", `A relation field needs "to": the collection it points at. Collections: ${known}.`))
       else if (!collections[f.to]) out.push(issue(at, "relation_target", `Relation "${fname}" points at "${f.to}", which is not a collection. Collections: ${known}.`))
-      else if (f.to === name) out.push(issue(at, "relation_self", `"${name}.${fname}" points at its own collection, which is not supported.`))
       else {
-        edges.set(name, [...(edges.get(name) ?? []), f.to])
         c.seed.forEach((row, i) => {
           const v = row[fname]
           if (v !== undefined && v !== null && v !== "" && !seedIds[f.to!].has(String(v)))
@@ -237,28 +234,6 @@ function relationIssues(m: AppManifest): Diagnostic[] {
     }
   }
 
-  // A relation cycle can't be created or seeded parents-first.
-  const state = new Map<string, "open" | "done">()
-  const visit = (n: string): string | null => {
-    state.set(n, "open")
-    for (const to of edges.get(n) ?? []) {
-      if (state.get(to) === "open") return `${n} -> ${to}`
-      if (!state.has(to)) {
-        const hit = visit(to)
-        if (hit) return hit
-      }
-    }
-    state.set(n, "done")
-    return null
-  }
-  for (const n of names) {
-    if (state.has(n)) continue
-    const cycle = visit(n)
-    if (cycle) {
-      out.push(issue("/collections", "relation_cycle", `Collections point at each other in a cycle (${cycle}), which is not supported. Break it by removing one of the relation fields.`))
-      break
-    }
-  }
   return out
 }
 

@@ -56,7 +56,7 @@ const dependents = (c: DataCollection, data: DataModel) =>
   )
 
 /** Everything a client needs to write one collection's hook. */
-function hookShape(c: DataCollection, data: DataModel, toasts: boolean): HookShape {
+function hookShape(c: DataCollection, data: DataModel, version: HookVersion): HookShape {
   const n = names(c)
   return {
     collection: c,
@@ -69,7 +69,8 @@ function hookShape(c: DataCollection, data: DataModel, toasts: boolean): HookSha
     expand: expandFields(c, data).map((f) => f.name),
     toggle: toggleField(c),
     refetch: [c.name, ...dependents(c, data).map((d) => d.name)],
-    messages: toasts ? messages(c) : null,
+    messages: version >= 2 ? messages(c) : null,
+    returnsCreated: version >= 3,
   }
 }
 
@@ -86,8 +87,17 @@ function messages(c: DataCollection): NonNullable<HookShape["messages"]> {
 // carry none, so "liked by me" and toggle mean the same as they do once connected.
 const mine = (x: string) => `${x}.ownerId === ${JSON.stringify(LOCAL_OWNER)}`
 
-function storeSource(c: DataCollection, appSlug: string): string {
+function storeSource(c: DataCollection, appSlug: string, returning: boolean): string {
   const n = names(c)
+  const created = `{ ...values, id: \`\${Date.now().toString(36)}\${Math.random().toString(36).slice(2, 8)}\`, ownerId: ${JSON.stringify(LOCAL_OWNER)}, createdAt: new Date().toISOString() }`
+  const add = returning
+    ? `add: (values) => {
+        const item: ${n.type} = ${created}
+        set((s) => ({ items: [item, ...s.items] }))
+        return item
+      },`
+    : `add: (values) =>
+        set((s) => ({ items: [${created}, ...s.items] })),`
   return `import AsyncStorage from "@react-native-async-storage/async-storage"
 import { create } from "zustand"
 import { createJSONStorage, persist } from "zustand/middleware"
@@ -96,7 +106,7 @@ import type { ${n.type}, ${n.input}, ${n.patch} } from "@/data/types"
 
 type State = {
   items: ${n.type}[]
-  add: (values: ${n.input}) => void
+  add: (values: ${n.input}) => ${returning ? n.type : "void"}
   update: (id: string, patch: ${n.patch}) => void
   remove: (id: string) => void
 }
@@ -105,8 +115,7 @@ export const ${n.store} = create<State>()(
   persist(
     (set) => ({
       items: seed.collections${/^[A-Za-z_]\w*$/.test(c.name) ? `.${c.name}` : `[${JSON.stringify(c.name)}]`} as unknown as ${n.type}[],
-      add: (values) =>
-        set((s) => ({ items: [{ ...values, id: \`\${Date.now().toString(36)}\${Math.random().toString(36).slice(2, 8)}\`, ownerId: ${JSON.stringify(LOCAL_OWNER)}, createdAt: new Date().toISOString() }, ...s.items] })),
+      ${add}
       update: (id, patch) => set((s) => ({ items: s.items.map((x) => (x.id === id ? ({ ...x, ...patch, updatedAt: new Date().toISOString() } as ${n.type}) : x)) })),
       remove: (id) => set((s) => ({ items: s.items.filter((x) => x.id !== id) })),
     }),
@@ -125,7 +134,8 @@ function joins(c: DataCollection, data: DataModel): DataCollection[] {
   return data.collections.filter((x) => wanted.has(x.name))
 }
 
-function localHook(c: DataCollection, data: DataModel, toasts: boolean): string {
+function localHook(c: DataCollection, data: DataModel, version: HookVersion): string {
+  const toasts = version >= 2
   const n = names(c)
   const said = toasts ? messages(c) : {}
   const write = (name: "create" | "update" | "remove", text: string | undefined) => (text ? `${name}: announce(${JSON.stringify(text)}, ${name}),` : `${name},`)
@@ -146,7 +156,7 @@ function localHook(c: DataCollection, data: DataModel, toasts: boolean): string 
   const imports = [
     `import { ${n.store} } from "@/stores/${n.store}"`,
     ...others.map((o) => `import { ${names(o).store} } from "@/stores/${names(o).store}"`),
-    `import type { ${n.type} } from "@/data/types"`,
+    `import type { ${version >= 3 ? `${n.type}, ${n.input}` : n.type} } from "@/data/types"`,
     ...(said.created ? [`import { announce } from "@/toast"`] : []),
   ]
   const read = props.length
@@ -168,8 +178,15 @@ ${props.map((p) => `    ${p},`).join("\n")}
 ${read}
 export function ${n.hook}() {
   const items = ${n.hook}Rows()
-  const create = ${n.store}((s) => s.add)
-  const update = ${n.store}((s) => s.update)
+${
+    version >= 3
+      ? `  const add = ${n.store}((s) => s.add)
+  // A promise, as with a backend, so screens await it the same way either way.
+  const create = (values: ${n.input}) => Promise.resolve<${n.type} | undefined>(add(values))
+`
+      : `  const create = ${n.store}((s) => s.add)
+`
+  }  const update = ${n.store}((s) => s.update)
   const remove = ${n.store}((s) => s.remove)
   const error = null as Error | null
   return {
@@ -211,12 +228,21 @@ const units = (data: DataModel) => [
   ...(withAuth(data) ? [{ hook: AUTH_HOOK, store: AUTH_STORE }] : []),
 ]
 
+/**
+ * Each change to what the hooks offer screens is a new version, and the earlier ones are kept so an app's untouched
+ * hooks are still recognised (upgradedHooks, swapDataLayer). 1: before apps showed messages. 2: messages after every
+ * write. 3: create() resolves to the new record.
+ */
+export type HookVersion = 1 | 2 | 3
+const HOOK_VERSION: HookVersion = 3
+const EARLIER_VERSIONS: HookVersion[] = [1, 2]
+
 /** The hook files (and, locally, the stores behind them) for every collection. `appSlug` namespaces the stored data per app, like the stored session. */
-export function dataLayerFiles(data: DataModel, mode: DataLayerMode, appSlug: string, toasts = true): FileMap {
+export function dataLayerFiles(data: DataModel, mode: DataLayerMode, appSlug: string, version: HookVersion = HOOK_VERSION): FileMap {
   const out: FileMap = {}
   for (const c of data.collections) {
-    out[hookPath(c)] = mode === "local" ? localHook(c, data, toasts) : mode.collectionHook(hookShape(c, data, toasts))
-    if (mode === "local") out[storePath(c)] = storeSource(c, appSlug)
+    out[hookPath(c)] = mode === "local" ? localHook(c, data, version) : mode.collectionHook(hookShape(c, data, version))
+    if (mode === "local") out[storePath(c)] = storeSource(c, appSlug, version >= 3)
   }
   if (withAuth(data)) {
     out[AUTH_HOOK] = mode === "local" ? localAuthHook() : mode.authHook()
@@ -258,17 +284,17 @@ const importsStore = (files: FileMap, skip: string, store: string) =>
  * convert, and so is any store something still imports.
  */
 export function swapDataLayer(files: FileMap, data: DataModel, from: DataLayerMode, to: DataLayerMode, appSlug: string): FileMap {
-  const was = dataLayerFiles(data, from, appSlug)
+  const was = [HOOK_VERSION, ...EARLIER_VERSIONS].map((v) => dataLayerFiles(data, from, appSlug, v))
   const now = dataLayerFiles(data, to, appSlug)
-  // Hooks written before apps showed messages are just as untouched; `to`'s are among them when a connection is repaired.
-  const earlier = [dataLayerFiles(data, from, appSlug, false), dataLayerFiles(data, to, appSlug, false)]
+  // `to`'s earlier hooks are just as untouched: they are there when a connection is repaired.
+  const earlier = EARLIER_VERSIONS.map((v) => dataLayerFiles(data, to, appSlug, v))
   const out: FileMap = { ...files }
   const dropped: string[] = []
   for (const { hook, store } of units(data)) {
-    if (files[hook] === undefined || ![was, ...earlier].some((v) => files[hook] === v[hook])) continue
+    if (files[hook] === undefined || ![...was, ...earlier].some((v) => files[hook] === v[hook])) continue
     out[hook] = now[hook]
     if (to === "local") out[store] = now[store]
-    else if (from === "local" && files[store] === was[store]) dropped.push(store)
+    else if (from === "local" && was.some((v) => files[store] === v[store])) dropped.push(store)
   }
   for (const path of dropped) {
     const store = path.replace(/^stores\//, "").replace(/\.ts$/, "")
@@ -277,11 +303,24 @@ export function swapDataLayer(files: FileMap, data: DataModel, from: DataLayerMo
   return out
 }
 
-/** An app's untouched hooks from before apps showed messages, as written today: its next edit or build takes them. */
+/**
+ * An app's hooks still exactly as an earlier version wrote them, as written today: its next edit or build takes them.
+ * Locally the store goes with its hook (the hook relies on what the store's add returns), so both must be untouched.
+ */
 export function upgradedHooks(existing: FileMap, data: DataModel, mode: DataLayerMode, appSlug: string): FileMap {
-  const earlier = dataLayerFiles(data, mode, appSlug, false)
   const now = dataLayerFiles(data, mode, appSlug)
-  return Object.fromEntries(data.collections.map(hookPath).filter((p) => existing[p] !== undefined && existing[p] === earlier[p]).map((p) => [p, now[p]]))
+  const earlier = EARLIER_VERSIONS.map((v) => dataLayerFiles(data, mode, appSlug, v))
+  const out: FileMap = {}
+  for (const c of data.collections) {
+    const hook = hookPath(c)
+    const store = storePath(c)
+    const was = earlier.find((v) => existing[hook] !== undefined && existing[hook] === v[hook])
+    if (!was) continue
+    if (mode === "local" && existing[store] !== was[store]) continue
+    out[hook] = now[hook]
+    if (mode === "local") out[store] = now[store]
+  }
+  return out
 }
 
 /** The hooks a request is told about: only collections that really have one in the app (an older app may have none). */
@@ -306,7 +345,7 @@ function describeHooks(data: DataModel, collections: DataCollection[], auth: boo
       expandFields(c, data).length ? expandedNote(expandFields(c, data).map((f) => f.name)) : "",
       toggleField(c) ? `toggle(${toggleField(c)}) adds or removes the signed-in user's row` : "",
     ].filter(Boolean)
-    return `- import { ${n.hook}, ${n.one} } from "@/hooks/${n.hook}": ${n.hook}() -> { items: ${n.type}[], isLoading, error, hasMore, loadMore(), refresh(), create(values: ${n.input}), update(id, patch: ${n.patch}; null clears a field), remove(id)${toggleField(c) ? ", toggle(id)" : ""} }; ${n.one}(id) -> { item: ${n.type} | undefined, isLoading, error }${extras.length ? ` (${extras.join("; ")})` : ""}`
+    return `- import { ${n.hook}, ${n.one} } from "@/hooks/${n.hook}": ${n.hook}() -> { items: ${n.type}[], isLoading, error, hasMore, loadMore(), refresh(), create(values: ${n.input}) -> Promise<${n.type} | undefined> (the new record, with its id; undefined when saving failed, which the hook already reports), update(id, patch: ${n.patch}; null clears a field), remove(id)${toggleField(c) ? ", toggle(id)" : ""} }; ${n.one}(id) -> { item: ${n.type} | undefined, isLoading, error }${extras.length ? ` (${extras.join("; ")})` : ""}`
   })
   const said = collections.length
     ? [

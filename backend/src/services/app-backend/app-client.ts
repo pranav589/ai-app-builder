@@ -23,6 +23,8 @@ export type HookShape = {
   refetch: string[]
   /** What to say after a write (a junction's toggling says nothing). Null writes the hook as it was before apps said anything, to recognise one. */
   messages: { created?: string; updated?: string; removed?: string } | null
+  /** create() resolves to the new record (undefined when saving failed), so a screen can attach children to it. False writes the hook as it was before, to recognise one. */
+  returnsCreated: boolean
 }
 
 export type AppClient = {

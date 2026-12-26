@@ -1,7 +1,7 @@
 import { resolveAccess } from "@app/shared/app-runtime/access"
 import type { AccessRule, DataCollection, DataModel, DerivedField } from "@app/shared/app-runtime/data-model-types"
 import { hasAccounts } from "../../app-project/auth-layer"
-import { effectiveFields, parentsFirst, PG_TYPE, type EffectiveField } from "../postgres-data/data"
+import { effectiveFields, PG_TYPE, type EffectiveField } from "../postgres-data/data"
 import { MAX_UPLOAD, UPLOAD_TYPES } from "../uploads"
 import { pushSql } from "./push-sql"
 import { directTableName, limit, table } from "./table-names"
@@ -54,7 +54,6 @@ end $$;`,
     constraint(t, limit(`fk_${bare}_owner_id`), "foreign key (owner_id) references auth.users(id) on delete cascade not valid"),
     `create index if not exists "${limit(`${bare}_created_idx`)}" on ${t} (created_at desc);`,
     `create index if not exists "${limit(`${bare}_owner_idx`)}" on ${t} (owner_id);`,
-    ...fields.filter((f) => f.type === "relation" && f.to).map((f) => relationSql(t, bare, f, prefix)),
     ...(c.unique ?? []).flatMap((set) => uniqueSql(t, bare, set, fields)),
     `drop trigger if exists app_touch on ${t};`,
     `create trigger app_touch before update on ${t} for each row execute function public.app_touch();`,
@@ -135,9 +134,15 @@ end $$;`
 
 /** The tables, keys, grants, policies, computed columns and push notifications for an app's data model. */
 export function schemaSql(model: DataModel, prefix = ""): string {
-  const collections = parentsFirst(model.collections)
+  const collections = model.collections
+  // Keys come after every table exists, so a relation to its own collection, or two collections pointing at each other, works.
+  const relations = collections.flatMap((c) =>
+    effectiveFields(c.fields)
+      .filter((f) => f.type === "relation" && f.to)
+      .map((f) => relationSql(table(c.name, prefix), directTableName(c.name, prefix), f, prefix))
+  )
   const derived = collections.flatMap((c) => Object.entries(c.derived ?? {}).flatMap(([name, d]) => derivedSql(c, name, d, model, prefix)))
-  return [TOUCH, ...collections.map((c) => tableSql(c, prefix)), ...derived, ...pushSql(model, prefix), "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
+  return [TOUCH, ...collections.map((c) => tableSql(c, prefix)), ...relations, ...derived, ...pushSql(model, prefix), "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
 }
 
 /**
