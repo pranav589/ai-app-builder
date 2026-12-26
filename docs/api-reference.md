@@ -673,13 +673,17 @@ own preview route alike). A collection in the data model may carry an `access` s
 `"open"` (the default when absent: everyone may do everything, exactly the behaviour before rules
 existed), `"shared"` (anyone reads; a signed-in end user creates; only the creator updates or
 deletes) or `"private"` (only the creator reads, updates or deletes), or four explicit rules
-(`read`/`create`/`update`/`delete`, each `public | signedIn | owner | none`). The caller is the
-end user behind `x-app-session`.
+(`read`/`create`/`update`/`delete`, each `public | signedIn | owner | none` or a members-only
+`{ "member": "memberships.group" }`). The caller is the end user behind `x-app-session`.
 
 - Every record carries `ownerId`: the end user who created it, `null` for seed rows and for records
   created without rules or without a session. The server sets it; an `ownerId` sent in a body is ignored.
 - `401 Sign in to continue.` when a rule needs a signed-in user and there is no valid session.
 - `403 You can't do that.` when a rule is `none`.
+- Members-only: a record is visible (and changeable or deletable, when that rule is members-only too) to the members of
+  its group (who created a membership record pointing at it) and to its creator; others get the same `404`/`null`/omission
+  as under `owner`. `403 Only members of that group can do that.` when creating a record in a group the caller hasn't
+  joined (or with no group). `403 A record can't be moved to another group.` when an update sets its group field.
 - `404` for a record that exists but isn't the caller's under an `owner` rule (same as a missing
   one, so ids don't leak); `get` answers `null` and `list` simply omits it. Seed rows have no owner,
   so under `owner` rules nobody can change or delete them.

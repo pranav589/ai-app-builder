@@ -71,8 +71,17 @@ export type NotifyRule = {
   openId?: string
 }
 
-/** Who may do something with a record: anyone, any signed-in end user, only the record's creator, or nobody. */
-export type AccessRule = "public" | "signedIn" | "owner" | "none"
+/**
+ * Members only: "<memberships collection>.<its relation to the group>", e.g. "memberships.group". The caller must have
+ * created a membership record pointing at the group this record is (on the group collection itself) or belongs to
+ * (through its one relation to the group). A membership belongs to whoever created it, so people only ever add
+ * themselves to a group, by joining it. Reading, changing and deleting are also open to the record's creator, so a
+ * group's creator sees it before joining and keeps their own messages; creating always takes membership.
+ */
+export type MemberRule = { member: string }
+
+/** Who may do something with a record: anyone, any signed-in end user, only the record's creator, a group's members, or nobody. */
+export type AccessRule = "public" | "signedIn" | "owner" | "none" | MemberRule
 
 export type CollectionAccess = { read: AccessRule; create: AccessRule; update: AccessRule; delete: AccessRule }
 

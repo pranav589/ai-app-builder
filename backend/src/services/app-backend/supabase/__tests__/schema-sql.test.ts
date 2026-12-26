@@ -16,6 +16,8 @@ const collection = (name: string, access: AccessSetting | undefined, extra: Part
   ...extra,
 })
 
+const MEMBER = { member: "memberships.group" }
+
 const model = (collections: DataCollection[]): DataModel => ({ collections, settings: {}, user: { name: "A", email: "a@example.com" }, hash: "h" })
 
 const APP = model([
@@ -25,6 +27,9 @@ const APP = model([
   collection("wall", "open"),
   collection("notices", { read: "public", create: "none", update: "none", delete: "none" }),
   collection("order", "open", { fields: [{ name: "user", type: "number" }] }),
+  collection("groups", { read: MEMBER, create: "signedIn", update: "owner", delete: "owner" }),
+  collection("memberships", { read: MEMBER, create: "signedIn", update: "none", delete: "owner" }, { fields: [{ name: "group", type: "relation", to: "groups", onDelete: "cascade" }], unique: [["group", "ownerId"]] }),
+  collection("messages", { read: MEMBER, create: MEMBER, update: "owner", delete: "owner" }, { fields: [{ name: "text", type: "string" }, { name: "group", type: "relation", to: "groups", onDelete: "cascade" }] }),
 ])
 
 let db: PGlite
@@ -127,6 +132,46 @@ describe("other rules", () => {
     await db.exec(`delete from auth.users where id = '${BOB}'`)
     expect((await db.query("select 1 from likes")).rows).toHaveLength(0)
     await db.exec(`insert into auth.users values ('${BOB}')`)
+  })
+})
+
+describe("members-only records", () => {
+  let group = ""
+  beforeAll(async () => {
+    // Reading it back straight away works before joining: its creator keeps it.
+    ;[{ id: group }] = await as<{ id: string }>(ALICE, "insert into groups (title) values ('book club') returning id")
+    await as(ALICE, `insert into memberships ("group") values ('${group}')`)
+    await as(ALICE, `insert into messages (text, "group") values ('hi all', '${group}')`)
+  })
+
+  it("hides the group, its messages and its members from people who haven't joined", async () => {
+    expect(await as(BOB, "select id from groups")).toHaveLength(0)
+    expect(await as(BOB, "select id from messages")).toHaveLength(0)
+    expect(await as(BOB, "select id from memberships")).toHaveLength(0)
+    expect(await as(null, "select id from messages")).toHaveLength(0)
+  })
+
+  it("lets only members post into it", async () => {
+    await denied(as(BOB, `insert into messages (text, "group") values ('let me in', '${group}')`))
+    await denied(as(null, `insert into messages (text, "group") values ('x', '${group}')`))
+  })
+
+  it("lets someone who joins see and post, without being able to change others' messages", async () => {
+    await as(BOB, `insert into memberships ("group") values ('${group}')`)
+    expect(await as(BOB, "select title from groups")).toEqual([{ title: "book club" }])
+    expect(await as(BOB, "select text from messages")).toEqual([{ text: "hi all" }])
+    expect(await as(BOB, "select id from memberships")).toHaveLength(2)
+    await as(BOB, `insert into messages (text, "group") values ('hello', '${group}')`)
+    expect(await as(ALICE, "select text from messages order by created_at")).toEqual([{ text: "hi all" }, { text: "hello" }])
+    expect(await as(BOB, "update messages set text = 'edited' where text = 'hi all' returning id")).toHaveLength(0)
+    expect(await as(BOB, "update groups set title = 'mine' returning id")).toHaveLength(0)
+  })
+
+  it("can't add someone else to a group, or move a message into another group", async () => {
+    await denied(as(BOB, `insert into memberships ("group", owner_id) values ('${group}', '${ALICE}')`))
+    const [{ id: other }] = await as<{ id: string }>(BOB, "insert into groups (title) values ('elsewhere') returning id")
+    await denied(as(ALICE, `update messages set "group" = '${other}' where text = 'hi all'`))
+    expect(await as(ALICE, "update messages set text = 'hi everyone' where text = 'hi all' returning id")).toHaveLength(1)
   })
 })
 

@@ -14,6 +14,8 @@ export type AppExpectations = {
   selfRelation?: boolean
   /** Some collection is shared between users: publicly readable but only its owner may change it. */
   sharedData?: boolean
+  /** Some collection is readable only by the members of a group (a members-only access rule). */
+  membersOnly?: boolean
 }
 
 export type AppPrompt = { id: string; family: string; prompt: string; expects: AppExpectations }
@@ -34,8 +36,8 @@ export const APP_PROMPTS: AppPrompt[] = [
   {
     id: "group-chat",
     family: "chat",
-    prompt: "A chat app for small friend groups: a list of conversations with the latest message, a conversation screen with message bubbles and a text box, and a screen to start a new group.",
-    expects: { minCollections: 2, minScreens: 3, relations: true, sharedData: true },
+    prompt: "A chat app for small friend groups, with sign-in: a list of my groups with the latest message, a conversation screen with message bubbles and a text box, a screen to start a new group, and a way to join a friend's group with an invite code. Only a group's members can see its messages.",
+    expects: { minCollections: 3, minScreens: 4, relations: true, membersOnly: true },
   },
   {
     id: "salon-booking",

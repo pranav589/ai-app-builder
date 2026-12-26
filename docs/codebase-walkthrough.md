@@ -579,6 +579,7 @@ version. After that the app talks only to the creator's project.
 | `agent/backend-conversion.ts` | `convertBackend(run, projectId, previousBackend)` |
 | `verify/conversion-prompts.ts`, `conversion-coder.ts`, `gates/ui-freeze.ts` | The AI rewrite and its extra gate |
 | `app-project/data-layer.ts`, `auth-layer.ts` | Writes the data hooks and the account hook, local or through an `AppClient` |
+| `shared/app-runtime/access.ts` | Access rules: presets, parsing, and members-only rules (`{ "member": "memberships.group" }`): `memberLink` resolves which membership collection and which field tie a record to its group (or says why it can't, for the manifest validator), `groupField` names the field that can't change, `settleMemberRules` makes an unresolvable rule owner-only. Enforced in `supabase/schema-sql.ts` (policies calling a `security definer` membership function) and `app-backend/app-ops.ts` (a `within` scope). Local mode doesn't apply it, as with owner rules |
 
 **Apps connected earlier** still call `/api/app-runtime/...` until moved. That path is `app-project/rest-client.ts`,
 `api-client.ts`, `with-backend.ts`, `backend-remote.ts`, `routes/app-runtime.routes.ts`, `app-backend/app-ops.ts`
@@ -1236,7 +1237,8 @@ flowchart TD
   fix that changes nothing doesn't waive the build. No browser means no check and no message.
   A flow that stops at its Save tap is not trusted to pass on that alone: `verify/flows.ts` counts what it typed on
   every screen that opens without an id before and after the flow, and one count must rise (`savedTextsToFind`,
-  `withoutEchoes` in `shared/agent/flows.ts`).
+  `withoutEchoes` in `shared/agent/flows.ts`), unless the flow ends on an error message (it checks a refusal). A tap
+  goes to a button with that label before any other text, since a heading often repeats a button's words.
 - **User flows after an edit** (`reportFlowRegressions` in `agent/flow-check.ts`, called at the end of
   `runVerifiedEdit` when the change touched `app/`, `components/` or `hooks/`, after the reply). Plays all
   flows on the edited app; only the failing ones are replayed on the app before the edit, and a flow that

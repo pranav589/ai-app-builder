@@ -152,6 +152,15 @@ describe("dataLayerFiles", () => {
     expect(dataLayerFiles(data, restClient, "p1")["hooks/useLikes.ts"]).toContain('const REFETCH = ["likes","posts"]')
   })
 
+  it("local create fails, as a backend's would, when it points at a record that doesn't exist", () => {
+    const local = dataLayerFiles(data, "local", "p1")["hooks/usePosts.ts"]
+    expect(local).toContain('(typeof values.author === "string" && values.author !== "" && !profilesRows.some((x) => x.id === values.author))')
+    expect(local).toContain('toast.error("That no longer exists.")')
+    // A collection with no relations keeps the version-3 hook.
+    const plain = data.collections.find((c) => !c.fields.some((f) => f.type === "relation"))
+    if (plain) expect(dataLayerFiles(data, "local", "p1", 4)[hookPath(plain)]).toBe(dataLayerFiles(data, "local", "p1", 3)[hookPath(plain)])
+  })
+
   it("gives a toggle only to a junction collection (one relation, unique per signed-in user)", () => {
     const files = dataLayerFiles(data, "local", "p1")
     expect(files["hooks/useLikes.ts"]).toContain("toggle:")
@@ -384,7 +393,8 @@ describe("create() returning the new record", () => {
 
   it("resolves to the created record in every mode, and to undefined instead of throwing when saving fails", () => {
     const [local, rest, supabase] = modes.map(([, mode]) => dataLayerFiles(data, mode, "p1")["hooks/usePosts.ts"])
-    expect(local).toContain("Promise.resolve<Post | undefined>(add(values))")
+    expect(local).toContain("const item = add(values)")
+    expect(local).toContain("return Promise.resolve<Post | undefined>(item)")
     expect(dataLayerFiles(data, "local", "p1")["stores/usePostsStore.ts"]).toContain("return item")
     expect(rest).toContain("create.mutateAsync(values).catch(() => undefined)")
     expect(supabase).toContain(".select(SELECT).single()")

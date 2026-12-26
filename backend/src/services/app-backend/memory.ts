@@ -1,7 +1,7 @@
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import { holdsDate } from "@app/shared/app-runtime/field-values"
 import { encodeCursor, type Clause, type NormalizedQuery, type Scalar, type SortKey } from "@app/shared/app-runtime/query"
-import { AppBackendError, type AppRecord, type AppServices, type AppUser, type QueryPage, type Scope } from "./contract"
+import { AppBackendError, type AppRecord, type AppServices, type AppUser, type QueryPage, type Scope, inGroup, narrows } from "./contract"
 
 // A provider that keeps everything in a plain object. The render gate (verify/gates/render.ts) runs a
 // screen's REST calls through the real op dispatcher on top of it, so a screen that filters, pages,
@@ -39,7 +39,9 @@ export function memoryServices(state: MemoryState, model: DataModel | null | und
     }
     return out
   }
-  const visible = (collection: string, scope?: Scope) => rowsOf(collection).filter((r) => !scope?.ownerId || r.ownerId === scope.ownerId)
+  const inScope = (r: AppRecord, scope?: Scope) =>
+    (!scope?.ownerId || r.ownerId === scope.ownerId) && (!scope?.within || inGroup(r, scope.within))
+  const visible = (collection: string, scope?: Scope) => rowsOf(collection).filter((r) => inScope(r, scope))
 
   const same = (collection: string, field: string, a: Scalar, b: Scalar) => (isDate(collection, field) ? Date.parse(String(a)) === Date.parse(String(b)) : a === b)
   const compare = (collection: string, field: string, a: Scalar, b: Scalar) => {
@@ -158,7 +160,7 @@ export function memoryServices(state: MemoryState, model: DataModel | null | und
       },
       async update(collection, id, patch, scope) {
         const rows = rowsOf(collection)
-        const i = rows.findIndex((r) => r.id === id && (!scope?.ownerId || r.ownerId === scope.ownerId))
+        const i = rows.findIndex((r) => r.id === id && inScope(r, scope))
         if (i < 0) throw gone()
         const { id: _i, createdAt: _c, updatedAt: _u, ownerId: _o, ...rest } = patch
         checkRelations(collection, rest)
@@ -169,9 +171,9 @@ export function memoryServices(state: MemoryState, model: DataModel | null | und
         return { ...next }
       },
       async remove(collection, id, scope) {
-        const target = rowsOf(collection).find((r) => r.id === id && (!scope?.ownerId || r.ownerId === scope.ownerId))
+        const target = rowsOf(collection).find((r) => r.id === id && inScope(r, scope))
         if (!target) {
-          if (scope?.ownerId) throw gone()
+          if (narrows(scope)) throw gone()
           return
         }
         const plan = planDelete(collection, id)

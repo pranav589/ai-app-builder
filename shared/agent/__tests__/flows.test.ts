@@ -32,6 +32,11 @@ describe("savedTextsToFind", () => {
     expect(savedTextsToFind(remove)).toEqual([])
   })
 
+  it("asks nothing of a flow that checks a refusal", () => {
+    const wrongCode = flow([{ open: "groups" }, { tap: "Join" }, { type: "NOTREAL1", into: "Invite code" }, { tap: "Join group" }, { see: "Code not found" }])
+    expect(savedTextsToFind(wrongCode)).toEqual([])
+  })
+
   it("asks nothing of a search, which types without saving", () => {
     expect(savedTextsToFind(flow([{ open: "library" }, { type: "Squat", into: "Search" }, { see: "Back Squat" }]))).toEqual([])
     expect(savedTextsToFind(flow([{ open: "library" }, { tap: "Legs" }, { see: "Back Squat" }]))).toEqual([])

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { ACCESS_PRESETS, isOpenAccess, parseAccessSetting, resolveAccess } from "../access"
+import { ACCESS_PRESETS, groupField, isOpenAccess, memberLink, parseAccessSetting, resolveAccess } from "../access"
 import { normalizeDataModel } from "../data-model"
 
 describe("resolveAccess", () => {
@@ -58,5 +58,39 @@ describe("normalizeDataModel", () => {
   it("does not let a field be named ownerId, which the server sets", () => {
     const m = normalizeDataModel({ collections: [{ name: "posts", label: "Posts", fields: [{ name: "ownerId", type: "string" }, { name: "text", type: "text" }], seed: [] }], settings: {}, user }, "h")
     expect(m.collections[0].fields.map((f) => f.name)).toEqual(["text"])
+  })
+})
+
+describe("members-only rules", () => {
+  const MEMBER = { member: "memberships.group" }
+  const user = { name: "A", email: "a@b.c" }
+  const raw = (messagesAccess: unknown) => ({
+    collections: [
+      { name: "groups", label: "Groups", fields: [{ name: "title", type: "string" }], seed: [], access: "shared" },
+      { name: "memberships", label: "Members", fields: [{ name: "group", type: "relation", to: "groups" }], seed: [], access: "private" },
+      { name: "messages", label: "Messages", fields: [{ name: "group", type: "relation", to: "groups" }], seed: [], access: messagesAccess },
+    ],
+    settings: {},
+    user,
+  })
+
+  it("parses a member rule and nothing looser", () => {
+    expect(parseAccessSetting({ read: MEMBER, create: MEMBER, update: "owner", delete: "owner" })).toEqual({ read: MEMBER, create: MEMBER, update: "owner", delete: "owner" })
+    expect(parseAccessSetting({ read: { member: "memberships" }, create: "owner", update: "owner", delete: "owner" })).toBeUndefined()
+    expect(parseAccessSetting({ read: { member: "a.b", role: "admin" }, create: "owner", update: "owner", delete: "owner" })).toEqual({ read: { member: "a.b" }, create: "owner", update: "owner", delete: "owner" })
+  })
+
+  it("keeps rules that resolve and turns the rest into owner-only, never open", () => {
+    const ok = normalizeDataModel(raw({ read: MEMBER, create: MEMBER, update: "owner", delete: "owner" }), "h")
+    expect(ok.collections[2].access).toEqual({ read: MEMBER, create: MEMBER, update: "owner", delete: "owner" })
+    const bad = normalizeDataModel(raw({ read: { member: "ghosts.group" }, create: MEMBER, update: "owner", delete: "owner" }), "h")
+    expect(bad.collections[2].access).toEqual({ read: "owner", create: MEMBER, update: "owner", delete: "owner" })
+  })
+
+  it("names the field that ties a record to its group", () => {
+    const m = normalizeDataModel(raw({ read: MEMBER, create: MEMBER, update: "owner", delete: "owner" }), "h")
+    expect(groupField(m.collections[2], m.collections)).toBe("group")
+    expect(groupField(m.collections[0], m.collections)).toBeUndefined()
+    expect(memberLink(MEMBER, "read", "groups", m.collections)).toEqual({ memberships: "memberships", group: "group", field: "id" })
   })
 })

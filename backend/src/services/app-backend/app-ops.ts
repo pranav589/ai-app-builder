@@ -1,6 +1,6 @@
-import { AppBackendError, type AppRecord, type AppServices, type AppUser, type Scope } from "./contract"
-import { isOpenAccess, resolveAccess } from "@app/shared/app-runtime/access"
-import type { AccessRule, DataCollection, DataModel } from "@app/shared/app-runtime/data-model-types"
+import { AppBackendError, inGroup, narrows, type AppRecord, type AppServices, type AppUser, type Scope } from "./contract"
+import { groupField, isOpenAccess, memberLink, resolveAccess } from "@app/shared/app-runtime/access"
+import type { AccessRule, CollectionAccess, DataCollection, DataModel } from "@app/shared/app-runtime/data-model-types"
 import { normalizeQuery, type NormalizedQuery } from "@app/shared/app-runtime/query"
 
 // The operations an app can run against its backend ({ op, ...args } in, a
@@ -48,13 +48,9 @@ async function currentUser(ctx: OpContext): Promise<AppUser | null> {
   return user
 }
 
-/** "own" means the call must be narrowed to the caller's own records; anything the rule refuses throws. */
-function decide(rule: AccessRule, user: AppUser | null): "allow" | "own" {
-  if (rule === "public") return "allow"
-  if (rule === "none") throw new AppBackendError("You can't do that.", 403)
-  if (!user) throw new AppBackendError("Sign in to continue.", 401)
-  return rule === "owner" ? "own" : "allow"
-}
+/** Whether a record falls outside a scope a single-record read can't narrow in the query itself. */
+const outside = (row: AppRecord, scope: Scope) =>
+  (!!scope.ownerId && row.ownerId !== scope.ownerId) || (!!scope.within && !inGroup(row, scope.within))
 
 export async function runAppOp(ctx: OpContext, body: Record<string, unknown> | null): Promise<unknown> {
   const op = str(body?.op)
@@ -64,11 +60,28 @@ export async function runAppOp(ctx: OpContext, body: Record<string, unknown> | n
   const requireDeclared = (name: string) => {
     if (!declared(name)) throw new AppBackendError("Unknown collection.", 404)
   }
-  const accessOf = (name: string) => resolveAccess(ctx.model?.collections.find((c) => c.name === name)?.access)
+  const collectionOf = (name: string) => ctx.model?.collections.find((c) => c.name === name)
+  const accessOf = (name: string) => resolveAccess(collectionOf(name)?.access)
 
   const { data, auth } = ctx.services
 
-  const hasViewerDerived = (name: string) => Object.values(ctx.model?.collections.find((c) => c.name === name)?.derived ?? {}).some((d) => "exists" in d)
+  const hasViewerDerived = (name: string) => Object.values(collectionOf(name)?.derived ?? {}).some((d) => "exists" in d)
+
+  /** The records of `name` the caller may `action` under `rule`: owner-only narrows to theirs, members-only to the groups they joined. Throws when the rule refuses them. */
+  const scopeFor = async (name: string, action: keyof CollectionAccess, rule: AccessRule, user: AppUser | null): Promise<Scope> => {
+    if (rule === "public") return {}
+    if (rule === "none") throw new AppBackendError("You can't do that.", 403)
+    if (!user) throw new AppBackendError("Sign in to continue.", 401)
+    if (rule === "signedIn") return {}
+    if (rule === "owner") return { ownerId: user.id }
+    const link = memberLink(rule, action, name, ctx.model?.collections ?? [])
+    // The same fallback the data model gets for a rule that doesn't resolve.
+    if ("problem" in link) return { ownerId: user.id }
+    const joined = await data.list(link.memberships, { ownerId: user.id })
+    const ids = joined.map((m) => m[link.group]).filter((g): g is string => typeof g === "string" && g !== "")
+    // Whoever created a record keeps it, so a group's creator sees it (and can add the membership) before joining.
+    return { within: { field: link.field, ids, ...(action === "create" ? {} : { creator: user.id }) } }
+  }
 
   /** How a read of `name` is narrowed for this caller (undefined: not at all). Throws when a rule refuses the read. A collection without rules or per-user derived fields never looks the caller up. */
   const readScope = async (name: string): Promise<Scope | undefined> => {
@@ -76,10 +89,10 @@ export async function runAppOp(ctx: OpContext, body: Record<string, unknown> | n
     const viewer = hasViewerDerived(name)
     if (isOpenAccess(access) && !viewer) return undefined
     const user = await currentUser(ctx)
-    const outcome = isOpenAccess(access) ? "allow" : decide(access.read, user)
-    const scope: Scope = { ...(outcome === "own" ? { ownerId: user!.id } : {}), ...(viewer && user ? { viewerId: user.id } : {}) }
+    const scope: Scope = { ...(isOpenAccess(access) ? {} : await scopeFor(name, "read", access.read, user)), ...(viewer && user ? { viewerId: user.id } : {}) }
     return Object.keys(scope).length ? scope : undefined
   }
+
 
   const listFor = async (name: string): Promise<AppRecord[]> => {
     const scope = await readScope(name)
@@ -132,11 +145,11 @@ export async function runAppOp(ctx: OpContext, body: Record<string, unknown> | n
       const scope = await readScope(collection)
       const row = scope ? await data.get(collection, id, scope) : await data.get(collection, id)
       // A record that isn't theirs looks the same as one that doesn't exist.
-      return scope?.ownerId && row && row.ownerId !== scope.ownerId ? null : row
+      return scope && row && outside(row, scope) ? null : row
     }
     case "query": {
       requireDeclared(collection)
-      const col = ctx.model?.collections.find((c) => c.name === collection)
+      const col = collectionOf(collection)
       if (!col) throw new AppBackendError("Unknown collection.", 404)
       const scope = await readScope(collection)
       // Only a query that uses "$me" needs to know who is asking beyond what the access rules already looked up.
@@ -152,15 +165,21 @@ export async function runAppOp(ctx: OpContext, body: Record<string, unknown> | n
       const access = accessOf(collection)
       if (isOpenAccess(access)) return data.insert(collection, obj(body?.values))
       const user = await currentUser(ctx)
-      decide(access.create, user)
-      return data.insert(collection, obj(body?.values), user?.id)
+      const values = obj(body?.values)
+      const scope = await scopeFor(collection, "create", access.create, user)
+      if (scope.within && !scope.within.ids.includes(String(values[scope.within.field]))) throw new AppBackendError("Only members of that group can do that.", 403)
+      return data.insert(collection, values, user?.id)
     }
     case "update": {
       requireDeclared(collection)
       const access = accessOf(collection)
-      if (isOpenAccess(access)) return data.update(collection, id, obj(body?.patch))
-      const user = await currentUser(ctx)
-      return decide(access.update, user) === "own" ? data.update(collection, id, obj(body?.patch), { ownerId: user!.id }) : data.update(collection, id, obj(body?.patch))
+      const patch = obj(body?.patch)
+      if (isOpenAccess(access)) return data.update(collection, id, patch)
+      const scope = await scopeFor(collection, "update", access.update, await currentUser(ctx))
+      const col = collectionOf(collection)
+      const fixed = col && groupField(col, ctx.model?.collections ?? [])
+      if (fixed && fixed in patch) throw new AppBackendError("A record can't be moved to another group.", 403)
+      return narrows(scope) ? data.update(collection, id, patch, scope) : data.update(collection, id, patch)
     }
     case "remove": {
       requireDeclared(collection)
@@ -169,8 +188,8 @@ export async function runAppOp(ctx: OpContext, body: Record<string, unknown> | n
         await data.remove(collection, id)
         return null
       }
-      const user = await currentUser(ctx)
-      if (decide(access.delete, user) === "own") await data.remove(collection, id, { ownerId: user!.id })
+      const scope = await scopeFor(collection, "delete", access.delete, await currentUser(ctx))
+      if (narrows(scope)) await data.remove(collection, id, scope)
       else await data.remove(collection, id)
       return null
     }
