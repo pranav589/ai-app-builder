@@ -54,7 +54,8 @@ export async function executeRun(row: AgentRunRow): Promise<void> {
   const step = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
     const s = Date.now()
     try {
-      return await withUsageContext({ runId, projectId, step: name, waived }, fn)
+      // A build is the one bulk job: its calls and checks yield to edits and replies (limiter.ts).
+      return await withUsageContext({ runId, projectId, step: name, waived, background: name === "generation" }, fn)
     } finally {
       logTiming(projectId, name, Date.now() - s)
     }

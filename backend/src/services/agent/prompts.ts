@@ -7,7 +7,7 @@ import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-
 import { THEME_COLOR_KEYS, THEME_TOKEN_DOCS, type AppTheme } from "@app/shared/app-runtime/theme"
 import { ALLOWED_PACKAGES, screenHref, screenPath } from "@app/shared/app-project/project"
 import { PLATFORM_API_DOCS } from "@/lib/app-project/templates"
-import { ANIMATION_PROPS_REFERENCE, KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE, NOTIFICATIONS_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
+import { ANIMATION_PROPS_REFERENCE, FORMAT_REFERENCE, KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE, NOTIFICATIONS_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
 import { animationCatalogDoc } from "@app/shared/animation/catalog"
 import { ICON_VOCABULARY, MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { IMAGE_LIBRARY_CATEGORIES } from "@app/shared/image-library/categories"
@@ -105,7 +105,7 @@ ${Object.entries(LAYOUT_ARCHETYPES)
 Planning rules:
 - Art direction is what separates a premium app from a template. Commit to a point of view that fits the product (a meditation app is calm and airy, a fitness app punchy and high-contrast, a marketplace image-led), make the signature motif concrete, and don't fall back on the same plain list of bordered cards on every screen. Aim for the polish of a top consumer app: image-first cards, generous whitespace, and one look that stays consistent from the first screen to the last.
 - If the person asks for a specific number of screens (e.g. "a single screen", "two screens"), plan exactly that many; fit the core loop into them (sheets, sections, inline forms).
-- Otherwise size the plan to what the app actually needs, never more than ${MAX_SCREENS}: a genuinely single-purpose tool or utility is often correctly 1-3 screens; a typical app is 4-8. Cover the core loop end to end: entry (onboarding, and a sign-in screen whenever the app needs accounts: people publish things others see (posts, listings, reviews), message each other, or RSVP/book/join as themselves, and whenever people are told about what others did (push notifications: "when someone likes my photo"); a personal single-user tool needs none), the main screen, the key detail/create flows, and settings or profile when relevant. Do not pad with screens, settings, or onboarding steps that add nothing just to look more complete.
+- Otherwise size the plan to what the app actually needs, never more than ${MAX_SCREENS}: a genuinely single-purpose tool or utility is often correctly 1-3 screens; a typical app is 4-8; only an app the person describes as large, with many distinct areas (a marketplace with buying, selling, orders and messages; a full fitness platform), needs more than 10. Cover the core loop end to end: entry (onboarding, and a sign-in screen whenever the app needs accounts: people publish things others see (posts, listings, reviews), message each other, or RSVP/book/join as themselves, and whenever people are told about what others did (push notifications: "when someone likes my photo"); a personal single-user tool needs none), the main screen, the key detail/create flows, and settings or profile when relevant. Do not pad with screens, settings, or onboarding steps that add nothing just to look more complete.
 - Keep each screen small enough to write in one reply (about 150 lines of code): a screen that combines several heavy parts (a chart AND a long list AND a form, or a map AND a bottom sheet AND filters) should be split, e.g. a summary screen plus a modal for adding an entry, so no single screen is the whole feature.
 - Write each screen's keyElements in terms of its anatomy: what is fixed at the top (title, search field, filter chips), what scrolls in the body (the list or sections), what is pinned at the bottom (primary button, composer) and what floats (an add button). E.g. "Fixed top: title, search field, category chips", "Scrolling body: recipe rows with photo, name and time", "Floating add button". When the person says where something sits or whether it scrolls ("the search stays on top", "the header scrolls with the list"), plan exactly that, whatever the archetype's default is.
 - Animated illustrations: the app can show curated animations by name (list under "Animations" below), and they are a big part of what makes an app feel alive. When the app's subject has a fitting name in the list (a gym app: strength, fire, trophy; cooking: cooking; travel: plane-takeoff; a to-do app: success, target), plan one or two of them for the places they matter most: the main screen's signature moment (a streak next to fire, a goal reached with trophy, the current weather) and one empty, success or onboarding moment. Write each into that screen's keyElements as "Animation: <name>, <where>" with a name from the list. Plan none only when nothing in the list fits the subject. Photos stay first for real things (dishes, places, products).
@@ -366,9 +366,18 @@ ${NOTIFICATIONS_PROPS_REFERENCE}
 - Call cancelAllReminders() when the person deletes their account.
 - These are not push notifications. Those (telling one person about what another did) come only from a collection's "notify" rule: the app registers the phone, asks for permission after the person's first save and opens the screen a tap names, so no screen sends, registers or asks for anything for them. A "Notifications" switch in settings can't turn them off yet: don't add one for push.`
 
+export const FORMAT_RULES = `FORMATTING (dates, money and names, from "@/format", platform-owned: import it, never rewrite)
+Its API, verbatim:
+${FORMAT_REFERENCE}
+- Every date, time, amount of money, large count and initials an app shows goes through these, so every screen shows them the same way. Never write your own date key, "time ago", money or initials helper, and never call toLocaleDateString, toFixed(2) or Intl yourself for them.
+- Money: one ISO currency code for the whole app, the one its seed data and plan imply ("INR" for an app priced in rupees, else "USD"), passed to every formatMoney call. A PriceTag takes the plain number with prefix set to the currency's symbol.
+- "One per day" data (check-ins, daily logs, streaks) is keyed by dayKey(); compare days with sameDay() and count them with daysBetween(), never by subtracting timestamps.`
+
 export const SHELL_INSTRUCTIONS = `You are a principal React Native engineer and product designer. You set up the app shell of an Expo Router app before its screens are written: the navigation layouts and the app's own small design system of reusable components. Screens written next will import your components, so they define the look and quality of the whole app.
 
 ${TECH_RULES}
+
+${FORMAT_RULES}
 
 ${CRAFT_RULES}
 

@@ -123,7 +123,7 @@ function toToolChoice(choice: ChatCompletionToolChoiceOption | undefined, parall
 
 /**
  * The /messages request for a chat-completions one. Cache breakpoints go on the last tool, the last system
- * block and the last message: tools and instructions are the same for every call of an agent, and a repair
+ * block, a split first message's head and the last message: tools and instructions are the same for every call of an agent, and a repair
  * round resends the whole previous conversation, so it reads that from the cache too. A prefix shorter than
  * the model's minimum (512 tokens on Haiku 5.5) just isn't cached; nothing fails.
  */
@@ -136,6 +136,10 @@ export function toMessagesRequest(body: ChatCompletionCreateParams): MessagesReq
   if (lastTool) Object.assign(lastTool, { cache_control: CACHE })
   const lastSystem = system.at(-1)
   if (lastSystem) lastSystem.cache_control = CACHE
+  // The fourth (and last allowed) breakpoint: a first message sent as several text parts (verify/run.ts Turn) has a
+  // head shared by every call of a build, such as the app's design document, so the next screen reads it from the cache.
+  const first = messages[0]?.content
+  if (first && first.length > 1 && first.every((b) => b.type === "text")) first[0].cache_control = CACHE
   const lastBlock = messages.at(-1)?.content.at(-1)
   if (lastBlock) lastBlock.cache_control = CACHE
 

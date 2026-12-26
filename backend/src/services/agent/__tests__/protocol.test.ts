@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { TagStreamFilter, componentsHash, decodedPlan, normalizePlan, parseEditTag, parsePlannerReply, planSchema, screenBuildHash, shellHash, themeHash } from "@/lib/agent/protocol"
+import { MAX_SCREENS, TagStreamFilter, componentsHash, decodedPlan, normalizePlan, parseEditTag, parsePlannerReply, planSchema, screenBuildHash, shellHash, themeHash } from "@/lib/agent/protocol"
 import type { AppPlan, PlanScreen } from "@app/shared/agent/types"
 
 describe("parsePlannerReply", () => {
@@ -54,10 +54,10 @@ describe("parsePlannerReply", () => {
   it("caps screens at MAX_SCREENS", () => {
     const plan = {
       appName: "App",
-      screens: Array.from({ length: 15 }, (_, i) => ({ name: `Screen ${i}` })),
+      screens: Array.from({ length: MAX_SCREENS + 5 }, (_, i) => ({ name: `Screen ${i}` })),
     }
     const reply = parsePlannerReply(`<plan>${JSON.stringify(plan)}</plan>`)
-    expect(reply.plan?.screens).toHaveLength(10)
+    expect(reply.plan?.screens).toHaveLength(MAX_SCREENS)
   })
 })
 

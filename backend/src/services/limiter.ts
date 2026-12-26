@@ -1,20 +1,39 @@
-/** Runs tasks with at most `max` at a time; the rest wait their turn in the order they asked. */
-export function createLimiter(max: number) {
+/**
+ * Runs tasks with at most `max` at a time; the rest wait their turn in the order they asked. A background task (a
+ * build's screens) may take at most `max - reserve` slots, and a waiting foreground task (an edit, a chat reply:
+ * someone is watching it) goes first, so a few large builds never make a person's quick change wait behind them.
+ */
+export function createLimiter(max: number, reserve = 0) {
+  const backgroundMax = Math.max(1, max - reserve)
   let active = 0
+  let activeBackground = 0
   const waiting: (() => void)[] = []
-  async function limited<T>(task: () => Promise<T>): Promise<T> {
-    if (active >= max) await new Promise<void>((resolve) => waiting.push(resolve))
-    else active++
+  const waitingBackground: (() => void)[] = []
+  const pump = () => {
+    while (active < max) {
+      const next = waiting.shift() ?? (activeBackground < backgroundMax ? waitingBackground.shift() : undefined)
+      if (!next) return
+      next()
+    }
+  }
+  async function limited<T>(task: () => Promise<T>, background = false): Promise<T> {
+    await new Promise<void>((resolve) => {
+      ;(background ? waitingBackground : waiting).push(() => {
+        active++
+        if (background) activeBackground++
+        resolve()
+      })
+      pump()
+    })
     try {
       return await task()
     } finally {
-      // Hand the slot straight to the next in line, so `active` only drops when nobody waits.
-      const next = waiting.shift()
-      if (next) next()
-      else active--
+      active--
+      if (background) activeBackground--
+      pump()
     }
   }
-  return Object.assign(limited, { load: () => ({ running: active, waiting: waiting.length }) })
+  return Object.assign(limited, { load: () => ({ running: active, waiting: waiting.length + waitingBackground.length, background: activeBackground }) })
 }
 
 type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
@@ -31,7 +50,7 @@ const IDLE_RELEASE_MS = 180_000
  * streamed model reply is a call in progress for as long as it streams. The slot is freed when the body ends,
  * fails, is cancelled or sits unread for IDLE_RELEASE_MS.
  */
-export function limitFetch(limit: ReturnType<typeof createLimiter>, base: Fetch): Fetch {
+export function limitFetch(limit: ReturnType<typeof createLimiter>, base: Fetch, background: () => boolean = () => false): Fetch {
   return (input, init) =>
     new Promise<Response>((resolve, reject) => {
       void limit(async () => {
@@ -78,6 +97,6 @@ export function limitFetch(limit: ReturnType<typeof createLimiter>, base: Fetch)
         })
         resolve(new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers }))
         await finished
-      })
+      }, background())
     })
 }

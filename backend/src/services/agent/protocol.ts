@@ -57,7 +57,8 @@ const flowSchema = z.object({
   steps: z.array(flowStepSchema).min(1).max(MAX_FLOW_STEPS),
 })
 
-export const MAX_SCREENS = 10
+/** Screens one plan may build: a large app with five tabs plus its details, forms and settings. Builds take ~40 s per three screens. */
+export const MAX_SCREENS = 20
 const MAX_FLOWS = 4
 /** Packages one plan or edit may add; each is an install on this server. */
 export const MAX_PACKAGES = 5

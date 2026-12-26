@@ -1,9 +1,10 @@
-import { Agent, assistant, run as runAgent, user } from "@openai/agents"
+import { Agent, run as runAgent } from "@openai/agents"
 
 import { getFastModel, reasoningEffort, reasoningProviderData } from "@/lib/agent/config"
+import { toAgentInput } from "./coder"
 import { CONVERSION_INSTRUCTIONS } from "./conversion-prompts"
 import { retryDelayMs } from "./retry"
-import type { ModelAdapter, Turn } from "./run"
+import type { ModelAdapter } from "./run"
 import { rawUsageOf, recordModelCall } from "../usage/record"
 
 // A separate Agent from the verified coder's (coder.ts): the backend
@@ -22,7 +23,6 @@ function agent() {
   return conversionCoder
 }
 
-const toInput = (turns: Turn[]) => turns.map((t) => (t.role === "user" ? user(t.content) : assistant(t.content)))
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -32,7 +32,7 @@ export const conversionCoderAdapter: ModelAdapter = async (turns) => {
   for (let attempt = 1; ; attempt++) {
     const started = Date.now()
     try {
-      const result = await runAgent(agent(), toInput(turns), { maxTurns: 1 })
+      const result = await runAgent(agent(), toAgentInput(turns), { maxTurns: 1 })
       const text = typeof result.finalOutput === "string" ? result.finalOutput : ""
       recordModelCall(agent(), rawUsageOf(result), Date.now() - started)
       const usage = result.rawResponses.at(-1)?.usage
