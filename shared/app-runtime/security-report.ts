@@ -1,7 +1,7 @@
 // What a connected app's access rules expose, shown in the Publish dialog. Advice only, never a block: an open
 // collection is sometimes deliberate (a shared board), so the creator decides.
 
-import { resolveAccess } from "./access"
+import { describeRule, resolveAccess } from "./access"
 import type { DataCollection } from "./data-model-types"
 
 export type SecurityIssue = { id: string; collection: string | null; message: string }
@@ -32,7 +32,7 @@ export function securityReport(collections: DataCollection[], connected: boolean
     if (accounts && a.create === "public") {
       issues.push({ id: `publicCreate:${c.name}`, collection: c.name, message: `Anyone, even signed out, can add records to "${c.label}", which invites spam. Require sign-in to create.` })
     }
-    return { name: c.name, read: a.read, create: a.create, update: a.update, delete: a.delete }
+    return { name: c.name, read: describeRule(a.read), create: describeRule(a.create), update: describeRule(a.update), delete: describeRule(a.delete) }
   })
   if (!accounts && collections.length) {
     issues.push({ id: "noAccounts", collection: null, message: "The app has no sign-in, so everyone who has it, or takes its public key out of it, shares the same data and can change or delete any of it. Fine for a shared board; add accounts if each person should have their own." })

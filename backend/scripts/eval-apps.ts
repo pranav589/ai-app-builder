@@ -1,9 +1,10 @@
 // Whole-app eval: runs the real planner and generation pipeline on each prompt in eval/apps.ts against a throwaway
-// project row (deleted afterwards), then scores the result (eval/score-app.ts). LIVE runs spend model credits;
-// --replay re-scores a saved run for free.
+// project row (deleted afterwards, unless --owner keeps it in that account's projects), then scores the result
+// (eval/score-app.ts). LIVE runs spend model credits; --replay re-scores a saved run for free.
 //
 // Usage:
-//   node --env-file=.env --import tsx scripts/eval-apps.ts [--only social-feed,group-chat] [--concurrency 2] [--screens 4]
+//   node --env-file=.env --import tsx scripts/eval-apps.ts [--only social-feed,group-chat] [--concurrency 2] [--screens 4] [--owner <email>]
+//   node --env-file=.env --import tsx scripts/eval-apps.ts --adopt eval/runs/apps-<timestamp> --owner <email>   (free: saved apps become that account's projects)
 //   node --env-file=.env --import tsx scripts/eval-apps.ts --replay eval/runs/apps-<timestamp>
 //   node --env-file=.env --import tsx scripts/eval-apps.ts --replay eval/runs/apps-<timestamp> --shots <dir>   (free: renders the saved screens with the current kit)
 //   node --env-file=.env --import tsx scripts/eval-apps.ts --history      (the trend across live runs, free)
@@ -14,7 +15,8 @@ import path from "node:path"
 
 import { eq } from "drizzle-orm"
 
-import { db, projects } from "@/db"
+import { db, projects, users } from "@/db"
+import { saveMessage, saveUserMessage } from "@/lib/agent/history"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { AppPlan } from "@app/shared/agent/types"
 import { buildFromPrompt } from "./build-from-prompt"
@@ -51,10 +53,22 @@ function recordRun(rows: Row[]) {
 
 const secs = (ms: number) => `${(ms / 1000).toFixed(0)}s`
 
-async function runLive(app: AppPrompt): Promise<Saved> {
-  const id = `eval-${app.id}-${Date.now().toString(36)}`
+/** The account whose projects list gets the built apps (--owner <email>); without it each app is thrown away after scoring. */
+async function ownerId(): Promise<string | null> {
+  const email = arg("--owner")
+  if (!email) return null
+  const [user] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1)
+  if (!user) throw new Error(`No account with the email given to --owner in this database.`)
+  return user.id
+}
+
+const projectId = (app: AppPrompt) => `eval-${app.id}-${Date.now().toString(36)}`
+
+async function runLive(app: AppPrompt, userId: string | null): Promise<Saved> {
+  const id = projectId(app)
   const t0 = Date.now()
-  await db.insert(projects).values({ id, userId: null, name: app.id, prompt: app.prompt, description: app.prompt.slice(0, 280), status: "draft", engine: "verified" })
+  await db.insert(projects).values({ id, userId, name: app.id, prompt: app.prompt, description: app.prompt.slice(0, 280), status: "draft", engine: "verified" })
+  if (userId) console.log(`${app.id}: kept as project ${id}`)
   try {
     const { plan, doc, events } = await buildFromPrompt(id, app.prompt)
     const attempts = events.filter((e) => e.type === "attempt")
@@ -64,7 +78,20 @@ async function runLive(app: AppPrompt): Promise<Saved> {
     return { prompt: app, plan, doc, stats: { ms: Date.now() - t0, attempts: attempts.length, firstPassScreens: attempts.filter((a) => a.n === 1 && a.ok).length, errors, failures } }
   } finally {
     // Cascades to the project's messages, runs and snapshots.
-    await db.delete(projects).where(eq(projects.id, id))
+    if (!userId) await db.delete(projects).where(eq(projects.id, id))
+  }
+}
+
+/** Gives an account a project for each app saved in a run directory, so a past test build can be opened in the workspace. */
+async function adopt(dir: string, userId: string) {
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
+    const s = JSON.parse(readFileSync(path.join(dir, f), "utf8")) as Saved
+    const id = projectId(s.prompt)
+    const screens = s.doc.screens.filter((x) => x.state === "ready").length
+    await db.insert(projects).values({ id, userId, name: s.prompt.id, prompt: s.prompt.prompt, description: s.prompt.prompt.slice(0, 280), status: "ready", engine: "verified", previewScreens: s.doc, screensCount: screens })
+    await saveUserMessage(id, s.prompt.prompt)
+    if (s.plan) await saveMessage(id, { sender: "assistant", kind: "plan", text: s.plan.summary, plan: s.plan })
+    console.log(`${s.prompt.id}: project ${id} (${screens} screens)`)
   }
 }
 
@@ -104,6 +131,13 @@ async function main() {
     console.log(formatHistory(runs))
     return
   }
+  const owner = await ownerId()
+  const adopting = arg("--adopt")
+  if (adopting) {
+    if (!owner) throw new Error("--adopt needs --owner <email>.")
+    await adopt(path.resolve(adopting), owner)
+    return
+  }
   const replay = arg("--replay")
   if (replay) {
     const dir = path.resolve(replay)
@@ -137,7 +171,7 @@ async function main() {
   const worker = async () => {
     for (let app = queue.shift(); app; app = queue.shift()) {
       try {
-        const saved = await runLive(app)
+        const saved = await runLive(app, owner)
         writeFileSync(path.join(outDir, `${app.id}.json`), JSON.stringify(saved))
         await shootApp(app.id, saved.plan, saved.doc, path.join(outDir, "shots")).catch((e) => console.warn(`${app.id}: no screenshots`, e instanceof Error ? e.message : e))
         rows.push({ id: app.id, family: app.family, score: await scoreSaved(saved, app.expects), stats: saved.stats })

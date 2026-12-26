@@ -35,7 +35,7 @@ export default async function PublicAppPage({ params }: { params: Promise<{ slug
           </p>
         </div>
 
-        <PublicAppPlayer data={data} className="h-[700px] w-[340px]" />
+        <PublicAppPlayer data={data} className="aspect-[34/70] w-[340px] max-w-full" />
 
         <div>
           <p className="mb-3 text-sm text-muted-foreground">Want to build something like this?</p>

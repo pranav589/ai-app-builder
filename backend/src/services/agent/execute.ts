@@ -45,7 +45,7 @@ export async function executeRun(row: AgentRunRow): Promise<void> {
   const projectId = row.projectId
   const input = row.input as RunInput
   const release = holdRun(runId)
-  const run = await createEventSink(runId, projectId)
+  const run = { ...(await createEventSink(runId, projectId)), timeZone: input.timeZone }
   let ok = true
   let failure: string | undefined
   const t0 = Date.now()
@@ -54,7 +54,8 @@ export async function executeRun(row: AgentRunRow): Promise<void> {
   const step = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
     const s = Date.now()
     try {
-      return await withUsageContext({ runId, projectId, step: name, waived }, fn)
+      // A build is the one bulk job: its calls and checks yield to edits and replies (limiter.ts).
+      return await withUsageContext({ runId, projectId, step: name, waived, background: name === "generation" }, fn)
     } finally {
       logTiming(projectId, name, Date.now() - s)
     }

@@ -31,7 +31,8 @@ const q = (raw: unknown): NormalizedQuery => {
 }
 const compile = (raw: unknown, ownerId?: string) => {
   const params: unknown[] = []
-  return { ...compileQuery(q(raw), columns, params, ownerId), params }
+  const scoped = ownerId ? [`t.owner_id = $${params.push(ownerId)}`] : []
+  return { ...compileQuery(q(raw), columns, params, scoped), params }
 }
 
 describe("compileQuery where", () => {

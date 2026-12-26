@@ -304,9 +304,11 @@ one endpoint. **Response is a Server-Sent Events stream**, not a single JSON bod
 
 **Credits**: a run only starts if the balance covers a minimum for its task (3 for a plan, chat message, edit or backend setup; 15 to build after approval), otherwise `402 { "error": "Not enough credits: ...", "outOfCredits": true, "needed": 15, "balance": 4 }`. Runs already going in the user's other projects have not been charged yet, so their minimums are added to `needed` (two builds at once need 30). The charge comes after a run that succeeds: the gateway cost of its model calls (`llm_usage`) times `CREDIT_MARGIN` (default 4), rounded up, one credit per rupee. Calls that only repair our own failed draft (`llm_usage.is_repair`) are not billed. Work that failed is not billed either: a screen that didn't build (its `llm_usage.screen_id` is left out), and the whole run when no screen of a build succeeded, an edit never passed the checks or changed nothing, a backend conversion didn't verify, or the run itself failed. Also the balance may end slightly below zero because the cost isn't known up front. New users start with 30 credits.
 
+**Timezone**: every action may carry `timeZone`, the creator's IANA timezone from their browser (`"Asia/Kolkata"`). The run passes it to the sample-data prompt, so sample dates and times are written with the creator's offset and the app's database stores the moment they meant. An unknown or missing value means UTC.
+
 **Sample request — chat message**
 ```json
-{ "action": "message", "text": "Make the login screen use a card layout", "screenId": "login" }
+{ "action": "message", "text": "Make the login screen use a card layout", "screenId": "login", "timeZone": "Asia/Kolkata" }
 ```
 
 **Sample request — approve a plan**
@@ -671,13 +673,17 @@ own preview route alike). A collection in the data model may carry an `access` s
 `"open"` (the default when absent: everyone may do everything, exactly the behaviour before rules
 existed), `"shared"` (anyone reads; a signed-in end user creates; only the creator updates or
 deletes) or `"private"` (only the creator reads, updates or deletes), or four explicit rules
-(`read`/`create`/`update`/`delete`, each `public | signedIn | owner | none`). The caller is the
-end user behind `x-app-session`.
+(`read`/`create`/`update`/`delete`, each `public | signedIn | owner | none` or a members-only
+`{ "member": "memberships.group" }`). The caller is the end user behind `x-app-session`.
 
 - Every record carries `ownerId`: the end user who created it, `null` for seed rows and for records
   created without rules or without a session. The server sets it; an `ownerId` sent in a body is ignored.
 - `401 Sign in to continue.` when a rule needs a signed-in user and there is no valid session.
 - `403 You can't do that.` when a rule is `none`.
+- Members-only: a record is visible (and changeable or deletable, when that rule is members-only too) to the members of
+  its group (who created a membership record pointing at it) and to its creator; others get the same `404`/`null`/omission
+  as under `owner`. `403 Only members of that group can do that.` when creating a record in a group the caller hasn't
+  joined (or with no group). `403 A record can't be moved to another group.` when an update sets its group field.
 - `404` for a record that exists but isn't the caller's under an `owner` rule (same as a missing
   one, so ids don't leak); `get` answers `null` and `list` simply omits it. Seed rows have no owner,
   so under `owner` rules nobody can change or delete them.

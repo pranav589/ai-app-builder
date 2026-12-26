@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { z } from "zod"
 
 import { ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS } from "@app/shared/agent/design"
+import { withoutEchoes } from "@app/shared/agent/flows"
 import { FONT_PAIRING_IDS } from "@app/shared/app-project/fonts"
 import type { AppPlan, FlowStep, PlanScreen, UserFlow } from "@app/shared/agent/types"
 
@@ -57,7 +58,8 @@ const flowSchema = z.object({
   steps: z.array(flowStepSchema).min(1).max(MAX_FLOW_STEPS),
 })
 
-export const MAX_SCREENS = 10
+/** Screens one plan may build: a large app with five tabs plus its details, forms and settings. Builds take ~40 s per three screens. */
+export const MAX_SCREENS = 20
 const MAX_FLOWS = 4
 /** Packages one plan or edit may add; each is an install on this server. */
 export const MAX_PACKAGES = 5
@@ -117,7 +119,7 @@ function normalizeFlows(raw: unknown[] | undefined, screenIdFor: Map<string, str
       if (!id) break
       steps.push({ open: id })
     }
-    if (steps.length === f.data.steps.length) flows.push({ name: f.data.name, steps })
+    if (steps.length === f.data.steps.length) flows.push({ name: f.data.name, steps: withoutEchoes(steps) })
     if (flows.length === MAX_FLOWS) break
   }
   return flows.length ? flows : undefined
@@ -137,6 +139,18 @@ export function decodedPlan(raw: unknown): unknown {
     }
   }
   return value
+}
+
+/** For the log, a plan string that wouldn't decode: its length, why it didn't parse, and both ends. */
+export function describeUnparsed(text: string): string {
+  let reason = "parses, but not as a plan"
+  try {
+    decodedPlan(JSON.parse(text))
+  } catch (e) {
+    reason = e instanceof Error ? e.message : String(e)
+  }
+  const flat = (s: string) => JSON.stringify(s)
+  return `${text.length} chars, ${reason}; starts ${flat(text.slice(0, 160))} ... ends ${flat(text.slice(-160))}`
 }
 
 /** Validates a plan, filling gaps and giving every screen a unique stable id. */

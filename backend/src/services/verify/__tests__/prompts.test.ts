@@ -9,6 +9,7 @@ import type { AppManifest } from "@app/shared/manifest/schema"
 const manifest: AppManifest = { schemaVersion: 1, app: { name: "A", slug: "a" }, screens: {}, navigation: { tabs: [], initial: "home" }, collections: {}, allowedPackages: [] }
 const data = emptyDataModel()
 const HOOKS = '- import { usePosts, usePost } from "@/hooks/usePosts": usePosts() -> { items }'
+const newScreen = (...args: Parameters<typeof verifiedNewScreenPrompt>) => verifiedNewScreenPrompt(...args).join("\n")
 
 describe("the app's style in an edit's prompt", () => {
   it("gives the rule for writing it only when kit/style.ts is what is being changed", () => {
@@ -27,27 +28,27 @@ describe("the data hooks in the coder's prompts", () => {
     expect(verifiedEditPrompt("x", [], { manifest, components: "", data })).not.toContain("Data hooks")
 
     const spec = { id: "feed", name: "Feed", purpose: "p", keyElements: [], navigatesTo: [], presentation: "tab" as const }
-    const screen = verifiedNewScreenPrompt(spec, "feed", "app/(tabs)/feed.tsx", { manifest, data, hooks: HOOKS, components: {}, motion: "subtle" })
+    const screen = newScreen(spec, "feed", "app/(tabs)/feed.tsx", { manifest, data, hooks: HOOKS, components: {}, motion: "subtle" })
     expect(screen).toContain('"@/hooks/usePosts"')
-    expect(verifiedNewScreenPrompt(spec, "feed", "app/(tabs)/feed.tsx", { manifest, data, components: {}, motion: "subtle" })).not.toContain("Data hooks")
+    expect(newScreen(spec, "feed", "app/(tabs)/feed.tsx", { manifest, data, components: {}, motion: "subtle" })).not.toContain("Data hooks")
   })
 
   it("hands a new screen the app's art direction and its layout archetype, and omits both for an older plan", () => {
     const spec = { id: "feed", name: "Feed", purpose: "p", keyElements: [], navigatesTo: [], presentation: "tab" as const, layout: "hero-feed" as const }
     const design = { style: "Warm editorial", typography: "Serif titles", signature: "tall rounded image cards", elevation: "lifted" as const }
-    const withBrief = verifiedNewScreenPrompt(spec, "feed", "app/(tabs)/feed.tsx", { manifest, data, components: {}, motion: "subtle", design })
+    const withBrief = newScreen(spec, "feed", "app/(tabs)/feed.tsx", { manifest, data, components: {}, motion: "subtle", design })
     expect(withBrief).toContain("tall rounded image cards")
     expect(withBrief).toContain("Layout: hero-feed")
     expect(withBrief).toContain("layered shadows")
 
-    const plain = verifiedNewScreenPrompt({ ...spec, layout: undefined }, "feed", "app/(tabs)/feed.tsx", { manifest, data, components: {}, motion: "subtle" })
+    const plain = newScreen({ ...spec, layout: undefined }, "feed", "app/(tabs)/feed.tsx", { manifest, data, components: {}, motion: "subtle" })
     expect(plain).not.toContain("art direction")
     expect(plain).not.toContain("Layout:")
   })
 
   it("hands a new screen the tested API's real response when there is one, and lets it write the fetching hook", () => {
     const spec = { id: "wx", name: "Weather", purpose: "p", keyElements: [], navigatesTo: [], presentation: "tab" as const }
-    const build = (apiSamples?: string) => verifiedNewScreenPrompt(spec, "wx", "app/(tabs)/wx.tsx", { manifest, data, components: {}, motion: "subtle", apiSamples })
+    const build = (apiSamples?: string) => newScreen(spec, "wx", "app/(tabs)/wx.tsx", { manifest, data, components: {}, motion: "subtle", apiSamples })
     expect(build('<api url="https://api.open-meteo.com/v1/forecast" status="200">{ "current": {} }</api>')).toContain("https://api.open-meteo.com/v1/forecast")
     expect(build()).not.toContain("<api")
     expect(build()).toContain("hooks/use<Name>.ts")
@@ -58,13 +59,24 @@ describe("the data hooks in the coder's prompts", () => {
     const custom = "# Brand\nUse sharp corners and #FF3300."
     const prompts = (designDoc?: string) => [
       verifiedEditPrompt("x", [], { manifest, components: "", data, designDoc }),
-      verifiedNewScreenPrompt(spec, "feed", "app/(tabs)/feed.tsx", { manifest, data, components: {}, motion: "subtle", designDoc }),
+      newScreen(spec, "feed", "app/(tabs)/feed.tsx", { manifest, data, components: {}, motion: "subtle", designDoc }),
     ]
     for (const p of prompts()) expect(p).toContain("Design system (default)")
     for (const p of prompts(custom)) {
       expect(p).toContain("#FF3300")
       expect(p).not.toContain("Design system (default)")
     }
+  })
+
+  it("starts every screen of a build with the same head, so it is read from the cache after the first screen", () => {
+    const ctx = { manifest, data, hooks: HOOKS, components: { "components/Badge.tsx": "export function Badge() {}" }, motion: "subtle" as const, designDoc: "# Brand" }
+    const feed = { id: "feed", name: "Feed", purpose: "p", keyElements: [], navigatesTo: [], presentation: "tab" as const }
+    const [headA, tailA] = verifiedNewScreenPrompt(feed, "feed", "app/(tabs)/feed.tsx", { ...ctx, styleReference: "draft" })
+    const [headB, tailB] = verifiedNewScreenPrompt({ ...feed, id: "post", name: "Post" }, "post", "app/post.tsx", ctx)
+    expect(headA).toBe(headB)
+    expect(headA).toContain("# Brand")
+    expect(tailA).toContain('Screen to write: "Feed"')
+    expect(tailB).toContain('Screen to write: "Post"')
   })
 
   it("keeps every screen the same width and gives pushed screens a way back", () => {

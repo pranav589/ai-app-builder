@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { TagStreamFilter, componentsHash, decodedPlan, normalizePlan, parseEditTag, parsePlannerReply, planSchema, screenBuildHash, shellHash, themeHash } from "@/lib/agent/protocol"
+import { MAX_SCREENS, TagStreamFilter, componentsHash, decodedPlan, describeUnparsed, normalizePlan, parseEditTag, parsePlannerReply, planSchema, screenBuildHash, shellHash, themeHash } from "@/lib/agent/protocol"
 import type { AppPlan, PlanScreen } from "@app/shared/agent/types"
 
 describe("parsePlannerReply", () => {
@@ -54,10 +54,10 @@ describe("parsePlannerReply", () => {
   it("caps screens at MAX_SCREENS", () => {
     const plan = {
       appName: "App",
-      screens: Array.from({ length: 15 }, (_, i) => ({ name: `Screen ${i}` })),
+      screens: Array.from({ length: MAX_SCREENS + 5 }, (_, i) => ({ name: `Screen ${i}` })),
     }
     const reply = parsePlannerReply(`<plan>${JSON.stringify(plan)}</plan>`)
-    expect(reply.plan?.screens).toHaveLength(10)
+    expect(reply.plan?.screens).toHaveLength(MAX_SCREENS)
   })
 })
 
@@ -188,6 +188,11 @@ describe("normalizePlan flows", () => {
     expect(plan?.flows?.map((f) => f.name)).toEqual(["Add a habit"])
   })
 
+  it("drops a step that only sees a label the flow tapped", () => {
+    const plan = normalizePlan({ ...base, flows: [{ name: "Tabs", steps: [{ open: "Habit List" }, { tap: "History" }, { see: "History" }] }] })
+    expect(plan?.flows?.[0].steps).toEqual([{ open: "habit-list" }, { tap: "History" }])
+  })
+
   it("ignores keys the tool call sent as null", () => {
     const plan = normalizePlan({ ...base, flows: [{ name: "Nulls", steps: [{ open: "habit-edit", tap: null }, { tap: "Save habit", see: null }] }] })
     expect(plan?.flows?.[0].steps).toEqual([{ open: "habit-edit" }, { tap: "Save habit" }])
@@ -217,5 +222,14 @@ describe("normalizePlan input", () => {
     const bad = JSON.stringify({ appName: "Habits", screens: "Home" })
     const issue = planSchema.safeParse(decodedPlan(bad)).error?.issues[0]
     expect(issue?.path).toEqual(["screens"])
+  })
+
+  it("describes a plan string that won't parse by its length, the parse error and both ends", () => {
+    const cut = JSON.stringify({ appName: "Habits", screens: [{ name: "Home" }], flows: [] }).slice(0, -12)
+    const text = describeUnparsed(cut)
+    expect(text).toContain(`${cut.length} chars`)
+    expect(text).toMatch(/JSON/)
+    expect(text).toContain('starts "{\\"appName\\"')
+    expect(describeUnparsed(JSON.stringify({ appName: 1 }))).toContain("parses, but not as a plan")
   })
 })

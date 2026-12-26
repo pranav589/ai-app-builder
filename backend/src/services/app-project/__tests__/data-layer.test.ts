@@ -39,7 +39,29 @@ const data = normalizeDataModel(
         seed: [{ id: "s1", author: "p1", text: "hello" }],
       },
       { name: "likes", label: "Likes", fields: [{ name: "post", type: "relation", to: "posts", onDelete: "cascade" }], unique: [["post", "ownerId"]], seed: [] },
-      { name: "habit_logs", label: "Logs", fields: [{ name: "note", type: "string" }], seed: [] },
+      {
+        name: "habit_logs",
+        label: "Logs",
+        fields: [
+          { name: "note", type: "string" },
+          { name: "loggedAt", type: "datetime" },
+          { name: "tags", type: "list" },
+          { name: "place", type: "location" },
+          { name: "details", type: "json" },
+        ],
+        seed: [],
+      },
+      // A thread: a reply points at the comment it answers, and each comment counts its replies.
+      {
+        name: "comments",
+        label: "Comments",
+        fields: [
+          { name: "body", type: "text" },
+          { name: "parent", type: "relation", to: "comments", onDelete: "cascade" },
+        ],
+        derived: { replyCount: { count: "comments.parent" } },
+        seed: [{ id: "c1", body: "top" }, { id: "c2", body: "reply", parent: "c1" }],
+      },
     ],
     settings: {},
     user: { name: "Sam", email: "s@x.y" },
@@ -53,6 +75,7 @@ import { ListScreen, Screen } from "@/kit"
 import { useLikes } from "@/hooks/useLikes"
 import { usePosts, usePost } from "@/hooks/usePosts"
 import { useHabitLogs } from "@/hooks/useHabitLogs"
+import { useComments } from "@/hooks/useComments"
 import { useAuth } from "@/hooks/useAuth"
 
 export default function Feed() {
@@ -60,6 +83,10 @@ export default function Feed() {
   const { item, isLoading: postLoading } = usePost("s1")
   const { toggle } = useLikes()
   const logs = useHabitLogs()
+  const thread = useComments()
+  const replyTo = thread.items.find((c) => c.parent_?.body === "top" && (c.replyCount ?? 0) >= 0)
+  if (replyTo) thread.create({ body: "answer", parent: replyTo.id })
+  else thread.create({ body: "a new top-level comment" })
   const auth = useAuth()
   void auth.signIn("a@b.c", "secret-pw").then((u) => u.id)
   void auth.signUp({ name: "A", email: "a@b.c", password: "secret-pw" })
@@ -71,7 +98,15 @@ export default function Feed() {
   update("s1", { text: null })
   remove("s1")
   toggle("s1")
-  logs.create({ note: "x" })
+  logs.create({ note: "x", loggedAt: new Date().toISOString(), tags: ["calm"], place: { lat: 41.9, lng: -87.7 }, details: { mood: 3 } })
+  const calm = logs.items.filter((l) => l.tags.includes("calm") && (l.place?.lat ?? 0) > 0 && typeof l.details === "object")
+  void calm
+  // A parent made first, then a child attached to it by the id the save returned.
+  const attach = async () => {
+    const post = await create({ author: "p1", text: "parent" })
+    if (post) update(post.id, { text: post.text })
+  }
+  void attach
   if (hasMore) loadMore()
   refresh()
   return (
@@ -115,6 +150,15 @@ describe("dataLayerFiles", () => {
     expect(connected).toContain('expand: ["author"]')
     // A like changes a post's count, so liking refetches posts.
     expect(dataLayerFiles(data, restClient, "p1")["hooks/useLikes.ts"]).toContain('const REFETCH = ["likes","posts"]')
+  })
+
+  it("local create fails, as a backend's would, when it points at a record that doesn't exist", () => {
+    const local = dataLayerFiles(data, "local", "p1")["hooks/usePosts.ts"]
+    expect(local).toContain('(typeof values.author === "string" && values.author !== "" && !profilesRows.some((x) => x.id === values.author))')
+    expect(local).toContain('toast.error("That no longer exists.")')
+    // A collection with no relations keeps the version-3 hook.
+    const plain = data.collections.find((c) => !c.fields.some((f) => f.type === "relation"))
+    if (plain) expect(dataLayerFiles(data, "local", "p1", 4)[hookPath(plain)]).toBe(dataLayerFiles(data, "local", "p1", 3)[hookPath(plain)])
   })
 
   it("gives a toggle only to a junction collection (one relation, unique per signed-in user)", () => {
@@ -329,18 +373,44 @@ describe("messages after a write", () => {
 
   it("brings an untouched older hook up to date, leaves an edited one, and still swaps an older one", () => {
     for (const [, mode] of modes) {
-      const older = dataLayerFiles(data, mode, "p1", false)
+      const older = dataLayerFiles(data, mode, "p1", 1)
       expect(older["hooks/usePosts.ts"]).not.toContain("@/toast")
       const edited = `${older["hooks/useLikes.ts"]}\n// mine\n`
       const out = upgradedHooks({ ...older, "hooks/useLikes.ts": edited }, data, mode, "p1")
       expect(out["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, mode, "p1")["hooks/usePosts.ts"])
       expect(out["hooks/useLikes.ts"]).toBeUndefined()
     }
-    const older = dataLayerFiles(data, "local", "p1", false)
+    const older = dataLayerFiles(data, "local", "p1", 1)
     expect(swapDataLayer(older, data, "local", restClient, "p1")["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, restClient, "p1")["hooks/usePosts.ts"])
     // Repairing a connection starts from the client the hooks already use.
-    const connected = dataLayerFiles(data, restClient, "p1", false)
+    const connected = dataLayerFiles(data, restClient, "p1", 1)
     expect(swapDataLayer(connected, data, "local", restClient, "p1")["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, restClient, "p1")["hooks/usePosts.ts"])
+  })
+})
+
+describe("create() returning the new record", () => {
+  const modes = [["local", "local"], ["rest", restClient], ["supabase", supabaseClient("")]] as const
+
+  it("resolves to the created record in every mode, and to undefined instead of throwing when saving fails", () => {
+    const [local, rest, supabase] = modes.map(([, mode]) => dataLayerFiles(data, mode, "p1")["hooks/usePosts.ts"])
+    expect(local).toContain("const item = add(values)")
+    expect(local).toContain("return Promise.resolve<Post | undefined>(item)")
+    expect(dataLayerFiles(data, "local", "p1")["stores/usePostsStore.ts"]).toContain("return item")
+    expect(rest).toContain("create.mutateAsync(values).catch(() => undefined)")
+    expect(supabase).toContain(".select(SELECT).single()")
+    expect(supabase).toContain("create.mutateAsync(values).catch(() => undefined)")
+  })
+
+  it("brings today's message-showing hooks up to date with their store, but not a hook whose store was edited", () => {
+    const before = dataLayerFiles(data, "local", "p1", 2)
+    const now = dataLayerFiles(data, "local", "p1")
+    const out = upgradedHooks({ ...before, "stores/useLikesStore.ts": `${before["stores/useLikesStore.ts"]}\n// mine\n` }, data, "local", "p1")
+    expect(out["hooks/usePosts.ts"]).toBe(now["hooks/usePosts.ts"])
+    expect(out["stores/usePostsStore.ts"]).toBe(now["stores/usePostsStore.ts"])
+    expect(out["hooks/useLikes.ts"]).toBeUndefined()
+    expect(out["stores/useLikesStore.ts"]).toBeUndefined()
+    // Connecting an app whose hooks are still the earlier version swaps them with no model call.
+    expect(swapDataLayer(before, data, "local", restClient, "p1")["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, restClient, "p1")["hooks/usePosts.ts"])
   })
 })
 

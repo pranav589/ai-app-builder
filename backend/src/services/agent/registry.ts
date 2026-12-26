@@ -9,6 +9,8 @@ export type LiveRun = {
   /** The agent_runs row this run is persisted under, when there is one. */
   runId?: string
   emit: (e: AgentEvent) => void
+  /** The creator's IANA timezone, when their browser sent one: the sample times the AI writes are given in it. */
+  timeZone?: string
 }
 
 export type RunSnapshot = {

@@ -5,7 +5,7 @@
 
 import { MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
-import { ANIMATION_RULES, CRAFT_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, packagesBlock, REMINDER_RULE_DOC, TECH_RULES } from "@/lib/agent/prompts"
+import { ANIMATION_RULES, CRAFT_RULES, FORMAT_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, packagesBlock, REMINDER_RULE_DOC, TECH_RULES } from "@/lib/agent/prompts"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
 import { designDocBlock } from "@app/shared/agent/default-design"
 import { artDirectionLines, LAYOUT_ARCHETYPES, LAYOUT_RECIPES, type ArtDirection } from "@app/shared/agent/design"
@@ -19,7 +19,7 @@ export const VERIFIED_CODER_INSTRUCTIONS = `You are a principal React Native eng
 Data types come from "@/data/types" (generated; never write it yourself): one named type per collection, e.g. Habit for the "habits" collection. Navigate with go()/useParams() from "@/lib/nav" (generated; never write it yourself), not string paths: go("habit-detail", { id }), useParams("habit-detail").id.
 
 # Data and state (see TECH RULES "State")
-Screens and components read and write the app's data only through its hooks, "@/hooks/use<Collection>" (the request lists them when the app has them): never a store, "@/data/seed.json", "@/lib/api", axios or React Query directly. The hooks are ordinary files of the app, so you can and should edit them: a feature that needs more than create/update/remove (pin a post, mark a task done) is a new action in the hook, built on the hook's own create/update/remove, plus the field it sets added to the data model (see "Changing the data" below). Don't ask the user for permission or details to do that; it is the normal way to build it. A hook returns the same shape whether or not a backend is connected, so write against that shape and don't branch on it. Every hook also returns \`isLoading\`, true while its API call is in flight: wherever a screen shows a hook's \`items\` or \`item\`, destructure \`isLoading\` too and show a Skeleton (or a small spinner) in just that area while it is true, so the header, buttons and the rest of the screen render immediately; never block the whole screen. A submit button shows a pending label and is disabled while its action runs. Looking a record up by id can come back undefined (the screen can be opened with an id that no longer exists) -- handle that case, don't assume the record exists. Anything remembered about a collection's records (pinned, done, archived, favorite, a custom order) is a field on that collection, so it syncs once a backend is connected -- never a store of record ids next to it, even when it feels like a device preference. A Zustand store you write yourself lives at "stores/<name>.ts" and is imported as "@/stores/<name>", and is only for state that isn't about any collection's records (a draft, a dismissed banner, a filter choice).
+Screens and components read and write the app's data only through its hooks, "@/hooks/use<Collection>" (the request lists them when the app has them): never a store, "@/data/seed.json", "@/lib/api", axios or React Query directly. The hooks are ordinary files of the app, so you can and should edit them: a feature that needs more than create/update/remove (pin a post, mark a task done) is a new action in the hook, built on the hook's own create/update/remove, plus the field it sets added to the data model (see "Changing the data" below). Don't ask the user for permission or details to do that; it is the normal way to build it. A hook returns the same shape whether or not a backend is connected, so write against that shape and don't branch on it. To save a record together with records that point to it (a workout and its sets, an order and its items, a trip and its stops), await the parent's create(), which resolves to the saved record, and create each child with that record's id; if it resolves to undefined, saving failed and the hook has already said so, so stop there. A "list" field is a string[] (show it as chips, filter with includes, save a new array), a "location" field a GeoPoint { lat, lng } or null (open it in the phone's maps app with Linking, never a map package), and a "json" field a Json value you narrow before reading. Every hook also returns \`isLoading\`, true while its API call is in flight: wherever a screen shows a hook's \`items\` or \`item\`, destructure \`isLoading\` too and show a Skeleton (or a small spinner) in just that area while it is true, so the header, buttons and the rest of the screen render immediately; never block the whole screen. A submit button shows a pending label and is disabled while its action runs. Looking a record up by id can come back undefined (the screen can be opened with an id that no longer exists) -- handle that case, don't assume the record exists. Anything remembered about a collection's records (pinned, done, archived, favorite, a custom order) is a field on that collection, so it syncs once a backend is connected -- never a store of record ids next to it, even when it feels like a device preference. A Zustand store you write yourself lives at "stores/<name>.ts" and is imported as "@/stores/<name>", and is only for state that isn't about any collection's records (a draft, a dismissed banner, a filter choice).
 
 ${TECH_RULES}
 
@@ -30,6 +30,8 @@ ${MOTION_RULES}
 ${ANIMATION_RULES}
 
 ${NOTIFICATION_RULES}
+
+${FORMAT_RULES}
 
 # The component kit
 Build screens out of "@/kit" (generated; never write it yourself) instead of raw View/Text boilerplate: it already has the right spacing, color tokens and type scale. Reach for a plain React Native component only for something the kit has no primitive for. Kit components accept exactly the props listed below and nothing else: there is no \`style\` prop on any of them (Stack, Row, Text, Card...). To size, position or space one beyond its own props, wrap it in a \`View\` styled with createStyles. On a surface you fill with the primary color yourself (a floating add button, a selected tile), the text and icons on it take tone="onPrimary". Show an icon with <Icon name=... />, never a letter, emoji or text stand-in: type icon names in your own data as IconName (\`import { type IconName } from "@/kit"\`, e.g. \`const ICONS: { key: string; icon: IconName }[]\`) so they type-check as icon names. For anything image-led (listings, places, products, recipes, people) use MediaCard, Hero, Avatar, AvatarStack, Chip with HScroll, Rating, PriceTag and StickyCTA instead of hand-building them from Card or View. Never build your own photo card, its empty-photo tile, a price badge on a photo, or overlapping avatars: they carry the app's premium look, and a photo-first card is what makes a feed feel like a real product. For a bespoke piece, useTokens() gives the type scale (style={t.type.heading}), layered shadows (boxShadow: t.shadow.md), gradients (colors={t.gradients.primary}) and t.onColor(hex), the readable text color for a surface filled with a color from your data (a category color, a tag swatch): never write white or black text on such a fill yourself. Its props, verbatim:
@@ -122,12 +124,12 @@ The app's structure (screens, navigation, data collections) is declared in a man
 
 # Changing the data
 The data collections (listed with the request) live in the same manifest, under "/collections". Use patch_manifest to change them; "@/data/types" is regenerated from the result right after, and the stored data file and the app's backend tables follow, so never write those yourself.
-- A new field: "add" at "/collections/<name>/fields/<field>" with { "type": "string"|"text"|"number"|"boolean"|"date"|"image"|"enum"|"relation", "label"?, "options"? (enum), "to"? (relation: the collection it points at), "onDelete"? ("cascade"|"setNull"|"restrict") }. Records that already exist have no value for it yet, so read it as optional (\`post.pinned ?? false\`). To clear a field, update it to null (\`update(id, { pinnedAt: null })\`), never undefined: undefined is dropped on the way to the server and changes nothing. A cleared field reads back as null.
+- A new field: "add" at "/collections/<name>/fields/<field>" with { "type": "string"|"text"|"number"|"boolean"|"date"|"datetime"|"image"|"enum"|"relation"|"list"|"json"|"location", "label"?, "options"? (enum), "to"? (relation: the collection it points at), "onDelete"? ("cascade"|"setNull"|"restrict") }. Records that already exist have no value for it yet, so read it as optional (\`post.pinned ?? false\`). To clear a field, update it to null (\`update(id, { pinnedAt: null })\`), never undefined: undefined is dropped on the way to the server and changes nothing. A cleared field reads back as null.
 - A new collection: "add" at "/collections/<name>" with { "label", "fields": { ... }, "seed": [] }, and write its hook (hooks/use<Name>.ts) in the same shape as the existing ones. It can also take "unique" (sets of field names that can't repeat, e.g. [["post", "ownerId"]] for one like per person) and "derived" ({ "likeCount": { "count": "likes.post" }, "liked": { "exists": "likes.post", "by": "owner" } }, computed on read).
 - Reminders about a collection's records: "add" at "/collections/<name>/reminder", after adding any field it needs (in the same patch). ${REMINDER_RULE_DOC}
 - Push notifications about what other people do: "add" at "/collections/<name>/notify" on the collection whose new or changed record is the event, after adding any relation or field it needs (in the same patch). They need sign-in: collections with "access". Pick "opens" and "openId" from the screens listed: the screen must load a record of the collection "openId" points at (check what its file reads from its "id" param). ${NOTIFY_RULE_DOC} In report_change, say they work on Android once the app is connected to Supabase, are tested on a phone in the Tendril app, and a published app needs a Firebase project, set up in Publish.
 - "id", "ownerId", "createdAt" and "updatedAt" are added automatically; never declare them.
-- Who may see and change a collection's records is its "access" ("add" or "replace" at "/collections/<name>/access"): "private" (only the person who created a record can read, change or delete it; for a person's own tasks, notes, entries), "shared" (everyone reads, signed-in people create, only the creator changes or deletes; posts, comments, listings) or "open" (everyone may do everything, the default when it's missing). It only takes effect once the app has a real backend. When a request adds sign-in or sign-up to an app, or the user asks that data belong to each person, set "private" on every collection holding a person's own data and "shared" on ones many people create and everyone reads, in the same patch_manifest turn. Records created before then have no owner, so a "private" collection no longer shows them to anyone.
+- Who may see and change a collection's records is its "access" ("add" or "replace" at "/collections/<name>/access"): "private" (only the person who created a record can read, change or delete it; for a person's own tasks, notes, entries), "shared" (everyone reads, signed-in people create, only the creator changes or deletes; posts, comments, listings) or "open" (everyone may do everything, the default when it's missing). It only takes effect once the app has a real backend. When a request adds sign-in or sign-up to an app, or the user asks that data belong to each person, set "private" on every collection holding a person's own data and "shared" on ones many people create and everyone reads, in the same patch_manifest turn. Records created before then have no owner, so a "private" collection no longer shows them to anyone. For groups only their members see (group chats, teams): add a "memberships" collection (one relation to the group, access "private", unique [["group", "ownerId"]]; people join by creating their own membership), then spell out the rules with { "member": "memberships.group" }: the group collection gets { "read": <that>, "create": "signedIn", "update": "owner", "delete": "owner" } and each collection belonging to a group (exactly one relation to it) gets { "read": <that>, "create": <that>, "update": "owner", "delete": "owner" }. A record's group field can't be changed afterwards. Someone who hasn't joined can't read the group, so joining never looks it up: the invite code is the group's id, and joining creates the membership straight from it ({ group: code }), showing "not found" only when that create() resolves to undefined; never check the code against the groups list first.
 
 # Understanding the request
 - People describe things loosely ("that part", "the text at the top", "it looks off", "still the same"). Match what they said to one item in the layout list (by its text, its size and its place on the page) and change that item. Say which one you changed in report_change.
@@ -213,30 +215,28 @@ Return the change now.`
 /**
  * Builds the first attempt for a brand-new screen already declared in the
  * manifest (the planner adds the manifest entry; this asks the coder for
- * just its file). Reply format is narrowed to <intent> + a single <file>:
- * no manifest_patch (already applied), no edit/delete.
+ * just its file). In two parts: everything every screen of the build shares
+ * (the app's screens, hooks, components, design document, flows), then this
+ * screen's own brief. The shared head is cached on its own, so after the
+ * first screen every other one reads it from the cache.
  */
 export function verifiedNewScreenPrompt(
   spec: PlanScreen,
   screenId: string,
   path: string,
   ctx: { packages?: Record<string, string>; manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel; design?: ArtDirection; designDoc?: string | null; apiSamples?: string; exemplar?: string; flows?: UserFlow[] }
-) {
-  const { manifest } = ctx
-  const screens = Object.entries(manifest.screens)
-    .map(([id, s]) => `- ${id} (${s.presentation}${s.params ? `, params: ${JSON.stringify(s.params)}` : ""}${s.collection ? `, about "${s.collection}"` : ""}): ${s.title}${id === screenId ? " <- this screen" : ""}`)
+): [string, string] {
+  const screens = Object.entries(ctx.manifest.screens)
+    .map(([id, s]) => `- ${id} (${s.presentation}${s.params ? `, params: ${JSON.stringify(s.params)}` : ""}${s.collection ? `, about "${s.collection}"` : ""}): ${s.title}`)
     .join("\n")
   const componentsText = Object.entries(ctx.components)
     .map(([p, code]) => `<file path="${p}">\n${code.trim()}\n</file>`)
     .join("\n")
     .slice(0, 18_000)
-  return `Write the file for a new screen already declared in the manifest.
+  const head = `Write the file for a new screen already declared in the manifest. First, the app it belongs to; the screen to write follows.
 
 # Manifest screens
 ${screens}
-
-Data collections (use these exact names and fields):
-${describeDataModel(ctx.data)}
 ${hooksBlock(ctx.hooks)}${packagesBlock(ctx.packages)}${
   ctx.contracts
     ? `
@@ -247,19 +247,25 @@ ${ctx.contracts}
 }
 The app's shared components (import them from "@/components/..."):
 ${componentsText || "(none)"}
-${ctx.styleReference ? `\nAn already-built screen, for consistency of structure and style (do not copy its content):\n<reference>\n${ctx.styleReference}\n</reference>\n` : ""}${ctx.referenceProblems ? `That reference is a first draft still being fixed: the verifier currently rejects it for the problems below. Follow its style, but don't repeat them:\n${ctx.referenceProblems}\n` : ""}
+
 ${designDocBlock(ctx.designDoc)}
-${ctx.apiSamples ?`\n${ctx.apiSamples}\n` : ""}
+${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${flowsBlock(ctx.flows)}`
+  // The data goes here, not in the head: its seed records land mid-build and would change the head.
+  const tail = `Data collections (use these exact names and fields):
+${describeDataModel(ctx.data)}
+
+${ctx.styleReference ? `An already-built screen, for consistency of structure and style (do not copy its content):\n<reference>\n${ctx.styleReference}\n</reference>\n` : ""}${ctx.referenceProblems ? `That reference is a first draft still being fixed: the verifier currently rejects it for the problems below. Follow its style, but don't repeat them:\n${ctx.referenceProblems}\n` : ""}
 Screen to write: "${spec.name}" (id ${screenId}, ${spec.presentation}), file ${path}
 Purpose: ${spec.purpose}
-${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${spec.layout ? `Layout: ${spec.layout} -- ${LAYOUT_ARCHETYPES[spec.layout]}\nBuild it as: ${LAYOUT_RECIPES[spec.layout]}\n` : ""}${ctx.exemplar ? `\nA hand-made screen showing the quality bar for this kind of screen. It uses inline sample data; yours reads the app's hooks and navigates with go(). Match its craft (one focal element, clear type steps, token spacing, which kit components carry the hierarchy), not its content, names or colors:\n<example>\n${ctx.exemplar.trim()}\n</example>\n\n` : ""}It must include:
+${spec.layout ? `Layout: ${spec.layout} -- ${LAYOUT_ARCHETYPES[spec.layout]}\nBuild it as: ${LAYOUT_RECIPES[spec.layout]}\n` : ""}${ctx.exemplar ? `\nA hand-made screen showing the quality bar for this kind of screen. It uses inline sample data; yours reads the app's hooks and navigates with go(). Match its craft (one focal element, clear type steps, token spacing, which kit components carry the hierarchy), not its content, names or colors:\n<example>\n${ctx.exemplar.trim()}\n</example>\n\n` : ""}It must include:
 ${spec.keyElements.map((e) => `- ${e}`).join("\n") || "- the elements its purpose needs"}
 Navigates to: ${spec.navigatesTo.map((id) => `/${id}`).join(", ") || "nothing specific"}
 Motion level: ${ctx.motion} (see MOTION for what that calls for).
-${flowsBlock(ctx.flows)}
+${ctx.flows?.length ? "Every user-flow step above that happens on this screen must work here.\n" : ""}
 Call write_file for "${path}", plus a new write_file call for each part you split out of a long screen (under components/${screenId}/). If this screen needs live data from a public keyless HTTP API the user named, also write one new hook, hooks/use<Name>.ts, that fetches it (see Data and state), and have the screen import that hook; don't ask the user whether to add it. No patch_manifest call (the manifest already declares this screen), no edit_file or delete_file, and no changes to existing files.
 
 Return the change now.`
+  return [head, tail]
 }
 
 /**
@@ -272,7 +278,7 @@ function flowsBlock(flows: UserFlow[] | undefined): string {
   return `
 User flows (played in the preview once every screen is built, by tapping and typing like a person):
 ${flows.map((f) => `- ${describeFlow(f)}`).join("\n")}
-Every step that happens on this screen must work here: a tapped label is the button's visible text or an IconButton's label, exactly as written; a field typed into has that label; what a step expects to see after saving is shown where it says, from the real data (the hook's create/update, not local state that is lost on navigation).
+Every step on the screen being written must work there: a tapped label is the button's visible text or an IconButton's label, exactly as written; a field typed into has that label; what a step expects to see after saving is shown where it says, from the real data (the hook's create/update, not local state that is lost on navigation).
 `
 }
 

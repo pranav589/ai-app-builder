@@ -25,7 +25,7 @@ function selectList({ collection, model, expand }: HookShape, prefix: string): s
 }
 
 export function collectionHook(shape: HookShape, prefix: string): string {
-  const { collection: c, hook, one, type, input, patch, toggle, refetch, messages } = shape
+  const { collection: c, hook, one, type, input, patch, toggle, refetch, messages, returnsCreated } = shape
   const { success, failure } = hookMessages(messages)
   const fields = effectiveFields(c.fields)
   const columns = Object.fromEntries(fields.map((f) => [f.name, f.column]))
@@ -73,8 +73,8 @@ export function ${hook}() {
   })
 
   const create = useMutation({
-    mutationFn: async (values: ${input}) => {
-      check(await supabase.from(TABLE).insert(await toRow(values)))
+    mutationFn: async (values: ${input})${returnsCreated ? `: Promise<${type}>` : ""} => {
+      ${returnsCreated ? `return check(await supabase.from(TABLE).insert(await toRow(values)).select(SELECT).single()) as unknown as ${type}` : "check(await supabase.from(TABLE).insert(await toRow(values)))"}
     },${success(messages?.created)}${failure}
     onSettled: refetch,
   })
@@ -128,7 +128,7 @@ ${rollback(messages, "_id")}
       if (list.hasNextPage && !list.isFetchingNextPage) void list.fetchNextPage()
     },
     refresh: () => void list.refetch(),
-    create: (values: ${input}) => create.mutate(values),
+    create: (values: ${input}) => ${returnsCreated ? `create.mutateAsync(values).catch(() => undefined)` : "create.mutate(values)"},
     update: (id: string, patch: ${patch}) => update.mutate({ id, patch }),
     remove: (id: string) => remove.mutate(id),${toggle ? `\n    toggle: (${toggle}: string) => toggle.mutate(${toggle}),` : ""}
   }

@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto"
 import type postgres from "postgres"
 
 import type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete } from "@app/shared/app-runtime/data-model-types"
+import { asList, asLocation, holdsDate } from "@app/shared/app-runtime/field-values"
 import { encodeCursor, type NormalizedQuery } from "@app/shared/app-runtime/query"
-import { AppBackendError, type AppDataApi, type AppEnv, type AppRecord, type Scope } from "../contract"
+import { AppBackendError, narrows, type AppDataApi, type AppEnv, type AppRecord, type Scope } from "../contract"
 import { appSql, withDirect } from "./pool"
 import { compileQuery, derivedColumns, type Columns } from "./query-sql"
 
@@ -57,9 +58,13 @@ export const PG_TYPE: Record<FieldType, string> = {
   number: "numeric",
   boolean: "boolean",
   date: "timestamptz",
+  datetime: "timestamptz",
   image: "text",
   enum: "text",
   relation: "text",
+  list: "text[]",
+  json: "jsonb",
+  location: "jsonb",
 }
 
 // These names are the record's own fixed columns (or the catch-all); a data
@@ -146,12 +151,20 @@ begin
     alter table ${table} rename column data to extra;
   end if;
 end $$;`
-  const casts: Record<FieldType, string> = { string: "", text: "", number: "::numeric", boolean: "::boolean", date: "::timestamptz", image: "", enum: "", relation: "" }
+  const casts: Record<FieldType, string> = { string: "", text: "", number: "::numeric", boolean: "::boolean", date: "::timestamptz", datetime: "::timestamptz", image: "", enum: "", relation: "", list: "", json: "", location: "" }
   const backfills = fields.map((f) => {
     const raw = `extra->>'${f.name}'`
+    const json = `extra->'${f.name}'`
     // A field left blank (e.g. no expiry date set) stored "" in the old blob; casting "" straight
     // to numeric/boolean/timestamptz errors, so an empty string becomes null instead, same as unset.
-    const value = casts[f.type] ? `nullif(${raw}, '')${casts[f.type]}` : raw
+    const value =
+      f.type === "list"
+        ? `case when jsonb_typeof(${json}) = 'array' then array(select jsonb_array_elements_text(${json})) end`
+        : f.type === "json" || f.type === "location"
+          ? json
+          : casts[f.type]
+            ? `nullif(${raw}, '')${casts[f.type]}`
+            : raw
     return `update ${table} set "${f.column}" = ${value} where "${f.column}" is null and extra ? '${f.name}';`
   })
   return [rename, ...backfills].join("\n")
@@ -165,7 +178,10 @@ async function ensureTable(sql: postgres.Sql, table: string, fields: EffectiveFi
   await sql.unsafe(migrateLegacyDdl(table, fields))
 }
 
-/** A collection's table with its relations and unique sets, after the tables its relations point at (a foreign key needs its target to exist). */
+/**
+ * A collection's table with its relations and unique sets. The table comes first and its foreign keys only once the
+ * tables they point at exist, so a relation to its own collection, or two collections pointing at each other, works.
+ */
 async function ensureCollection(sql: postgres.Sql, model: DataModel | null | undefined, collection: string, done = new Set<string>()) {
   if (done.has(collection)) return
   done.add(collection)
@@ -173,8 +189,8 @@ async function ensureCollection(sql: postgres.Sql, model: DataModel | null | und
   const table = tableName(collection)
   const fields = effectiveFields(c?.fields ?? [])
   const relations = fields.filter((f) => f.type === "relation" && f.to)
-  for (const f of relations) await ensureCollection(sql, model, f.to!, done)
   await ensureTable(sql, table, fields)
+  for (const f of relations) await ensureCollection(sql, model, f.to!, done)
   for (const f of relations) await sql.unsafe(foreignKeyDdl(table, f, tableName(f.to!)))
   for (const set of c?.unique ?? []) {
     const ddl = uniqueDdl(table, set, fields)
@@ -183,8 +199,8 @@ async function ensureCollection(sql: postgres.Sql, model: DataModel | null | und
   }
 }
 
-/** Collections with the ones others point at first, so seed rows exist before the rows that reference them. */
-export function parentsFirst(collections: DataCollection[]): DataCollection[] {
+/** Collections with the ones others point at first; a self-relation or a cycle just ends the walk where it started. */
+function parentsFirst(collections: DataCollection[]): DataCollection[] {
   const byName = new Map(collections.map((c) => [c.name, c]))
   const out: DataCollection[] = []
   const seen = new Set<string>()
@@ -198,22 +214,54 @@ export function parentsFirst(collections: DataCollection[]): DataCollection[] {
   return out
 }
 
-/** Fills a table that has no rows yet with the collection's sample records. */
-export async function seedIfEmpty(sql: postgres.Sql | postgres.TransactionSql, table: string, fields: EffectiveField[], seed: Record<string, unknown>[]) {
+export type SeedTarget = { table: string; fields: EffectiveField[]; seed: Record<string, unknown>[] }
+
+/**
+ * Fills each table that has no rows yet with its collection's sample records. Relations are set in a second pass,
+ * once every row exists, so a record can point at one of its own kind (a reply at its comment) or at a collection
+ * that points back, whatever order the rows come in.
+ */
+export async function seedEmpty(sql: postgres.Sql | postgres.TransactionSql, targets: SeedTarget[]) {
+  const seeded: SeedTarget[] = []
+  for (const t of targets) {
+    // The second pass finds each row by its id, so every row needs one before it goes in.
+    const seed = t.seed.map((r) => (r.id === undefined || r.id === null ? { ...r, id: randomUUID() } : r))
+    if (await insertUnlinked(sql, t.table, t.fields, seed)) seeded.push({ ...t, seed })
+  }
+  for (const t of seeded) await link(sql, t)
+}
+
+/** Inserts the rows with every relation empty; false when the table already had rows. */
+async function insertUnlinked(sql: postgres.Sql | postgres.TransactionSql, table: string, fields: EffectiveField[], seed: Record<string, unknown>[]) {
   const [{ n }] = await sql.unsafe<{ n: number }[]>(`select count(*)::int as n from ${table}`)
-  if (n !== 0) return
+  if (n !== 0) return false
+  const unlinked = Object.fromEntries(fields.filter((f) => f.type === "relation").map((f) => [f.name, null]))
   const stamp = Date.now()
   for (const [i, r] of seed.entries()) {
-    const { id, createdAt, updatedAt: _u, ...rest } = r as Record<string, unknown>
+    const { id, createdAt, updatedAt: _u, ...rest } = r
     const created = typeof createdAt === "string" ? createdAt : new Date(stamp - i * 3_600_000).toISOString()
-    const { columns, values, extra } = splitRecord(fields, rest)
+    const { columns, values, extra } = splitRecord(fields, { ...rest, ...unlinked })
     const cols = ["id", "created_at", ...columns.map((col) => `"${col}"`), "extra"]
     const placeholders = cols.map((_, idx) => (idx === cols.length - 1 ? `$${idx + 1}::jsonb` : `$${idx + 1}`))
     await sql.unsafe(`insert into ${table} (${cols.join(", ")}) values (${placeholders.join(", ")}) on conflict (id) do nothing`, [
-      String(id ?? randomUUID()),
+      String(id),
       created,
       ...values,
       sql.json(extra as postgres.JSONValue),
+    ] as postgres.ParameterOrJSON<never>[])
+  }
+  return true
+}
+
+/** Sets the seeded rows' relations, now that every row they can point at exists. */
+async function link(sql: postgres.Sql | postgres.TransactionSql, { table, fields, seed }: SeedTarget) {
+  const relations = fields.filter((f) => f.type === "relation")
+  for (const r of seed) {
+    const sets = relations.map((f) => ({ column: f.column, value: toColumnValue(f.type, r[f.name]) })).filter((x) => x.value !== null)
+    if (!sets.length) continue
+    await sql.unsafe(`update ${table} set ${sets.map((x, i) => `"${x.column}" = $${i + 1}`).join(", ")} where id = $${sets.length + 1}`, [
+      ...sets.map((x) => x.value),
+      String(r.id),
     ] as postgres.ParameterOrJSON<never>[])
   }
 }
@@ -228,12 +276,12 @@ export async function syncSchema(env: AppEnv, model: DataModel) {
   await withDirect(env, async (sql) => {
     await sql.unsafe(META_DDL)
     await sql.unsafe(RLS_SWEEP_DDL)
-    for (const c of parentsFirst(model.collections)) {
-      const table = tableName(c.name)
-      const fields = effectiveFields(c.fields)
-      await ensureCollection(sql, model, c.name)
-      await seedIfEmpty(sql, table, fields, c.seed)
-    }
+    const done = new Set<string>()
+    for (const c of model.collections) await ensureCollection(sql, model, c.name, done)
+    await seedEmpty(
+      sql,
+      model.collections.map((c) => ({ table: tableName(c.name), fields: effectiveFields(c.fields), seed: c.seed }))
+    )
     for (const [key, value] of Object.entries(model.settings)) {
       await sql`insert into app_settings (key, value) values (${key}, ${sql.json(value as postgres.JSONValue)}) on conflict (key) do nothing`
     }
@@ -252,9 +300,19 @@ export function toColumnValue(type: FieldType, v: unknown): unknown {
   // data, or a field the data model calls "date" that doesn't actually hold
   // one) throws RangeError mid-insert and aborts the whole provisioning
   // transaction. Checking it here turns that into a dropped value instead.
-  if (type === "date" && (typeof v !== "string" || Number.isNaN(new Date(v).getTime()))) return null
+  if (holdsDate(type) && (typeof v !== "string" || Number.isNaN(new Date(v).getTime()))) return null
+  // Sent as text, which Postgres reads as the column's own type (text[] or jsonb), so no cast is needed in the SQL.
+  if (type === "list") return pgTextArray(asList(v) ?? [])
+  if (type === "location") {
+    const point = asLocation(v)
+    return point ? JSON.stringify(point) : null
+  }
+  if (type === "json") return JSON.stringify(v)
   return v
 }
+
+/** A text[] literal: each item quoted, with backslashes and quotes escaped. */
+const pgTextArray = (items: string[]) => `{${items.map((x) => `"${x.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`).join(",")}}`
 
 /** Splits a full record's values into its declared columns (in the model's order) plus anything left over, for an insert. */
 function splitRecord(fields: EffectiveField[], values: Record<string, unknown>) {
@@ -290,7 +348,7 @@ function toRecord(row: Record<string, unknown>, fields: EffectiveField[], derive
   const out: AppRecord = { ...((row.extra as Record<string, unknown> | null) ?? {}) }
   for (const f of fields) {
     const v = row[f.column]
-    out[f.name] = v === null || v === undefined ? null : f.type === "number" ? Number(v) : f.type === "date" ? new Date(v as string).toISOString() : v
+    out[f.name] = v === null || v === undefined ? null : f.type === "number" ? Number(v) : holdsDate(f.type) ? new Date(v as string).toISOString() : v
   }
   for (const [name, d] of Object.entries(derived ?? {})) {
     const v = row[`_d_${name}`]
@@ -369,6 +427,24 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
     return `t.*${derived.length ? `, ${derived.join(", ")}` : ""}`
   }
 
+  /** The conditions a scope puts on a statement, `t` being the row's alias ("" for none). A `within` field that isn't a column matches nothing. */
+  const scopeSql = (collection: string, scope: Scope | undefined, params: unknown[], t: string): string[] => {
+    const at = (column: string) => (t ? `${t}.${column}` : column)
+    const out: string[] = []
+    if (scope?.ownerId) {
+      params.push(scope.ownerId)
+      out.push(`${at("owner_id")} = $${params.length}`)
+    }
+    if (scope?.within) {
+      const column = scope.within.field === "id" ? "id" : columnOf(collection, scope.within.field)
+      params.push(pgTextArray(scope.within.ids))
+      const member = column ? `${at(column === "id" ? "id" : `"${column}"`)} = any($${params.length}::text[])` : "false"
+      if (scope.within.creator) params.push(scope.within.creator)
+      out.push(scope.within.creator ? `(${member} or ${at("owner_id")} = $${params.length})` : member)
+    }
+    return out
+  }
+
   const run = (query: string, params: unknown[]) => sql.unsafe<Row[]>(query, params as postgres.ParameterOrJSON<never>[])
 
   return {
@@ -380,11 +456,8 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
         const rows = await withCurrentSchema(collection, () => {
           const params: unknown[] = []
           const select = readSelect(collection, params, scope?.viewerId)
-          let where = ""
-          if (scope?.ownerId) {
-            params.push(scope.ownerId)
-            where = `where t.owner_id = $${params.length}`
-          }
+          const scoped = scopeSql(collection, scope, params, "t")
+          const where = scoped.length ? `where ${scoped.join(" and ")}` : ""
           return run(`select ${select} from ${table} t ${where} order by t.created_at desc limit 1000`, params)
         })
         return rows.map((r) => toRecord(r, fields, derived))
@@ -419,13 +492,13 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
         ownerId: { expr: "t.owner_id", date: false },
         createdAt: { expr: "t.created_at", date: true },
         updatedAt: { expr: "t.updated_at", date: true },
-        ...Object.fromEntries(fields.map((f) => [f.name, { expr: `t."${f.column}"`, date: f.type === "date" }])),
+        ...Object.fromEntries(fields.map((f) => [f.name, { expr: `t."${f.column}"`, date: holdsDate(f.type) }])),
       }
       try {
         const rows = await withCurrentSchema(collection, () => {
           const params: unknown[] = []
           const select = readSelect(collection, params, scope?.viewerId)
-          const { where, orderBy, limit } = compileQuery(q, columns, params, scope?.ownerId)
+          const { where, orderBy, limit } = compileQuery(q, columns, params, scopeSql(collection, scope, params, "t"))
           // One row more than asked for says whether there is a next page.
           return run(`select ${select} from ${table} t ${where} ${orderBy} limit ${limit + 1}`, params)
         })
@@ -467,11 +540,7 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
       }
       assigns.push("updated_at = now()")
       // One statement, so "is it theirs" and "change it" can't be separated by someone else's write.
-      let where = "id = $1"
-      if (scope?.ownerId) {
-        params.push(scope.ownerId)
-        where += ` and owner_id = $${params.length}`
-      }
+      const where = ["id = $1", ...scopeSql(collection, scope, params, "")].join(" and ")
       const rows = await guarded(() => withCurrentSchema(collection, () => run(`update ${table} set ${assigns.join(", ")} where ${where} returning *`, params))).catch((e) =>
         missingTable(e) ? [] : Promise.reject(e)
       )
@@ -483,14 +552,13 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
       const table = tableName(collection)
       const rows = await guarded(
         () =>
-          withCurrentSchema(collection, () =>
-            scope?.ownerId
-              ? run(`delete from ${table} where id = $1 and owner_id = $2 returning id`, [id, scope.ownerId])
-              : run(`delete from ${table} where id = $1 returning id`, [id])
-          ),
+          withCurrentSchema(collection, () => {
+            const params: unknown[] = [id]
+            return run(`delete from ${table} where ${["id = $1", ...scopeSql(collection, scope, params, "")].join(" and ")} returning id`, params)
+          }),
         true
       ).catch((e) => (missingTable(e) ? [] : Promise.reject(e)))
-      if (scope?.ownerId && !rows.length) throw new AppBackendError("That item no longer exists.", 404)
+      if (narrows(scope) && !rows.length) throw new AppBackendError("That item no longer exists.", 404)
       await bump(sql)
     },
     async removeOwnedBy(ownerId: string) {

@@ -52,6 +52,7 @@ import {
 } from "./protocol"
 import { toolCallsToFoundation } from "./tools"
 import type { LiveRun } from "./registry"
+import { sampleClock } from "./time-zone"
 import type { AppPlan, BuildProgress, GeneratedScreen } from "@app/shared/agent/types"
 import { emitAttempts, verifyDebugFail } from "./verify-glue"
 import { apiSamplesFor } from "../api-probe/sample"
@@ -68,7 +69,7 @@ async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart,
   const hb = heartbeat(run, () => "Creating the theme package and app data")
   try {
     const base = fallbackThemes(plan)[0]
-    const { toolCalls } = await withUsageContext({ step: `foundation:${part}` }, () => runWithTools(foundation, foundationPrompt(plan, base, new Date().toISOString().slice(0, 10), part, existing, designDoc)))
+    const { toolCalls } = await withUsageContext({ step: `foundation:${part}` }, () => runWithTools(foundation, foundationPrompt(plan, base, sampleClock(run.timeZone), part, existing, designDoc)))
     return toolCallsToFoundation(toolCalls)
   } catch (e) {
     console.warn(`foundation (${part}) generation failed, using fallbacks`, e instanceof Error ? e.message : e)
@@ -420,7 +421,7 @@ export async function prebuildFoundation(projectId: string): Promise<void> {
   if (hasPrebuild(projectId, key)) return
   const usageRunId = `prebuild-${projectId}-${Date.now()}`
   // Its own usage context: not the planning run's (whose bill is settled when it ends), nor any of its waivers.
-  const foundation = withUsageContext({ runId: usageRunId, projectId, step: "prebuild", waived: undefined, screenId: undefined, repair: undefined }, () =>
+  const foundation = withUsageContext({ runId: usageRunId, projectId, step: "prebuild", waived: undefined, screenId: undefined, repair: undefined, background: true }, () =>
     startFoundation(silentRun(projectId), plan, doc, project.designDoc)
   )
   keepPrebuild(projectId, { key, usageRunId, foundation })

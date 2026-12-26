@@ -14,15 +14,20 @@ describe("normalizeDataModel relations", () => {
     expect(m.collections[1].fields[0]).toMatchObject({ name: "post", type: "relation", to: "posts", onDelete: "cascade" })
   })
 
-  it("turns a relation to a missing collection, to itself, or without a target into a plain string", () => {
-    const m = model([col("a", [{ name: "x", type: "relation", to: "ghost" }, { name: "me", type: "relation", to: "a" }, { name: "none", type: "relation" }])])
-    expect(m.collections[0].fields.map((f) => f.type)).toEqual(["string", "string", "string"])
+  it("turns a relation to a missing collection, or without a target, into a plain string", () => {
+    const m = model([col("a", [{ name: "x", type: "relation", to: "ghost" }, { name: "none", type: "relation" }])])
+    expect(m.collections[0].fields.map((f) => f.type)).toEqual(["string", "string"])
   })
 
-  it("breaks a cycle between collections at the field that closes it", () => {
+  it("keeps a relation to its own collection, with seed values pointing at its own records", () => {
+    const m = model([col("comments", [{ name: "parent", type: "relation", to: "comments" }], { seed: [{ id: "c1" }, { id: "c2", parent: "c1" }, { id: "c3", parent: "c9" }] })])
+    expect(m.collections[0].fields[0]).toMatchObject({ type: "relation", to: "comments" })
+    expect(m.collections[0].seed.map((r) => r.parent)).toEqual([undefined, "c1", null])
+  })
+
+  it("keeps two collections that point at each other", () => {
     const m = model([col("a", [{ name: "b", type: "relation", to: "b" }]), col("b", [{ name: "a", type: "relation", to: "a" }])])
-    expect(m.collections[0].fields[0].type).toBe("relation")
-    expect(m.collections[1].fields[0].type).toBe("string")
+    expect(m.collections.map((c) => c.fields[0].type)).toEqual(["relation", "relation"])
   })
 
   it("clears a seed value that points at a record the parent doesn't have, and keeps one that does", () => {
@@ -82,6 +87,12 @@ describe("generated types and descriptions", () => {
     expect(ts).toContain("readonly likeCount?: number")
     expect(ts).toContain("readonly liked?: boolean")
     expect(ts).toContain("ownerId?: string | null")
+  })
+
+  it("types a link to its own kind as optional, since the top of a thread has none", () => {
+    const ts = generateDataTypes(model([col("comments", [{ name: "parent", type: "relation", to: "comments" }])]))
+    expect(ts).toContain("parent?: string | null")
+    expect(ts).toContain("readonly parent_?: Comment | null")
   })
 
   it("types the parent a query embeds under <field>_ as optional, so screens can read post.author_?.handle", () => {

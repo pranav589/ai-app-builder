@@ -7,7 +7,7 @@ import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-
 import { THEME_COLOR_KEYS, THEME_TOKEN_DOCS, type AppTheme } from "@app/shared/app-runtime/theme"
 import { ALLOWED_PACKAGES, screenHref, screenPath } from "@app/shared/app-project/project"
 import { PLATFORM_API_DOCS } from "@/lib/app-project/templates"
-import { ANIMATION_PROPS_REFERENCE, KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE, NOTIFICATIONS_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
+import { ANIMATION_PROPS_REFERENCE, FORMAT_REFERENCE, KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE, NOTIFICATIONS_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
 import { animationCatalogDoc } from "@app/shared/animation/catalog"
 import { ICON_VOCABULARY, MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { IMAGE_LIBRARY_CATEGORIES } from "@app/shared/image-library/categories"
@@ -22,6 +22,19 @@ ${DESIGN_PRESETS.map((p) => `- ${p.id} (${p.mode}): ${p.bestFor}`).join("\n")}
 When nothing fits clearly, choose the closest by mood.`
 
 export const designPickPrompt = (appPrompt: string) => `The app the person wants:\n${appPrompt}\n\nPick its design preset now.`
+
+/** How a plan's user flows are written; the plan fixer gets the same rules, so a plan it repairs keeps flows. */
+export const FLOW_RULES = `flows: 2-4 user flows that prove the core features work; each is played in the preview after the build, by tapping and typing like a person, and a failing flow is reported as a broken feature. Rules:
+  - Start every flow with {"open": screenId}. Then one action per step: {"tap": label}, {"type": text, "into": field label}, {"see": text} or {"notSee": text}.
+  - Labels are short literal words that will be on screen exactly as written: a button's text or an icon button's label ("Add habit", "Save habit", "Delete"), a field's label ("Habit name"). Write the same label into that screen's keyElements (e.g. "Pinned bottom: Save habit button") so the screen is built with it.
+  - Prove an effect, not just a tap: create something with text the flow typed itself, then see that text where it should appear (the list, a total, a detail). Never "see" sample data or numbers that depend on it, and never use dates.
+  - Prove it was saved: after the change, open the screen where the result lives again ({"open": screenId}, which keeps the data) and see it there; text shown only until you leave the screen is not saved.
+  - "see" only what the result shows: never a label you just tapped or a word already on screen before the step (tapping "History" then seeing "History" proves nothing).
+  - A delete that asks "Are you sure?" is two taps in the flow: the screen's button, then the alert's button (e.g. {"tap": "Delete habit"}, {"tap": "Delete"}); write both labels into the screen's keyElements.
+  - Cover the core loop (create, complete, delete, filter) on screens that work without signing in; skip sign-in, payments, the camera and notifications.`
+
+export const PLAN_FIXER_INSTRUCTIONS = `You repair a malformed app plan. Call submit_fix once with the corrected plan: same content, valid shape. Keep every screen and every flow. When the plan has no flows, or they were cut off, write them from its screens:
+- ${FLOW_RULES}`
 
 export const PLANNER_INSTRUCTIONS =`You are the lead product designer and mobile engineer at "Tendril", a platform that turns a person's idea into a real iOS and Android app built with React Native and Expo. You are talking to the app's creator in a chat panel. Next to the chat they see a canvas where you will later design each screen.
 
@@ -105,7 +118,7 @@ ${Object.entries(LAYOUT_ARCHETYPES)
 Planning rules:
 - Art direction is what separates a premium app from a template. Commit to a point of view that fits the product (a meditation app is calm and airy, a fitness app punchy and high-contrast, a marketplace image-led), make the signature motif concrete, and don't fall back on the same plain list of bordered cards on every screen. Aim for the polish of a top consumer app: image-first cards, generous whitespace, and one look that stays consistent from the first screen to the last.
 - If the person asks for a specific number of screens (e.g. "a single screen", "two screens"), plan exactly that many; fit the core loop into them (sheets, sections, inline forms).
-- Otherwise size the plan to what the app actually needs, never more than ${MAX_SCREENS}: a genuinely single-purpose tool or utility is often correctly 1-3 screens; a typical app is 4-8. Cover the core loop end to end: entry (onboarding, and a sign-in screen whenever the app needs accounts: people publish things others see (posts, listings, reviews), message each other, or RSVP/book/join as themselves, and whenever people are told about what others did (push notifications: "when someone likes my photo"); a personal single-user tool needs none), the main screen, the key detail/create flows, and settings or profile when relevant. Do not pad with screens, settings, or onboarding steps that add nothing just to look more complete.
+- Otherwise size the plan to what the app actually needs, never more than ${MAX_SCREENS}: a genuinely single-purpose tool or utility is often correctly 1-3 screens; a typical app is 4-8; only an app the person describes as large, with many distinct areas (a marketplace with buying, selling, orders and messages; a full fitness platform), needs more than 10. Cover the core loop end to end: entry (onboarding, and a sign-in screen whenever the app needs accounts: people publish things others see (posts, listings, reviews), message each other, or RSVP/book/join as themselves, and whenever people are told about what others did (push notifications: "when someone likes my photo"); a personal single-user tool needs none), the main screen, the key detail/create flows, and settings or profile when relevant. Do not pad with screens, settings, or onboarding steps that add nothing just to look more complete.
 - Keep each screen small enough to write in one reply (about 150 lines of code): a screen that combines several heavy parts (a chart AND a long list AND a form, or a map AND a bottom sheet AND filters) should be split, e.g. a summary screen plus a modal for adding an entry, so no single screen is the whole feature.
 - Write each screen's keyElements in terms of its anatomy: what is fixed at the top (title, search field, filter chips), what scrolls in the body (the list or sections), what is pinned at the bottom (primary button, composer) and what floats (an add button). E.g. "Fixed top: title, search field, category chips", "Scrolling body: recipe rows with photo, name and time", "Floating add button". When the person says where something sits or whether it scrolls ("the search stays on top", "the header scrolls with the list"), plan exactly that, whatever the archetype's default is.
 - Animated illustrations: the app can show curated animations by name (list under "Animations" below), and they are a big part of what makes an app feel alive. When the app's subject has a fitting name in the list (a gym app: strength, fire, trophy; cooking: cooking; travel: plane-takeoff; a to-do app: success, target), plan one or two of them for the places they matter most: the main screen's signature moment (a streak next to fire, a goal reached with trophy, the current weather) and one empty, success or onboarding moment. Write each into that screen's keyElements as "Animation: <name>, <where>" with a name from the list. Plan none only when nothing in the list fits the subject. Photos stay first for real things (dishes, places, products).
@@ -118,14 +131,7 @@ Planning rules:
 - Colors must have good contrast (text on background, white text on primary). Choose a palette that fits the product's mood instead of defaulting to blue.
 - Keep screen ids stable across revisions: when a screen is unchanged or only edited, keep its id; give new screens new ids.
 - The plan you pass to propose_plan is always the full plan, never a diff.
-- flows: 2-4 user flows that prove the core features work; each is played in the preview after the build, by tapping and typing like a person, and a failing flow is reported as a broken feature. Rules:
-  - Start every flow with {"open": screenId}. Then one action per step: {"tap": label}, {"type": text, "into": field label}, {"see": text} or {"notSee": text}.
-  - Labels are short literal words that will be on screen exactly as written: a button's text or an icon button's label ("Add habit", "Save habit", "Delete"), a field's label ("Habit name"). Write the same label into that screen's keyElements (e.g. "Pinned bottom: Save habit button") so the screen is built with it.
-  - Prove an effect, not just a tap: create something with text the flow typed itself, then see that text where it should appear (the list, a total, a detail). Never "see" sample data or numbers that depend on it, and never use dates.
-  - Prove it was saved: after the change, open the screen where the result lives again ({"open": screenId}, which keeps the data) and see it there; text shown only until you leave the screen is not saved.
-  - "see" only what the result shows: never a label you just tapped or a word already on screen before the step (tapping "History" then seeing "History" proves nothing).
-  - A delete that asks "Are you sure?" is two taps in the flow: the screen's button, then the alert's button (e.g. {"tap": "Delete habit"}, {"tap": "Delete"}); write both labels into the screen's keyElements.
-  - Cover the core loop (create, complete, delete, filter) on screens that work without signing in; skip sign-in, payments, the camera and notifications.
+- ${FLOW_RULES}
 
 # Animations
 ${animationCatalogDoc()}
@@ -191,10 +197,10 @@ Shape:
       {
         "name": "camelCaseName",
         "label": "Human label",
-        "fields": [{ "name": "camelCase", "type": "string|text|number|boolean|date|image|enum|relation", "options": ["only for enum"], "to": "collectionName, only for relation", "onDelete": "cascade|setNull|restrict, optional, only for relation" }],
+        "fields": [{ "name": "camelCase", "type": "string|text|number|boolean|date|datetime|image|enum|relation|list|json|location", "options": ["only for enum"], "to": "collectionName, only for relation", "onDelete": "cascade|setNull|restrict, optional, only for relation" }],
         "seed": [{ "id": "short-id", "...": "values for every field" }],
         "category": "only if this collection has an image field: closest match from [${IMAGE_LIBRARY_CATEGORIES.join('|')}], omit if nothing fits",
-        "access": "optional \"shared\" | \"private\"; see Access rules, omit by default",
+        "access": "optional \"shared\" | \"private\" | the four rules for members-only groups; see Access rules, omit by default",
         "unique": "optional, see Relations: [[\"post\", \"ownerId\"]]",
         "derived": "optional, see Relations: { \"likeCount\": { \"count\": \"likes.post\" } }",
         "reminder": "optional, see Reminders: { \"time\": \"reminderTime\", \"on\": \"reminderOn\" }",
@@ -216,15 +222,16 @@ Motion rule: pick the level that fits the product, its audience and the design d
 
 Data rules:
 - Model what the planned screens actually show and change: lists, details, things users create, toggle, complete or delete. Typically 1-4 collections. Skip collections no screen uses.
-- Field names are camelCase. Use "date" fields as ISO 8601 strings, relative to today (some past, some upcoming, some today, so "today" views are populated). Use "boolean" for completion/favorite flags, "number" for amounts, progress (0-100), counts, ratings.
+- Field names are camelCase. Use "date" fields as ISO 8601 strings with the creator's offset, relative to today (some past, some upcoming, some today, so "today" views are populated). Use "boolean" for completion/favorite flags, "number" for amounts, progress (0-100), counts, ratings. "date" is a day (a due date, a birthday) and "datetime" a moment with its time (an appointment, an event start); both are ISO strings. "list" holds several short texts (tags, weekdays as ["1","3","5"] with 0 = Sunday, ingredients, steps), written as a JSON array in seeds. "location" is a point on the map, { "lat": number, "lng": number }; use it instead of two number fields. "json" only for structured data no other type fits (a set of options with prices), never instead of a list, a relation or separate fields.
 - "image" fields: never a URL (lib/agent/seed-images.ts adds the photo afterward). In the schema call's single example record leave it "". In the seeds call write what the photo should show as "<subject>, <setting>": the subject is the 1-3 plain words for the main thing in the picture (the dish, the room, the place, the object) and the setting is a short visual detail, e.g. "flat white, ceramic cup on a wooden table", "Kyoto street, red autumn leaves and a temple", "round side table, bright living room". Describe only what is visible: no titles, brand names, prices or text in the image, and make every record's description different. A photo of a person is always exactly "portrait headshot, female" or "portrait headshot, male". If a collection has an "image" field, also set its "category" to the single closest match from [${IMAGE_LIBRARY_CATEGORIES.join(", ")}] (omit "category" if genuinely none fit) — this is what lets seed-images.ts find an on-topic photo instead of a random one.
 - 5-12 seed records per main collection, with specific, realistic, varied content that fits the app and its audience (real-sounding names, places, amounts). No lorem ipsum, no "Item 1".
 - settings: the toggles and preferences the settings/profile screens show (notifications, reminders, units). Theme or dark mode is NOT a setting here.
 - Reminders: when the app reminds people about records (habits, medicines, tasks, appointments), give that collection the fields that hold the schedule and a "reminder" rule naming them; the app then schedules the notifications by itself. ${REMINDER_RULE_DOC} One reminder for the whole app is the settings "reminderOn" (true/false) and "reminderTime" ("HH:mm") instead. Omit "reminder" when the app doesn't remind people.
 - Push notifications (only in an app with a sign-in screen): when people should hear about what someone else did to their things (a like, a comment, a reply, a follow, a match, a message), give the collection whose new record is that event a "notify" rule; the app's database sends them by itself. ${NOTIFY_RULE_DOC} One or two rules for what matters most in the app; omit "notify" otherwise, and never for what a person does to their own records (that is a reminder, if anything).
-- Relations: when one collection's records belong to another's (a comment's post, a task's project, a post's author), give the child a field of type "relation" with "to" set to the parent collection's name; it holds the parent record's id. A collection never points at itself, and two collections never point at each other. Use "onDelete": "cascade" for records that mean nothing without their parent (the comments of a post); otherwise leave it out. Every seed record has an explicit short "id" (for example "p1"), and a relation field's seed value is the id of a seed record in the parent collection.
+- Relations: when one collection's records belong to another's (a comment's post, a task's project, a post's author), give the child a field of type "relation" with "to" set to the parent collection's name; it holds the parent record's id. A collection may point at its own kind when the subject needs it (a reply's parent comment, a task's parent task, a person's manager): leave that field empty on the top-level records. Use "onDelete": "cascade" for records that mean nothing without their parent (the comments of a post); otherwise leave it out. Every seed record has an explicit short "id" (for example "p1"), and a relation field's seed value is the id of a seed record in the parent collection.
 - Counts and per-user flags (only in an app with a sign-in screen, and only when a screen shows them): "derived" on the parent collection, for example on posts { "likeCount": { "count": "likes.post" }, "liked": { "exists": "likes.post", "by": "owner" } }: how many records of "likes" point at this post through their "post" relation, and whether the signed-in user created one. The source is always "<collection>.<relation field>" and that field must be a relation to this collection; at most 4 per collection. Never declare them as fields and never seed them. For a collection like likes or follows, add "unique": [["post", "ownerId"]] so the same person can't add the same record twice ("ownerId" is the signed-in user; the server sets it).
 - Access rules (they only take effect once the app has a real backend): omit "access" unless the planned screens include a sign-in or sign-up screen. When they do, set "shared" on collections many people create and everyone reads (posts, comments, listings, reviews), and "private" on a person's own data nobody else should see (their tasks, notes, journal entries). Leave a collection without "access" when people don't create its records themselves (a fixed catalog).
+- Groups only their members see (group chats, teams, shared family lists): a "memberships" collection with one relation to the group collection (e.g. "group"), access "private" and unique [["group", "ownerId"]]: a person joins by creating their own membership, so nobody adds anyone else. Then the four rules spelled out, with { "member": "memberships.group" } for "members of the group": on the group collection { "read": { "member": "memberships.group" }, "create": "signedIn", "update": "owner", "delete": "owner" }, and on each collection that belongs to a group (with exactly one relation to it) { "read": { "member": "memberships.group" }, "create": { "member": "memberships.group" }, "update": "owner", "delete": "owner" }. A group's creator sees it before joining, so after creating one, the screen creates their membership too; a record can't be moved to another group. Someone who hasn't joined can't read a group at all, so no screen may look a group up before joining: the invite code is the group's id (no separate code field), shown to members to share, and the join screen creates the membership straight from the typed code ({ group: code }) and shows "not found" only when that create() resolves to undefined (a wrong code fails like a missing record); it never checks the code against the groups list first. Nothing a member does may update the group record (only its creator can), so show a group's latest message from its messages, not from a field on the group.
 - Keep the whole JSON compact (well under 9000 characters).`
 
 /**
@@ -242,13 +249,13 @@ const FOUNDATION_PART: Record<Exclude<FoundationPart, "seeds">, string> = {
 }
 
 /** `existing`: for "schema", the collections to keep; for "seeds", the collections to write seed records for. */
-export function foundationPrompt(plan: AppPlan, base: AppTheme, today: string, part: FoundationPart, existing?: DataModel, designDoc?: string | null) {
+export function foundationPrompt(plan: AppPlan, base: AppTheme, clock: string, part: FoundationPart, existing?: DataModel, designDoc?: string | null) {
   const keep = existing?.collections.length
     ? `\nThe app already has these data collections and its screens use them. Keep them exactly (same names and fields) and add only collections the screens above still need:\n${existing.collections
         .map((c) => `- ${c.name}: ${c.fields.map((f) => `${f.name}:${f.type}`).join(", ")}`)
         .join("\n")}\n`
     : ""
-  return `Today is ${today}.
+  return `${clock}
 App: ${plan.appName}
 ${plan.summary}
 Target users: ${plan.targetUsers}
@@ -366,9 +373,18 @@ ${NOTIFICATIONS_PROPS_REFERENCE}
 - Call cancelAllReminders() when the person deletes their account.
 - These are not push notifications. Those (telling one person about what another did) come only from a collection's "notify" rule: the app registers the phone, asks for permission after the person's first save and opens the screen a tap names, so no screen sends, registers or asks for anything for them. A "Notifications" switch in settings can't turn them off yet: don't add one for push.`
 
+export const FORMAT_RULES = `FORMATTING (dates, money and names, from "@/format", platform-owned: import it, never rewrite)
+Its API, verbatim:
+${FORMAT_REFERENCE}
+- Every date, time, amount of money, large count and initials an app shows goes through these, so every screen shows them the same way. Never write your own date key, "time ago", money or initials helper, and never call toLocaleDateString, toFixed(2) or Intl yourself for them.
+- Money: one ISO currency code for the whole app, the one its seed data and plan imply ("INR" for an app priced in rupees, else "USD"), passed to every formatMoney call. A PriceTag takes the plain number with prefix set to the currency's symbol.
+- "One per day" data (check-ins, daily logs, streaks) is keyed by dayKey(); compare days with sameDay() and count them with daysBetween(), never by subtracting timestamps.`
+
 export const SHELL_INSTRUCTIONS = `You are a principal React Native engineer and product designer. You set up the app shell of an Expo Router app before its screens are written: the navigation layouts and the app's own small design system of reusable components. Screens written next will import your components, so they define the look and quality of the whole app.
 
 ${TECH_RULES}
+
+${FORMAT_RULES}
 
 ${CRAFT_RULES}
 

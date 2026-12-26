@@ -32,6 +32,7 @@ import { updatePhones } from "../device/device.service"
 import { syncBackendSchema } from "@/lib/app-backend/backend.service"
 import { creditShortfall } from "../credits/credits.service"
 import { withUserLock } from "./user-lock"
+import { ianaTimeZone } from "./time-zone"
 import { countFixAttempt, getDeviceErrorFix, markFixed, MAX_FIX_ATTEMPTS, noteFix, uncountFixAttempt } from "../device/errors"
 
 /** `rejoin` is what a page that just opened sends: it joins a run that is going, or reports one that was cut off, but never starts work. */
@@ -42,6 +43,8 @@ export type AgentActionInput = {
   element?: unknown
   services?: unknown
   provider?: unknown
+  /** The creator's IANA timezone, from their browser. */
+  timeZone?: unknown
 }
 
 export type AgentActionResult =
@@ -132,7 +135,8 @@ export async function handleAgentAction(
     const running = await runningTasksOf(userId)
     const short = await creditShortfall(userId, task, running)
     if (short) return { ok: false as const, short, running }
-    return { ok: true as const, run: await openRun(projectId, "agent", { task, action, ...extra }) }
+    const timeZone = ianaTimeZone(body.timeZone)
+    return { ok: true as const, run: await openRun(projectId, "agent", { task, action, ...extra, ...(timeZone ? { timeZone } : {}) }) }
   })
   if (!gate.ok) {
     const { short, running } = gate

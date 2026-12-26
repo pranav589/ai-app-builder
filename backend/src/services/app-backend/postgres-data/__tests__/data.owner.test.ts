@@ -75,6 +75,18 @@ describe("dataApi owner scope", () => {
     await expect(api("p6").remove("posts", "r1", { ownerId: "ua" })).resolves.toBeUndefined()
   })
 
+  it("narrows members-only calls to the caller's groups, or to what they created", async () => {
+    h.unsafe.mockResolvedValue([row])
+    await api("p9").list("posts", { within: { field: "id", ids: ["g1", 'q"x'], creator: "ua" } })
+    expect(lastQuery()[0]).toContain("where (t.id = any($1::text[]) or t.owner_id = $2)")
+    expect(lastQuery()[1]).toEqual(['{"g1","q\\"x"}', "ua"])
+    h.unsafe.mockResolvedValueOnce([])
+    await expect(api("p9").remove("posts", "r1", { within: { field: "text", ids: ["g1"] } })).rejects.toMatchObject({ status: 404 })
+    expect(lastQuery()[0]).toContain('where id = $1 and "text" = any($2::text[]) returning id')
+    await api("p9").list("posts", { within: { field: "ghost", ids: ["g1"] } })
+    expect(lastQuery()[0]).toContain("where false")
+  })
+
   it("still lets an unscoped delete of a missing row pass, as before", async () => {
     h.unsafe.mockResolvedValueOnce([])
     await expect(api("p7").remove("posts", "gone")).resolves.toBeUndefined()

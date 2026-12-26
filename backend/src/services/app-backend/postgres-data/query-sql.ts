@@ -13,7 +13,8 @@ const OPERATORS: Record<string, string> = { eq: "=", gt: ">", gte: ">=", lt: "<"
 
 export type Compiled = { where: string; orderBy: string; limit: number }
 
-export function compileQuery(q: NormalizedQuery, columns: Columns, params: unknown[], ownerId?: string): Compiled {
+/** `scoped`: the conditions the caller's access rules add, already written against `params`. */
+export function compileQuery(q: NormalizedQuery, columns: Columns, params: unknown[], scoped: string[] = []): Compiled {
   const add = (v: unknown) => {
     params.push(v)
     return `$${params.length}`
@@ -24,8 +25,7 @@ export function compileQuery(q: NormalizedQuery, columns: Columns, params: unkno
     return c.date ? `date_trunc('milliseconds', ${c.expr})` : c.expr
   }
 
-  const where: string[] = []
-  if (ownerId) where.push(`${columns.ownerId.expr} = ${add(ownerId)}`)
+  const where: string[] = [...scoped]
   for (const c of q.where) where.push(clause(c, col(c.field), add))
 
   const sort: SortKey[] = q.sort

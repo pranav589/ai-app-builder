@@ -9,7 +9,7 @@ import { designPicked } from "./design-pick"
 import { historyToInput } from "./history-to-input"
 import { isApiQuestion } from "./api-gate"
 import { id, latestPlan, loadProject, saveMessage, setPhase } from "./history"
-import { decodedPlan, planSchema, screenNamesInPlanJsonText } from "./protocol"
+import { decodedPlan, describeUnparsed, planSchema, screenNamesInPlanJsonText } from "./protocol"
 import { planInProse, toolCallsToFixedPlan, toolCallsToPlannerReply } from "./tools"
 import type { LiveRun } from "./registry"
 import { API_ASKED_NUDGE, NEW_SCREEN_NUDGE } from "./router"
@@ -192,10 +192,13 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
     const raw = (toolCalls.find((c) => c.name === "propose_plan")?.args as { plan?: unknown } | undefined)?.plan
     const issues = planSchema.safeParse(decodedPlan(raw)).error?.issues.slice(0, 3).map((i) => `${i.path.join(".")}: ${i.message}`)
     console.warn(`[planner ${projectId}] the plan failed validation: ${issues?.join("; ") || "no propose_plan arguments"}`)
+    // A plan sent as text that won't parse: its ends tell a cut-off reply (planner's token limit) from bad escaping.
+    if (typeof raw === "string") console.warn(`[planner ${projectId}] the plan arrived as text: ${describeUnparsed(raw)}`)
     run.emit({ type: "status", text: "Tidying up the plan" })
     const fixed = await runWithTools(planFixer, describeToolCalls(toolCalls)).catch(() => ({ text: "", toolCalls: [] as ToolCallLog }))
     plan = toolCallsToFixedPlan(fixed.toolCalls)
     if (!plan) console.warn(`[planner ${projectId}] the plan fixer couldn't repair it either`)
+    else if (!plan.flows?.length) console.warn(`[planner ${projectId}] the repaired plan has no user flows, so nothing will prove its features work`)
   }
 
   if (!text && plan) text = "Here's the plan for your app. Approve it to start building, or tell me what to change."

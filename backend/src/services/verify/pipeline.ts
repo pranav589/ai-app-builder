@@ -8,6 +8,9 @@ import { typecheckGate } from "./gates/typecheck"
 import { renderGate } from "./gates/render"
 import { responsiveGate } from "./gates/responsive"
 import { restorePackages } from "../packages/packages.service"
+import { createLimiter } from "../limiter"
+import { inBackground } from "../usage/context"
+import { gateConcurrency } from "./gates/concurrency"
 
 export type Verdict = {
   ok: boolean
@@ -66,7 +69,19 @@ export function takeVerifyLoad() {
 
 // No lock here: the heavy gates (tsc, render, responsive) each bound their own concurrency (gates/concurrency.ts), so
 // one change can be type-checked while another renders. A single lock around all of them serialized every user's checks.
-export async function verifyChange(base: Workspace, cs: ChangeSet, key?: string, extraGates?: Gate[]): Promise<Verdict> {
+export function verifyChange(base: Workspace, cs: ChangeSet, key?: string, extraGates?: Gate[]): Promise<Verdict> {
+  const check = () => verifyNow(base, cs, key, extraGates)
+  return inBackground() ? buildChecks(check) : check()
+}
+
+/**
+ * A build's checks in flight at once, across every build. Each gate runs gateConcurrency() checks, and a check moves
+ * through three of them, so twice that keeps the gates busy while capping the line an edit's check (not limited here)
+ * can find at a gate to about one build check per slot.
+ */
+const buildChecks = createLimiter(2 * gateConcurrency())
+
+async function verifyNow(base: Workspace, cs: ChangeSet, key?: string, extraGates?: Gate[]): Promise<Verdict> {
   const t0 = performance.now()
   verifying++
   try {

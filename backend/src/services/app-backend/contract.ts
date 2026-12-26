@@ -26,9 +26,17 @@ export type AppUser = { id: string; name: string; email: string; avatar?: string
 /**
  * What the op dispatcher knows about the caller, never the app: `ownerId` limits a read, update or delete
  * to that end user's records; `viewerId` is the signed-in user, for derived fields that ask "did the
- * caller do this" (a record's `liked`).
+ * caller do this" (a record's `liked`); `within` limits it to records whose `field` is one of `ids` (the
+ * groups the caller is a member of, for members-only rules) or, with `creator`, that this user created.
  */
-export type Scope = { ownerId?: string; viewerId?: string }
+export type Scope = { ownerId?: string; viewerId?: string; within?: { field: string; ids: string[]; creator?: string } }
+
+/** Whether a scope narrows which records a call may touch, so a miss means "not yours" rather than "already gone". */
+export const narrows = (scope?: Scope) => !!(scope?.ownerId || scope?.within)
+
+/** Whether a record is inside a `within` scope: in one of the caller's groups, or (when that counts) created by them. */
+export const inGroup = (r: AppRecord, within: NonNullable<Scope["within"]>) =>
+  within.ids.includes(String(r[within.field])) || (!!within.creator && r.ownerId === within.creator)
 
 export type QueryPage = { items: AppRecord[]; nextCursor?: string }
 

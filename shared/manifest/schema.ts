@@ -14,6 +14,8 @@ import { z } from "zod"
 
 import { ICONS } from "@app/shared/app-project/icons"
 import { ALLOWED_PACKAGES } from "@app/shared/app-project/project"
+import { isMemberRule, memberLink } from "@app/shared/app-runtime/access"
+import { FIELD_TYPES } from "@app/shared/app-runtime/data-model"
 import { MAX_NOTIFY, notifyRuleProblems } from "@app/shared/app-runtime/notify-rule"
 import { reminderRuleProblems } from "@app/shared/app-runtime/reminder-rule"
 import type { Diagnostic, JsonPatchOp } from "@app/shared/verify/types"
@@ -23,7 +25,7 @@ const ICON_NAMES = new Set(ICONS.map((i) => i.ion))
 
 const screenId = z.string().regex(SCREEN_ID, "must be kebab-case, starting with a lowercase letter")
 const paramType = z.enum(["string", "number"])
-const fieldType = z.enum(["string", "text", "number", "boolean", "date", "image", "enum", "relation"])
+const fieldType = z.enum(FIELD_TYPES)
 
 export const manifestScreenSchema = z
   .object({
@@ -50,7 +52,7 @@ export const manifestFieldSchema = z
 
 const derivedField = z.union([z.object({ count: z.string() }).strict(), z.object({ exists: z.string(), by: z.literal("owner") }).strict()])
 
-const accessRule = z.enum(["public", "signedIn", "owner", "none"])
+const accessRule = z.union([z.enum(["public", "signedIn", "owner", "none"]), z.object({ member: z.string().max(80) }).strict()])
 const accessSetting = z.union([
   z.enum(["open", "shared", "private"]),
   z.object({ read: accessRule, create: accessRule, update: accessRule, delete: accessRule }).strict(),
@@ -169,8 +171,24 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
       }
     })
   }
-  out.push(...relationIssues(m), ...notifyIssues(m))
+  out.push(...relationIssues(m), ...notifyIssues(m), ...memberIssues(m))
   return { manifest: out.length ? undefined : m, diagnostics: out }
+}
+
+const collectionShapes = (m: AppManifest) =>
+  Object.entries(m.collections).map(([name, c]) => ({ name, access: c.access, fields: Object.entries(c.fields).map(([f, d]) => ({ name: f, ...d })) }))
+
+/** Members-only rules must name a membership collection and a group every record can be traced to. */
+function memberIssues(m: AppManifest): Diagnostic[] {
+  const all = collectionShapes(m)
+  return all.flatMap((c) =>
+    (["read", "create", "update", "delete"] as const).flatMap((action) => {
+      const rule = typeof c.access === "object" ? c.access[action] : undefined
+      if (!rule || !isMemberRule(rule)) return []
+      const link = memberLink(rule, action, c.name, all)
+      return "problem" in link ? [issue(`/collections/${c.name}/access/${action}`, "member_rule", link.problem)] : []
+    })
+  )
 }
 
 /** Notify rules: recipients, conditions and texts must resolve, and a tap must open a screen with the id it expects. */
@@ -200,7 +218,6 @@ function relationIssues(m: AppManifest): Diagnostic[] {
   const names = Object.keys(collections)
   const known = names.join(", ") || "none"
   const seedIds = Object.fromEntries(names.map((n) => [n, new Set(collections[n].seed.map((r) => String(r.id)))]))
-  const edges = new Map<string, string[]>()
 
   for (const [name, c] of Object.entries(collections)) {
     for (const [fname, f] of Object.entries(c.fields)) {
@@ -211,9 +228,7 @@ function relationIssues(m: AppManifest): Diagnostic[] {
       }
       if (!f.to) out.push(issue(at, "relation_target", `A relation field needs "to": the collection it points at. Collections: ${known}.`))
       else if (!collections[f.to]) out.push(issue(at, "relation_target", `Relation "${fname}" points at "${f.to}", which is not a collection. Collections: ${known}.`))
-      else if (f.to === name) out.push(issue(at, "relation_self", `"${name}.${fname}" points at its own collection, which is not supported.`))
       else {
-        edges.set(name, [...(edges.get(name) ?? []), f.to])
         c.seed.forEach((row, i) => {
           const v = row[fname]
           if (v !== undefined && v !== null && v !== "" && !seedIds[f.to!].has(String(v)))
@@ -237,28 +252,6 @@ function relationIssues(m: AppManifest): Diagnostic[] {
     }
   }
 
-  // A relation cycle can't be created or seeded parents-first.
-  const state = new Map<string, "open" | "done">()
-  const visit = (n: string): string | null => {
-    state.set(n, "open")
-    for (const to of edges.get(n) ?? []) {
-      if (state.get(to) === "open") return `${n} -> ${to}`
-      if (!state.has(to)) {
-        const hit = visit(to)
-        if (hit) return hit
-      }
-    }
-    state.set(n, "done")
-    return null
-  }
-  for (const n of names) {
-    if (state.has(n)) continue
-    const cycle = visit(n)
-    if (cycle) {
-      out.push(issue("/collections", "relation_cycle", `Collections point at each other in a cycle (${cycle}), which is not supported. Break it by removing one of the relation fields.`))
-      break
-    }
-  }
   return out
 }
 

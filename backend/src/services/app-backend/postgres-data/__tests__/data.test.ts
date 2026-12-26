@@ -26,6 +26,15 @@ describe("toColumnValue", () => {
     expect(toColumnValue("date", null)).toBeNull()
   })
 
+  it("sends a list as a text[] literal, and a location or JSON value as JSON text, for Postgres to read as the column's type", () => {
+    expect(toColumnValue("datetime", "bad")).toBeNull()
+    expect(toColumnValue("list", ["a", 'b "c"', "d\\e"])).toBe('{"a","b \\"c\\"","d\\\\e"}')
+    expect(toColumnValue("list", "1,3")).toBe('{"1","3"}')
+    expect(toColumnValue("location", { latitude: 1, longitude: 2 })).toBe('{"lat":1,"lng":2}')
+    expect(toColumnValue("location", "somewhere")).toBeNull()
+    expect(toColumnValue("json", { a: [1] })).toBe('{"a":[1]}')
+  })
+
   it("leaves a string field's value alone", () => {
     expect(toColumnValue("string", "hello")).toBe("hello")
   })

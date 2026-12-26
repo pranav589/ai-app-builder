@@ -34,11 +34,12 @@ const show = (tone: Message["tone"]) => (text: string) => publish({ id: ++count,
 
 export const toast = { success: show("success"), error: show("error") }
 
-/** The same function, saying \`text\` once it has run. */
-export function announce<A extends unknown[]>(text: string, fn: (...args: A) => void) {
-  return (...args: A) => {
-    fn(...args)
+/** The same function, saying \`text\` once it has run, and returning what it returns (a created record). */
+export function announce<A extends unknown[], R>(text: string, fn: (...args: A) => R) {
+  return (...args: A): R => {
+    const result = fn(...args)
     toast.success(text)
+    return result
   }
 }
 

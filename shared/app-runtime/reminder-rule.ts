@@ -21,8 +21,8 @@ export function reminderRuleProblems(rule: ReminderRule, fields: Fields): string
   }
   if (!rule.time === !rule.date) out.push(`Give exactly one of "time" (a string field holding "HH:mm", repeats) and "date" (a date field, fires once).`)
   needs("time", rule.time, "string")
-  needs("days", rule.days, "string")
-  needs("date", rule.date, "date")
+  needs("days", rule.days, "string", "list")
+  needs("date", rule.date, "date", "datetime")
   needs("on", rule.on, "boolean")
   needs("skip", rule.skip, "boolean")
   if (typeof rule.minutesBefore === "string") needs("minutesBefore", rule.minutesBefore, "number")
@@ -38,12 +38,12 @@ export function inferReminderRule(fields: Fields): ReminderRule | undefined {
   const skip = ofType(fields, "boolean").find((f) => FINISHED.test(f.name))?.name
   const times = ofType(fields, "string").filter((f) => /time/i.test(f.name))
   const time = (times.find((f) => REMINDER_SWITCH.test(f.name)) ?? times[0])?.name
-  const dates = ofType(fields, "date")
+  const dates = ofType(fields, "date", "datetime")
   const date = (dates.find((f) => REMINDER_SWITCH.test(f.name)) ?? dates[0])?.name
   // A date with a separate time of day can't be told apart from a daily time with a start date, so the AI has to say.
   if (time && date) return undefined
   if (time) {
-    const days = ofType(fields, "string").find((f) => /^(week)?days$|^(reminder|repeat)(week)?days$/i.test(f.name))?.name
+    const days = ofType(fields, "string", "list").find((f) => /^(week)?days$|^(reminder|repeat)(week)?days$/i.test(f.name))?.name
     // A daily thing that is done today still wants its reminder tomorrow, so "done" doesn't stop it.
     return { time, on, ...(days ? { days } : {}) }
   }
