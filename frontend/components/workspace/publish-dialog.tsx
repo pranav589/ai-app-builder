@@ -25,6 +25,7 @@ import {
 } from "lucide-react"
 
 import type { BuildFormat, BuildPlatform, BuildRow, WebDeployRunRow, WebDeploymentRow } from "@app/shared/api-types"
+import { useExpoStatus, useProjectGithubLink } from "@/hooks/use-project-links"
 import { apiClient, getApiErrorMessage } from "@/lib/api-client"
 import { useStopWebDeploy } from "@/hooks/use-stop-web-deploy"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -44,6 +45,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { SecurityReportNote } from "./security-report-note"
+import { PushSetupNote } from "./push-setup"
 import { StoreReadinessNote, StoreSettingsPanel } from "./store-settings-panel"
 // TEMP: store submission is hidden until it is tested against the real stores.
 // import { StoreSubmitDialog } from "./store-submit-dialog"
@@ -123,6 +125,7 @@ export function PublishDialog({
   projectName,
   onOpenGithubDialog,
   onOpenExpoDialog,
+  onOpenPushSetup,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -130,6 +133,7 @@ export function PublishDialog({
   projectName: string
   onOpenGithubDialog?: () => void
   onOpenExpoDialog?: () => void
+  onOpenPushSetup: () => void
 }) {
   const [platform, setPlatform] = React.useState<BuildPlatform>("android")
   const [format, setFormat] = React.useState<BuildFormat>("apk")
@@ -162,35 +166,10 @@ export function PublishDialog({
   }, [open])
 
   // 1. Check GitHub connection & link status
-  const githubLinkQuery = useQuery({
-    queryKey: ["project-github", projectId],
-    queryFn: async () => {
-      const res = await apiClient.get<{
-        link: {
-          repoOwner: string
-          repoName: string
-          lastBranch: string
-          lastCommitSha?: string | null
-        } | null
-      }>(`/api/projects/${projectId}/github`)
-      return res.data
-    },
-    enabled: open,
-    staleTime: Infinity,
-  })
+  const githubLinkQuery = useProjectGithubLink(projectId, open, Infinity)
 
   // 2. Check Expo account connection status
-  const expoStatusQuery = useQuery({
-    queryKey: ["expo-status"],
-    queryFn: async () => {
-      const res = await apiClient.get<{ connected: boolean; username?: string | null }>(
-        "/api/expo/status"
-      )
-      return res.data
-    },
-    enabled: open,
-    staleTime: Infinity,
-  })
+  const expoStatusQuery = useExpoStatus(open, Infinity)
 
   // These four queries are never stale on their own (staleTime: Infinity), so reopening the
   // dialog doesn't refetch them. Builds and the web deploy are refreshed by the workspace's
@@ -350,6 +329,7 @@ export function PublishDialog({
             {/* Left: build form */}
             <div className="flex flex-col min-h-0 overflow-y-auto pr-1 space-y-4">
               <StoreReadinessNote projectId={projectId} onOpenStore={() => setActiveTab("store")} />
+              {platform === "android" && <PushSetupNote projectId={projectId} enabled={open} onSetUp={onOpenPushSetup} />}
               {isLinked && (
                 <div className="flex items-center gap-2 rounded-(--r-md) border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                   <GitBranch className="size-3.5 shrink-0 text-primary" />

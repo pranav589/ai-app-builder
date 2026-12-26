@@ -421,6 +421,7 @@ export function ChatPanel({
   inputRef,
   onUndo,
   undoing,
+  notice,
 }: {
   messages: ChatMessage[]
   streaming: { id: string; text: string } | null
@@ -444,6 +445,8 @@ export function ChatPanel({
   /** Takes the edit in this message back. */
   onUndo: (messageId: string) => void
   undoing: boolean
+  /** A note from the workspace below the conversation, such as the push setup prompt. */
+  notice?: React.ReactNode
 }) {
   const [value, setValue] = React.useState("")
   const scrollRef = React.useRef<HTMLDivElement>(null)
@@ -577,6 +580,8 @@ export function ChatPanel({
               </button>
             </div>
           )}
+
+          {!busy && notice}
         </div>
       </div>
 

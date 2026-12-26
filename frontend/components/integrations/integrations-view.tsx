@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Search } from "lucide-react"
 
+import type { IntegrationsView } from "@app/shared/api-types"
 import { useAuth } from "@/components/auth/auth-provider"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -85,11 +86,11 @@ export function IntegrationsView() {
   const [query, setQuery] = React.useState("")
   const [selectedId, setSelectedId] = React.useState(CATALOG[0].id)
 
-  const statusOf = (id: string) => integrations.data?.[id as keyof typeof integrations.data]
+  const statusOf = (id: string) => integrations.data?.accounts[id as keyof IntegrationsView["accounts"]]
   const needle = query.trim().toLowerCase()
   const shown = CATALOG.filter((e) => (category === "All" || e.category === category) && (!needle || `${e.name} ${e.summary}`.toLowerCase().includes(needle)))
   const selected = CATALOG.find((e) => e.id === selectedId) ?? CATALOG[0]
-  const connected = integrations.data ? Object.values(integrations.data).filter((s) => s.connected).length : null
+  const connected = integrations.data ? Object.values(integrations.data.accounts).filter((s) => s.connected).length : null
 
   return (
     <main className="relative mx-auto w-full max-w-7xl px-6 pt-10 pb-24 lg:px-10">
@@ -161,7 +162,7 @@ export function IntegrationsView() {
           </div>
 
           <div className="max-w-110 min-w-75 flex-[1_1_360px]">
-            <IntegrationDetails entry={selected} status={statusOf(selected.id)} onConnected={() => void integrations.refetch()} />
+            <IntegrationDetails entry={selected} status={statusOf(selected.id)} pushApps={integrations.data?.pushApps} onConnected={() => void integrations.refetch()} />
           </div>
         </section>
       )}

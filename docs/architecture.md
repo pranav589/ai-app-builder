@@ -632,8 +632,10 @@ In the app, `shared/manifest/push.ts` adds `<PushNotifications />` to the root l
   the Tendril app's, so testing needs no Firebase; the browser preview has none, so nothing runs there.
 - Expo Go can't receive pushes on Android, so `needsTendrilApp` is true for these apps.
 
-A published Android app sends its pushes through the creator's own Firebase project. The publish dialog's Store tab
-(`push-setup.tsx`) lists the rules in plain words and walks through it. The creator uploads google-services.json, which
+A published Android app sends its pushes through the creator's own Firebase project. The workspace's Integrations panel
+(`project-integrations.tsx`, push row: `push-setup.tsx`) lists the rules in plain words and walks through it. The chat
+(after the build that adds pushes, dismissible) and the Publish dialog's Mobile tab (Android) show a "Set up push" note
+that opens it while the app has no fitting Firebase file. The creator uploads google-services.json, which
 is checked against the app's package and stored on `project_store_settings`. Exports then carry the file and set
 `android.googleServicesFile`, which changes the native hash, so the creator is told a new build is needed. The matching
 Firebase key goes to Expo directly, so Tendril never holds it. **Send test push** (`store/test-push.ts`) finds the

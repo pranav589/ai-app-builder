@@ -68,7 +68,7 @@ export const CATALOG: CatalogEntry[] = [
     category: "Data",
     Icon: BellRing,
     summary: "Push notifications on Android, set up once for all your apps.",
-    about: "Today each app takes its own google-services.json in its Publish settings. Connecting Firebase will set that up for you.",
+    about: "For now each app that sends notifications needs its own google-services.json for Android, added from that app's Integrations panel. Connecting Firebase once will do it for you.",
     unlocks: [],
   },
   {

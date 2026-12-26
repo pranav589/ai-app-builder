@@ -13,6 +13,8 @@ import { AppRuntimeProvider } from "./app-runtime"
 import { appFileTree } from "./app-files"
 import { SCREEN_GAP, SCREEN_WIDTH } from "./dummy-data"
 import { PreviewPanel, type PreviewTab } from "./preview-panel"
+import { sendsPush, type IntegrationsFocus } from "./project-integrations"
+import { PushSetupNote } from "./push-setup"
 import { StageLayers } from "./stage-layers"
 import type { ChatMessage, ScreenNode, WorkspaceProject } from "./types"
 import { useAgent } from "./use-agent"
@@ -32,6 +34,32 @@ function useIsDesktop() {
     return () => mql.removeEventListener("change", update)
   }, [])
   return desktop
+}
+
+/** The chat's push prompt stays dismissed per project, in this browser. */
+function usePushNoteDismissal(projectId: string) {
+  const key = `tendril:push-note-dismissed:${projectId}`
+  // Starts dismissed so the prompt doesn't flash before storage is read.
+  const [dismissed, setDismissed] = React.useState(true)
+  React.useEffect(() => setDismissed(localStorage.getItem(key) === "1"), [key])
+  return {
+    dismissed,
+    dismiss: () => {
+      localStorage.setItem(key, "1")
+      setDismissed(true)
+    },
+  }
+}
+
+/** The account Integrations page links here with `?integrations=push`: open the panel there, once, and tidy the address. */
+function useOpenFromQuery(open: (focus: IntegrationsFocus) => void) {
+  React.useEffect(() => {
+    const url = new URL(window.location.href)
+    if (url.searchParams.get("integrations") !== "push") return
+    open("push")
+    url.searchParams.delete("integrations")
+    window.history.replaceState(null, "", url.toString())
+  }, [open])
 }
 
 export function WorkspaceShell({
@@ -66,6 +94,9 @@ export function WorkspaceShell({
   const [selectedId, setSelectedId] = React.useState<string | null>(null)
   const [previewPick, setPreviewPick] = React.useState<string | null>(null)
   const [editTargetId, setEditTargetId] = React.useState<string | null>(null)
+  const [integrations, setIntegrations] = React.useState<IntegrationsFocus | null>(null)
+  const pushNote = usePushNoteDismissal(project.id)
+  useOpenFromQuery(setIntegrations)
   const chatInputRef = React.useRef<HTMLTextAreaElement>(null)
   // The app runs on its connected provider once the backend is ready (live, without a reload); otherwise on-device storage.
   const ready = agent.backend?.status === "ready" && agent.backend.projectId ? agent.backend : null
@@ -320,6 +351,11 @@ export function WorkspaceShell({
       inputRef={chatInputRef}
       onUndo={agent.undoChange}
       undoing={agent.undoing}
+      notice={
+        !pushNote.dismissed && (
+          <PushSetupNote projectId={project.id} enabled={sendsPush(agent.dataModel)} onSetUp={() => setIntegrations("push")} onDismiss={pushNote.dismiss} />
+        )
+      }
     />
   )
   const canvas = (
@@ -399,6 +435,9 @@ export function WorkspaceShell({
         onTabChange={setStageTab}
         showTabs={isDesktop}
         built={agent.screens.some((s) => s.state === "ready")}
+        dataModel={agent.dataModel}
+        integrations={integrations}
+        onIntegrationsChange={setIntegrations}
       />
 
       {isDesktop ? (
