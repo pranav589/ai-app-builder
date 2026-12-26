@@ -82,7 +82,7 @@ export function formatNumber(value: number, compact = false): string {
   return \`\${Number((value / base).toFixed(1))}\${unit}\`
 }
 
-/** "1 habit", "3 habits"; pass plural for irregular words: pluralize(2, "person", "people"). */
+/** The count and the word together: pluralize(3, "habit") is "3 habits", so never write the count before it. Pass plural for irregular words: pluralize(2, "person", "people"). */
 export function pluralize(n: number, singular: string, plural = singular + "s"): string {
   return \`\${formatNumber(n)} \${n === 1 ? singular : plural}\`
 }

@@ -214,12 +214,12 @@ export function ParallaxScroll({ header, headerHeight = 300, title, children, ..
   // and the overscroll glow are off and this behaves the same on both. It
   // decides on a drag's first 8pt: at the top and moving down it takes over
   // (rubber-banding the pull, then springing back); otherwise it steps aside
-  // and the scroll view scrolls as usual. pan-y keeps touch scrolling native
-  // on the web, where a drag with a mouse still stretches it.
+  // and the scroll view scrolls as usual. pan-y (a detector prop in
+  // gesture-handler 3) keeps touch scrolling native on the web, where a drag
+  // with a mouse still stretches it.
   const pan = usePanGesture({
     manualActivation: true,
     enabled: !m.reduced,
-    touchAction: "pan-y",
     onTouchesDown: (e) => {
       startY.set(e.allTouches[0].absoluteY)
       decided.set(false)
@@ -251,7 +251,7 @@ export function ParallaxScroll({ header, headerHeight = 300, title, children, ..
   return (
     <ParallaxHeaderContext.Provider value={headerContext}>
     <View {...rest} style={{ flex: 1, backgroundColor: t.colors.background }}>
-      <GestureDetector gesture={pan}>
+      <GestureDetector gesture={pan} touchAction="pan-y">
         <Animated.ScrollView onScroll={onScroll} scrollEventThrottle={16} bounces={false} overScrollMode="never" contentContainerStyle={{ minHeight: minContent, paddingBottom: insets.bottom + t.spacing.xl }}>
           <Animated.View style={[{ height: h }, headerAnim]}>{header}</Animated.View>
           <Animated.View style={[{ flexGrow: 1 }, bodyAnim]}>

@@ -5,11 +5,12 @@ import { FONT_PAIRING_IDS, FONT_PAIRINGS, fontPairingName } from "@app/shared/ap
 import type { AppPlan } from "@app/shared/agent/types"
 import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
 import { THEME_COLOR_KEYS, THEME_TOKEN_DOCS, type AppTheme } from "@app/shared/app-runtime/theme"
-import { ALLOWED_PACKAGES, screenHref, screenPath } from "@app/shared/app-project/project"
+import { ALLOWED_PACKAGES, screenHref } from "@app/shared/app-project/project"
+import { planPlacement, screenFile } from "@app/shared/manifest/routes"
 import { PLATFORM_API_DOCS } from "@/lib/app-project/templates"
 import { ANIMATION_PROPS_REFERENCE, FORMAT_REFERENCE, KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE, NOTIFICATIONS_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
 import { animationCatalogDoc } from "@app/shared/animation/catalog"
-import { ICON_VOCABULARY, MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
+import { MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { IMAGE_LIBRARY_CATEGORIES } from "@app/shared/image-library/categories"
 import { screenRecord, singularName } from "@app/shared/manifest/screen-record"
 import { MAX_SCREENS } from "./protocol"
@@ -76,6 +77,7 @@ Whenever you propose a plan or change it in any way, after your prose, call prop
     "elevation": ${ELEVATION_LEVELS.map((e) => `"${e}"`).join(" | ")}
   },
   "navigation": "How the app is structured, e.g. 'Onboarding flow, then a bottom tab bar with Home, Insights and Profile; Habit detail opens from Home.'",
+  "drawer": false,
   "screens": [
     {
       "id": "kebab-case-id",
@@ -85,7 +87,9 @@ Whenever you propose a plan or change it in any way, after your prose, call prop
       "navigatesTo": ["ids of screens reachable from here"],
       "presentation": "tab" | "stack" | "modal",
       "icon": "tab screens only, one of: ${MANIFEST_ICON_NAMES}",
-      "layout": ${LAYOUT_ARCHETYPE_IDS.map((l) => `"${l}"`).join(" | ")}
+      "layout": ${LAYOUT_ARCHETYPE_IDS.map((l) => `"${l}"`).join(" | ")},
+      "within": ["stack screens only, optional: the ids of the tab screens it opens from, each keeping it in its own stack"],
+      "group": "stack screens only, optional: e.g. \"auth\" for the way in"
     }
   ],
   "flows": [
@@ -127,6 +131,9 @@ Planning rules:
 - Order screens in the order a new user meets them; this is also the build order.
 - Use mobile-native patterns: bottom tab bar for 3-5 top-level sections, stacks for detail views, sheets for quick create/edit.
 - presentation: "tab" for each top-level section in the bottom tab bar (either 0 or 3-5 tab screens), "stack" for screens pushed on top (details, onboarding, sign-in, settings sub-pages), "modal" for create/edit flows that slide up as a sheet.
+- drawer: false keeps the tab screens in a bottom tab bar. Set true only when the app has 6-8 top-level sections, or the person asks for a side menu; the tab screens (2-8) then become the drawer's items, under a header with the menu button and the screen's title.
+- within: a stack screen opened from tabs (a recipe from Browse, a conversation from Inbox) lists every tab it is opened from, so it opens inside the tab it came from with the tab bar still under it, and each tab keeps its own back stack (["browse", "saved"] when both open the recipe). Leave it out for one that should take the whole screen (a checkout, a full-screen player or camera), and in apps without tabs.
+- group: the way into the app (welcome, sign-in, sign-up, onboarding steps) gets "group": "auth" (or "onboarding"), keeping it in a stack of its own apart from the app. Leave it out everywhere else.
 - icon: every tab screen gets its own icon that says what the section is (Profile is a person, Budgets a pie chart, a library a book); never the same icon twice, and "home-outline" only for a real home screen.
 - Colors must have good contrast (text on background, white text on primary). Choose a palette that fits the product's mood instead of defaulting to blue.
 - Keep screen ids stable across revisions: when a screen is unchanged or only edited, keep its id; give new screens new ids.
@@ -380,7 +387,7 @@ ${FORMAT_REFERENCE}
 - Money: one ISO currency code for the whole app, the one its seed data and plan imply ("INR" for an app priced in rupees, else "USD"), passed to every formatMoney call. A PriceTag takes the plain number with prefix set to the currency's symbol.
 - "One per day" data (check-ins, daily logs, streaks) is keyed by dayKey(); compare days with sameDay() and count them with daysBetween(), never by subtracting timestamps.`
 
-export const SHELL_INSTRUCTIONS = `You are a principal React Native engineer and product designer. You set up the app shell of an Expo Router app before its screens are written: the navigation layouts and the app's own small design system of reusable components. Screens written next will import your components, so they define the look and quality of the whole app.
+export const SHELL_INSTRUCTIONS = `You are a principal React Native engineer and product designer. You set up the app shell of an Expo Router app before its screens are written: the app's own small design system of reusable components (the navigation layouts are generated by the platform). Screens written next will import your components, so they define the look and quality of the whole app.
 
 ${TECH_RULES}
 
@@ -398,26 +405,15 @@ ${MOTION_PROPS_REFERENCE}
 
 OUTPUT
 Call write_file once per file, no prose. What to write:
-1. app/_layout.tsx: the root layout. Wrap everything in ThemeProvider (from "@/theme") and SafeAreaProvider, render <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.colors.background } }}> (t from useTheme(), called in a small component inside ThemeProvider that also wraps the Stack in <GestureHandlerRootView style={{ flex: 1, backgroundColor: t.colors.background }}>; without the background a screen sliding in flashes white) and list a <Stack.Screen name="<screen-id>" options={{ presentation: "modal" }} /> for every modal screen. Do not render screens yourself.
-2. app/(tabs)/_layout.tsx ONLY if the app has tab screens: the platform tab bar with native tabs (Liquid Glass on iOS, Material on Android):
-   import { NativeTabs } from "expo-router/native-tabs"
-   <NativeTabs tintColor={t.colors.primary} backgroundColor={t.colors.surface} indicatorColor={t.colors.primarySoft} iconColor={{ default: t.colors.textMuted, selected: t.colors.primary }} labelStyle={{ default: { color: t.colors.textMuted }, selected: { color: t.colors.primary } }}>
-     <NativeTabs.Trigger name="<screen-id>">
-       <NativeTabs.Trigger.Label>Title</NativeTabs.Trigger.Label>
-       <NativeTabs.Trigger.Icon sf={{ default: "house", selected: "house.fill" }} md="home" />
-     </NativeTabs.Trigger>
-   </NativeTabs>
-   One Trigger per tab screen, in plan order. Choose icons ONLY from this list of "sf (sf selected) / md" names: ${ICON_VOCABULARY}.
-3. components/*.tsx: only components that earn their place — something at least two screens will reuse, or a bespoke primitive "@/kit" (above) has no equivalent for (e.g. a branded TopBar, a domain-specific card). A screen that's well served by Screen, Button, Card, ListItem, TextField, Toggle, EmptyState, Stat, Badge and the rest of "@/kit" needs no new component at all. A persistent bar several tab screens show (a mini player) is one of these shared components, written to be passed to Screen's dock prop. For a small, simple app this can be 0-3 files; for a larger one with real shared patterns (a custom TopBar, a grouped-list row style, a domain card), up to around 6-8. Each file has named exports, typed props, and styles from createStyles. Keep each file focused and compact. Build tappable components on PressableScale and moving ones on the "@/motion" primitives (a SegmentedControl can wrap SegmentedTabs) so every screen inherits the motion.
-Don't write screens, app/index.tsx, theme or backend files: they exist already.`
+components/*.tsx: only components that earn their place — something at least two screens will reuse, or a bespoke primitive "@/kit" (above) has no equivalent for (e.g. a branded TopBar, a domain-specific card). A screen that's well served by Screen, Button, Card, ListItem, TextField, Toggle, EmptyState, Stat, Badge and the rest of "@/kit" needs no new component at all. A persistent bar several tab screens show (a mini player) is one of these shared components, written to be passed to Screen's dock prop. For a small, simple app this can be 0-3 files; for a larger one with real shared patterns (a custom TopBar, a grouped-list row style, a domain card), up to around 6-8. Each file has named exports, typed props, and styles from createStyles. Keep each file focused and compact. Build tappable components on PressableScale and moving ones on the "@/motion" primitives (a SegmentedControl can wrap SegmentedTabs) so every screen inherits the motion.
+Don't write screens, layouts (app/**/_layout.tsx), app/index.tsx, theme or backend files: they exist already or are generated.`
 
 /** The npm packages the app added (AppDoc.packages), for every prompt that writes code. */
 export const packagesBlock = (packages: Record<string, string> = {}) =>
   Object.keys(packages).length ? `\nAlso installed in this app, import them directly: ${Object.keys(packages).join(", ")}.\n` : ""
 
 export function shellPrompt(plan: AppPlan, theme: AppTheme, designDoc?: string | null, packages?: Record<string, string>) {
-  const tabs = plan.screens.filter((s) => s.presentation === "tab")
-  const modals = plan.screens.filter((s) => s.presentation === "modal")
+  const placement = planPlacement(plan)
   return `App: ${plan.appName}
 ${plan.summary}
 Target users: ${plan.targetUsers}
@@ -428,33 +424,10 @@ Current theme (use tokens, never these values): ${theme.mode} mode, primary ${th
 ${designDocBlock(designDoc)}
 
 Screens and their files:
-${plan.screens.map((s) => `- ${s.id} (${s.presentation}${s.layout ? `, ${s.layout}` : ""}) -> ${screenPath(s)}: ${s.name}. ${s.purpose}`).join("\n")}
+${plan.screens.map((s) => `- ${s.id} (${s.presentation}${s.layout ? `, ${s.layout}` : ""}) -> ${screenFile(placement, s.id)}: ${s.name}. ${s.purpose}`).join("\n")}
 
-Tab screens (in order): ${tabs.map((s) => s.id).join(", ") || "none, so do NOT write app/(tabs)/_layout.tsx"}
-Modal screens: ${modals.map((s) => s.id).join(", ") || "none"}
 ${packagesBlock(packages)}
-Write the app shell files now.`
-}
-
-/**
- * The navigation changed but the design didn't: the shared components stay
- * exactly as they are (the built screens use them), and only the layouts
- * are rewritten for the new tab/modal structure.
- */
-export function layoutsPrompt(plan: AppPlan, theme: AppTheme, layouts: Record<string, string>, components: Record<string, string>, designDoc?: string | null) {
-  const hasTabs = plan.screens.some((s) => s.presentation === "tab")
-  const exportsOf = (code: string) => [...code.matchAll(/export\s+(?:default\s+)?(?:function|const|class)\s+(\w+)/g)].map((m) => m[1])
-  const current = Object.entries(layouts)
-    .map(([path, code]) => `<current path="${path}">\n${code.trim()}\n</current>`)
-    .join("\n")
-  return `${shellPrompt(plan, theme, designDoc).replace(/\n*Write the app shell files now\.$/, "")}
-
-The app's shared components already exist and stay exactly as they are (the built screens use them); do not write any components:
-${Object.entries(components).map(([path, code]) => `- ${path}: ${exportsOf(code).join(", ") || "(no named exports)"}`).join("\n") || "(none)"}
-
-Only the navigation structure changed.${current ? ` The current layouts are below: keep their look and code style, and change only what the new tab and modal lists need.\n${current}` : ""}
-
-Write ONLY ${hasTabs ? "app/_layout.tsx and app/(tabs)/_layout.tsx" : "app/_layout.tsx"} now.`
+Write the shared components now.`
 }
 
 /**

@@ -16,11 +16,19 @@ export type AppExpectations = {
   sharedData?: boolean
   /** Some collection is readable only by the members of a group (a members-only access rule). */
   membersOnly?: boolean
+  /** A detail screen opens inside the tab it belongs to, so the tab bar stays under it (manifest "within"). */
+  tabStack?: boolean
 }
 
 export type AppPrompt = { id: string; family: string; prompt: string; expects: AppExpectations }
 
 export const APP_PROMPTS: AppPrompt[] = [
+  {
+    id: "recipe-tabs",
+    family: "navigation",
+    prompt: "A small recipe app with exactly three screens: a Browse tab of recipes with photos, a Saved tab with the recipes I saved, and a recipe screen I open from Browse that shows the ingredients and steps and lets me save it. Keep the tab bar visible on the recipe screen.",
+    expects: { minCollections: 1, minScreens: 3, tabStack: true },
+  },
   {
     id: "social-feed",
     family: "social",

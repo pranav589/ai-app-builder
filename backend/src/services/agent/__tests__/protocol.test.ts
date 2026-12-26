@@ -233,3 +233,60 @@ describe("normalizePlan input", () => {
     expect(describeUnparsed(JSON.stringify({ appName: 1 }))).toContain("parses, but not as a plan")
   })
 })
+
+describe("normalizePlan navigation", () => {
+  const screens = [
+    { name: "Browse", presentation: "tab" },
+    { name: "Saved", presentation: "tab" },
+    { name: "Recipe", presentation: "stack", within: "Browse" },
+    { name: "Sign in", presentation: "stack", group: "Auth" },
+    { name: "Add recipe", presentation: "modal", within: "browse" },
+    { name: "Cart", presentation: "stack", within: "recipe" },
+    { name: "Welcome", presentation: "stack", group: "tabs" },
+  ]
+
+  it("keeps a placement the manifest accepts, resolved to screen ids, and drops the rest", () => {
+    const plan = normalizePlan({ appName: "Recipes", screens })!
+    const byId = Object.fromEntries(plan.screens.map((s) => [s.id, s]))
+    expect(byId.recipe.within).toEqual(["browse"])
+    expect(byId["sign-in"].group).toBe("auth")
+    expect(byId["add-recipe"].within).toBeUndefined()
+    expect(byId.cart.within).toBeUndefined()
+    expect(byId.welcome.group).toBeUndefined()
+  })
+
+  it("puts a screen in the stack of every tab that opens it, in tab order, even one the planner left out", () => {
+    const plan = normalizePlan({
+      appName: "Recipes",
+      screens: [
+        { name: "Browse", presentation: "tab", navigatesTo: ["Recipe"] },
+        { name: "Saved", presentation: "tab", navigatesTo: ["recipe"] },
+        { name: "Recipe", presentation: "stack", within: ["saved"] },
+        { name: "Cook", presentation: "stack" },
+      ],
+    })!
+    expect(plan.screens.find((s) => s.id === "recipe")?.within).toEqual(["browse", "saved"])
+    expect(plan.screens.find((s) => s.id === "cook")?.within).toBeUndefined()
+  })
+
+  it("uses a drawer only with 2-8 tabs", () => {
+    expect(normalizePlan({ appName: "Recipes", drawer: true, screens })?.drawer).toBe(true)
+    expect(normalizePlan({ appName: "Recipes", drawer: true, screens: [{ name: "Browse", presentation: "tab" }] })?.drawer).toBeUndefined()
+    expect(normalizePlan({ appName: "Recipes", drawer: false, screens })).not.toHaveProperty("drawer")
+  })
+})
+
+describe("screenBuildHash and navigation", () => {
+  const plan = normalizePlan({ appName: "Recipes", screens: [{ name: "Browse", presentation: "tab" }, { name: "Saved", presentation: "tab" }, { name: "Recipe", presentation: "stack" }] })!
+  const recipe = plan.screens[2]
+
+  it("doesn't rebuild a screen that only moved into a tab's stack", () => {
+    expect(screenBuildHash(plan, { ...recipe, within: ["browse"] })).toBe(screenBuildHash(plan, recipe))
+  })
+
+  it("rebuilds the main screens, and only those, when the tabs become a drawer", () => {
+    const drawer = { ...plan, drawer: true }
+    expect(screenBuildHash(drawer, plan.screens[0])).not.toBe(screenBuildHash(plan, plan.screens[0]))
+    expect(screenBuildHash(drawer, recipe)).toBe(screenBuildHash(plan, recipe))
+  })
+})

@@ -217,7 +217,7 @@ flowchart TD
 | `lib/verify/prompts.ts` | The coder and repair prompts |
 | `lib/verify/protocol.ts` | Fallback parser for a tagged reply that has no tool call. The normal path is `lib/verify/tools.ts` (`toolCallsToChangeSet`) |
 | `lib/verify/workspace.ts` | `applyChangeSet` — actually applies a `ChangeSet` to an in-memory `Workspace`; converts to/from the DB's `AppDoc` shape |
-| `shared/verify/ownership.ts` | `isAppOwned` / `isPlatformOwned` — decides which files the AI is even allowed to touch. `kit/style.ts` is carved out of the locked `kit/` folder as app-owned; `changesEveryScreen` marks it so a change re-checks every screen |
+| `shared/verify/ownership.ts` | `isAppOwned` / `isPlatformOwned` — decides which files the AI is even allowed to touch. `kit/style.ts` is carved out of the locked `kit/` folder as app-owned; `changesEveryScreen` marks it so a change re-checks every screen. `isCompilerOwned` covers every `_layout.tsx` up to two route groups deep, since the compiler writes the nested ones |
 | `lib/verify/pipeline.ts` | `verifyChange` / `verifyWorkspace` — runs the gates below *in order*, cheapest first, serialized by a lock (the render gate needs exclusive use of a shared DOM). Takes an optional `extraGates` list appended after the fixed four; only the backend-conversion run passes one (`uiFreezeGate`) |
 | `lib/verify/gates/render-core.ts` (`outlineInWindow`), `render.ts` (`describeScreenLayout`), `lib/verify/context.ts` (`kitPartsBehind`) | The editor's eyes: a text outline of what a screen shows (spacing, size, owning file:line) and the kit component source behind it, put in the edit prompt; `agent/verified-edit.ts` re-checks it after the change and retries once if nothing visible changed |
 | `lib/verify/gates/parse.ts` | Gate 1: is the code syntactically valid / in the expected file shape |
@@ -278,9 +278,10 @@ flowchart TD
 | File | Role |
 |---|---|
 | `shared/manifest/schema.ts` | Zod schema for `AppManifest` — screens, navigation, collections, with ownership awareness |
-| `shared/manifest/migrate.ts` | `fromLegacy` / `ensureManifest` / `syncManifest` — builds/refreshes a manifest from the older `AppPlan` + `AppDoc` shape; a rebuild's new data model replaces the manifest's collections, and `ensureManifest` repairs a manifest missing some |
+| `shared/manifest/migrate.ts` | `fromLegacy` / `ensureManifest` / `syncManifest` / `upgradeManifest` — builds/refreshes a manifest from the older `AppPlan` + `AppDoc` shape (version 2; a stored version 1 manifest is upgraded by its number alone); a rebuild's new data model replaces the manifest's collections, and `ensureManifest` repairs a manifest missing some |
 | `shared/manifest/screen-record.ts` | `screenRecord`: which record a screen is opened with (a list of a post's comments takes the post's id), shared by `routeContracts` (what screens are written against) and the manifest's screen `collection` (what edits read) |
-| `shared/manifest/compile.ts` | `compileManifest` — deterministically **generates** `app/_layout.tsx`, the tabs layout, `app/index.tsx`, `lib/nav.ts`, `data/types.ts` from the manifest. In an app with sign-in, `app/index.tsx` sends a signed-out person to sign-in and a signed-in one into the app; the workspace preview launches there (`homeScreenId` reads the home screen back for the canvas highlight). This output is never AI-written. |
+| `shared/manifest/routes.ts` | `screenFile`: where a manifest screen's file sits (main destinations in `app/(tabs)/` or `app/(drawer)/`, a tab's own stack in `app/(tabs)/(<tab>)/`, a group in `app/(<group>)/`). Every folder is a route group, so URLs stay `/<id>` |
+| `shared/manifest/compile.ts` | `compileManifest` — deterministically **generates** `app/_layout.tsx`, the tabs or drawer layout, the nested stack layouts (a tab's own stack, a group's), `app/index.tsx`, `lib/nav.ts`, `data/types.ts` from the manifest. In an app with sign-in, `app/index.tsx` sends a signed-out person to sign-in and a signed-in one into the app; the workspace preview launches there (`homeScreenId` reads the home screen back for the canvas highlight). This output is never AI-written. |
 | `lib/app-project/kit.ts` | `@/kit` — the typed component library the AI is steered toward: `Screen`, `ListScreen`, `SearchField`, `Stack`, `Text`, `Button`, `Card`, etc. |
 | `lib/app-project/motion.ts` | `@/motion` — the motion kit (`Reveal`, `Stagger`, `PressableScale`, `AnimatedNumber`, `Skeleton`, `ParallaxScroll`, `SwipeRow`, `Sheet`, `SegmentedTabs`, `useMotion`) and the per-project `motion/level.ts` file |
 | `lib/app-project/animation.ts` | `@/animation` — `Animation` (a named Lottie illustration with an icon fallback and a still frame for reduce-motion), `weatherAnimation` and `AnimationCredits` (the CC BY 4.0 attribution line); its source is generated from `shared/animation/catalog.ts` |
@@ -376,12 +377,18 @@ flowchart TD
 | `shared/preview/protocol.ts` | The host↔iframe `postMessage` protocol: module/theme/data pushes, element selection, edit requests, RPC |
 | `shared/preview/element-names.ts` | Human-readable naming for selected elements |
 | `preview-runtime/bridge.ts` | Frame-side message handling + small reactive stores |
-| `preview-runtime/router.tsx` | Expo-Router-like file-based router shim (the largest file in the runtime) |
+| `preview-runtime/router/root.tsx` | `RouterRoot`: mounts expo-router's `ExpoRoot` over the compiled files; the host's `reset` remounts it at a route, and a rebuilt route tree (a file added or removed) reopens where the person was |
+| `preview-runtime/router/context.tsx` | The `require.context` expo-router reads: one stable wrapper per `app/` file, plus a default root layout and `+not-found` when the app has none. Keeps its identity while the set of files is the same |
+| `preview-runtime/router/screens.tsx` | `liveRoute` (loads a route file's current code inside an `ErrorBoundary`; a screen's content carries `testID="pv-screen-body"` for the render, responsive and flow checks), the error card (`pv-error-message`), and `NotFound` ("Building X" for a planned screen) |
+| `preview-runtime/router/root-frame.tsx` | Inside expo-router, around the root layout: the drawn phone's safe area (expo-router's web build sets zero), navigation colours from the app's theme, the `route` message to the host, and the saved navigation state a rebuilt tree is reset to |
+| `preview-runtime/router/stack.tsx` | The app's `Stack` drawn by expo-router's JS stack with the shown phone's push and modal transitions (native-stack options translated: `contentStyle`, `presentation`, `animation`) |
+| `preview-runtime/router/tabs.tsx` | `Tabs` with the phone's insets, and `NativeTabs` as expo-router tabs with the iOS floating glass bar or the Material 3 bar; a trigger is what makes a route a tab, and only a trigger whose route file exists is declared (a tab still building would make expo-router warn) |
+| `preview-runtime/router/exports.ts` | What app code gets for `expo-router`, `expo-router/native-tabs` and `expo-router/drawer`: expo-router with the preview's `Stack`, `Tabs`, `NativeTabs` and `SplashScreen`, and the real (CSS-animated on the web) `Drawer` |
 | `preview-runtime/modules.ts` | Dynamic module resolution + a dev JSX factory that stamps every element with `data-eid="file:line:Tag"` so it can be targeted by the inspector/codemod. `zustand`, `axios` and `@tanstack/react-query` are real packages here (not stand-ins); `@/lib/api` (once connected) redirects to `shims/api.ts`, the same way `@/lib/backend` redirects to `shims/backend.ts` for a legacy app |
 | `preview-runtime/shims/api.ts` | `@/lib/api` in the preview: `api.get/post/patch/put/delete` send an `"http"` RPC to the host instead of a real HTTP call, answered the same way every other data call is (`app-runtime.tsx` `handleRpc`'s `"http"` case). `GET /auth/me` in a canvas (`static`) frame answers the data model's sample user when nobody is signed in, so protected screens render instead of redirecting to sign-in; the phone preview (`interactive`) answers `null` like the real app |
 | `preview-runtime/inspect.ts` | Hover/select/tap highlighting, optimistic local preview of an edit before it's committed |
 | `preview-runtime/shims/*.ts` | React Native / Expo API stand-ins (native, ui, theme, backend) that run inside the sandboxed iframe |
-| `scripts/build-preview.mjs` | esbuild-bundles all of `preview-runtime/` into the single `public/preview/runtime.js` every iframe loads (runs automatically before `dev`/`build`) |
+| `scripts/build-preview.mjs` | esbuild-bundles all of `preview-runtime/` into the single `public/preview/runtime.js` every iframe loads (runs automatically before `dev`/`build`). For expo-router it swaps in a no-op history adapter (the frame can't write browser history), aliases `react-native-safe-area-context` to the preview's safe-area shim, and defines `process.env` at build time. `expo-router` is a frontend dev dependency for this bundle only |
 | `components/workspace/element-editor.tsx` | The inline-edit side panel (replaced the older `element-inspector.tsx`) for editing a selected element's properties. Changes show in the screen live; `workspace-shell.tsx` queues them (one merged edit per element) and calls `POST /canvas-edit` only when Edit Mode is closed with **Done** (or before a chat/AI message, so the AI sees them) |
 | `lib/verify/codemod.ts` | `applyElementEdit` / `parseEid` — turns a tap-to-edit change into an **AST-level text/style rewrite**, with **no AI model call**, then still runs it through the standard verify gates |
 
@@ -578,7 +585,7 @@ version. After that the app talks only to the creator's project.
 | `app-backend/app-backend.ts` | The `app_backends` row and the app doc's `backend` field |
 | `agent/backend-conversion.ts` | `convertBackend(run, projectId, previousBackend)` |
 | `verify/conversion-prompts.ts`, `conversion-coder.ts`, `gates/ui-freeze.ts` | The AI rewrite and its extra gate |
-| `app-project/data-layer.ts`, `auth-layer.ts` | Writes the data hooks and the account hook, local or through an `AppClient` |
+| `app-project/data-layer.ts`, `auth-layer.ts` | Writes the data hooks and the account hook, local or through an `AppClient`. Each change is a numbered version (`HookVersion`, now 5: the local store's create type-checks for a collection with photos, which a create leaves out) and an app's untouched hooks and stores move to the current one on its next edit or build (`upgradedHooks`) |
 | `shared/app-runtime/access.ts` | Access rules: presets, parsing, and members-only rules (`{ "member": "memberships.group" }`): `memberLink` resolves which membership collection and which field tie a record to its group (or says why it can't, for the manifest validator), `groupField` names the field that can't change, `settleMemberRules` makes an unresolvable rule owner-only. Enforced in `supabase/schema-sql.ts` (policies calling a `security definer` membership function) and `app-backend/app-ops.ts` (a `within` scope). Local mode doesn't apply it, as with owner rules |
 
 **Apps connected earlier** still call `/api/app-runtime/...` until moved. That path is `app-project/rest-client.ts`,
@@ -1406,7 +1413,8 @@ A fixed rule list, in order:
 4. **Forbidden APIs** — `fetch(` is allowed only inside `hooks/` (public APIs are called from
    a hook of the app, so screens stay on the data-layer boundary); `XMLHttpRequest`/
    `WebSocket` and `eval(`/`new Function(` are blocked everywhere (checked with comments
-   stripped first).
+   stripped first). So is a count written before `pluralize` of the same value
+   (`pluralize_count`): `pluralize` already includes the number, and an app showed "4 4 recipes".
 5. **Reanimated dependency arrays** — `useAnimatedStyle`, `useDerivedValue`,
    `useAnimatedProps` and `useAnimatedReaction` must end with a dependency array
    (`reanimated_deps`). On device the worklets Babel plugin finds the shared values a
@@ -1691,7 +1699,7 @@ the same way every time.
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "app": { "name": "Recipe Box", "slug": "recipe-box" },
   "screens": {
     "home": { "title": "Recipes", "presentation": "tab", "icon": "restaurant-outline", "collection": "recipes" },
@@ -1721,6 +1729,7 @@ the same way every time.
 A few deliberate design choices worth calling out:
 - Every object is `.strict()` — an unknown field is a validation error, not silently ignored.
 - `presentation: "stack"` screens (like `recipe-detail`) are correctly **not** listed in `navigation.tabs` — they're pushed onto the stack from another screen, not a tab destination.
+- Navigation can nest (version 2): `"within": ["home"]` on a stack screen pushes it inside the Home tab's own stack, so the tab bar stays under it (with several tabs listed, it opens in the stack of whichever tab it was opened from: an array group like `app/(tabs)/(home,saved)/<id>.tsx`, and each such tab gets a stack layout anchored on itself); `"group": "auth"` puts it in a route group with its own stack; `"drawer": true` in `navigation` shows the main destinations in a side drawer instead of a tab bar. URLs don't change: every screen stays `/<id>`.
 - `validateManifest()` checks *cross-references* too, not just shapes: every tab screen must actually be in `navigation.tabs` and vice versa, every `icon` must exist in the app's known icon set, every `collection` reference must point at a real collection. These come back as the same `Diagnostic` shape the verify gates use (gate name `"manifest"`), so a broken manifest is caught the same way a broken screen is.
 - `shared/manifest/migrate.ts`'s `fromLegacy` is what turns a looser, prose-friendly `AppPlan` (see E3 below) into this strict shape — the plan is what the AI reasons in; the manifest is what the compiler trusts.
 
@@ -1908,13 +1917,25 @@ The planner streams its reply and makes one `propose_plan` tool call (D2); the c
   "screens": [
     { "id": "home", "name": "Recipes", "purpose": "Browse all saved recipes", "keyElements": ["Recipe list", "Add button"], "navigatesTo": ["recipe-detail"], "presentation": "tab", "layout": "hero-feed" },
     { "id": "profile", "name": "Profile", "purpose": "Show the signed-in user", "keyElements": ["Avatar", "Name", "Sign out"], "navigatesTo": [], "presentation": "tab", "layout": "profile" },
-    { "id": "recipe-detail", "name": "Recipe Detail", "purpose": "Show one recipe's full info", "keyElements": ["Title", "Cook time", "Photo"], "navigatesTo": [], "presentation": "stack", "layout": "detail" }
+    { "id": "recipe-detail", "name": "Recipe Detail", "purpose": "Show one recipe's full info", "keyElements": ["Title", "Cook time", "Photo"], "navigatesTo": [], "presentation": "stack", "layout": "detail", "within": ["home"] }
   ]
 }
 ```
 This is shown to the user in the chat panel as the plan to approve — note this is
 still a loose, prose-friendly shape (free-text `design.style`, `navigation`), not
 the strict manifest yet.
+
+The plan also decides where screens sit: `"within": ["home"]` opens Recipe Detail inside the
+Recipes tab (the tab bar stays under it; `normalizePlan` adds any other tab that opens it
+straight from its own screen, so opening it there never jumps tabs), `"group": "auth"` keeps the way in in a stack of
+its own, and `"drawer": true` turns the tabs into a side drawer's items. `normalizePlan`
+(`agent/protocol.ts`) drops a placement the manifest wouldn't accept, and `syncManifest`
+copies them into the manifest on every build, so they are the plan's to change (the edit
+coder is told to leave them). Moving a screen doesn't rebuild it (`screenBuildHash` leaves
+the placement out); turning tabs into a drawer rebuilds the main screens, which then leave
+their big title to the drawer's header. The drawer's header and item labels take the app's font only
+once `useFontsReady` says it has loaded: Android keeps a title's first measured width, so a
+title drawn first in the system font was cut off when the wider font arrived.
 
 `design.signature`, `design.imagery`, `design.elevation` and each screen's `layout`
 archetype (vocabulary in `shared/agent/design.ts`) are the app's art direction. They are
@@ -1938,7 +1959,7 @@ holds `DEFAULT_DESIGN_MD` (layout, type, imagery, rhythm, surfaces, color, motio
 their `projects.design_doc` text as the only authority on look and feel. Rules that keep an
 app correct (touch targets, states, kit usage) stay in `CRAFT_RULES`, so a custom document
 replaces the default safely. The block rides in the per-call prompts, not the cached
-instructions: `shellPrompt`/`layoutsPrompt`, `verifiedNewScreenPrompt` and `verifiedEditPrompt`
+instructions: `shellPrompt`, `verifiedNewScreenPrompt` and `verifiedEditPrompt`
 always include it; the planner (`history-to-input.ts`) and the theme/data `foundationPrompt`
 include it only for a custom document, so the plan's `design` is derived from it. The doc is
 set at project creation (`designDoc` file on `POST /api/projects`, the prompt box's Design

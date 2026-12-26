@@ -87,12 +87,15 @@ function messages(c: DataCollection): NonNullable<HookShape["messages"]> {
 // carry none, so "liked by me" and toggle mean the same as they do once connected.
 const mine = (x: string) => `${x}.ownerId === ${JSON.stringify(LOCAL_OWNER)}`
 
-function storeSource(c: DataCollection, appSlug: string, returning: boolean): string {
+function storeSource(c: DataCollection, appSlug: string, version: HookVersion): string {
   const n = names(c)
   const created = `{ ...values, id: \`\${Date.now().toString(36)}\${Math.random().toString(36).slice(2, 8)}\`, ownerId: ${JSON.stringify(LOCAL_OWNER)}, createdAt: new Date().toISOString() }`
-  const add = returning
+  // A create leaves its photos out (data/types.ts: they come later, from the seed images or an upload), so until then
+  // the new record is short of what its type says, as it is on a server.
+  const item = version >= 5 ? `const item = ${created} as ${n.type}` : `const item: ${n.type} = ${created}`
+  const add = version >= 3
     ? `add: (values) => {
-        const item: ${n.type} = ${created}
+        ${item}
         set((s) => ({ items: [item, ...s.items] }))
         return item
       },`
@@ -106,7 +109,7 @@ import type { ${n.type}, ${n.input}, ${n.patch} } from "@/data/types"
 
 type State = {
   items: ${n.type}[]
-  add: (values: ${n.input}) => ${returning ? n.type : "void"}
+  add: (values: ${n.input}) => ${version >= 3 ? n.type : "void"}
   update: (id: string, patch: ${n.patch}) => void
   remove: (id: string) => void
 }
@@ -248,18 +251,19 @@ const units = (data: DataModel) => [
 /**
  * Each change to what the hooks offer screens is a new version, and the earlier ones are kept so an app's untouched
  * hooks are still recognised (upgradedHooks, swapDataLayer). 1: before apps showed messages. 2: messages after every
- * write. 3: create() resolves to the new record. 4: locally, create() fails (undefined) when it points at a record that doesn't exist.
+ * write. 3: create() resolves to the new record. 4: locally, create() fails (undefined) when it points at a record that doesn't exist. 5: the local store's create
+ * type-checks for a collection with photos (the hook is as in 4).
  */
-export type HookVersion = 1 | 2 | 3 | 4
-const HOOK_VERSION: HookVersion = 4
-const EARLIER_VERSIONS: HookVersion[] = [1, 2, 3]
+export type HookVersion = 1 | 2 | 3 | 4 | 5
+const HOOK_VERSION: HookVersion = 5
+const EARLIER_VERSIONS: HookVersion[] = [1, 2, 3, 4]
 
 /** The hook files (and, locally, the stores behind them) for every collection. `appSlug` namespaces the stored data per app, like the stored session. */
 export function dataLayerFiles(data: DataModel, mode: DataLayerMode, appSlug: string, version: HookVersion = HOOK_VERSION): FileMap {
   const out: FileMap = {}
   for (const c of data.collections) {
     out[hookPath(c)] = mode === "local" ? localHook(c, data, version) : mode.collectionHook(hookShape(c, data, version))
-    if (mode === "local") out[storePath(c)] = storeSource(c, appSlug, version >= 3)
+    if (mode === "local") out[storePath(c)] = storeSource(c, appSlug, version)
   }
   if (withAuth(data)) {
     out[AUTH_HOOK] = mode === "local" ? localAuthHook() : mode.authHook()

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { addedScreensToPatch, ensureManifest, fromLegacy, syncManifest } from "@app/shared/manifest/migrate"
+import { addedScreensToPatch, ensureManifest, fromLegacy, syncManifest, upgradeManifest } from "@app/shared/manifest/migrate"
+import { compileManifest } from "@app/shared/manifest/compile"
+import { screenFile } from "@app/shared/manifest/routes"
 import { applyPatch, validateManifest } from "@app/shared/manifest/schema"
 import type { AppPlan } from "@app/shared/agent/types"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
@@ -264,5 +266,32 @@ describe("syncManifest", () => {
     const m = syncManifest(unbuiltDoc, detailFirstPlan)
     expect(m.screens["habit-detail"].params).toEqual({ id: "string" })
     expect(m.navigation.initial).toBe("shop")
+  })
+})
+
+describe("version 2", () => {
+  const v1 = { ...fromLegacy(plan, doc), schemaVersion: 1 as const }
+
+  it("upgrades a version 1 manifest by its number alone: same files, same compiled output", () => {
+    const v2 = upgradeManifest(v1)
+    expect(v2.schemaVersion).toBe(2)
+    expect({ ...v2, schemaVersion: 1 }).toEqual(v1)
+    expect(compileManifest(v2)).toEqual(compileManifest(v1))
+    expect(Object.keys(v2.screens).map((id) => screenFile(v2, id))).toEqual(["app/(tabs)/home.tsx", "app/(tabs)/profile.tsx", "app/habit-detail.tsx", "app/add-habit.tsx"])
+    expect(ensureManifest({ ...doc, manifest: v1 }, null)?.schemaVersion).toBe(2)
+  })
+
+  it("takes where screens sit and the drawer from the plan on every rebuild", () => {
+    const nestedPlan: AppPlan = { ...plan, drawer: true, screens: plan.screens.map((s) => (s.id === "habit-detail" ? { ...s, within: ["home"] } : s)) }
+    const nested = syncManifest(doc, nestedPlan)
+    expect(nested.navigation.drawer).toBe(true)
+    expect(nested.screens["habit-detail"].within).toEqual(["home"])
+    expect(validateManifest(nested).diagnostics).toEqual([])
+    expect(screenFile(nested, "habit-detail")).toBe("app/(drawer)/(home)/habit-detail.tsx")
+    // A later plan without them puts everything back.
+    const flat = syncManifest({ ...doc, manifest: nested }, plan)
+    expect(flat.navigation.drawer).toBeUndefined()
+    expect(flat.screens["habit-detail"].within).toBeUndefined()
+    expect(screenFile(flat, "habit-detail")).toBe("app/habit-detail.tsx")
   })
 })

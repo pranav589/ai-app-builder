@@ -23,7 +23,7 @@ const slug = (s: string) =>
     .replace(/^-|-$/g, "")
     .slice(0, 60) || "app"
 
-/** The planner's icon when it is in the vocabulary; otherwise the fuzzy name match templateShell() used, for plans made before the planner chose icons. */
+/** The planner's icon when it is in the vocabulary; otherwise a fuzzy match on the screen's name, for plans made before the planner chose icons. */
 function guessIcon(s: Pick<PlanScreen, "id" | "name" | "icon">): string {
   const planned = ICONS.find((i) => i.ion === s.icon)
   if (planned) return planned.ion
@@ -85,7 +85,7 @@ export function fromLegacy(plan: AppPlan, doc: AppDoc): AppManifest {
   const initial = tabs[0] ?? builtPlanScreens[0]?.id ?? "home"
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     app: { name: plan.appName, slug: slug(plan.appName) },
     screens,
     navigation: { tabs, initial },
@@ -94,9 +94,12 @@ export function fromLegacy(plan: AppPlan, doc: AppDoc): AppManifest {
   }
 }
 
+/** Version 2 only added optional navigation (drawer, within, group), so a version 1 manifest upgrades by its number alone, placing every file where it was. */
+export const upgradeManifest = (m: AppManifest): AppManifest => (m.schemaVersion === 2 ? m : { ...m, schemaVersion: 2 })
+
 /** The project's manifest, migrating lazily (and only in memory; the caller commits it like any other change) the first time something touches a project that doesn't have one yet. */
 export function ensureManifest(doc: AppDoc, plan: AppPlan | null): AppManifest | undefined {
-  if (doc.manifest) return withDataCollections(doc.manifest, doc.data)
+  if (doc.manifest) return withDataCollections(upgradeManifest(doc.manifest), doc.data)
   return plan ? fromLegacy(plan, doc) : undefined
 }
 
@@ -148,7 +151,7 @@ function pruneRemovedScreens(manifest: AppManifest, plan: AppPlan): AppManifest 
   const screens = Object.fromEntries(keptIds.map((id) => [id, manifest.screens[id]]))
   const tabs = manifest.navigation.tabs.filter((id) => screens[id])
   const initial = screens[manifest.navigation.initial] ? manifest.navigation.initial : (tabs[0] ?? keptIds[0] ?? manifest.navigation.initial)
-  return { ...manifest, screens, navigation: { tabs, initial } }
+  return { ...manifest, screens, navigation: { ...manifest.navigation, tabs, initial } }
 }
 
 /**
@@ -177,7 +180,22 @@ export function syncManifest(doc: AppDoc, plan: AppPlan): AppManifest {
   const next = added.length ? applyPatch(pruned, patchForAddedScreens(pruned, plan, added, doc.data)).doc ?? pruned : pruned
   // A rebuild may have made a new data model (a plan change that adds comments): the manifest follows it.
   const collections = doc.data ? collectionsFrom(doc.data, next.screens) : next.collections
-  return fixDanglingInitial(JSON.stringify(collections) === JSON.stringify(next.collections) ? next : { ...next, collections })
+  return fixDanglingInitial(withPlanPlacement(JSON.stringify(collections) === JSON.stringify(next.collections) ? next : { ...next, collections }, plan))
+}
+
+/** Where screens sit and whether the tabs are a drawer are the plan's to decide (edits are told to leave them), so every rebuild takes them from it. */
+function withPlanPlacement(manifest: AppManifest, plan: AppPlan): AppManifest {
+  const planned = new Map(plan.screens.map((s) => [s.id, s]))
+  const screens = Object.fromEntries(
+    Object.entries(manifest.screens).map(([id, screen]) => {
+      const { within: _within, group: _group, ...rest } = screen
+      const p = planned.get(id)
+      return [id, { ...rest, ...(p?.within ? { within: p.within } : {}), ...(p?.group ? { group: p.group } : {}) }]
+    })
+  )
+  const { drawer: _drawer, ...navigation } = manifest.navigation
+  const next = { ...manifest, screens, navigation: plan.drawer ? { ...navigation, drawer: true } : navigation }
+  return JSON.stringify(next) === JSON.stringify(manifest) ? manifest : next
 }
 
 /**

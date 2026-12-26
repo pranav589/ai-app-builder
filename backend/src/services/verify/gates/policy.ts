@@ -25,6 +25,8 @@ const FORBIDDEN: { re: RegExp; code: string; message: string; allowed?: (file: s
   // react-native-web still has it, so the preview looks right; on a phone the spread is undefined, the layer stays in the
   // layout flow and a decorative overlay can stretch its parent to the height of the screen.
   { re: /\babsoluteFillObject\b/, code: "removed_api", message: "StyleSheet.absoluteFillObject was removed from React Native: use StyleSheet.absoluteFill (or position: \"absolute\" with top/left/right/bottom: 0)." },
+  // pluralize returns the count with the word, so writing the count before it shows "4 4 recipes" (an app did).
+  { re: /\{\s*([\w.?]+)\s*\}\s*\$?\{\s*pluralize\(\s*\1\s*,/, code: "pluralize_count", message: 'pluralize(n, "recipe") already includes the number ("4 recipes"): drop the count written before it.' },
   { re: /\beval\s*\(|\bnew\s+Function\s*\(/, code: "eval", message: "eval and new Function aren't allowed." },
   // Defence in depth only: the render gate runs this code in-process, and reaching Function through a constructor chain
   // is how code escapes a jsdom window. A deny-list can't be exhaustive, so this is not the isolation boundary.

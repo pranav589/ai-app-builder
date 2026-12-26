@@ -21,6 +21,10 @@ import { reminderRuleProblems } from "@app/shared/app-runtime/reminder-rule"
 import type { Diagnostic, JsonPatchOp } from "@app/shared/verify/types"
 
 const SCREEN_ID = /^[a-z][a-z0-9-]*$/
+const MAX_TABS = 5
+const MAX_DRAWER = 8
+// The folders the main destinations live in (routes.ts mainFolder): a group of the same name would share them.
+const RESERVED_GROUPS = new Set(["tabs", "drawer"])
 const ICON_NAMES = new Set(ICONS.map((i) => i.ion))
 
 const screenId = z.string().regex(SCREEN_ID, "must be kebab-case, starting with a lowercase letter")
@@ -36,6 +40,10 @@ export const manifestScreenSchema = z
     icon: z.string().optional(),
     /** Which collection this screen is about (its `id` param, if any, is that collection's record id). Render-gate sample data and prompts use this instead of guessing by name. */
     collection: z.string().optional(),
+    /** A "stack" screen pushed inside these main destinations' own stacks, so the tab bar (or drawer) stays put under it: inside whichever one it was opened from. */
+    within: z.array(screenId).min(1).optional(),
+    /** A "stack" screen in this route group, with a stack of its own: a sign-in or onboarding flow kept apart from the app. */
+    group: screenId.optional(),
   })
   .strict()
 
@@ -103,13 +111,16 @@ export const manifestCollectionSchema = z
 
 export const manifestSchema = z
   .object({
-    schemaVersion: z.literal(1),
+    // 2 added drawer, within and group; a version 1 manifest is a valid version 2 one without them.
+    schemaVersion: z.union([z.literal(1), z.literal(2)]),
     app: z.object({ name: z.string().min(1).max(60), slug: z.string().regex(/^[a-z0-9-]+$/) }).strict(),
     screens: z.record(screenId, manifestScreenSchema),
     navigation: z
       .object({
-        tabs: z.array(screenId).max(5),
+        /** The main destinations: tabs, or a drawer's items when `drawer` is set. */
+        tabs: z.array(screenId).max(MAX_DRAWER),
         initial: screenId,
+        drawer: z.boolean().optional(),
       })
       .strict(),
     collections: z.record(z.string(), manifestCollectionSchema).default({}),
@@ -153,7 +164,11 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
     if (s.collection && !m.collections[s.collection]) out.push(issue(`/screens/${id}/collection`, "unknown_collection", `Screen "${id}" refers to collection "${s.collection}", which does not exist. Collections: ${collectionNames.join(", ") || "none"}.`))
   }
   if (!m.screens[m.navigation.initial]) out.push(issue("/navigation/initial", "unknown_screen", `Initial screen "${m.navigation.initial}" does not exist.`))
-  if (m.navigation.tabs.length === 1) out.push(issue("/navigation/tabs", "tab_count", "Use 0 or 2-5 tabs, not 1."))
+  const max = m.navigation.drawer ? MAX_DRAWER : MAX_TABS
+  const count = m.navigation.tabs.length
+  if (count === 1 || count > max || (m.navigation.drawer && count < 2))
+    out.push(issue("/navigation/tabs", "tab_count", m.navigation.drawer ? `A drawer needs 2-${MAX_DRAWER} items.` : `Use 0 or 2-${MAX_TABS} tabs, not ${count}.`))
+  out.push(...nestingIssues(m))
 
   for (const [name, c] of Object.entries(m.collections)) {
     if (c.reminder) {
@@ -173,6 +188,20 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
   }
   out.push(...relationIssues(m), ...notifyIssues(m), ...memberIssues(m))
   return { manifest: out.length ? undefined : m, diagnostics: out }
+}
+
+/** `within` and `group` place "stack" screens (routes.ts); each must name something that can hold them. */
+function nestingIssues(m: AppManifest): Diagnostic[] {
+  const out: Diagnostic[] = []
+  for (const [id, s] of Object.entries(m.screens)) {
+    if ((s.within || s.group) && s.presentation !== "stack") out.push(issue(`/screens/${id}`, "nesting_presentation", `Only "stack" screens can have "within" or "group"; "${id}" is a ${s.presentation} screen.`))
+    if (s.within && s.group) out.push(issue(`/screens/${id}`, "nesting_both", `Screen "${id}" has both "within" and "group"; give it one.`))
+    for (const host of new Set(s.within ?? []))
+      if (!m.navigation.tabs.includes(host))
+        out.push(issue(`/screens/${id}/within`, "within_target", `"within" must name main destinations (navigation.tabs: ${m.navigation.tabs.join(", ") || "none"}); "${host}" is not one.`))
+    if (s.group && RESERVED_GROUPS.has(s.group)) out.push(issue(`/screens/${id}/group`, "group_name", `Group "${s.group}" is the folder the app's main navigation uses; pick another name, like "auth" or "onboarding".`))
+  }
+  return out
 }
 
 const collectionShapes = (m: AppManifest) =>

@@ -82,6 +82,14 @@ describe("policyGate", () => {
     expect(policyGate(ws({ "app/home.tsx": ok })).diagnostics.some((d) => d.code === "removed_api")).toBe(false)
   })
 
+  it("flags a count written before pluralize, which already includes it", () => {
+    const screen = (text: string) => `import { pluralize } from "@/format"\nexport default function Saved({ n }: { n: number }) { return ${text} }`
+    for (const bad of ["`${items.length} ${pluralize(items.length, \"recipe\")} saved`", "<Text>{n} {pluralize(n, \"recipe\")}</Text>"])
+      expect(policyGate(ws({ "app/saved.tsx": screen(bad) })).diagnostics.some((d) => d.code === "pluralize_count")).toBe(true)
+    for (const ok of ["`${pluralize(items.length, \"recipe\")} saved`", "`${total} of ${pluralize(n, \"recipe\")}`"])
+      expect(policyGate(ws({ "app/saved.tsx": screen(ok) })).diagnostics.some((d) => d.code === "pluralize_count")).toBe(false)
+  })
+
   it("flags reaching Function through a constructor chain", () => {
     for (const body of [
       'fetch.constructor("return process")()',

@@ -22,6 +22,10 @@ export type PlanScreen = {
   icon?: string
   /** Layout archetype the screen follows; absent on plans made before art direction existed. */
   layout?: LayoutArchetype
+  /** Stack screens only: the tabs (or drawer items) whose own stacks it opens in, so the tab bar stays under it; one opened from several tabs opens in whichever it was opened from. */
+  within?: string[]
+  /** Stack screens only: a route group with its own stack, e.g. "auth" for a sign-in flow. */
+  group?: string
 }
 
 export type DesignDirection = {
@@ -48,6 +52,8 @@ export type AppPlan = {
   coreFeatures: string[]
   design: DesignDirection
   navigation: string
+  /** The tab screens are a side drawer's items instead of a bottom tab bar. */
+  drawer?: boolean
   screens: PlanScreen[]
   /** npm packages beyond the built-in ones that the app needs, as "name" or "name@version" (installed before the build). */
   packages?: string[]

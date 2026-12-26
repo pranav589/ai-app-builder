@@ -5,8 +5,8 @@
 
 const PLATFORM_PATHS = new Set(["theme/index.tsx", "theme/themes.json", "lib/backend/index.ts", "lib/supabase.ts", "lib/supabase-config.ts", "data/seed.json", "data/schema.json", "package.json", "app.json", "tsconfig.json"])
 
-/** Written by the manifest compiler (Phase 6), never by the AI. Declared now so the gateway already refuses AI writes to them. */
-const COMPILER_PATH = /^app\/_layout\.tsx$|^app\/\([^/)]+\)\/_layout\.tsx$|^app\/index\.tsx$|^lib\/nav\.ts$|^data\/types\.ts$/
+/** Written by the manifest compiler, never by the AI: the root layout, every route group's layout (manifest/routes.ts nests them two deep), the entry redirect, typed navigation and the data types. */
+const COMPILER_PATH = /^app\/(\([^/)]+\)\/){0,2}_layout\.tsx$|^app\/index\.tsx$|^lib\/nav\.ts$|^data\/types\.ts$/
 
 /**
  * The one slice of the platform's kit a project owns: its look. The kit itself stays locked so a fix to it reaches

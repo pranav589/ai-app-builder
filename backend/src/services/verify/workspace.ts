@@ -2,11 +2,12 @@
 // Ported from poc/verified-code/src/core/workspace.ts, plus (Phase 6) the
 // manifest patch and recompile applyChangeSet now does.
 
-import { autoImport, fixLibImports, fixSeedAccess, projectExports, screenPath } from "@app/shared/app-project/project"
+import { autoImport, fixLibImports, fixSeedAccess, projectExports } from "@app/shared/app-project/project"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
 import { compileManifest, dataFromManifest } from "@app/shared/manifest/compile"
 import { appClientFor } from "@/lib/app-backend/clients"
+import { screenFile } from "@app/shared/manifest/routes"
 import { applyPatch, validateManifest, type AppManifest } from "@app/shared/manifest/schema"
 import { dataFiles } from "@/lib/app-project/templates"
 import { isAppOwned, isCompilerOwned, isPlatformOwned } from "@app/shared/verify/ownership"
@@ -41,15 +42,18 @@ function withActiveTheme(source: string, activeId: string): string {
  */
 export function docFromWorkspace(doc: AppDoc, ws: Workspace): AppDoc {
   const manifest = (ws.manifest as AppManifest | undefined) ?? doc.manifest
-  let screens = doc.screens.map((s) =>
-    s.path && ws.files[s.path] !== undefined && ws.files[s.path] !== s.code ? { ...s, code: ws.files[s.path], state: "ready" as const, error: undefined } : s
-  )
+  let screens = doc.screens.map((s) => {
+    // A manifest change can move a screen's file (applyChangeSet moved it): the screen follows.
+    const moved = manifest?.screens[s.id] && s.path && ws.files[s.path] === undefined ? screenFile(manifest, s.id) : undefined
+    const path = moved && ws.files[moved] !== undefined ? moved : s.path
+    return path && ws.files[path] !== undefined && (ws.files[path] !== s.code || path !== s.path) ? { ...s, path, code: ws.files[path], state: "ready" as const, error: undefined } : s
+  })
   if (manifest) {
     screens = screens.filter((s) => manifest.screens[s.id])
     const known = new Set(screens.map((s) => s.id))
     for (const [id, screen] of Object.entries(manifest.screens)) {
       if (known.has(id)) continue
-      const path = screenPath({ id, presentation: screen.presentation })
+      const path = screenFile(manifest, id)
       const code = ws.files[path]
       if (code === undefined) continue
       screens.push({ id, name: screen.title, state: "ready", path, code })
@@ -177,9 +181,27 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
       if (files[path] !== code) changed.add(path)
       files[path] = code
     }
+    // A layout the compiler no longer writes (a tab that stopped hosting a stack, tabs that became a drawer) would still route.
+    for (const path of Object.keys(files)) {
+      if (path.endsWith("/_layout.tsx") && isCompilerOwned(path) && generated[path] === undefined) {
+        delete files[path]
+        changed.add(path)
+      }
+    }
+    const before = base.manifest as AppManifest | undefined
+    for (const id of Object.keys(manifest.screens)) {
+      const path = screenFile(manifest, id)
+      // A screen the patch moved (pushed within a tab, put in a group) keeps its code, unless the change wrote it anew.
+      const from = before?.screens[id] ? screenFile(before, id) : undefined
+      if (from && from !== path && files[path] === undefined && files[from] !== undefined) {
+        files[path] = files[from]
+        delete files[from]
+        changed.add(path).add(from)
+      }
+    }
     // A screen declared in the manifest needs a file in the same change (or already written earlier); the model forgetting one is the mistake this catches.
-    for (const [id, screen] of Object.entries(manifest.screens)) {
-      const path = screenPath({ id, presentation: screen.presentation })
+    for (const id of Object.keys(manifest.screens)) {
+      const path = screenFile(manifest, id)
       if (files[path] === undefined) {
         diagnostics.push({
           gate: "manifest",
