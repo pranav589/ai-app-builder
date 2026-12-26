@@ -14,6 +14,7 @@ import { z } from "zod"
 
 import { ICONS } from "@app/shared/app-project/icons"
 import { ALLOWED_PACKAGES } from "@app/shared/app-project/project"
+import { isMemberRule, memberLink } from "@app/shared/app-runtime/access"
 import { FIELD_TYPES } from "@app/shared/app-runtime/data-model"
 import { MAX_NOTIFY, notifyRuleProblems } from "@app/shared/app-runtime/notify-rule"
 import { reminderRuleProblems } from "@app/shared/app-runtime/reminder-rule"
@@ -51,7 +52,7 @@ export const manifestFieldSchema = z
 
 const derivedField = z.union([z.object({ count: z.string() }).strict(), z.object({ exists: z.string(), by: z.literal("owner") }).strict()])
 
-const accessRule = z.enum(["public", "signedIn", "owner", "none"])
+const accessRule = z.union([z.enum(["public", "signedIn", "owner", "none"]), z.object({ member: z.string().max(80) }).strict()])
 const accessSetting = z.union([
   z.enum(["open", "shared", "private"]),
   z.object({ read: accessRule, create: accessRule, update: accessRule, delete: accessRule }).strict(),
@@ -170,8 +171,24 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
       }
     })
   }
-  out.push(...relationIssues(m), ...notifyIssues(m))
+  out.push(...relationIssues(m), ...notifyIssues(m), ...memberIssues(m))
   return { manifest: out.length ? undefined : m, diagnostics: out }
+}
+
+const collectionShapes = (m: AppManifest) =>
+  Object.entries(m.collections).map(([name, c]) => ({ name, access: c.access, fields: Object.entries(c.fields).map(([f, d]) => ({ name: f, ...d })) }))
+
+/** Members-only rules must name a membership collection and a group every record can be traced to. */
+function memberIssues(m: AppManifest): Diagnostic[] {
+  const all = collectionShapes(m)
+  return all.flatMap((c) =>
+    (["read", "create", "update", "delete"] as const).flatMap((action) => {
+      const rule = typeof c.access === "object" ? c.access[action] : undefined
+      if (!rule || !isMemberRule(rule)) return []
+      const link = memberLink(rule, action, c.name, all)
+      return "problem" in link ? [issue(`/collections/${c.name}/access/${action}`, "member_rule", link.problem)] : []
+    })
+  )
 }
 
 /** Notify rules: recipients, conditions and texts must resolve, and a tap must open a screen with the id it expects. */

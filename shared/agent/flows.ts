@@ -22,9 +22,12 @@ export function withoutEchoes(steps: FlowStep[]): FlowStep[] {
 /**
  * The texts a flow saved and should find again, longest first (numbers alone are too common to search for): what it
  * typed, when a tap (a Save or Add) comes after the last typing. Empty for a flow that saves nothing, such as a
- * search, for one that ends by removing what it made (it checks with notSee), and for one that already proves it by
- * opening a screen again and seeing the text there.
+ * search, for one that ends by removing what it made (it checks with notSee), for one that checks a refusal (a wrong
+ * invite code, then "Code not found"), and for one that already proves it by opening a screen again and seeing the
+ * text there.
  */
+const REFUSAL = /\b(not found|invalid|incorrect|wrong|error|couldn'?t|can'?t|cannot|failed|try again|doesn'?t exist|no such)\b/i
+
 export function savedTextsToFind(flow: UserFlow): string[] {
   const typedAt = flow.steps.flatMap((s, i) => ("type" in s ? [i] : []))
   const lastTyped = typedAt.at(-1)
@@ -32,6 +35,7 @@ export function savedTextsToFind(flow: UserFlow): string[] {
   const typed = typedAt.map((i) => (flow.steps[i] as { type: string }).type.trim())
   const lastTap = flow.steps.length - 1 - [...flow.steps].reverse().findIndex((s) => "tap" in s)
   const after = flow.steps.slice(lastTap)
+  if (after.some((s) => "see" in s && REFUSAL.test(s.see))) return []
   const reopened = after.findIndex((s) => "open" in s)
   const proven = reopened >= 0 && after.slice(reopened).some((s) => "see" in s && typed.some((t) => s.see.toLowerCase().includes(t.toLowerCase())))
   return proven ? [] : typed.filter((t) => t.length >= 3 && !/^[\d\s.,:]+$/.test(t)).sort((a, b) => b.length - a.length)

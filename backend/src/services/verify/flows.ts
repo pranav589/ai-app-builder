@@ -100,7 +100,9 @@ async function runStep(phone: Phone, step: FlowStep, routes: Record<string, stri
       await page.waitForTimeout(SETTLE_MS)
       return null
     }
-    const target = page.getByLabel(exactly(step.tap)).or(page.getByText(exactly(step.tap))).filter({ visible: true }).first()
+    // A heading often repeats a button's words ("Join group" over a Join group button), and a person taps the button.
+    const buttons = page.getByRole("button", { name: exactly(step.tap) }).filter({ visible: true })
+    const target = (await buttons.count()) ? buttons.first() : page.getByLabel(exactly(step.tap)).or(page.getByText(exactly(step.tap))).filter({ visible: true }).first()
     try {
       await target.click({ timeout: STEP_TIMEOUT_MS })
     } catch {

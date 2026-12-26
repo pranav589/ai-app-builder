@@ -28,3 +28,32 @@ describe("manifest collection access", () => {
     expect(r.diagnostics.some((d) => d.code === "reserved_field")).toBe(true)
   })
 })
+
+describe("members-only access", () => {
+  const MEMBER = { member: "memberships.group" }
+  const app = (over: { messages?: Record<string, unknown>; memberships?: Record<string, unknown>; groups?: Record<string, unknown> } = {}) => ({
+    ...base({}),
+    collections: {
+      groups: { label: "Groups", fields: { title: { type: "string" } }, seed: [], access: { read: MEMBER, create: "signedIn", update: "owner", delete: "owner" }, ...over.groups },
+      memberships: { label: "Memberships", fields: { group: { type: "relation", to: "groups" } }, seed: [], access: "private", ...over.memberships },
+      messages: { label: "Messages", fields: { text: { type: "text" }, group: { type: "relation", to: "groups" } }, seed: [], access: { read: MEMBER, create: MEMBER, update: "owner", delete: "owner" }, ...over.messages },
+    },
+  })
+  const problems = (raw: unknown) => validateManifest(raw).diagnostics.filter((d) => d.code === "member_rule").map((d) => `${d.path}: ${d.message}`)
+
+  it("accepts rules on the group and on records that belong to it", () => {
+    expect(validateManifest(app()).diagnostics).toEqual([])
+  })
+
+  it("explains a rule that can't be checked", () => {
+    expect(problems(app({ groups: { access: { read: MEMBER, create: MEMBER, update: "owner", delete: "owner" } } }))).toEqual([
+      expect.stringMatching(/groups\/access\/create: A new "groups" has no members yet/),
+    ])
+    expect(problems(app({ memberships: { access: "open" } })).join()).toMatch(/"memberships" needs "create": "signedIn"/)
+    expect(problems(app({ messages: { fields: { text: { type: "text" } } } }))).toEqual([
+      expect.stringMatching(/messages\/access\/read: "messages" needs exactly one relation field pointing at "groups"/),
+      expect.stringMatching(/messages\/access\/create/),
+    ])
+    expect(problems(app({ messages: { access: { read: { member: "memberships.title" }, create: "signedIn", update: "owner", delete: "owner" } } })).join()).toMatch(/must be "<collection>.<relation field>"/)
+  })
+})

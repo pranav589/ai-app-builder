@@ -2,7 +2,7 @@
 // dispatcher (backend/src/services/app-backend/app-ops.ts, copied into self-host exports) and the
 // manifest validator share one definition.
 
-import type { AccessRule, AccessSetting, CollectionAccess } from "./data-model-types"
+import type { AccessRule, AccessSetting, CollectionAccess, DataCollection, MemberRule } from "./data-model-types"
 
 const OPEN: CollectionAccess = { read: "public", create: "public", update: "public", delete: "public" }
 
@@ -32,8 +32,68 @@ export function parseAccessSetting(raw: unknown): AccessSetting | undefined {
   const r = raw as Record<string, unknown>
   const out: Partial<CollectionAccess> = {}
   for (const k of ["read", "create", "update", "delete"] as const) {
-    if (typeof r[k] !== "string" || !RULES.includes(r[k] as string)) return undefined
-    out[k] = r[k] as AccessRule
+    const rule = parseRule(r[k])
+    if (!rule) return undefined
+    out[k] = rule
   }
   return out as CollectionAccess
+}
+
+function parseRule(raw: unknown): AccessRule | undefined {
+  if (typeof raw === "string") return RULES.includes(raw) ? (raw as AccessRule) : undefined
+  const member = raw && typeof raw === "object" ? (raw as Record<string, unknown>).member : undefined
+  return typeof member === "string" && /^[A-Za-z][\w-]*\.[A-Za-z]\w*$/.test(member) ? { member } : undefined
+}
+
+export const isMemberRule = (rule: AccessRule): rule is MemberRule => typeof rule === "object"
+
+type Shape = Pick<DataCollection, "name" | "fields" | "access">
+
+/** How a member rule is checked: the caller has a `memberships` record whose `group` field holds this record's `field` ("id" on the group collection itself). */
+export type MemberLink = { memberships: string; group: string; field: string }
+
+/** The link a member rule on `collection` resolves to, or why it can't, in words the AI can act on. */
+export function memberLink(rule: MemberRule, action: keyof CollectionAccess, collection: string, all: Shape[]): MemberLink | { problem: string } {
+  const [mName, group] = rule.member.split(".")
+  const m = all.find((c) => c.name === mName)
+  const target = m?.fields.find((f) => f.name === group && f.type === "relation")?.to
+  if (!m || !target || !all.some((c) => c.name === target))
+    return { problem: `"member" is "${rule.member}"; it must be "<collection>.<relation field>": the collection recording who belongs to what, and its relation to the group.` }
+  if (resolveAccess(m.access).create !== "signedIn") return { problem: `People join by adding their own "${mName}" record, so "${mName}" needs "create": "signedIn".` }
+  if (action === "create" && (collection === target || collection === mName))
+    return { problem: collection === target ? `A new "${target}" has no members yet, so its "create" can't be members-only; use "signedIn".` : `"${mName}" "create" can't be members-only: people join by adding their own.` }
+  if (collection === target) return { memberships: mName, group, field: "id" }
+  const links = all.find((c) => c.name === collection)?.fields.filter((f) => f.type === "relation" && f.to === target) ?? []
+  if (links.length !== 1) return { problem: `"${collection}" needs exactly one relation field pointing at "${target}", so each record's group is known; it has ${links.length}.` }
+  return { memberships: mName, group, field: links[0].name }
+}
+
+/** A rule as words, for the Publish dialog's access table. */
+export const describeRule = (rule: AccessRule) => (isMemberRule(rule) ? `members (${rule.member})` : rule)
+
+/** An AI-written member rule that doesn't resolve becomes "owner": the closest rule that still works and exposes nothing. */
+export function settleMemberRules<T extends Shape>(all: T[]): T[] {
+  return all.map((c) => {
+    if (!c.access || typeof c.access === "string") return c
+    const access = { ...c.access }
+    for (const k of ["read", "create", "update", "delete"] as const) {
+      const rule = access[k]
+      if (isMemberRule(rule) && "problem" in memberLink(rule, k, c.name, all)) access[k] = "owner"
+    }
+    return { ...c, access }
+  })
+}
+
+/**
+ * The field tying a collection's records to a group under its members-only rules, if any. It can't change after
+ * creation, or a record could be moved into a group its author isn't a member of.
+ */
+export function groupField(c: Shape, all: Shape[]): string | undefined {
+  if (!c.access || typeof c.access === "string") return undefined
+  for (const k of ["read", "create", "update", "delete"] as const) {
+    const rule = c.access[k]
+    const link = isMemberRule(rule) ? memberLink(rule, k, c.name, all) : null
+    if (link && !("problem" in link) && link.field !== "id") return link.field
+  }
+  return undefined
 }

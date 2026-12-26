@@ -4,7 +4,7 @@ import type postgres from "postgres"
 import type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete } from "@app/shared/app-runtime/data-model-types"
 import { asList, asLocation, holdsDate } from "@app/shared/app-runtime/field-values"
 import { encodeCursor, type NormalizedQuery } from "@app/shared/app-runtime/query"
-import { AppBackendError, type AppDataApi, type AppEnv, type AppRecord, type Scope } from "../contract"
+import { AppBackendError, narrows, type AppDataApi, type AppEnv, type AppRecord, type Scope } from "../contract"
 import { appSql, withDirect } from "./pool"
 import { compileQuery, derivedColumns, type Columns } from "./query-sql"
 
@@ -427,6 +427,24 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
     return `t.*${derived.length ? `, ${derived.join(", ")}` : ""}`
   }
 
+  /** The conditions a scope puts on a statement, `t` being the row's alias ("" for none). A `within` field that isn't a column matches nothing. */
+  const scopeSql = (collection: string, scope: Scope | undefined, params: unknown[], t: string): string[] => {
+    const at = (column: string) => (t ? `${t}.${column}` : column)
+    const out: string[] = []
+    if (scope?.ownerId) {
+      params.push(scope.ownerId)
+      out.push(`${at("owner_id")} = $${params.length}`)
+    }
+    if (scope?.within) {
+      const column = scope.within.field === "id" ? "id" : columnOf(collection, scope.within.field)
+      params.push(pgTextArray(scope.within.ids))
+      const member = column ? `${at(column === "id" ? "id" : `"${column}"`)} = any($${params.length}::text[])` : "false"
+      if (scope.within.creator) params.push(scope.within.creator)
+      out.push(scope.within.creator ? `(${member} or ${at("owner_id")} = $${params.length})` : member)
+    }
+    return out
+  }
+
   const run = (query: string, params: unknown[]) => sql.unsafe<Row[]>(query, params as postgres.ParameterOrJSON<never>[])
 
   return {
@@ -438,11 +456,8 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
         const rows = await withCurrentSchema(collection, () => {
           const params: unknown[] = []
           const select = readSelect(collection, params, scope?.viewerId)
-          let where = ""
-          if (scope?.ownerId) {
-            params.push(scope.ownerId)
-            where = `where t.owner_id = $${params.length}`
-          }
+          const scoped = scopeSql(collection, scope, params, "t")
+          const where = scoped.length ? `where ${scoped.join(" and ")}` : ""
           return run(`select ${select} from ${table} t ${where} order by t.created_at desc limit 1000`, params)
         })
         return rows.map((r) => toRecord(r, fields, derived))
@@ -483,7 +498,7 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
         const rows = await withCurrentSchema(collection, () => {
           const params: unknown[] = []
           const select = readSelect(collection, params, scope?.viewerId)
-          const { where, orderBy, limit } = compileQuery(q, columns, params, scope?.ownerId)
+          const { where, orderBy, limit } = compileQuery(q, columns, params, scopeSql(collection, scope, params, "t"))
           // One row more than asked for says whether there is a next page.
           return run(`select ${select} from ${table} t ${where} ${orderBy} limit ${limit + 1}`, params)
         })
@@ -525,11 +540,7 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
       }
       assigns.push("updated_at = now()")
       // One statement, so "is it theirs" and "change it" can't be separated by someone else's write.
-      let where = "id = $1"
-      if (scope?.ownerId) {
-        params.push(scope.ownerId)
-        where += ` and owner_id = $${params.length}`
-      }
+      const where = ["id = $1", ...scopeSql(collection, scope, params, "")].join(" and ")
       const rows = await guarded(() => withCurrentSchema(collection, () => run(`update ${table} set ${assigns.join(", ")} where ${where} returning *`, params))).catch((e) =>
         missingTable(e) ? [] : Promise.reject(e)
       )
@@ -541,14 +552,13 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
       const table = tableName(collection)
       const rows = await guarded(
         () =>
-          withCurrentSchema(collection, () =>
-            scope?.ownerId
-              ? run(`delete from ${table} where id = $1 and owner_id = $2 returning id`, [id, scope.ownerId])
-              : run(`delete from ${table} where id = $1 returning id`, [id])
-          ),
+          withCurrentSchema(collection, () => {
+            const params: unknown[] = [id]
+            return run(`delete from ${table} where ${["id = $1", ...scopeSql(collection, scope, params, "")].join(" and ")} returning id`, params)
+          }),
         true
       ).catch((e) => (missingTable(e) ? [] : Promise.reject(e)))
-      if (scope?.ownerId && !rows.length) throw new AppBackendError("That item no longer exists.", 404)
+      if (narrows(scope) && !rows.length) throw new AppBackendError("That item no longer exists.", 404)
       await bump(sql)
     },
     async removeOwnedBy(ownerId: string) {

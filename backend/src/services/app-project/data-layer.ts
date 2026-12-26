@@ -153,11 +153,15 @@ function localHook(c: DataCollection, data: DataModel, version: HookVersion): st
   for (const f of expandFields(c, data)) props.push(`${f.name}_: ${rowsOf(f.to!)}.find((x) => x.id === r.${f.name}) ?? null`)
 
   const toggle = toggleField(c)
+  // Like a backend's foreign keys, from version 4: a record can't point at one that doesn't exist (a typed invite code, a deleted post).
+  const links = version >= 4 ? c.fields.filter((f) => f.type === "relation" && f.to && data.collections.some((x) => x.name === f.to)) : []
+  const parents = [...new Set(links.map((f) => f.to!))].map((name) => data.collections.find((x) => x.name === name)!)
+  const stores = [...others, ...parents.filter((p) => p.name !== c.name && !others.includes(p))]
   const imports = [
     `import { ${n.store} } from "@/stores/${n.store}"`,
-    ...others.map((o) => `import { ${names(o).store} } from "@/stores/${names(o).store}"`),
+    ...stores.map((o) => `import { ${names(o).store} } from "@/stores/${names(o).store}"`),
     `import type { ${version >= 3 ? `${n.type}, ${n.input}` : n.type} } from "@/data/types"`,
-    ...(said.created ? [`import { announce } from "@/toast"`] : []),
+    ...(said.created || links.length ? [`import { ${[...(said.removed || said.updated ? ["announce"] : []), ...(links.length ? ["toast"] : [])].join(", ")} } from "@/toast"`] : []),
   ]
   const read = props.length
     ? `function ${n.hook}Rows(): ${n.type}[] {
@@ -179,7 +183,20 @@ ${read}
 export function ${n.hook}() {
   const items = ${n.hook}Rows()
 ${
-    version >= 3
+    links.length
+      ? `  const add = ${n.store}((s) => s.add)
+${parents.map((p) => `  const ${names(p).rows} = ${names(p).store}((s) => s.items)`).join("\n")}
+  // A promise, as with a backend, so screens await it the same way either way; undefined, as there, when it points at a record that doesn't exist.
+  const create = (values: ${n.input}) => {
+    if (${links.map((f) => `(typeof values.${f.name} === "string" && values.${f.name} !== "" && !${names(parents.find((p) => p.name === f.to)!).rows}.some((x) => x.id === values.${f.name}))`).join(" || ")}) {
+      toast.error("That no longer exists.")
+      return Promise.resolve<${n.type} | undefined>(undefined)
+    }
+    const item = add(values)
+${said.created ? `    toast.success(${JSON.stringify(said.created)})\n` : ""}    return Promise.resolve<${n.type} | undefined>(item)
+  }
+`
+      : version >= 3
       ? `  const add = ${n.store}((s) => s.add)
   // A promise, as with a backend, so screens await it the same way either way.
   const create = (values: ${n.input}) => Promise.resolve<${n.type} | undefined>(add(values))
@@ -196,7 +213,7 @@ ${
     hasMore: false,
     loadMore: () => {},
     refresh: () => {},
-    ${write("create", said.created)}
+    ${links.length ? "create," : write("create", said.created)}
     ${write("update", said.updated)}
     ${write("remove", said.removed)}${
       toggle
@@ -231,11 +248,11 @@ const units = (data: DataModel) => [
 /**
  * Each change to what the hooks offer screens is a new version, and the earlier ones are kept so an app's untouched
  * hooks are still recognised (upgradedHooks, swapDataLayer). 1: before apps showed messages. 2: messages after every
- * write. 3: create() resolves to the new record.
+ * write. 3: create() resolves to the new record. 4: locally, create() fails (undefined) when it points at a record that doesn't exist.
  */
-export type HookVersion = 1 | 2 | 3
-const HOOK_VERSION: HookVersion = 3
-const EARLIER_VERSIONS: HookVersion[] = [1, 2]
+export type HookVersion = 1 | 2 | 3 | 4
+const HOOK_VERSION: HookVersion = 4
+const EARLIER_VERSIONS: HookVersion[] = [1, 2, 3]
 
 /** The hook files (and, locally, the stores behind them) for every collection. `appSlug` namespaces the stored data per app, like the stored session. */
 export function dataLayerFiles(data: DataModel, mode: DataLayerMode, appSlug: string, version: HookVersion = HOOK_VERSION): FileMap {

@@ -1,4 +1,4 @@
-import { resolveAccess } from "@app/shared/app-runtime/access"
+import { groupField, isMemberRule, memberLink, resolveAccess, type MemberLink } from "@app/shared/app-runtime/access"
 import type { AccessRule, DataCollection, DataModel, DerivedField } from "@app/shared/app-runtime/data-model-types"
 import { hasAccounts } from "../../app-project/auth-layer"
 import { effectiveFields, PG_TYPE, type EffectiveField } from "../postgres-data/data"
@@ -26,11 +26,13 @@ begin
   end if;
 end $$;`
 
-function tableSql(c: DataCollection, prefix: string) {
+function tableSql(c: DataCollection, model: DataModel, prefix: string) {
   const bare = directTableName(c.name, prefix)
   const t = table(c.name, prefix)
   const fields = effectiveFields(c.fields)
   const columns = fields.map((f) => `"${f.column}"`)
+  const fixed = groupField(c, model.collections)
+  const changeable = fields.filter((f) => f.name !== fixed).map((f) => `"${f.column}"`)
   return [
     `create table if not exists ${t} (
   id text primary key default gen_random_uuid()::text,
@@ -61,8 +63,9 @@ end $$;`,
     `revoke all on table ${t} from anon, authenticated;`,
     // Writes are limited to the declared fields, so a client can never choose a record's owner, id or dates.
     `grant select, delete on table ${t} to anon, authenticated;`,
-    ...(columns.length ? [`grant insert (${columns.join(", ")}), update (${columns.join(", ")}) on table ${t} to anon, authenticated;`] : [`grant insert (extra) on table ${t} to anon, authenticated;`]),
-    ...policySql(t, c),
+    ...(columns.length ? [`grant insert (${columns.join(", ")}) on table ${t} to anon, authenticated;`] : [`grant insert (extra) on table ${t} to anon, authenticated;`]),
+    // A record's group can't change, so nobody moves one into a group they haven't joined.
+    ...(changeable.length ? [`grant update (${changeable.join(", ")}) on table ${t} to anon, authenticated;`] : []),
   ].join("\n")
 }
 
@@ -87,8 +90,39 @@ end $$;`,
   ]
 }
 
+/**
+ * Members-only rules ask "has the caller joined this group?" through a function rather than a subquery: a policy on
+ * the memberships table that read the memberships table would recurse, and the function, running as its owner,
+ * doesn't. One per membership collection and relation, named after both.
+ */
+const memberFunction = (link: MemberLink, model: DataModel, prefix: string) => {
+  const column = effectiveFields(model.collections.find((c) => c.name === link.memberships)?.fields ?? []).find((f) => f.name === link.group)?.column
+  return { name: limit(`app_member_${directTableName(link.memberships, prefix)}_${column}`), column }
+}
+
+function memberFunctionSql(link: MemberLink, model: DataModel, prefix: string): string[] {
+  const { name, column } = memberFunction(link, model, prefix)
+  if (!column) return []
+  return [
+    `create or replace function public."${name}"(g text) returns boolean language sql stable security definer set search_path = '' as $$ select exists(select 1 from ${table(link.memberships, prefix)} m where m."${column}" = g and m.owner_id = (select auth.uid())) $$;`,
+    `grant execute on function public."${name}"(text) to authenticated;`,
+  ]
+}
+
+/** The link of every members-only rule that resolves. */
+function memberLinks(model: DataModel): MemberLink[] {
+  return model.collections.flatMap((c) => {
+    const access = resolveAccess(c.access)
+    return ACTIONS.flatMap((action) => {
+      const rule = access[action]
+      const link = isMemberRule(rule) ? memberLink(rule, action, c.name, model.collections) : null
+      return link && !("problem" in link) ? [link] : []
+    })
+  })
+}
+
 /** One policy per action, naming its roles. "none" gets no policy, which under RLS means nobody. */
-function policySql(t: string, c: DataCollection) {
+function policySql(t: string, c: DataCollection, model: DataModel, prefix: string) {
   const access = resolveAccess(c.access)
   return ACTIONS.flatMap((action) => {
     const name = `app_${action}`
@@ -96,7 +130,7 @@ function policySql(t: string, c: DataCollection) {
     const rule: AccessRule = access[action]
     if (rule === "none") return [drop]
     const roles = rule === "public" ? "anon, authenticated" : "authenticated"
-    const condition = rule === "owner" ? "(select auth.uid()) = owner_id" : "true"
+    const condition = ruleCondition(rule, action, c, model, prefix)
     const clauses = {
       read: `for select to ${roles} using (${condition})`,
       create: `for insert to ${roles} with check (${condition})`,
@@ -105,6 +139,20 @@ function policySql(t: string, c: DataCollection) {
     }
     return [drop, `create policy ${name} on ${t} ${clauses[action]};`]
   })
+}
+
+const OWNER_CONDITION = "(select auth.uid()) = owner_id"
+
+/** A rule as a row condition. A members-only rule that doesn't resolve is owner-only, as the data model treats it. */
+function ruleCondition(rule: Exclude<AccessRule, "none">, action: (typeof ACTIONS)[number], c: DataCollection, model: DataModel, prefix: string): string {
+  if (!isMemberRule(rule)) return rule === "owner" ? OWNER_CONDITION : "true"
+  const link = memberLink(rule, action, c.name, model.collections)
+  if ("problem" in link) return OWNER_CONDITION
+  const { name } = memberFunction(link, model, prefix)
+  const column = link.field === "id" ? "id" : effectiveFields(c.fields).find((f) => f.name === link.field)?.column
+  const member = column ? `public."${name}"("${column}")` : "false"
+  // As in app-ops: a record's creator keeps it, except that creating one always takes membership (on insert the owner is always the caller).
+  return action === "create" ? member : `(${member} or ${OWNER_CONDITION})`
 }
 
 /**
@@ -142,7 +190,11 @@ export function schemaSql(model: DataModel, prefix = ""): string {
       .map((f) => relationSql(table(c.name, prefix), directTableName(c.name, prefix), f, prefix))
   )
   const derived = collections.flatMap((c) => Object.entries(c.derived ?? {}).flatMap(([name, d]) => derivedSql(c, name, d, model, prefix)))
-  return [TOUCH, ...collections.map((c) => tableSql(c, prefix)), ...relations, ...derived, ...pushSql(model, prefix), "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
+  // Policies come after the membership functions they call, which need every table to exist.
+  const links = new Map(memberLinks(model).map((link) => [memberFunction(link, model, prefix).name, link]))
+  const members = [...links.values()].flatMap((link) => memberFunctionSql(link, model, prefix))
+  const policies = collections.map((c) => policySql(table(c.name, prefix), c, model, prefix).join("\n"))
+  return [TOUCH, ...collections.map((c) => tableSql(c, model, prefix)), ...relations, ...members, ...policies, ...derived, ...pushSql(model, prefix), "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
 }
 
 /**
