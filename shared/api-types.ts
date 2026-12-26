@@ -272,7 +272,11 @@ export interface IntegrationStatus {
 }
 
 /** GET /api/integrations */
-export type IntegrationsView = Record<LiveIntegrationId, IntegrationStatus>
+export interface IntegrationsView {
+  accounts: Record<LiveIntegrationId, IntegrationStatus>
+  /** Apps that send push notifications; `detail` says whether their Firebase file is in. Set up per app, in its workspace. */
+  pushApps: (IntegrationProject & { ready: boolean })[]
+}
 
 /** GET /api/projects/:id/store-settings: what the store build will use, and what is still missing. */
 export interface StoreSettingsView {

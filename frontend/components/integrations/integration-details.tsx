@@ -4,7 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 import { ArrowUpRight, Check } from "lucide-react"
 
-import type { IntegrationStatus } from "@app/shared/api-types"
+import type { IntegrationProject, IntegrationStatus } from "@app/shared/api-types"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -39,18 +39,18 @@ function Ticks({ items }: { items: string[] }) {
   )
 }
 
-/** The projects using a connection; each opens in its workspace, where its link is changed. */
-function UsedIn({ entry, status }: { entry: LiveEntry; status: IntegrationStatus }) {
+/** Projects that use something; each opens in its workspace (`query` opens a panel there), where it is changed. */
+function ProjectList({ heading, projects, empty, query = "" }: { heading: string; projects: IntegrationProject[]; empty: string; query?: string }) {
   return (
     <>
-      <Heading>Used in projects</Heading>
-      {status.projects.length === 0 ? (
-        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">No project uses it yet. {entry.perProject}</p>
+      <Heading>{heading}</Heading>
+      {projects.length === 0 ? (
+        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{empty}</p>
       ) : (
         <ul className="mt-2.5 flex flex-col">
-          {status.projects.map((p) => (
+          {projects.map((p) => (
             <li key={p.id} className="border-t border-border first:border-t-0">
-              <Link href={`/workspace/${encodeURIComponent(p.id)}`} className="group flex items-center gap-3 py-3">
+              <Link href={`/workspace/${encodeURIComponent(p.id)}${query}`} className="group flex items-center gap-3 py-3">
                 <span className="flex size-8.5 shrink-0 items-center justify-center rounded-(--r-sm) bg-(--stone) text-[13px] font-semibold text-(--stone-ink)" aria-hidden>
                   {p.name.charAt(0).toUpperCase()}
                 </span>
@@ -126,7 +126,17 @@ function ConnectButton({ entry, status, onConnected }: { entry: LiveEntry; statu
 }
 
 /** The selected integration: its account and projects once connected, else what it does and how to connect it. */
-export function IntegrationDetails({ entry, status, onConnected }: { entry: CatalogEntry; status: IntegrationStatus | undefined; onConnected: () => void }) {
+export function IntegrationDetails({
+  entry,
+  status,
+  pushApps,
+  onConnected,
+}: {
+  entry: CatalogEntry
+  status: IntegrationStatus | undefined
+  pushApps: IntegrationProject[] | undefined
+  onConnected: () => void
+}) {
   return (
     <aside aria-label={`${entry.name} details`} className="rounded-(--r-lg) border border-border bg-card p-7 lg:sticky lg:top-24">
       <div className="flex items-center gap-3.5">
@@ -146,7 +156,7 @@ export function IntegrationDetails({ entry, status, onConnected }: { entry: Cata
             </div>
             <span className="ping-soft size-2.5 shrink-0 rounded-full bg-primary" aria-hidden />
           </div>
-          <UsedIn entry={entry} status={status} />
+          <ProjectList heading="Used in projects" projects={status.projects} empty={`No project uses it yet. ${entry.perProject}`} />
           <Heading>What Tendril can do</Heading>
           <Ticks items={entry.can} />
           <div className="mt-7 flex">
@@ -166,9 +176,15 @@ export function IntegrationDetails({ entry, status, onConnected }: { entry: Cata
               <ConnectButton entry={entry} status={status} onConnected={onConnected} />
             </>
           ) : (
-            <Button variant="outline" disabled className="mt-6 h-12 w-full text-[15px]">
-              Coming soon
-            </Button>
+            <>
+              {/* Push is set up per app today, so the apps that need it are listed here until Firebase connects once. */}
+              {entry.id === "firebase" && pushApps && (
+                <ProjectList heading="Apps that send notifications" projects={pushApps} empty="None of your apps sends push notifications yet." query="?integrations=push" />
+              )}
+              <Button variant="outline" disabled className="mt-6 h-12 w-full text-[15px]">
+                {entry.id === "firebase" ? "Connect once: coming soon" : "Coming soon"}
+              </Button>
+            </>
           )}
         </>
       )}

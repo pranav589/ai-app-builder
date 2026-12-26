@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import {
   AlertCircle,
   Check,
@@ -13,6 +13,7 @@ import {
   Radio,
 } from "lucide-react"
 
+import { useProjectGithubLink } from "@/hooks/use-project-links"
 import { apiClient, getApiErrorData, getApiErrorStatus } from "@/lib/api-client"
 import { slug } from "@app/shared/app-project/scaffold"
 import type { PushStep } from "@app/shared/api-types"
@@ -85,22 +86,7 @@ export function GithubPushDialog({
 
   const statusQuery = useGithubStatus(open)
 
-  const linkQuery = useQuery({
-    queryKey: ["project-github", projectId],
-    queryFn: async () => {
-      const res = await apiClient.get<{
-        link: {
-          repoOwner: string
-          repoName: string
-          lastBranch: string
-          lastCommitSha?: string | null
-        } | null
-        suggestedMessage: string
-      }>(`/api/projects/${projectId}/github`)
-      return res.data
-    },
-    enabled: open && Boolean(statusQuery.data?.connected),
-  })
+  const linkQuery = useProjectGithubLink(projectId, open && Boolean(statusQuery.data?.connected))
 
   const reposQuery = useGithubRepos(open && Boolean(statusQuery.data?.connected) && !linkQuery.data?.link)
 

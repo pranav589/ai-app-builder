@@ -1202,12 +1202,15 @@ The account-level connections the Integrations page (`/integrations`) shows. Con
 **Response 200**:
 ```json
 {
-  "github":   { "configured": true, "connected": true,  "account": "octocat", "projects": [{ "id": "p1", "name": "Snapshelf", "detail": "octocat/snapshelf" }] },
-  "expo":     { "configured": true, "connected": true,  "account": "octo",    "projects": [{ "id": "p2", "name": "Ladle", "detail": "3 app builds" }] },
-  "supabase": { "configured": true, "connected": false, "account": null,      "projects": [{ "id": "p3", "name": "Huddle", "detail": "huddle-db" }] }
+  "accounts": {
+    "github":   { "configured": true, "connected": true,  "account": "octocat", "projects": [{ "id": "p1", "name": "Snapshelf", "detail": "octocat/snapshelf" }] },
+    "expo":     { "configured": true, "connected": true,  "account": "octo",    "projects": [{ "id": "p2", "name": "Ladle", "detail": "3 app builds" }] },
+    "supabase": { "configured": true, "connected": false, "account": null,      "projects": [{ "id": "p3", "name": "Huddle", "detail": "huddle-db" }] }
+  },
+  "pushApps": [{ "id": "p4", "name": "Snapline", "ready": false, "detail": "Needs Firebase for Android" }]
 }
 ```
-`configured` is false when the server has no OAuth app for it. A Supabase project's `detail` is its Supabase project name, or "Setting up" / "Setup failed".
+`configured` is false when the server has no OAuth app for it. A Supabase project's `detail` is its Supabase project name, or "Setting up" / "Setup failed". `pushApps` lists the caller's apps that send push notifications (a collection with a `notify` rule); `ready` means a google-services.json is uploaded. Firebase is set up per app, so it has no account entry.
 
 ### `DELETE /api/integrations/:integrationId`
 **Auth**: required; trusted origin. Forgets the account link for `github`, `expo` or `supabase`. Projects keep what was already made with it (repos, builds, databases). **Response 200**: `{ "ok": true }`. Any other id: `404`.

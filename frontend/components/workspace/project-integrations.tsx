@@ -1,0 +1,192 @@
+"use client"
+
+import * as React from "react"
+import Link from "next/link"
+import { ArrowUpRight, BellRing, ChevronDown, Database, GitBranch, type LucideIcon, Smartphone } from "lucide-react"
+
+import type { BackendInfo } from "@app/shared/agent/types"
+import type { DataModel } from "@app/shared/app-runtime/data-model-types"
+import { Button } from "@/components/ui/button"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Spinner } from "@/components/ui/spinner"
+import { useExpoStatus, useProjectGithubLink } from "@/hooks/use-project-links"
+import { useStoreSettings } from "@/hooks/use-store-settings"
+import { getApiErrorMessage } from "@/lib/api-client"
+import { cn } from "@/lib/utils"
+import { PushSetup } from "./push-setup"
+
+/** Which row to open with: the chat's and Publish's push prompts, and links from the account Integrations page, open push. */
+export type IntegrationsFocus = "all" | "push"
+
+type Tone = "ok" | "needed" | "off"
+
+/** The app sends push notifications when a collection has a notify rule (the same rule the server uses). */
+export const sendsPush = (dataModel: DataModel | null) => Boolean(dataModel?.collections.some((c) => c.notify?.length))
+
+function Row({
+  Icon,
+  name,
+  status,
+  tone,
+  action,
+  children,
+}: {
+  Icon: LucideIcon
+  name: string
+  status: string
+  tone: Tone
+  action?: React.ReactNode
+  children?: React.ReactNode
+}) {
+  return (
+    <li className="border-t border-border py-4 first:border-t-0">
+      <div className="flex items-center gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-(--r-sm) bg-muted" aria-hidden>
+          <Icon className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium">{name}</span>
+          <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span className={cn("size-1.5 shrink-0 rounded-full", tone === "ok" ? "bg-primary" : tone === "needed" ? "bg-amber-500" : "bg-muted-foreground/40")} aria-hidden />
+            <span className="truncate">{status}</span>
+          </span>
+        </span>
+        {action}
+      </div>
+      {children}
+    </li>
+  )
+}
+
+function backendStatus(backend: BackendInfo | null): { status: string; tone: Tone } {
+  if (!backend) return { status: "Not added: data stays on the phone", tone: "off" }
+  if (backend.status === "provisioning") return { status: "Setting up…", tone: "needed" }
+  if (backend.status === "error") return { status: "Needs attention", tone: "needed" }
+  return { status: backend.projectName ?? "Connected", tone: "ok" }
+}
+
+function PushRow({ projectId, open, usesPush, expanded, onToggle }: { projectId: string; open: boolean; usesPush: boolean; expanded: boolean; onToggle: () => void }) {
+  const settings = useStoreSettings(projectId, open && usesPush)
+  const push = settings.data?.push
+  if (!usesPush) return <Row Icon={BellRing} name="Push notifications" status="Not used: ask the AI for reminders or alerts" tone="off" />
+
+  const ready = Boolean(push?.firebaseProject && !push.firebaseProblem)
+  const status = settings.isPending ? "Checking…" : push?.firebaseProblem ? "The Firebase file doesn't match this app" : ready ? `Android: Firebase project ${push!.firebaseProject}` : "Android needs Firebase"
+  return (
+    <Row
+      Icon={BellRing}
+      name="Push notifications"
+      status={status}
+      tone={settings.isPending ? "off" : ready ? "ok" : "needed"}
+      action={
+        <Button size="sm" variant={ready ? "outline" : "default"} aria-expanded={expanded} onClick={onToggle}>
+          {ready ? "Manage" : "Set up"} <ChevronDown className={cn("transition-transform", expanded && "rotate-180")} />
+        </Button>
+      }
+    >
+      {expanded && (
+        <div className="mt-4 rounded-(--r-md) border border-border bg-muted/40 p-4">
+          {settings.isPending ? (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Spinner /> Loading…
+            </p>
+          ) : settings.isError ? (
+            <p className="text-sm text-destructive">{getApiErrorMessage(settings.error, "We couldn't load the push settings.")}</p>
+          ) : push ? (
+            <PushSetup projectId={projectId} push={push} />
+          ) : null}
+        </div>
+      )}
+    </Row>
+  )
+}
+
+/** What this project connects to, and where each is set up. Opened from the header, and by the push prompts. */
+export function ProjectIntegrations({
+  projectId,
+  focus,
+  onFocusChange,
+  backend,
+  dataModel,
+  onOpenBackend,
+  onOpenGithub,
+  onOpenExpo,
+}: {
+  projectId: string
+  focus: IntegrationsFocus | null
+  onFocusChange: (focus: IntegrationsFocus | null) => void
+  backend: BackendInfo | null
+  dataModel: DataModel | null
+  onOpenBackend: () => void
+  onOpenGithub: () => void
+  onOpenExpo: () => void
+}) {
+  const open = focus !== null
+  const github = useProjectGithubLink(projectId, open)
+  const expo = useExpoStatus(open)
+  const [pushExpanded, setPushExpanded] = React.useState(false)
+  React.useEffect(() => {
+    if (focus === "push") setPushExpanded(true)
+  }, [focus])
+
+  // The sheet closes first, so the dialog it hands over to isn't opened underneath it.
+  const handOff = (go: () => void) => () => {
+    onFocusChange(null)
+    go()
+  }
+  const back = backendStatus(backend)
+  const link = github.data?.link
+
+  return (
+    <Sheet open={open} onOpenChange={(o) => onFocusChange(o ? "all" : null)}>
+      <SheetContent side="right" className="w-full gap-0 overflow-y-auto sm:max-w-md">
+        <SheetHeader>
+          <SheetTitle>Integrations</SheetTitle>
+          <SheetDescription>What this app connects to. Accounts are shared by all your apps.</SheetDescription>
+        </SheetHeader>
+        <ul className="px-4">
+          <Row
+            Icon={Database}
+            name="Backend (Supabase)"
+            status={back.status}
+            tone={back.tone}
+            action={
+              <Button size="sm" variant="outline" onClick={handOff(onOpenBackend)}>
+                {backend ? "Manage" : "Add"}
+              </Button>
+            }
+          />
+          <PushRow projectId={projectId} open={open} usesPush={sendsPush(dataModel)} expanded={pushExpanded} onToggle={() => setPushExpanded((v) => !v)} />
+          <Row
+            Icon={GitBranch}
+            name="GitHub"
+            status={github.isPending ? "Checking…" : link ? `${link.repoOwner}/${link.repoName}` : "No repository yet"}
+            tone={link ? "ok" : "off"}
+            action={
+              <Button size="sm" variant="outline" onClick={handOff(onOpenGithub)}>
+                {link ? "Push" : "Link"}
+              </Button>
+            }
+          />
+          <Row
+            Icon={Smartphone}
+            name="Expo (app builds)"
+            status={expo.isPending ? "Checking…" : expo.data?.connected ? (expo.data.username ?? "Connected") : "Not connected: needed to build the app"}
+            tone={expo.data?.connected ? "ok" : "off"}
+            action={
+              !expo.isPending &&
+              !expo.data?.connected && (
+                <Button size="sm" variant="outline" onClick={handOff(onOpenExpo)}>
+                  Connect
+                </Button>
+              )
+            }
+          />
+        </ul>
+        <Link href="/integrations" className="mx-4 mt-2 mb-6 flex items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline">
+          All your account connections <ArrowUpRight className="size-3.5" />
+        </Link>
+      </SheetContent>
+    </Sheet>
+  )
+}
