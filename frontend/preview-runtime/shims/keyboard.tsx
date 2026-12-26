@@ -4,14 +4,24 @@
 // The keys type into the field, so the footer, the search key and the lift can all be tried with the mouse.
 
 import * as React from "react"
-import { config, createStore, themeStore } from "../bridge"
+import { config, createStore, onDevice, themeStore } from "../bridge"
 
-const IOS = config.platform === "ios"
-const { width, height: screenHeight, insets } = config.device
-
+let IOS = true
+let width = 0
+let screenHeight = 0
 /** What a phone reports: the QWERTY keyboard with its suggestion bar, plus (on iOS) the home indicator area under it. Android reports the keyboard above the navigation bar. */
-const HEIGHT = IOS ? (insets.bottom ? 291 : 260) + insets.bottom : 286
-const BAR = IOS ? 44 : 48
+let HEIGHT = 0
+let BAR = 0
+// Android reports the keyboard's height above the navigation bar it covers; iOS reports all of it.
+let REPORTED = 0
+onDevice(() => {
+  IOS = config.platform === "ios"
+  const { insets } = config.device
+  ;({ width, height: screenHeight } = config.device)
+  HEIGHT = IOS ? (insets.bottom ? 291 : 260) + insets.bottom : 286
+  BAR = IOS ? 44 : 48
+  REPORTED = IOS ? HEIGHT : HEIGHT - insets.bottom
+})
 
 type Listener = (e: unknown) => void
 const listeners = new Map<string, Set<Listener>>()
@@ -19,8 +29,6 @@ const listeners = new Map<string, Set<Listener>>()
 type Layout = "letters" | "symbols" | "number"
 const state = createStore<{ visible: boolean; layout: Layout }>({ visible: false, layout: "letters" })
 
-// Android reports the keyboard's height above the navigation bar it covers; iOS reports all of it.
-const REPORTED = IOS ? HEIGHT : HEIGHT - insets.bottom
 
 function emit(name: string, shown: boolean) {
   const h = shown ? REPORTED : 0

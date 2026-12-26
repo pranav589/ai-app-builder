@@ -312,6 +312,34 @@ export default function Home() {
     expect(r.diagnostics.some((d) => d.code === "press_error" && d.message.includes("press boom"))).toBe(true)
   }, 15000)
 
+  it("presses one of many identical rows, and still reaches a distinct button after them that shares their component", async () => {
+    // 15 rows from one list run the same handler; pressing each (as before) would use up the 12-press cap before
+    // reaching Delete, which is drawn by the same Row component but given its own handler.
+    const code = `import { useState } from "react"
+import { Pressable, Text, View } from "react-native"
+function Row({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable role="button" aria-label={label} onPress={onPress}>
+      <Text>{label}</Text>
+    </Pressable>
+  )
+}
+export default function Home() {
+  const [picked, setPicked] = useState(0)
+  return (
+    <View>
+      <Text>Picked {picked}</Text>
+      {Array.from({ length: 15 }, (_, i) => <Row key={i} label={"Item " + i} onPress={() => setPicked(i)} />)}
+      <Row label="Delete" onPress={() => { throw new Error("delete boom") }} />
+    </View>
+  )
+}
+`
+    const r = await renderGate(baseWorkspace(code), ["app/home.tsx"])
+    expect(r.ok).toBe(false)
+    expect(r.diagnostics.some((d) => d.code === "press_error" && d.message.includes("delete boom"))).toBe(true)
+  }, 15000)
+
   it("ignores a screen this change didn't touch", async () => {
     const files = platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, data)
     const ws: Workspace = {

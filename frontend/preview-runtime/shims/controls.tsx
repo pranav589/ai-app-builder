@@ -4,9 +4,14 @@
 import * as React from "react"
 import { createPortal } from "react-dom"
 import * as RN from "react-native-web"
-import { config } from "../bridge"
+import { config, onDevice } from "../bridge"
 
-const IOS = config.platform === "ios"
+let IOS = true
+let MAX = 0
+onDevice(() => {
+  IOS = config.platform === "ios"
+  MAX = IOS ? 140 : 110
+})
 
 /** The colour at a strength out of 100. react-native-web only parses hex, rgb(a) and named colours, so no color-mix(). */
 function mixed(color: string, percent: number) {
@@ -102,7 +107,6 @@ export function RefreshControl(_props: RefreshControlProps) {
 
 const TRIGGER = 70
 const REST = 56
-const MAX = IOS ? 140 : 110
 
 type Rect = { top: number; left: number; width: number }
 

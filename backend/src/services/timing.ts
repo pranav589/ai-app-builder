@@ -11,5 +11,14 @@ export function logTiming(scope: string, step: string, ms: number, extra?: strin
   const line = `[timing] ${scope} ${step} ${Math.round(ms)}ms${extra ? ` ${extra}` : ""}`
   console.info(line)
   const file = process.env.TIMING_LOG_FILE
-  if (file) appendFileSync(file, `${new Date().toISOString()} ${line}\n`)
+  if (!file || file === brokenFile) return
+  try {
+    appendFileSync(file, `${new Date().toISOString()} ${line}\n`)
+  } catch (e) {
+    // A log file the server can't write (a path from another machine's .env) must not fail the request being timed.
+    brokenFile = file
+    console.warn(`[timing] can't write TIMING_LOG_FILE ${file}, logging to stdout only: ${e instanceof Error ? e.message : String(e)}`)
+  }
 }
+
+let brokenFile: string | undefined

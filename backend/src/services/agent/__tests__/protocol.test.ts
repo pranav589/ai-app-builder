@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { TagStreamFilter, componentsHash, normalizePlan, parseEditTag, parsePlannerReply, screenBuildHash, shellHash, themeHash } from "@/lib/agent/protocol"
+import { TagStreamFilter, componentsHash, decodedPlan, normalizePlan, parseEditTag, parsePlannerReply, planSchema, screenBuildHash, shellHash, themeHash } from "@/lib/agent/protocol"
 import type { AppPlan, PlanScreen } from "@app/shared/agent/types"
 
 describe("parsePlannerReply", () => {
@@ -205,5 +205,17 @@ describe("normalizePlan input", () => {
     const plan = { appName: "Habits", screens: [{ name: "Home", presentation: "tab" }] }
     expect(normalizePlan(JSON.stringify(plan))?.screens[0].id).toBe("home")
     expect(normalizePlan("not json")).toBeNull()
+  })
+
+  it("accepts a plan encoded twice or wrapped in a code fence", () => {
+    const plan = { appName: "Habits", screens: [{ name: "Home", presentation: "tab" }] }
+    expect(normalizePlan(JSON.stringify(JSON.stringify(plan)))?.screens[0].id).toBe("home")
+    expect(normalizePlan("```json\n" + JSON.stringify(plan) + "\n```")?.screens[0].id).toBe("home")
+  })
+
+  it("decodes a string plan so a failed check reports the real field, not the string", () => {
+    const bad = JSON.stringify({ appName: "Habits", screens: "Home" })
+    const issue = planSchema.safeParse(decodedPlan(bad)).error?.issues[0]
+    expect(issue?.path).toEqual(["screens"])
   })
 })

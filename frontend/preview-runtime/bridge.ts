@@ -15,6 +15,15 @@ const given: Partial<FrameConfig> = window.__PREVIEW_CFG__ ?? {}
 // The backend's render gate builds its own config, without a device: it gets the platform's usual phone.
 export const config: FrameConfig = { mode: "interactive", route: "/", platform: "ios", appName: "App", ...given, device: given.device ?? deviceMetrics(defaultDevice(given.platform ?? "ios")) }
 
+// The shims keep values worked out from the device (bar heights, the keyboard's size, Platform.OS); each recomputes
+// them here when a "device" message switches the phone.
+const deviceListeners: (() => void)[] = []
+/** Runs `fn` now and again whenever the phone being drawn changes. */
+export function onDevice(fn: () => void) {
+  fn()
+  deviceListeners.push(fn)
+}
+
 export function post(msg: FrameMessage) {
   try {
     window.parent.postMessage({ ...msg, __app: BRIDGE_TAG }, "*")
@@ -142,6 +151,13 @@ window.addEventListener("message", (e) => {
       break
     case "permissions-changed":
       handlers.permissionsChanged?.()
+      break
+    case "device":
+      config.platform = m.platform
+      config.device = m.device
+      for (const fn of deviceListeners) fn()
+      // App code reads Platform and the window size as its modules load (Platform.select at the top of a file), so they load again.
+      moduleStore.set({ ...moduleStore.get(), version: moduleStore.get().version + 1 })
       break
   }
 })

@@ -9,7 +9,8 @@
 //
 // Each child has one window and runs one check at a time (a check mounts it screen by screen). Up to
 // gateConcurrency() children run side by side, a check going to the one with the shortest line; each is started on
-// first use and reused, and a check that hangs or kills one fails and gets a fresh child next time.
+// first use and reused until it sits idle for 5 minutes, and a check that hangs or kills one fails and gets a fresh
+// child next time.
 
 import { fork, type ChildProcess } from "node:child_process"
 import { existsSync } from "node:fs"
@@ -20,6 +21,7 @@ import type { GateResult, Workspace } from "@app/shared/verify/types"
 import { withPackageModules } from "../../packages/packages.service"
 import { BACKEND_ROOT } from "./backend-root"
 import { gateConcurrency } from "./concurrency"
+import { idleRelease } from "../../idle-release"
 import type { OutlineReply, RenderJob, RenderReply } from "./render-worker"
 
 // A check mounts every screen several times; this only has to catch a screen stuck in a loop.
@@ -71,7 +73,24 @@ export function spawnRenderWorker(file: string): ChildProcess {
 type Worker = { child: ChildProcess; settle: ((reply: RenderReply | OutlineReply | null) => void) | null }
 
 /** One per slot: its child (started on first use, replaced after a crash) and its own line of checks. */
-type Slot = { worker: Worker | null; lock: Promise<unknown>; queued: number }
+type Slot = { worker: Worker | null; lock: Promise<unknown>; queued: number; idle: { touch: () => void } }
+
+// A child holds its jsdom window with the preview bundle loaded, about 0.2-0.3 GB; one with no checks this long is stopped.
+const IDLE_MS = 5 * 60 * 1000
+
+function newSlot(): Slot {
+  const slot: Slot = {
+    worker: null,
+    lock: Promise.resolve(),
+    queued: 0,
+    idle: idleRelease(IDLE_MS, () => {
+      if (slot.queued || !slot.worker) return
+      slot.worker.child.kill()
+      slot.worker = null
+    }),
+  }
+  return slot
+}
 
 const slots: Slot[] = []
 let nextId = 0
@@ -122,9 +141,11 @@ async function run(slot: Slot, job: Job): Promise<RenderReply | OutlineReply | s
 /** Runs `job` on the slot with the shortest line, opening a new slot while there are fewer than gateConcurrency(). */
 const queued = (job: Job) => {
   const idle = slots.find((s) => s.queued === 0)
-  const slot = idle ?? (slots.length < gateConcurrency() ? slots[slots.push({ worker: null, lock: Promise.resolve(), queued: 0 }) - 1] : slots.reduce((a, b) => (b.queued < a.queued ? b : a)))
+  const slot = idle ?? (slots.length < gateConcurrency() ? slots[slots.push(newSlot()) - 1] : slots.reduce((a, b) => (b.queued < a.queued ? b : a)))
   slot.queued++
-  const next = slot.lock.then(() => run(slot, job)).finally(() => slot.queued--)
+  const next = slot.lock.then(() => run(slot, job)).finally(() => {
+    if (--slot.queued === 0) slot.idle.touch()
+  })
   slot.lock = next.catch(() => {})
   return next
 }

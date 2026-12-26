@@ -2,7 +2,9 @@
 // browser layout gate (responsive.ts): the in-memory app backend a screen talks to, the theme, the compiled modules and
 // the list of routes to open. Nothing here executes AI-written code, so the API process may import it.
 
-import { compileForPreview, importsOf, isCodeFile, projectExports, resolveProjectImport } from "@app/shared/app-project/project"
+import { createHash } from "node:crypto"
+
+import { compileForPreview, importsOf, isCodeFile, projectExports, resolveProjectImport, type ProjectExports } from "@app/shared/app-project/project"
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import { restToOp } from "@app/shared/app-runtime/rest-ops"
 import type { AppTheme } from "@app/shared/app-runtime/theme"
@@ -123,13 +125,40 @@ export function activeTheme(ws: Workspace): AppTheme {
   }
 }
 
+// Compiled files by path, project exports and source. A check changes one or two files, yet every check compiled the
+// whole app again (on the API's main thread for the layout gate). Bounded by size, oldest out first.
+const COMPILE_CACHE_BYTES = 20_000_000
+const compileCache = new Map<string, string>()
+let compileCacheBytes = 0
+
+function compileCached(p: string, code: string, exports: ProjectExports, exportsKey: string): string {
+  const key = createHash("sha1").update(p).update("\0").update(exportsKey).update("\0").update(code).digest("hex")
+  const hit = compileCache.get(key)
+  if (hit !== undefined) {
+    compileCache.delete(key)
+    compileCache.set(key, hit)
+    return hit
+  }
+  const out = compileForPreview(p, code, exports)
+  compileCache.set(key, out)
+  compileCacheBytes += out.length
+  for (const [k, v] of compileCache) {
+    if (compileCacheBytes <= COMPILE_CACHE_BYTES) break
+    compileCache.delete(k)
+    compileCacheBytes -= v.length
+  }
+  return out
+}
+
 export function compileWorkspace(ws: Workspace): Record<string, string> {
   const exports = projectExports(ws.files)
+  // A file's output depends on what the project's other files export (missing imports are added from it).
+  const exportsKey = createHash("sha1").update(JSON.stringify(exports)).digest("hex")
   const compiled: Record<string, string> = {}
   for (const [p, code] of Object.entries(ws.files)) {
     if (!isCodeFile(p) && !p.endsWith(".json")) continue
     try {
-      compiled[p] = compileForPreview(p, code, exports)
+      compiled[p] = compileCached(p, code, exports, exportsKey)
     } catch {
       // A file that doesn't compile is caught by the parse gate already; skip it here.
     }
