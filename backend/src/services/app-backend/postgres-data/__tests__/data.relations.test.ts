@@ -40,16 +40,40 @@ beforeEach(() => {
 })
 
 describe("syncSchema with relations", () => {
-  it("creates a parent's table before its children's, adds the foreign key with the declared delete rule, and the unique index", async () => {
+  it("creates both tables before the foreign key with the declared delete rule, and the unique index", async () => {
     h.unsafe.mockImplementation(async (q: string) => (/count\(\*\)/.test(q) ? [{ n: 0 }] : []))
     await syncSchema(env, model)
     const q = queries()
     const posts = q.findIndex((s) => s.includes("create table if not exists app_c_posts"))
-    const likes = q.findIndex((s) => s.includes("create table if not exists app_c_likes"))
+    const fk = q.findIndex((s) => s.includes('add constraint "fk_app_c_likes_post" foreign key ("post") references app_c_posts(id) on delete cascade not valid'))
     expect(posts).toBeGreaterThan(-1)
-    expect(posts).toBeLessThan(likes)
-    expect(q.some((s) => s.includes('add constraint "fk_app_c_likes_post" foreign key ("post") references app_c_posts(id) on delete cascade not valid'))).toBe(true)
+    expect(fk).toBeGreaterThan(posts)
     expect(q.some((s) => s.includes('create unique index if not exists "app_c_likes_uq_post_owner_id" on app_c_likes ("post", "owner_id")'))).toBe(true)
+  })
+
+  it("seeds a relation to its own collection after every row is in, whatever order the rows come in", async () => {
+    const threads = normalizeDataModel(
+      {
+        collections: [
+          col("comments", [{ name: "text", type: "text" }, { name: "parent", type: "relation", to: "comments", onDelete: "cascade" }], {
+            seed: [{ id: "c2", text: "reply", parent: "c1" }, { id: "c1", text: "top" }],
+          }),
+        ],
+        settings: {},
+        user: { name: "A", email: "a@b.c" },
+      },
+      "h"
+    )
+    h.unsafe.mockImplementation(async (q: string) => (/count\(\*\)/.test(q) ? [{ n: 0 }] : []))
+    await syncSchema(env, threads)
+    const calls = h.unsafe.mock.calls as [string, unknown[] | undefined][]
+    const inserts = calls.filter(([q]) => q.startsWith("insert into app_c_comments"))
+    expect(inserts.map(([, p]) => p?.[0])).toEqual(["c2", "c1"])
+    expect(inserts.every(([q, p]) => p?.[q.split("(")[1].split(", ").indexOf('"parent"')] === null)).toBe(true)
+    const link = calls.findIndex(([q]) => q.startsWith('update app_c_comments set "parent" = $1 where id = $2'))
+    expect(calls[link][1]).toEqual(["c1", "c2"])
+    expect(link).toBeGreaterThan(calls.indexOf(inserts[1]))
+    expect(calls.findIndex(([q]) => q.includes("references app_c_comments(id) on delete cascade"))).toBeLessThan(calls.indexOf(inserts[0]))
   })
 
   it("keeps going when a unique index can't be created over rows that already break it", async () => {

@@ -4,7 +4,7 @@ import type { BackendLayout } from "@app/shared/app-runtime/app-doc"
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import { modelSchemaHash } from "@app/shared/app-runtime/data-model"
 import type { AppEnv } from "../contract"
-import { effectiveFields, parentsFirst, seedIfEmpty, syncSchema as syncProxiedSchema } from "../postgres-data/data"
+import { effectiveFields, seedEmpty, syncSchema as syncProxiedSchema } from "../postgres-data/data"
 import { withDirect } from "../postgres-data/pool"
 import { schemaSql, storageSql } from "./schema-sql"
 import { directTableName } from "./table-names"
@@ -20,10 +20,12 @@ export async function syncSchema(env: AppEnv, model: DataModel, { direct, tableP
       const existing = new Set((await tx<{ tablename: string }[]>`select tablename from pg_tables where schemaname = 'public'`).map((r) => r.tablename))
       await tx.unsafe(schemaSql(model, tablePrefix))
       await tx.unsafe(storageSql(model))
-      for (const c of parentsFirst(model.collections)) {
-        const table = directTableName(c.name, tablePrefix)
-        if (!existing.has(table)) await seedIfEmpty(tx, `public."${table}"`, effectiveFields(c.fields), c.seed)
-      }
+      await seedEmpty(
+        tx,
+        model.collections
+          .filter((c) => !existing.has(directTableName(c.name, tablePrefix)))
+          .map((c) => ({ table: `public."${directTableName(c.name, tablePrefix)}"`, fields: effectiveFields(c.fields), seed: c.seed }))
+      )
     })
   )
 }

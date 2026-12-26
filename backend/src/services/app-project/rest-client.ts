@@ -8,7 +8,7 @@ import { API_CLIENT_DEPENDENCIES, API_CONFIG_PATH, API_PATH, apiClientFiles } fr
 import type { AppClient, HookShape } from "../app-backend/app-client"
 import { REST_GUIDE } from "./rest-guide"
 
-function collectionHook({ collection: c, hook, one, type, input, patch, expand, toggle, refetch, messages }: HookShape): string {
+function collectionHook({ collection: c, hook, one, type, input, patch, expand, toggle, refetch, messages, returnsCreated }: HookShape): string {
   const { success, failure } = hookMessages(messages)
   const n = { hook, one, type, input, patch }
   const route = `/collections/${c.name}`
@@ -87,7 +87,7 @@ ${rollback(messages, "_id")}
       if (list.hasNextPage && !list.isFetchingNextPage) void list.fetchNextPage()
     },
     refresh: () => void list.refetch(),
-    create: (values: ${n.input}) => create.mutate(values),
+    create: (values: ${n.input}) => ${returnsCreated ? `create.mutateAsync(values).catch(() => undefined)` : "create.mutate(values)"},
     update: (id: string, patch: ${n.patch}) => update.mutate({ id, patch }),
     remove: (id: string) => remove.mutate(id),${toggle ? `\n    toggle: (${toggle}: string) => toggle.mutate(${toggle}),` : ""}
   }

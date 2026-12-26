@@ -71,6 +71,8 @@ export function scoreApp(plan: AppPlan | null, doc: AppDoc, expects: AppExpectat
   if (unbuilt > 0) misses.push(`${unbuilt} of ${screensPlanned} planned screens did not build`)
   if (collections.length < expects.minCollections) misses.push(`${collections.length} collections, expected at least ${expects.minCollections}`)
   if (expects.relations && !collections.some((c) => c.fields.some((f) => f.type === "relation"))) misses.push("no relation field between collections")
+  if (expects.selfRelation && !collections.some((c) => c.fields.some((f) => f.type === "relation" && f.to === c.name)))
+    misses.push("no relation from a collection to its own kind (replies to a comment)")
   if (expects.sharedData) {
     const shared = collections.some((c) => {
       const a = resolveAccess(c.access)

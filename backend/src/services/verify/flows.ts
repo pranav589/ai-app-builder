@@ -9,7 +9,7 @@
 import type { Page } from "playwright-core"
 
 import { DEVICES } from "@app/shared/preview/devices"
-import { describeStep } from "@app/shared/agent/flows"
+import { describeStep, savedTextsToFind } from "@app/shared/agent/flows"
 import type { FlowStep, UserFlow } from "@app/shared/agent/types"
 import type { Workspace } from "@app/shared/verify/types"
 import { getBrowser, openPhone, phoneSlot, type Phone } from "./gates/responsive"
@@ -153,6 +153,8 @@ function screensVisited(phone: Phone, routes: Record<string, string>): string[] 
 async function runFlow(phone: Phone, flow: UserFlow, routes: Record<string, string>): Promise<FlowResult> {
   const crashes: string[] = []
   phone.page.on("pageerror", (e) => crashes.push(e.message))
+  const saved = savedTextsToFind(flow)
+  const before = saved.length ? await countOnScreens(phone, saved, routes) : []
   // A flow that doesn't say where it starts starts where the app opens.
   if (!("open" in (flow.steps[0] ?? {}))) await phone.reset("/")
   for (const [i, step] of flow.steps.entries()) {
@@ -162,7 +164,35 @@ async function runFlow(phone: Phone, flow: UserFlow, routes: Record<string, stri
       return { flow: flow.name, ok: false, failedStep: i + 1, problem: `Step ${i + 1} (${describeStep(step)}): ${why}`, screen: await outline(phone), screens: screensVisited(phone, routes) }
     }
   }
-  return { flow: flow.name, ok: true }
+  if (!saved.length) return { flow: flow.name, ok: true }
+  const visited = screensVisited(phone, routes)
+  const screen = await outline(phone)
+  const after = await countOnScreens(phone, saved, routes)
+  if (after.some((n, i) => n > before[i])) return { flow: flow.name, ok: true }
+  return {
+    flow: flow.name,
+    ok: false,
+    failedStep: flow.steps.length,
+    problem: `After the last step, what this flow typed and saved (${saved.map((t) => `"${t}"`).join(", ")}) didn't show up anywhere new when the app's screens were opened again, so it wasn't saved, or isn't shown where people would look for it.`,
+    screen,
+    screens: visited,
+  }
+}
+
+/**
+ * The planner's flows often stop at the Save tap, which proves the form works but not that anything was kept. So the
+ * screens are opened before the flow and again after it, as a person would come back to them (the data stays), and
+ * one of the typed texts must show up more often on one of them. Counting, not just looking, because the sample data
+ * may already hold the same words ("Push Day"). Screens that need an id (a detail) can't be opened alone: skipped.
+ * One count per screen and text, in a fixed order.
+ */
+async function countOnScreens(phone: Phone, texts: string[], routes: Record<string, string>): Promise<number[]> {
+  const counts: number[] = []
+  for (const route of [...new Set(Object.values(routes).filter((r) => !r.includes("[")))].sort()) {
+    await phone.reset(route)
+    for (const text of texts) counts.push(await phone.page.getByText(containing(text)).filter({ visible: true }).count())
+  }
+  return counts
 }
 
 /** Screen id -> the pathname it is shown at ("/cart"), for runFlows. */

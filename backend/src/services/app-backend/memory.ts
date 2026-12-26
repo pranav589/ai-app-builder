@@ -108,6 +108,8 @@ export function memoryServices(state: MemoryState, model: DataModel | null | und
         for (const r of rowsOf(dep.name).filter((x) => x[f.name] === id)) {
           if (f.onDelete === "restrict") throw new AppBackendError("That can't be deleted because other items still use it.", 409)
           if (f.onDelete === "cascade") {
+            // A self-relation can loop back (a record that is its own parent, or two that point at each other).
+            if (plan.deletes.some(([c, x]) => c === dep.name && x === String(r.id))) continue
             plan.deletes.push([dep.name, String(r.id)])
             planDelete(dep.name, String(r.id), plan)
           } else plan.clears.push([dep.name, String(r.id), f.name])

@@ -70,6 +70,29 @@ describe("relations and uniqueness", () => {
     expect(((await run({ op: "get", collection: "tags", id: "t1" })) as Record<string, unknown>).post).toBeNull()
   })
 
+  it("deletes a whole thread through a relation to its own collection, even one that loops back", async () => {
+    const thread = normalizeDataModel(
+      {
+        collections: [
+          {
+            name: "comments",
+            label: "Comments",
+            fields: [{ name: "parent", type: "relation", to: "comments", onDelete: "cascade" }],
+            derived: { replyCount: { count: "comments.parent" } },
+            seed: [{ id: "c1", parent: "c3" }, { id: "c2", parent: "c1" }, { id: "c3", parent: "c2" }, { id: "x" }],
+          },
+        ],
+        settings: {},
+        user: { name: "Sam", email: "s@x.y" },
+      },
+      "h"
+    )
+    const services = memoryServices({ collections: { comments: thread.collections[0].seed.map((r) => ({ ...r })) }, settings: {}, user: null }, thread)
+    expect(await services.data.get("comments", "c1")).toMatchObject({ replyCount: 1 })
+    await services.data.remove("comments", "c1")
+    expect((await services.data.list("comments")).map((r) => r.id)).toEqual(["x"])
+  })
+
   it("changes nothing when a delete is refused partway through its cascade", async () => {
     const { services, state } = fresh()
     // s2's author p2 is restricted, but deleting the post doesn't touch profiles: this only checks a blocked plan leaves rows alone.

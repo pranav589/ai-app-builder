@@ -10,6 +10,8 @@ export type AppExpectations = {
   minScreens: number
   /** Some collection links to another through a relation field (posts -> comments, listings -> sellers). */
   relations?: boolean
+  /** Some collection links to its own kind (a reply to a comment, a sub-task). */
+  selfRelation?: boolean
   /** Some collection is shared between users: publicly readable but only its owner may change it. */
   sharedData?: boolean
 }
@@ -77,5 +79,11 @@ export const APP_PROMPTS: AppPrompt[] = [
     family: "lifestyle",
     prompt: "A travel journal: create trips, add dated entries with photos and notes to each trip, and browse my trips as a gallery of cards.",
     expects: { minCollections: 2, minScreens: 3, relations: true },
+  },
+  {
+    id: "threaded-comments",
+    family: "community",
+    prompt: "A discussion forum for a book club: browse discussion threads, open one to read its comments with replies nested under the comment they answer, reply to any comment, and start a new thread.",
+    expects: { minCollections: 2, minScreens: 3, relations: true, selfRelation: true, sharedData: true },
   },
 ]

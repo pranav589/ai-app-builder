@@ -165,7 +165,10 @@ async function ensureTable(sql: postgres.Sql, table: string, fields: EffectiveFi
   await sql.unsafe(migrateLegacyDdl(table, fields))
 }
 
-/** A collection's table with its relations and unique sets, after the tables its relations point at (a foreign key needs its target to exist). */
+/**
+ * A collection's table with its relations and unique sets. The table comes first and its foreign keys only once the
+ * tables they point at exist, so a relation to its own collection, or two collections pointing at each other, works.
+ */
 async function ensureCollection(sql: postgres.Sql, model: DataModel | null | undefined, collection: string, done = new Set<string>()) {
   if (done.has(collection)) return
   done.add(collection)
@@ -173,8 +176,8 @@ async function ensureCollection(sql: postgres.Sql, model: DataModel | null | und
   const table = tableName(collection)
   const fields = effectiveFields(c?.fields ?? [])
   const relations = fields.filter((f) => f.type === "relation" && f.to)
-  for (const f of relations) await ensureCollection(sql, model, f.to!, done)
   await ensureTable(sql, table, fields)
+  for (const f of relations) await ensureCollection(sql, model, f.to!, done)
   for (const f of relations) await sql.unsafe(foreignKeyDdl(table, f, tableName(f.to!)))
   for (const set of c?.unique ?? []) {
     const ddl = uniqueDdl(table, set, fields)
@@ -183,8 +186,8 @@ async function ensureCollection(sql: postgres.Sql, model: DataModel | null | und
   }
 }
 
-/** Collections with the ones others point at first, so seed rows exist before the rows that reference them. */
-export function parentsFirst(collections: DataCollection[]): DataCollection[] {
+/** Collections with the ones others point at first; a self-relation or a cycle just ends the walk where it started. */
+function parentsFirst(collections: DataCollection[]): DataCollection[] {
   const byName = new Map(collections.map((c) => [c.name, c]))
   const out: DataCollection[] = []
   const seen = new Set<string>()
@@ -198,22 +201,54 @@ export function parentsFirst(collections: DataCollection[]): DataCollection[] {
   return out
 }
 
-/** Fills a table that has no rows yet with the collection's sample records. */
-export async function seedIfEmpty(sql: postgres.Sql | postgres.TransactionSql, table: string, fields: EffectiveField[], seed: Record<string, unknown>[]) {
+export type SeedTarget = { table: string; fields: EffectiveField[]; seed: Record<string, unknown>[] }
+
+/**
+ * Fills each table that has no rows yet with its collection's sample records. Relations are set in a second pass,
+ * once every row exists, so a record can point at one of its own kind (a reply at its comment) or at a collection
+ * that points back, whatever order the rows come in.
+ */
+export async function seedEmpty(sql: postgres.Sql | postgres.TransactionSql, targets: SeedTarget[]) {
+  const seeded: SeedTarget[] = []
+  for (const t of targets) {
+    // The second pass finds each row by its id, so every row needs one before it goes in.
+    const seed = t.seed.map((r) => (r.id === undefined || r.id === null ? { ...r, id: randomUUID() } : r))
+    if (await insertUnlinked(sql, t.table, t.fields, seed)) seeded.push({ ...t, seed })
+  }
+  for (const t of seeded) await link(sql, t)
+}
+
+/** Inserts the rows with every relation empty; false when the table already had rows. */
+async function insertUnlinked(sql: postgres.Sql | postgres.TransactionSql, table: string, fields: EffectiveField[], seed: Record<string, unknown>[]) {
   const [{ n }] = await sql.unsafe<{ n: number }[]>(`select count(*)::int as n from ${table}`)
-  if (n !== 0) return
+  if (n !== 0) return false
+  const unlinked = Object.fromEntries(fields.filter((f) => f.type === "relation").map((f) => [f.name, null]))
   const stamp = Date.now()
   for (const [i, r] of seed.entries()) {
-    const { id, createdAt, updatedAt: _u, ...rest } = r as Record<string, unknown>
+    const { id, createdAt, updatedAt: _u, ...rest } = r
     const created = typeof createdAt === "string" ? createdAt : new Date(stamp - i * 3_600_000).toISOString()
-    const { columns, values, extra } = splitRecord(fields, rest)
+    const { columns, values, extra } = splitRecord(fields, { ...rest, ...unlinked })
     const cols = ["id", "created_at", ...columns.map((col) => `"${col}"`), "extra"]
     const placeholders = cols.map((_, idx) => (idx === cols.length - 1 ? `$${idx + 1}::jsonb` : `$${idx + 1}`))
     await sql.unsafe(`insert into ${table} (${cols.join(", ")}) values (${placeholders.join(", ")}) on conflict (id) do nothing`, [
-      String(id ?? randomUUID()),
+      String(id),
       created,
       ...values,
       sql.json(extra as postgres.JSONValue),
+    ] as postgres.ParameterOrJSON<never>[])
+  }
+  return true
+}
+
+/** Sets the seeded rows' relations, now that every row they can point at exists. */
+async function link(sql: postgres.Sql | postgres.TransactionSql, { table, fields, seed }: SeedTarget) {
+  const relations = fields.filter((f) => f.type === "relation")
+  for (const r of seed) {
+    const sets = relations.map((f) => ({ column: f.column, value: toColumnValue(f.type, r[f.name]) })).filter((x) => x.value !== null)
+    if (!sets.length) continue
+    await sql.unsafe(`update ${table} set ${sets.map((x, i) => `"${x.column}" = $${i + 1}`).join(", ")} where id = $${sets.length + 1}`, [
+      ...sets.map((x) => x.value),
+      String(r.id),
     ] as postgres.ParameterOrJSON<never>[])
   }
 }
@@ -228,12 +263,12 @@ export async function syncSchema(env: AppEnv, model: DataModel) {
   await withDirect(env, async (sql) => {
     await sql.unsafe(META_DDL)
     await sql.unsafe(RLS_SWEEP_DDL)
-    for (const c of parentsFirst(model.collections)) {
-      const table = tableName(c.name)
-      const fields = effectiveFields(c.fields)
-      await ensureCollection(sql, model, c.name)
-      await seedIfEmpty(sql, table, fields, c.seed)
-    }
+    const done = new Set<string>()
+    for (const c of model.collections) await ensureCollection(sql, model, c.name, done)
+    await seedEmpty(
+      sql,
+      model.collections.map((c) => ({ table: tableName(c.name), fields: effectiveFields(c.fields), seed: c.seed }))
+    )
     for (const [key, value] of Object.entries(model.settings)) {
       await sql`insert into app_settings (key, value) values (${key}, ${sql.json(value as postgres.JSONValue)}) on conflict (key) do nothing`
     }

@@ -25,10 +25,15 @@ describe("manifest relations", () => {
     expect(r.manifest).toBeDefined()
   })
 
-  it("rejects a relation with no target, an unknown target, or itself as the target", () => {
+  it("rejects a relation with no target or an unknown target", () => {
     expect(codes(collections({ a: { label: "A", fields: { x: { type: "relation" } }, seed: [] } }))).toContain("relation_target")
     expect(codes(collections({ a: { label: "A", fields: { x: { type: "relation", to: "ghost" } }, seed: [] } }))).toContain("relation_target")
-    expect(codes(collections({ a: { label: "A", fields: { x: { type: "relation", to: "a" } }, seed: [] } }))).toContain("relation_self")
+  })
+
+  it("accepts a relation to its own collection, checking its seed against its own records", () => {
+    const comments = (parent: string) => ({ label: "Comments", fields: { parent: { type: "relation", to: "comments" } }, seed: [{ id: "c1" }, { id: "c2", parent }] })
+    expect(codes(collections({ comments: comments("c1") }))).toEqual([])
+    expect(codes(collections({ comments: comments("c9") }))).toContain("dangling_relation")
   })
 
   it("rejects to/onDelete on a field that isn't a relation", () => {
@@ -42,10 +47,10 @@ describe("manifest relations", () => {
     expect(codes(collections({ posts, likes: likes({ seed: [{ id: "l1", post: "p1" }, { id: "l2", post: null }] }) }))).toEqual([])
   })
 
-  it("rejects collections that point at each other", () => {
+  it("accepts collections that point at each other", () => {
     const a = { label: "A", fields: { b: { type: "relation", to: "b" } }, seed: [] }
     const b = { label: "B", fields: { a: { type: "relation", to: "a" } }, seed: [] }
-    expect(codes(collections({ a, b }))).toContain("relation_cycle")
+    expect(codes(collections({ a, b }))).toEqual([])
   })
 
   it("rejects a unique set naming an undeclared field (ownerId is always allowed)", () => {
