@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest"
-import { createLimiter } from "../limiter"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { createLimiter, limitFetch } from "../limiter"
 
 const gate = () => {
   let open!: () => void
@@ -62,5 +62,69 @@ describe("createLimiter", () => {
     first.open()
     await Promise.all(all)
     expect(limited.load()).toEqual({ running: 0, waiting: 0 })
+  })
+})
+
+describe("limitFetch", () => {
+  const tick = () => new Promise((r) => setTimeout(r, 0))
+  /** A response whose body streams chunks pushed from the test. */
+  const streaming = () => {
+    let push!: (text: string | null) => void
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        push = (text) => (text === null ? c.close() : c.enqueue(new TextEncoder().encode(text)))
+      },
+    })
+    return { response: new Response(body), push: (t: string | null) => push(t) }
+  }
+
+  afterEach(() => vi.useRealTimers())
+
+  it("holds the slot while a reply streams, and frees it when the body ends", async () => {
+    const limit = createLimiter(1)
+    const streams = [streaming(), streaming()]
+    let n = 0
+    const call = limitFetch(limit, async () => streams[n++].response)
+    const res = await call("https://gateway/chat")
+    expect(limit.load()).toEqual({ running: 1, waiting: 0 })
+
+    const second = call("https://gateway/chat")
+    await tick()
+    expect(limit.load()).toEqual({ running: 1, waiting: 1 })
+
+    streams[0].push("hel")
+    streams[0].push("lo")
+    streams[0].push(null)
+    expect(await res.text()).toBe("hello")
+    await tick()
+    // The first reply is done, so the waiting call has the slot now.
+    expect(limit.load()).toEqual({ running: 1, waiting: 0 })
+    streams[1].push(null)
+    expect(await (await second).text()).toBe("")
+    await tick()
+    expect(limit.load()).toEqual({ running: 0, waiting: 0 })
+  })
+
+  it("frees the slot when the reader cancels or the request fails", async () => {
+    const limit = createLimiter(1)
+    const stream = streaming()
+    const res = await limitFetch(limit, async () => stream.response)("https://gateway/chat")
+    await res.body!.cancel()
+    await tick()
+    expect(limit.load()).toEqual({ running: 0, waiting: 0 })
+
+    await expect(limitFetch(limit, async () => Promise.reject(new Error("ECONNRESET")))("https://gateway/chat")).rejects.toThrow("ECONNRESET")
+    expect(limit.load()).toEqual({ running: 0, waiting: 0 })
+  })
+
+  it("keeps status and headers, and gives the slot back from a body nobody reads", async () => {
+    vi.useFakeTimers()
+    const limit = createLimiter(1)
+    const res = await limitFetch(limit, async () => new Response("{}", { status: 429, headers: { "retry-after": "2" } }))("https://gateway/chat")
+    expect(res.status).toBe(429)
+    expect(res.headers.get("retry-after")).toBe("2")
+    expect(limit.load().running).toBe(1)
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(limit.load()).toEqual({ running: 0, waiting: 0 })
   })
 })

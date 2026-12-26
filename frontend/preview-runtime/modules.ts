@@ -36,13 +36,14 @@ const PIXEL_RATIO = 3
 // React Native on Android measures from below the status bar and its window leaves out both bars, whatever the browser
 // calls its window or screen: the kit's measurements (a bottom clearance, a hero under the status bar, the keyboard lift)
 // are written for that, so the preview reports the same. iOS measures from the screen's top.
-const { width: SCREEN_W, height: SCREEN_H, insets: BARS, fontScale: FONT_SCALE } = config.device
-const ANDROID = config.platform === "android"
-const dimensions = (kind: "window" | "screen") => ({ width: SCREEN_W, height: kind === "window" && ANDROID ? SCREEN_H - BARS.top - BARS.bottom : SCREEN_H, scale: PIXEL_RATIO, fontScale: FONT_SCALE })
-if (ANDROID) {
+const dimensions = (kind: "window" | "screen") => {
+  const { width, height, insets, fontScale } = config.device
+  return { width, height: kind === "window" && config.platform === "android" ? height - insets.top - insets.bottom : height, scale: PIXEL_RATIO, fontScale }
+}
+{
   const manager = RNW.UIManager as { measureInWindow: (node: unknown, callback: (x: number, y: number, w: number, h: number) => void) => void }
   const measure = manager.measureInWindow
-  manager.measureInWindow = (node, callback) => measure(node, (x, y, w, h) => callback(x, y - BARS.top, w, h))
+  manager.measureInWindow = (node, callback) => measure(node, (x, y, w, h) => callback(x, config.platform === "android" ? y - config.device.insets.top : y, w, h))
 }
 
 const reactNative = {
@@ -83,7 +84,14 @@ const reactNative = {
   ToastAndroid: { SHORT: 2000, LONG: 3500, TOP: 49, BOTTOM: 81, CENTER: 17, show: (text: string) => void rpc("ui.toast", { text }), showWithGravity: (text: string) => void rpc("ui.toast", { text }), showWithGravityAndOffset: (text: string) => void rpc("ui.toast", { text }) },
   useAnimatedValue: (initial: number) => React.useRef(new RNW.Animated.Value(initial)).current,
   InputAccessoryView: ({ children }: { children?: React.ReactNode }) => children ?? null,
-  StatusBar: Object.assign(() => null, { setBarStyle() {}, setBackgroundColor() {}, setHidden() {}, currentHeight: config.platform === "android" ? config.device.insets.top : 0 }),
+  StatusBar: Object.assign(() => null, {
+    setBarStyle() {},
+    setBackgroundColor() {},
+    setHidden() {},
+    get currentHeight() {
+      return config.platform === "android" ? config.device.insets.top : 0
+    },
+  }),
 }
 
 const withDefault = <T extends object>(m: T, def: unknown = m) => ({ __esModule: true, ...m, default: def })

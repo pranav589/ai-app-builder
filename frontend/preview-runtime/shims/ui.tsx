@@ -4,9 +4,10 @@ import * as React from "react"
 import * as RN from "react-native-web"
 import glyphs from "react-native-vector-icons/glyphmaps/Ionicons.json"
 import { previewIcon } from "@app/shared/app-project/icons"
-import { config, rpc } from "../bridge"
+import { config, onDevice, rpc } from "../bridge"
 
 // The device draws its status bar and home indicator over the app.
+// Changed in place on a device switch: the inset context's default and useSafeAreaFrame hand out these very objects.
 export const INSETS = { ...config.device.insets, left: 0, right: 0 }
 const FRAME = { x: 0, y: 0, width: config.device.width, height: config.device.height }
 
@@ -17,7 +18,12 @@ const FRAME = { x: 0, y: 0, width: config.device.width, height: config.device.he
  * closest free face) elsewhere for iOS, Roboto for Android. The faces are @font-face rules in the frame
  * (previewSystemFontCss), weight by weight, so a 600 picks a real semibold like the phone does.
  */
-const SYSTEM_FONT = config.platform === "ios" ? '-apple-system, "SF Pro Text", "PV Inter", system-ui, sans-serif' : '"PV Roboto", Roboto, sans-serif'
+let SYSTEM_FONT = ""
+onDevice(() => {
+  Object.assign(INSETS, config.device.insets)
+  Object.assign(FRAME, { width: config.device.width, height: config.device.height })
+  SYSTEM_FONT = config.platform === "ios" ? '-apple-system, "SF Pro Text", "PV Inter", system-ui, sans-serif' : '"PV Roboto", Roboto, sans-serif'
+})
 
 type TextScaling = { maxFontSizeMultiplier?: number | null; allowFontScaling?: boolean }
 

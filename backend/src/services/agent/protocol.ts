@@ -123,14 +123,20 @@ function normalizeFlows(raw: unknown[] | undefined, screenIdFor: Map<string, str
   return flows.length ? flows : undefined
 }
 
-/** The planner sometimes sends the plan argument as a JSON string instead of an object (seen 2026-12-24/25). */
-function decodedPlan(raw: unknown): unknown {
-  if (typeof raw !== "string") return raw
-  try {
-    return JSON.parse(raw)
-  } catch {
-    return raw
+/**
+ * The planner sometimes sends the plan argument as a JSON string instead of an object (seen 2026-12-24/25),
+ * occasionally encoded twice or wrapped in a ```json fence.
+ */
+export function decodedPlan(raw: unknown): unknown {
+  let value = raw
+  for (let i = 0; i < 2 && typeof value === "string"; i++) {
+    try {
+      value = JSON.parse(value.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""))
+    } catch {
+      break
+    }
   }
+  return value
 }
 
 /** Validates a plan, filling gaps and giving every screen a unique stable id. */

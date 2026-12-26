@@ -11,6 +11,11 @@ import type { GateResult, Workspace } from "@app/shared/verify/types"
 import type { TypecheckJob, TypecheckReply } from "./typecheck-worker"
 import { gateConcurrency } from "./concurrency"
 import { spawnWorkerThread } from "../../worker-thread"
+import { idleRelease } from "../../idle-release"
+
+// A thread with no checks for this long has dropped every warm service anyway (typecheck-core.ts evicts them after the
+// same 3 minutes), yet still holds its parse of the type bundle, about 0.25 GB: so the thread itself is stopped.
+const IDLE_MS = 3 * 60 * 1000
 
 // scripts/build.mjs puts typecheck-worker.js beside the server bundle; from source (dev, tests) the TypeScript file runs through tsx.
 const WORKER_FILE = fileURLToPath(new URL(import.meta.url.endsWith(".js") ? "./typecheck-worker.js" : "./typecheck-worker.ts", import.meta.url))
@@ -36,10 +41,17 @@ function startWorker(slot: number): Thread {
     thread: spawnWorkerThread(WORKER_FILE),
     pending: new Map<number, Pending>(),
   }
+  const idle = idleRelease(IDLE_MS, () => {
+    if (w.pending.size || workers[slot] !== w) return
+    workers[slot] = null
+    void w.thread.terminate()
+  })
   w.thread.on("message", (reply: TypecheckReply) => {
     w.pending.get(reply.id)?.(reply.result)
     w.pending.delete(reply.id)
-    if (!w.pending.size) w.thread.unref()
+    if (w.pending.size) return
+    w.thread.unref()
+    idle.touch()
   })
   const gone = (e?: unknown) => {
     if (workers[slot] === w) workers[slot] = null

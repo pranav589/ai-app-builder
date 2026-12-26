@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeAll, describe, expect, it } from "vitest"
-import { responsiveGate } from "@/lib/verify/gates/responsive"
+import { DEVICES } from "@app/shared/preview/devices"
+import { getBrowser, openPhone, responsiveGate, type Phone } from "@/lib/verify/gates/responsive"
 import { baseWorkspace } from "../../app-project/__tests__/test-workspace"
 
 // These drive a real Chromium (CHROMIUM_PATH, Playwright's own, or an installed Chrome) and are skipped without one.
@@ -96,5 +97,53 @@ export default function Home() {
     ws.files["components/ParityHome.tsx"] = readFileSync(join(__dirname, "../../../../eval/fixtures/parity-home.tsx.txt"), "utf8")
     const r = await responsiveGate(ws, ["app/home.tsx"])
     expect(r.diagnostics.map((d) => `${d.code}: ${d.message}`)).toEqual([])
+  }, 60000)
+})
+
+describe("one page for every phone size", () => {
+  // What a screen sees of the phone: the platform as its module loads, the window, the safe area and the text size.
+  const probe = `import { Platform, Text, useWindowDimensions, View } from "react-native"
+import { useSafeAreaInsets } from "react-native-safe-area-context"
+const LOADED_ON = Platform.select({ ios: "ios", android: "android" })
+export default function Home() {
+  const { width, height } = useWindowDimensions()
+  const insets = useSafeAreaInsets()
+  return (
+    <View style={{ paddingTop: insets.top }}>
+      <Text>{\`probe \${LOADED_ON} \${Platform.OS} \${width}x\${height} \${insets.top}/\${insets.bottom}\`}</Text>
+      <Text style={{ fontSize: 20 }}>Sized text</Text>
+    </View>
+  )
+}
+`
+  const look = async (phone: Phone) => {
+    await phone.reset("/home")
+    await phone.page.waitForTimeout(150)
+    return phone.page.evaluate(`[document.body.innerText.match(/probe [^\\n]*/)?.[0], getComputedStyle([...document.querySelectorAll("div")].find((d) => d.textContent === "Sized text")).fontSize]`)
+  }
+
+  it("draws each phone exactly as a fresh page opened at that size does", async (ctx) => {
+    if (!available) return ctx.skip()
+    const browser = (await getBrowser())!
+    const ws = baseWorkspace(probe)
+    const sizes = [
+      { profile: DEVICES.find((d) => d.platform === "android")!, largeText: false },
+      { profile: DEVICES.find((d) => d.platform === "ios")!, largeText: false },
+      { profile: DEVICES.find((d) => d.platform === "ios")!, largeText: true },
+    ]
+    const switched = await openPhone(browser, ws, sizes[2].profile, true)
+    try {
+      for (const { profile, largeText } of sizes) {
+        const fresh = await openPhone(browser, ws, profile, largeText)
+        try {
+          await switched.switchDevice(profile, largeText)
+          expect(await look(switched)).toEqual(await look(fresh))
+        } finally {
+          await fresh.context.close()
+        }
+      }
+    } finally {
+      await switched.context.close()
+    }
   }, 60000)
 })

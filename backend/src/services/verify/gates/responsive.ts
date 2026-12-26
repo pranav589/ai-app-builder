@@ -24,6 +24,7 @@ import { activeTheme, compileWorkspace, gateModel, handleHttp, handleRpc, makeSn
 import { RUNTIME_JS_PATH } from "./render"
 import { MEASURE_SCRIPT } from "./responsive-measure"
 import { createLimiter } from "../../limiter"
+import { idleRelease } from "../../idle-release"
 import { gateConcurrency } from "./concurrency"
 
 // Narrowest first, so a problem is reported at the smallest phone it shows on. There is no plain iPhone 16: the
@@ -70,20 +71,35 @@ async function launch(): Promise<Browser | null> {
   return null
 }
 
+// Chromium holds about 0.3 GB once it has drawn a few phones. With no page open and no one asking for it this long, it
+// is closed; the next check launches it again (about a second).
+const BROWSER_IDLE_MS = 5 * 60 * 1000
+const browserIdle = idleRelease(BROWSER_IDLE_MS, () => {
+  const p = browserPromise
+  void p?.then((b) => {
+    if (!b || b.contexts().length || browserPromise !== p) return
+    browserPromise = null
+    void b.close().catch(() => {})
+  })
+})
+
 export function getBrowser(): Promise<Browser | null> {
   if (Date.now() < retryAfter) return Promise.resolve(null)
-  browserPromise ??= launch().then((b) => {
+  browserIdle.touch()
+  if (browserPromise) return browserPromise
+  const p: Promise<Browser | null> = launch().then((b) => {
     if (!b) {
-      browserPromise = null
+      if (browserPromise === p) browserPromise = null
       retryAfter = Date.now() + 60_000
       return null
     }
     b.on("disconnected", () => {
-      browserPromise = null
+      if (browserPromise === p) browserPromise = null
     })
     return b
   })
-  return browserPromise
+  browserPromise = p
+  return p
 }
 
 // ---------------------------------------------------------------- one phone, one workspace
@@ -97,7 +113,17 @@ async function post(page: Page, msg: HostMessage) {
 
 /** An alert or action sheet the app raised, drawn by the host on a real preview; it waits until a button is chosen. */
 export type Dialog = { text: string[]; buttons: { text: string; cancel: boolean }[]; choose: (index: number) => void }
-export type Phone = { page: Page; context: BrowserContext; snap: Snapshot; seed: Snapshot; reset: (route: string) => Promise<void>; dialog: { open: Dialog | null }; visited: string[] }
+export type Phone = {
+  page: Page
+  context: BrowserContext
+  snap: Snapshot
+  seed: Snapshot
+  reset: (route: string) => Promise<void>
+  /** Draws the app as another phone in the same page, from its seed data again: loading the bundle anew for each size cost about 0.6 s of CPU (measured 2026-12-26). */
+  switchDevice: (profile: DeviceProfile, largeText: boolean) => Promise<void>
+  dialog: { open: Dialog | null }
+  visited: string[]
+}
 
 /** The preview bundle running the workspace's app in a fresh Chromium context sized like `profile`, ready for a route. Close `context` when done. */
 /** asSeen: also load the icon font, the app's fonts and the app's photos (from the platform's own image CDN only), so a screenshot looks like the phone. */
@@ -108,6 +134,8 @@ export async function openPhone(browser: Browser, ws: Workspace, profile: Device
   const seed = makeSnapshot(ws)
   const model = gateModel(ws)
   const context = await browser.newContext({ viewport: { width: profile.width, height: profile.height }, serviceWorkers: "block" })
+  // The idle clock starts again from the last page closed, so a long user flow can't leave the browser open for good.
+  context.on("close", () => browserIdle.touch())
   try {
     // Nothing leaves the page: a screen's remote photos simply stay empty, as in the render gate. The page itself is
     // served from a made-up address, since an init script only runs on a real navigation.
@@ -165,7 +193,13 @@ export async function openPhone(browser: Browser, ws: Workspace, profile: Device
       await post(page, { kind: "reset", route })
       await page.waitForSelector('[data-testid="pv-screen-body"]', { timeout: MOUNT_TIMEOUT_MS }).catch(() => {})
     }
-    return { page, context, snap, seed, dialog, visited, reset }
+    const switchDevice = async (next: DeviceProfile, nextLargeText: boolean) => {
+      await page.setViewportSize({ width: next.width, height: next.height })
+      await post(page, { kind: "device", platform: next.platform, device: deviceMetrics(next, nextLargeText) })
+      Object.assign(snap, { collections: structuredClone(seed.collections), settings: { ...seed.settings }, user: seed.user })
+      await pushData()
+    }
+    return { page, context, snap, seed, dialog, visited, reset, switchDevice }
   } catch (e) {
     await context.close().catch(() => {})
     throw e
@@ -187,28 +221,34 @@ async function audit(browser: Browser, ws: Workspace, changed: string[] | undefi
   const issues: Issue[] = []
   if (!screens.length) return { issues, skipped: false }
 
-  for (const { profile, largeText } of PROFILES) {
-    if (Date.now() > deadline) return { issues, skipped: true }
-    let phone: Phone | undefined
-    try {
-      phone = await openPhone(browser, ws, profile, largeText)
-      const { page, seed } = phone
-      const name = `${profile.width}pt-wide ${profile.platform === "ios" ? "iPhone" : "Android phone"}${largeText ? " at a large text size" : ""}`
-      for (const screen of screens) {
-        if (Date.now() > deadline) return { issues, skipped: true }
-        const code = ws.files[screen] ?? ""
-        const id = readsParams(code) ? sampleIds(seed.collections, code)[0] : undefined
-        // The first mount compiles and evaluates the whole app; a screen that renders nothing is the render gate's to report.
-        await phone.reset(pathnameOf(screen) + (id ? `?id=${encodeURIComponent(id)}` : ""))
-        await page.waitForTimeout(SETTLE_MS)
-        const found = (await page.evaluate(`(${MEASURE_SCRIPT})(${JSON.stringify({ width: profile.width, height: profile.height, top: profile.insets.top, bottom: profile.insets.bottom })})`)) as { issues: Omit<Issue, "profile" | "screen">[] }
-        for (const i of found.issues) issues.push({ ...i, profile: name, screen })
+  // One page for every phone size; a size that fails closes it and the next opens a fresh one.
+  let phone: Phone | undefined
+  try {
+    for (const { profile, largeText } of PROFILES) {
+      if (Date.now() > deadline) return { issues, skipped: true }
+      try {
+        if (phone) await phone.switchDevice(profile, largeText)
+        else phone = await openPhone(browser, ws, profile, largeText)
+        const { page, seed } = phone
+        const name = `${profile.width}pt-wide ${profile.platform === "ios" ? "iPhone" : "Android phone"}${largeText ? " at a large text size" : ""}`
+        for (const screen of screens) {
+          if (Date.now() > deadline) return { issues, skipped: true }
+          const code = ws.files[screen] ?? ""
+          const id = readsParams(code) ? sampleIds(seed.collections, code)[0] : undefined
+          // The first mount compiles and evaluates the whole app; a screen that renders nothing is the render gate's to report.
+          await phone.reset(pathnameOf(screen) + (id ? `?id=${encodeURIComponent(id)}` : ""))
+          await page.waitForTimeout(SETTLE_MS)
+          const found = (await page.evaluate(`(${MEASURE_SCRIPT})(${JSON.stringify({ width: profile.width, height: profile.height, top: profile.insets.top, bottom: profile.insets.bottom })})`)) as { issues: Omit<Issue, "profile" | "screen">[] }
+          for (const i of found.issues) issues.push({ ...i, profile: name, screen })
+        }
+      } catch {
+        // A phone that can't be audited (the bundle failed to load, the page crashed) is skipped; the render gate reports broken screens.
+        await phone?.context.close().catch(() => {})
+        phone = undefined
       }
-    } catch {
-      // A phone that can't be audited (the bundle failed to load, the page crashed) is skipped; the render gate reports broken screens.
-    } finally {
-      await phone?.context.close().catch(() => {})
     }
+  } finally {
+    await phone?.context.close().catch(() => {})
   }
   return { issues, skipped: false }
 }
