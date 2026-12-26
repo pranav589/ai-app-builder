@@ -45,6 +45,11 @@ describe("usedPackageRoots", () => {
     const files = { "app/(tabs)/_layout.tsx": `import { NativeTabs } from "expo-router/native-tabs"\n` }
     expect(usedPackageRoots(files)).toEqual(new Set(["expo-router", "expo-symbols"]))
   })
+
+  it("infers the tab view and pager from top tabs, which load them without an import of their own", () => {
+    const files = { "app/(tabs)/(home)/(top)/_layout.tsx": `import TopTabs from "expo-router/js-top-tabs"\n` }
+    expect(usedPackageRoots(files)).toEqual(new Set(["expo-router", "react-native-tab-view", "react-native-pager-view"]))
+  })
 })
 
 describe("needsTendrilApp", () => {

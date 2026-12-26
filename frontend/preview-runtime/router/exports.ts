@@ -3,6 +3,7 @@
 
 import * as ExpoRouter from "expo-router"
 import { Drawer } from "expo-router/drawer"
+import TopTabs from "expo-router/js-top-tabs"
 
 import { lateModules } from "../modules"
 import * as native from "../shims/native"
@@ -14,3 +15,5 @@ lateModules["expo-router/native-tabs"] = { __esModule: true, NativeTabs, default
 lateModules["expo-router/unstable-native-tabs"] = lateModules["expo-router/native-tabs"]
 // The web drawer is CSS-animated, with nothing native to stand in for.
 lateModules["expo-router/drawer"] = { __esModule: true, Drawer, default: Drawer }
+// On the web react-native-tab-view swipes with its own pan responder, so the native pager is never loaded.
+lateModules["expo-router/js-top-tabs"] = { __esModule: true, TopTabs, default: TopTabs }

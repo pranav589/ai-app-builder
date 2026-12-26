@@ -9,7 +9,7 @@ import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import { restToOp } from "@app/shared/app-runtime/rest-ops"
 import type { AppTheme } from "@app/shared/app-runtime/theme"
 import type { Workspace } from "@app/shared/verify/types"
-import { changesEveryScreen } from "@app/shared/verify/ownership"
+import { changesEveryScreen, isCompilerOwned } from "@app/shared/verify/ownership"
 import { runAppOp } from "../../app-backend/app-ops"
 import { memoryServices } from "../../app-backend/memory"
 
@@ -169,7 +169,7 @@ export function compileWorkspace(ws: Workspace): Record<string, string> {
 // ---------------------------------------------------------------- routes to check
 
 const SCREEN_PATH = /^app\/.+\.(tsx|ts|jsx|js)$/
-const isLayoutOrEntry = (p: string) => /_layout\.(tsx|ts|jsx|js)$/.test(p) || p === "app/index.tsx"
+const isLayoutOrEntry = (p: string) => /_layout\.(tsx|ts|jsx|js)$/.test(p) || isCompilerOwned(p)
 
 export function pathnameOf(screenPath: string): string {
   const segs = screenPath

@@ -17,7 +17,16 @@ export const MEASURE_SCRIPT = `({ width, height, top, bottom }) => {
   const issues = []
   const eidOf = (el) => { const e = el.closest("[data-eid]"); return e ? e.getAttribute("data-eid") : null }
   const labelOf = (el) => (el.getAttribute("aria-label") || el.textContent || el.tagName).replace(/\\s+/g, " ").trim().slice(0, 40)
-  const visible = (el, cs, r) => r.width > 0 && r.height > 0 && cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0"
+  // A swipeable pager (top tabs) keeps its other pages laid out beside the one showing, hidden from assistive tech: a hidden
+  // box wholly off screen isn't seen. One that reaches onto the screen (a decorative icon past the edge) is, so it is still measured.
+  const onHiddenPage = (el) => {
+    for (let p = el.closest('[aria-hidden="true"]'); p; p = p.parentElement && p.parentElement.closest('[aria-hidden="true"]')) {
+      const pr = p.getBoundingClientRect()
+      if (pr.right <= SLACK || pr.left >= width - SLACK) return true
+    }
+    return false
+  }
+  const visible = (el, cs, r) => r.width > 0 && r.height > 0 && cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0" && !onHiddenPage(el)
   const inHScroller = (el) => {
     for (let p = el.parentElement; p && p !== body; p = p.parentElement) {
       const o = getComputedStyle(p).overflowX

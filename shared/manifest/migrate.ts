@@ -188,9 +188,10 @@ function withPlanPlacement(manifest: AppManifest, plan: AppPlan): AppManifest {
   const planned = new Map(plan.screens.map((s) => [s.id, s]))
   const screens = Object.fromEntries(
     Object.entries(manifest.screens).map(([id, screen]) => {
-      const { within: _within, group: _group, ...rest } = screen
+      const { within: _within, group: _group, top: _top, topLabel: _topLabel, ...rest } = screen
       const p = planned.get(id)
-      return [id, { ...rest, ...(p?.within ? { within: p.within } : {}), ...(p?.group ? { group: p.group } : {}) }]
+      const placement = { within: p?.within, group: p?.group, top: p?.top, topLabel: p?.topLabel }
+      return [id, { ...rest, ...Object.fromEntries(Object.entries(placement).filter(([, v]) => v !== undefined)) }]
     })
   )
   const { drawer: _drawer, ...navigation } = manifest.navigation

@@ -158,6 +158,16 @@ describe("validateManifest nested navigation", () => {
     expect(codes).toEqual(expect.arrayContaining(["nesting_presentation", "nesting_both", "group_name"]))
   })
 
+  it("accepts top tabs beside a main destination, at most 4, and never with another placement", () => {
+    const tops = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`view-${i}`, { title: `View ${i}`, presentation: "stack", top: "home" }]))
+    expect(validateManifest(withScreens({ home: { ...base.screens.home, topLabel: "Today" }, ...tops(4) })).diagnostics).toEqual([])
+    expect(validateManifest(withScreens(tops(5))).diagnostics.map((d) => d.code)).toEqual(["top_count"])
+    const codes = validateManifest(
+      withScreens({ "view-0": { title: "V", presentation: "stack", top: "view-0" }, "habit-detail": { title: "Habit", presentation: "stack", top: "home", within: ["home"] } })
+    ).diagnostics.map((d) => d.code)
+    expect(codes).toEqual(expect.arrayContaining(["top_target", "nesting_both"]))
+  })
+
   it("allows up to 8 drawer items but no drawer with fewer than 2", () => {
     const screens = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`s${i}`, { title: `S${i}`, presentation: "tab", icon: "home-outline" }]))
     const ids = Object.keys(screens)

@@ -42,6 +42,10 @@ export const manifestScreenSchema = z
     collection: z.string().optional(),
     /** A "stack" screen pushed inside these main destinations' own stacks, so the tab bar (or drawer) stays put under it: inside whichever one it was opened from. */
     within: z.array(screenId).min(1).optional(),
+    /** A "stack" screen shown as one of this main destination's top tabs (swipeable, under the top tab bar), after the destination's own screen. */
+    top: screenId.optional(),
+    /** A main destination with top tabs: its own screen's label among them, when not its title (a "Bookings" tab opening on "Upcoming"). */
+    topLabel: z.string().min(1).max(24).optional(),
     /** A "stack" screen in this route group, with a stack of its own: a sign-in or onboarding flow kept apart from the app. */
     group: screenId.optional(),
   })
@@ -190,16 +194,25 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
   return { manifest: out.length ? undefined : m, diagnostics: out }
 }
 
-/** `within` and `group` place "stack" screens (routes.ts); each must name something that can hold them. */
+/** A main destination's own screen and up to this many more as top tabs: past that the labels no longer fit a phone. */
+export const MAX_TOP_TABS = 4
+
+/** `within`, `top` and `group` place "stack" screens (routes.ts); each must name something that can hold them. */
 function nestingIssues(m: AppManifest): Diagnostic[] {
   const out: Diagnostic[] = []
   for (const [id, s] of Object.entries(m.screens)) {
-    if ((s.within || s.group) && s.presentation !== "stack") out.push(issue(`/screens/${id}`, "nesting_presentation", `Only "stack" screens can have "within" or "group"; "${id}" is a ${s.presentation} screen.`))
-    if (s.within && s.group) out.push(issue(`/screens/${id}`, "nesting_both", `Screen "${id}" has both "within" and "group"; give it one.`))
+    if ((s.within || s.top || s.group) && s.presentation !== "stack") out.push(issue(`/screens/${id}`, "nesting_presentation", `Only "stack" screens can have "within", "top" or "group"; "${id}" is a ${s.presentation} screen.`))
+    if ([s.within, s.top, s.group].filter(Boolean).length > 1) out.push(issue(`/screens/${id}`, "nesting_both", `Screen "${id}" has more than one of "within", "top" and "group"; give it one.`))
+    if (s.top && !m.navigation.tabs.includes(s.top))
+      out.push(issue(`/screens/${id}/top`, "top_target", `"top" must name a main destination (navigation.tabs: ${m.navigation.tabs.join(", ") || "none"}); "${s.top}" is not one.`))
     for (const host of new Set(s.within ?? []))
       if (!m.navigation.tabs.includes(host))
         out.push(issue(`/screens/${id}/within`, "within_target", `"within" must name main destinations (navigation.tabs: ${m.navigation.tabs.join(", ") || "none"}); "${host}" is not one.`))
     if (s.group && RESERVED_GROUPS.has(s.group)) out.push(issue(`/screens/${id}/group`, "group_name", `Group "${s.group}" is the folder the app's main navigation uses; pick another name, like "auth" or "onboarding".`))
+  }
+  for (const tab of m.navigation.tabs) {
+    const tops = Object.keys(m.screens).filter((id) => m.screens[id].top === tab)
+    if (tops.length > MAX_TOP_TABS) out.push(issue(`/screens/${tops[MAX_TOP_TABS]}/top`, "top_count", `"${tab}" has ${tops.length} top tabs besides its own screen; at most ${MAX_TOP_TABS} fit.`))
   }
   return out
 }

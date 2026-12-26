@@ -210,6 +210,15 @@ describe("applyChangeSet moving screens", () => {
     expect(r.ws?.files).toMatchObject({ "app/detail.tsx": "detail", "app/(tabs)/home.tsx": "home" })
   })
 
+  it("adds the launch-link redirect while a screen is in several tabs' stacks, and drops it after", () => {
+    const shared = applyChangeSet(base, cs({ manifestPatch: [{ op: "add", path: "/screens/detail/within", value: ["home", "profile"] }] })).ws!
+    expect(shared.files["app/+native-intent.tsx"]).toContain('"detail":"(tabs)/(home)"')
+    const one = applyChangeSet(shared, cs({ manifestPatch: [{ op: "replace", path: "/screens/detail/within", value: ["home"] }] }))
+    expect(one.diagnostics).toEqual([])
+    expect(one.ws?.files).not.toHaveProperty(["app/+native-intent.tsx"])
+    expect(one.changed).toContain("app/+native-intent.tsx")
+  })
+
   it("lets the screens follow their files into the doc", () => {
     const doc: AppDoc = {
       v: 2,

@@ -26,6 +26,10 @@ export type PlanScreen = {
   within?: string[]
   /** Stack screens only: a route group with its own stack, e.g. "auth" for a sign-in flow. */
   group?: string
+  /** Stack screens only: the tab it becomes a top tab of, beside that tab's own screen (Upcoming | Past). */
+  top?: string
+  /** Tab screens with top tabs only: the short label of its own top tab (the tab's title stays the bar's). */
+  topLabel?: string
 }
 
 export type DesignDirection = {

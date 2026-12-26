@@ -89,7 +89,9 @@ Whenever you propose a plan or change it in any way, after your prose, call prop
       "icon": "tab screens only, one of: ${MANIFEST_ICON_NAMES}",
       "layout": ${LAYOUT_ARCHETYPE_IDS.map((l) => `"${l}"`).join(" | ")},
       "within": ["stack screens only, optional: the ids of the tab screens it opens from, each keeping it in its own stack"],
-      "group": "stack screens only, optional: e.g. \"auth\" for the way in"
+      "group": "stack screens only, optional: e.g. \"auth\" for the way in",
+      "top": "stack screens only, optional: the id of the tab screen it sits beside as a top tab",
+      "topLabel": "tab screens with top tabs only: the short label of its own top tab, e.g. \"Upcoming\""
     }
   ],
   "flows": [
@@ -133,6 +135,7 @@ Planning rules:
 - presentation: "tab" for each top-level section in the bottom tab bar (either 0 or 3-5 tab screens), "stack" for screens pushed on top (details, onboarding, sign-in, settings sub-pages), "modal" for create/edit flows that slide up as a sheet.
 - drawer: false keeps the tab screens in a bottom tab bar. Set true only when the app has 6-8 top-level sections, or the person asks for a side menu; the tab screens (2-8) then become the drawer's items, under a header with the menu button and the screen's title.
 - within: a stack screen opened from tabs (a recipe from Browse, a conversation from Inbox) lists every tab it is opened from, so it opens inside the tab it came from with the tab bar still under it, and each tab keeps its own back stack (["browse", "saved"] when both open the recipe). Leave it out for one that should take the whole screen (a checkout, a full-screen player or camera), and in apps without tabs.
+- top: when one section shows 2-5 parallel views of the same kind of thing (Upcoming | Past bookings, Following | For you), the tab screen is the first view and each other view is a stack screen with "top" set to that tab's id (at most 4 per tab); the tab screen gets a short "topLabel" for its own view. A top tab is not opened from anywhere (leave it out of every navigatesTo) and never also has within or group. Leave it out everywhere else.
 - group: the way into the app (welcome, sign-in, sign-up, onboarding steps) gets "group": "auth" (or "onboarding"), keeping it in a stack of its own apart from the app. Leave it out everywhere else.
 - icon: every tab screen gets its own icon that says what the section is (Profile is a person, Budgets a pie chart, a library a book); never the same icon twice, and "home-outline" only for a real home screen.
 - Colors must have good contrast (text on background, white text on primary). Choose a palette that fits the product's mood instead of defaulting to blue.

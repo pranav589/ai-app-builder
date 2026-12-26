@@ -26,6 +26,7 @@ export const ALLOWED_PACKAGES = [
   "expo-router",
   "expo-router/native-tabs",
   "expo-router/drawer",
+  "expo-router/js-top-tabs",
   "expo-status-bar",
   "expo-symbols",
   "expo-glass-effect",
