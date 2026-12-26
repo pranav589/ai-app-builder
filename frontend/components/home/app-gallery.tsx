@@ -13,7 +13,8 @@ import { ImportFromGithub } from "./import-github-dialog"
 import { ProjectCard } from "./project-card"
 import { PublicProjectCard } from "./public-project-card"
 import { PublicPreviewDialog } from "./public-preview-dialog"
-import type { MyProject, PublicProject } from "./types"
+import { useMyProjects } from "@/hooks/use-my-projects"
+import type { PublicProject } from "./types"
 
 function GallerySkeleton() {
   return (
@@ -71,14 +72,7 @@ export function AppGallery() {
   const { user, isPending } = useAuth()
   const isSignedIn = Boolean(user)
 
-  const projectsQuery = useQuery({
-    queryKey: ["projects", user?.id],
-    queryFn: async () => {
-      const res = await apiClient.get<{ projects: MyProject[] }>("/api/projects")
-      return res.data.projects
-    },
-    enabled: isSignedIn,
-  })
+  const projectsQuery = useMyProjects()
 
   const mine = !isSignedIn
     ? null

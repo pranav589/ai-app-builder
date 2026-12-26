@@ -3,17 +3,18 @@ import { eq, sql } from "drizzle-orm"
 
 import { db, githubConnections } from "@/db"
 import { decryptSecret, encryptSecret, safeEqual, sign, verifySigned } from "@/lib/crypto/secret-box"
+import type { ConnectOrigin } from "../frontend-url"
 import { connectConfig, GITHUB_SCOPE } from "./config"
 
 export const STATE_COOKIE = "gh_connect"
 const STATE_TTL_MS = 10 * 60 * 1000
 
-type StatePayload = { n: string; u: string; p: string; e: number }
+type StatePayload = { n: string; u: string; p: string; o?: ConnectOrigin; e: number }
 
-export function beginConnect(userId: string, projectId: string) {
+export function beginConnect(userId: string, projectId: string, origin?: ConnectOrigin) {
   const { clientId, redirectUri } = connectConfig()
   const nonce = randomBytes(24).toString("base64url")
-  const payload: StatePayload = { n: nonce, u: userId, p: projectId, e: Date.now() + STATE_TTL_MS }
+  const payload: StatePayload = { n: nonce, u: userId, p: projectId, o: origin, e: Date.now() + STATE_TTL_MS }
   const cookie = sign(Buffer.from(JSON.stringify(payload)).toString("base64url"))
   const url = new URL("https://github.com/login/oauth/authorize")
   url.searchParams.set("client_id", clientId)

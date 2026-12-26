@@ -38,6 +38,7 @@ import { VersionsMenu } from "./versions-menu"
 import { statusLabel } from "@app/shared/project-status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { AccountMenu } from "@/components/auth/account-menu"
+import { CreditsPill } from "@/components/credits/credits-pill"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -491,6 +492,7 @@ export function WorkspaceHeader({
         </Button>
 
         <span className="mx-0.5 hidden h-5 w-px bg-border sm:block" />
+        <CreditsPill className="hidden sm:inline-flex" />
         <AccountMenu compact />
       </div>
 
