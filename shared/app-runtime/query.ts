@@ -34,7 +34,7 @@ export const QUERY_LIMITS = { defaultLimit: 30, maxLimit: 100, maxClauses: 6, ma
 
 /** Fields every record has besides the declared ones. */
 const SYSTEM: Record<string, Kind> = { id: "string", ownerId: "string", createdAt: "date", updatedAt: "date" }
-type Kind = "string" | "text" | "number" | "boolean" | "date"
+type Kind = "string" | "text" | "number" | "boolean" | "date" | "structured"
 
 const OPS_BY_KIND: Record<Kind, Op[]> = {
   number: ["eq", "ne", "gt", "gte", "lt", "lte", "in", "isNull"],
@@ -42,6 +42,8 @@ const OPS_BY_KIND: Record<Kind, Op[]> = {
   boolean: ["eq", "ne", "isNull"],
   string: ["eq", "ne", "in", "isNull"],
   text: ["eq", "ne", "in", "contains", "isNull"],
+  // A list, JSON value or location isn't one comparable value; a screen filters those itself.
+  structured: ["isNull"],
 }
 
 function kindOf(c: DataCollection, field: string): Kind | undefined {
@@ -49,6 +51,8 @@ function kindOf(c: DataCollection, field: string): Kind | undefined {
   const f = c.fields.find((x) => x.name === field)
   if (!f) return undefined
   if (f.type === "number" || f.type === "boolean" || f.type === "date") return f.type
+  if (f.type === "datetime") return "date"
+  if (f.type === "list" || f.type === "json" || f.type === "location") return "structured"
   // string, enum, image and relation ids compare as plain strings; only free text supports "contains".
   return f.type === "text" || f.type === "string" ? "text" : "string"
 }

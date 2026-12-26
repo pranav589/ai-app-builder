@@ -334,7 +334,7 @@ export function PromptBox() {
               className="h-9 gap-2 rounded-(--r-sm) px-3 text-sm text-muted-foreground hover:text-foreground"
               onClick={() => fileInputRef.current?.click()}
             >
-              <Paperclip /> Attach
+              <Paperclip /> <span className="max-[359px]:hidden">Attach</span>
             </Button>
             <Popover open={designOpen} onOpenChange={setDesignOpen}>
               <PopoverTrigger
@@ -348,7 +348,7 @@ export function PromptBox() {
                   />
                 }
               >
-                <Palette /> Design
+                <Palette /> <span className="max-[359px]:hidden">Design</span>
               </PopoverTrigger>
               <PopoverContent align="start" className="w-[min(36rem,calc(100vw-2rem))] gap-3 p-3.5">
                 <PopoverHeader>

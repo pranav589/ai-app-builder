@@ -20,3 +20,4 @@
 {"at":"2026-12-26T07:53:53.759Z","commit":"a0ce8f3","dirty":true,"apps":[{"id":"expense-splitter","result":"pass","screensReady":4,"screensPlanned":4,"firstPassScreens":1,"ms":164584,"flowsPassed":2,"flowsTotal":2}]}
 {"at":"2026-12-26T09:01:10.357Z","commit":"5659565","dirty":true,"apps":[{"id":"fitness-tracker","result":"pass","screensReady":4,"screensPlanned":4,"firstPassScreens":3,"ms":136547,"flowsPassed":2,"flowsTotal":2}]}
 {"at":"2026-12-26T09:29:10.022Z","commit":"5659565","dirty":true,"apps":[{"id":"threaded-comments","result":"pass","screensReady":4,"screensPlanned":4,"firstPassScreens":2,"ms":109422}]}
+{"at":"2026-12-26T10:12:26.643Z","commit":"47e745e","dirty":true,"apps":[{"id":"event-discovery","result":"pass","screensReady":5,"screensPlanned":5,"firstPassScreens":4,"ms":90116,"flowsPassed":2,"flowsTotal":2}]}

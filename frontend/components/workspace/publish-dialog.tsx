@@ -304,7 +304,7 @@ export function PublishDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-4xl min-h-[min(90vh,600px)] max-h-[min(90vh,780px)] flex flex-col min-w-0 overflow-hidden">
+      <DialogContent className="sm:max-w-4xl min-h-[min(90dvh,600px)] max-h-[min(90dvh,780px)] flex flex-col min-w-0 overflow-hidden">
         <DialogHeader className="shrink-0">
           <DialogTitle className="flex items-center gap-3 text-lg font-semibold tracking-[-0.02em]">
             <span className="flex size-9 items-center justify-center rounded-(--r-sm) bg-(image:--lit-button) text-primary-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]">
@@ -324,7 +324,7 @@ export function PublishDialog({
           onValueChange={(val) => setActiveTab(val as "mobile" | "web" | "updates" | "store")}
           className="flex flex-col flex-1 min-h-0 min-w-0 w-full overflow-hidden"
         >
-          <TabsList variant="line" className="h-10 w-full shrink-0 justify-start gap-6 border-b border-border p-0">
+          <TabsList variant="line" className="h-10 w-full shrink-0 justify-start gap-4 overflow-x-auto border-b sm:gap-6 border-border p-0">
             <TabsTrigger value="mobile" className="flex-none gap-1.5 px-0.5 after:bottom-[-1px] focus-visible:border-transparent focus-visible:ring-0 focus-visible:outline-none">
               <Smartphone className="size-3.5" />
               Mobile
@@ -345,7 +345,7 @@ export function PublishDialog({
 
           <TabsContent
             value="mobile"
-            className="flex-1 min-h-0 min-w-0 grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 overflow-hidden"
+            className="flex-1 min-h-0 min-w-0 grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 overflow-y-auto lg:overflow-hidden"
           >
             {/* Left: build form */}
             <div className="flex flex-col min-h-0 overflow-y-auto pr-1 space-y-4">
@@ -705,7 +705,7 @@ export function PublishDialog({
 
           <TabsContent
             value="web"
-            className="flex-1 min-h-0 min-w-0 grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 overflow-hidden"
+            className="flex-1 min-h-0 min-w-0 grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 overflow-y-auto lg:overflow-hidden"
           >
             {/* Left: status & action */}
             <div className="flex flex-col min-h-0 overflow-y-auto pr-1 space-y-4">

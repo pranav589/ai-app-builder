@@ -1,5 +1,5 @@
 import "./globals.css";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import { AuthProvider } from "@/components/auth/auth-provider";
 import { QueryProvider } from "@/components/query-provider";
@@ -28,6 +28,14 @@ export const metadata: Metadata = {
   description:
     "Describe your idea and turn it into a real, working mobile app.",
 };
+
+// viewport-fit=cover lets the layout use the notch area; surfaces pad themselves with env(safe-area-inset-*).
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#1c1c1c",
+}
 
 export default function RootLayout({
   children,

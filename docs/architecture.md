@@ -751,6 +751,20 @@ through the same access rules. `relation` is added in one place per layer (the f
 (`shared/app-runtime/data-model.ts`) quietly makes whatever the AI writes consistent (a relation to nothing
 becomes a string, a dangling seed reference is cleared).
 
+**Field types.** `string`, `text`, `number`, `boolean`, `date` (a day), `datetime` (a moment), `image`, `enum`,
+`relation`, `list` (several short texts: tags, weekdays, ingredients), `json` and `location` (`{ lat, lng }`). The
+type list lives once, `FIELD_TYPES` in `shared/app-runtime/data-model.ts` (the manifest schema reuses it). In the
+database `date`/`datetime` are `timestamptz`, `list` is `text[]`, `json` and `location` are `jsonb`; the proxied
+server sends those as text that Postgres reads as the column's type (`toColumnValue`), and a direct Supabase app's
+client sends them as JSON. Generated types: `string[]`, `Json` and `GeoPoint | null`. `shared/app-runtime/field-values.ts`
+(copied into a self-host export) shapes values the AI writes loosely ("1,3,5" becomes a list, `latitude`/`longitude`
+becomes a point). Queries sort and filter a `datetime` like a `date`; a list, JSON or location field takes only
+`isNull` (screens filter those themselves). A reminder can fire at a `datetime` or repeat on a `list` of weekdays.
+Sample times carry the creator's offset: the browser sends its timezone with each agent action, the run keeps it
+(`RunInput.timeZone`, `LiveRun.timeZone`) and the seed prompt asks for times like `2026-12-27T19:30:00+05:30`
+(`agent/time-zone.ts`). A time that still comes back without a zone is pinned to UTC (`withZone`), since the
+preview would read it as the phone's local time and the database as UTC.
+
 **Edits reach the data model.** The runtime, `data/seed.json`, `data/schema.json` (what a self-host export
 reads) and the backend's tables all read `doc.data`, not the manifest. `docFromWorkspace` therefore rebuilds
 `doc.data` from the manifest whenever an edit changed it (`dataFromManifest`, keeping seeds, settings, the demo

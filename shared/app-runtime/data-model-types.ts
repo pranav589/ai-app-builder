@@ -1,7 +1,11 @@
 // Types only, with no imports: the exported self-host server copies this file as-is
 // (lib/app-project/self-host.ts), so it must not pull in the rest of the data model.
 
-export type FieldType = "string" | "text" | "number" | "boolean" | "date" | "image" | "enum" | "relation"
+/**
+ * "date" is a day (a due date, a birthday) and "datetime" a moment (an appointment at 14:30); both hold an ISO string.
+ * "list" is a list of short texts (tags, weekdays, ingredients), "json" any JSON value, "location" { lat, lng }.
+ */
+export type FieldType = "string" | "text" | "number" | "boolean" | "date" | "datetime" | "image" | "enum" | "relation" | "list" | "json" | "location"
 
 /** What happens to a record when the record a relation field points at is deleted. */
 export type OnDelete = "cascade" | "setNull" | "restrict"
@@ -26,8 +30,8 @@ export type DerivedField = { count: string } | { exists: string; by: "owner" }
 
 /**
  * When the phone reminds the person about a record. Every value but `title`, `body` and `opens` names a field.
- * Either `time` (a string field, "HH:mm" or several separated by commas: repeats daily, or on `days`, a string field of
- * weekday numbers such as "1,3,5" with 0 = Sunday) or `date` (a date field: fires once, `minutesBefore` it).
+ * Either `time` (a string field, "HH:mm" or several separated by commas: repeats daily, or on `days`, a string or list field of
+ * weekday numbers such as "1,3,5" with 0 = Sunday) or `date` (a date or datetime field: fires once, `minutesBefore` it).
  */
 export type ReminderRule = {
   time?: string

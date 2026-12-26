@@ -197,7 +197,7 @@ Shape:
       {
         "name": "camelCaseName",
         "label": "Human label",
-        "fields": [{ "name": "camelCase", "type": "string|text|number|boolean|date|image|enum|relation", "options": ["only for enum"], "to": "collectionName, only for relation", "onDelete": "cascade|setNull|restrict, optional, only for relation" }],
+        "fields": [{ "name": "camelCase", "type": "string|text|number|boolean|date|datetime|image|enum|relation|list|json|location", "options": ["only for enum"], "to": "collectionName, only for relation", "onDelete": "cascade|setNull|restrict, optional, only for relation" }],
         "seed": [{ "id": "short-id", "...": "values for every field" }],
         "category": "only if this collection has an image field: closest match from [${IMAGE_LIBRARY_CATEGORIES.join('|')}], omit if nothing fits",
         "access": "optional \"shared\" | \"private\"; see Access rules, omit by default",
@@ -222,7 +222,7 @@ Motion rule: pick the level that fits the product, its audience and the design d
 
 Data rules:
 - Model what the planned screens actually show and change: lists, details, things users create, toggle, complete or delete. Typically 1-4 collections. Skip collections no screen uses.
-- Field names are camelCase. Use "date" fields as ISO 8601 strings, relative to today (some past, some upcoming, some today, so "today" views are populated). Use "boolean" for completion/favorite flags, "number" for amounts, progress (0-100), counts, ratings.
+- Field names are camelCase. Use "date" fields as ISO 8601 strings with the creator's offset, relative to today (some past, some upcoming, some today, so "today" views are populated). Use "boolean" for completion/favorite flags, "number" for amounts, progress (0-100), counts, ratings. "date" is a day (a due date, a birthday) and "datetime" a moment with its time (an appointment, an event start); both are ISO strings. "list" holds several short texts (tags, weekdays as ["1","3","5"] with 0 = Sunday, ingredients, steps), written as a JSON array in seeds. "location" is a point on the map, { "lat": number, "lng": number }; use it instead of two number fields. "json" only for structured data no other type fits (a set of options with prices), never instead of a list, a relation or separate fields.
 - "image" fields: never a URL (lib/agent/seed-images.ts adds the photo afterward). In the schema call's single example record leave it "". In the seeds call write what the photo should show as "<subject>, <setting>": the subject is the 1-3 plain words for the main thing in the picture (the dish, the room, the place, the object) and the setting is a short visual detail, e.g. "flat white, ceramic cup on a wooden table", "Kyoto street, red autumn leaves and a temple", "round side table, bright living room". Describe only what is visible: no titles, brand names, prices or text in the image, and make every record's description different. A photo of a person is always exactly "portrait headshot, female" or "portrait headshot, male". If a collection has an "image" field, also set its "category" to the single closest match from [${IMAGE_LIBRARY_CATEGORIES.join(", ")}] (omit "category" if genuinely none fit) — this is what lets seed-images.ts find an on-topic photo instead of a random one.
 - 5-12 seed records per main collection, with specific, realistic, varied content that fits the app and its audience (real-sounding names, places, amounts). No lorem ipsum, no "Item 1".
 - settings: the toggles and preferences the settings/profile screens show (notifications, reminders, units). Theme or dark mode is NOT a setting here.
@@ -248,13 +248,13 @@ const FOUNDATION_PART: Record<Exclude<FoundationPart, "seeds">, string> = {
 }
 
 /** `existing`: for "schema", the collections to keep; for "seeds", the collections to write seed records for. */
-export function foundationPrompt(plan: AppPlan, base: AppTheme, today: string, part: FoundationPart, existing?: DataModel, designDoc?: string | null) {
+export function foundationPrompt(plan: AppPlan, base: AppTheme, clock: string, part: FoundationPart, existing?: DataModel, designDoc?: string | null) {
   const keep = existing?.collections.length
     ? `\nThe app already has these data collections and its screens use them. Keep them exactly (same names and fields) and add only collections the screens above still need:\n${existing.collections
         .map((c) => `- ${c.name}: ${c.fields.map((f) => `${f.name}:${f.type}`).join(", ")}`)
         .join("\n")}\n`
     : ""
-  return `Today is ${today}.
+  return `${clock}
 App: ${plan.appName}
 ${plan.summary}
 Target users: ${plan.targetUsers}

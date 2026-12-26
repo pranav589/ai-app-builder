@@ -389,7 +389,7 @@ export function WorkspaceHeader({
   })
 
   return (
-    <header className="relative z-30 grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-border bg-background px-3 sm:px-4">
+    <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background pr-3 pl-[max(0.75rem,env(safe-area-inset-left))] sm:px-4 md:grid md:grid-cols-[1fr_auto_1fr] md:gap-3">
       {zipError && (
         <div className="absolute top-full left-1/2 z-50 mt-1 w-full max-w-md -translate-x-1/2 px-2">
           <Alert variant="destructive" className="relative py-2 shadow-md">
@@ -409,7 +409,7 @@ export function WorkspaceHeader({
         </div>
       )}
 
-      <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 md:flex-none">
         <Link
           href="/"
           aria-label="Tendril home"
@@ -418,14 +418,15 @@ export function WorkspaceHeader({
           <Logo nameClassName="hidden md:inline" />
         </Link>
         <span aria-hidden className="text-muted-foreground/60">/</span>
-        <div className="flex min-w-0 max-w-[40vw] sm:max-w-xs">
+        <div className="flex min-w-0 sm:max-w-xs">
           <ProjectTitle name={name} status={status} onRename={onRename} onDuplicate={duplicateMutation.mutate} duplicating={duplicateMutation.isPending} onOpenSettings={() => setDesignOpen(true)} />
         </div>
       </div>
 
-      {showTabs ? <StageTabs tab={tab} onTabChange={onTabChange} changeCount={changeCount} /> : <span />}
+      {/* Holds the middle grid column between md and lg, where the tabs move to the bottom bar. */}
+      {showTabs ? <StageTabs tab={tab} onTabChange={onTabChange} changeCount={changeCount} /> : <span className="hidden md:block" />}
 
-      <div className="flex items-center justify-end gap-1.5 sm:gap-2">
+      <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
         <BackendControl
           projectId={projectId}
           backend={backend}
@@ -468,6 +469,13 @@ export function WorkspaceHeader({
               </DropdownMenuItem>
               <DropdownMenuItem disabled={!built} title={notBuiltTitle} onClick={() => setGithubOpen(true)}>
                 <Github /> Push to GitHub
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+            {/* The Publish button is hidden below md, so small screens publish from here. */}
+            <DropdownMenuSeparator className="md:hidden" />
+            <DropdownMenuGroup className="md:hidden">
+              <DropdownMenuItem disabled={!built} title={notBuiltTitle} onClick={() => setPublishOpen(true)}>
+                <Rocket /> Publish native build…
               </DropdownMenuItem>
             </DropdownMenuGroup>
           </DropdownMenuContent>

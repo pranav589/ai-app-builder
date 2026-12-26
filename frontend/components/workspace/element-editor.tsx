@@ -283,8 +283,8 @@ export function ElementEditor({
       role="dialog"
       aria-label={`Edit ${title}`}
       className={cn(
-        "flex max-h-[550px] flex-col overflow-hidden rounded-(--r-lg) border border-border bg-background text-foreground shadow-2xl animate-in fade-in-0 zoom-in-95 duration-150",
-        isImage ? "w-[350px]" : "w-[340px]"
+        "flex max-h-[min(550px,60dvh)] flex-col overflow-hidden rounded-(--r-lg) border border-border bg-background text-foreground shadow-2xl animate-in fade-in-0 zoom-in-95 duration-150",
+        isImage ? "w-[min(350px,calc(100vw-1.5rem))]" : "w-[min(340px,calc(100vw-1.5rem))]"
       )}
     >
       {/* Header */}

@@ -134,6 +134,7 @@ flowchart TD
 | `lib/agent/messages-api.ts` | `messagesFetch`: the OpenAI client's `fetch`. Sends Claude chat calls to the gateway's `/messages` endpoint with prompt-cache breakpoints (including the shared head of a first message sent in parts, such as a new screen's prompt) and translates request, reply and stream both ways (`toMessagesRequest`, `toChatCompletion`, `chunkTranslator`), because only `/messages` caches. `AI_MESSAGES_API=off` turns it off |
 | `lib/agent/tool-call-stream.ts` | `ToolCallStreamAccumulator`: rebuilds a streamed reply's tool calls from the raw chunks, because the gateway resends a tool's full name on every chunk and that corrupts the SDK's own accumulator |
 | `lib/agent/planning.ts`, `generation.ts`, `verified-edit.ts`, `repair.ts`, `theme-edit.ts` | The orchestrator's parts: the planner turn (D2), the build (D3), a verified edit and a crash repair (D4), and a theme-only edit (D7) |
+| `lib/agent/time-zone.ts` | `ianaTimeZone` checks the timezone the browser sends with each action (kept in the run's input); `sampleClock` turns it into the "today is … in the creator's timezone" line at the top of the foundation prompt, so seed times are written with the creator's offset |
 | `lib/agent/prebuild.ts` | The head start for a new app's build. When a planner turn leaves a new app's plan waiting for approval, `prebuildFoundation` (`generation.ts`) starts its themes, data model (and seeds) and shell in the background; the build for the same plan, design doc and packages (`foundationKey`) takes them instead of starting from nothing, and its model calls move onto the build run (`adoptPrebuildUsage`) so they are billed with it. Kept in memory for 30 minutes, the latest plan per project; work for a plan never approved is not charged |
 | `shared/agent/change-summary.ts`, `ChangeCard` in `frontend/components/workspace/chat-panel.tsx`, `hooks/use-restore-version.ts` | The "Changed / Not touched" card under each edit's reply: files and screens changed, a warning when another screen changed than the one asked about (shared components are not flagged), and "Undo this change" (`POST /api/projects/:id/messages/:messageId/undo`: restores the version before it, only while that edit is still the current version and only once; the workspace re-reads the project, no page reload). Stored on the reply message (`pipelineData.change`) |
 | `lib/agent/design-pick.ts` | `pickDesignPreset`: the one-shot design picker agent. `startDesignPick` runs it in the background from `createProject` (§1), not from a run; the first plan waits for it with `designPicked` |
@@ -310,7 +311,8 @@ flowchart TD
 | `shared/app-project/project.ts` | `compileForPreview`, `checkFile`, `ALLOWED_PACKAGES`, `autoImport` — browser-side compile step and import allow-list |
 | `shared/app-project/prune.ts` | `pruneProject` — drops `package.json` deps / `app.json` plugins for optional capability packages (camera roll, location, biometrics, notifications, clipboard, sharing, linking, blur, gradients, glass, symbols) nothing in the project imports, and adds back those an edit starts using. Called from `commitSnapshot` on every new version |
 | `shared/app-runtime/app-doc.ts` | `AppDoc` — the full project document shape (screens/files/themes/data/manifest) stored in the DB |
-| `shared/app-runtime/data-model.ts` | `DataModel` — collections/fields shape for a project's data |
+| `shared/app-runtime/data-model.ts` | `DataModel` — collections/fields shape for a project's data; `FIELD_TYPES`, the one list of field types |
+| `shared/app-runtime/field-values.ts` | How a value is shaped by its type (`list`, `location`, date or datetime); import-free, so the self-host export copies it |
 | `shared/app-runtime/theme.ts` | `AppTheme` / `ThemePackage` + fallback theme generation |
 
 **How to explain it to someone technical**: "Think of it as a firewall between
@@ -328,7 +330,7 @@ mistakes the model can make."
 **What it does**: the workspace is two columns: chat on the left and one stage on
 the right. The header tabs (Preview, Canvas, Code, Changes) switch what the stage
 shows. Canvas shows the whole app as thumbnail screens; Preview opens one screen
-full-size in an interactive phone. Both are live — they re-render immediately after any AI change. On small screens the stage becomes separate Chat / Canvas / Preview panes. You can also tap an
+full-size in an interactive phone. Both are live — they re-render immediately after any AI change. On small screens the stage becomes separate Chat / Canvas / Preview panes, switched from a bottom tab bar that respects the iOS safe area. On the canvas a finger pans and two fingers pinch-zoom (screens are only dragged with a mouse), the element editor opens as a bottom sheet instead of a popover, and Publish moves into the Export menu. Dialogs cap their height to the dynamic viewport and scroll, and touch devices get 16px form fields so iOS Safari does not zoom on focus. You can also tap an
 element in either view to select it and edit it directly (text, color, spacing)
 without going through chat at all.
 

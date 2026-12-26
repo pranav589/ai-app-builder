@@ -304,9 +304,11 @@ one endpoint. **Response is a Server-Sent Events stream**, not a single JSON bod
 
 **Credits**: a run only starts if the balance covers a minimum for its task (3 for a plan, chat message, edit or backend setup; 15 to build after approval), otherwise `402 { "error": "Not enough credits: ...", "outOfCredits": true, "needed": 15, "balance": 4 }`. Runs already going in the user's other projects have not been charged yet, so their minimums are added to `needed` (two builds at once need 30). The charge comes after a run that succeeds: the gateway cost of its model calls (`llm_usage`) times `CREDIT_MARGIN` (default 4), rounded up, one credit per rupee. Calls that only repair our own failed draft (`llm_usage.is_repair`) are not billed. Work that failed is not billed either: a screen that didn't build (its `llm_usage.screen_id` is left out), and the whole run when no screen of a build succeeded, an edit never passed the checks or changed nothing, a backend conversion didn't verify, or the run itself failed. Also the balance may end slightly below zero because the cost isn't known up front. New users start with 30 credits.
 
+**Timezone**: every action may carry `timeZone`, the creator's IANA timezone from their browser (`"Asia/Kolkata"`). The run passes it to the sample-data prompt, so sample dates and times are written with the creator's offset and the app's database stores the moment they meant. An unknown or missing value means UTC.
+
 **Sample request — chat message**
 ```json
-{ "action": "message", "text": "Make the login screen use a card layout", "screenId": "login" }
+{ "action": "message", "text": "Make the login screen use a card layout", "screenId": "login", "timeZone": "Asia/Kolkata" }
 ```
 
 **Sample request — approve a plan**

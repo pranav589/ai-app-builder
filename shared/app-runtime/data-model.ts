@@ -6,6 +6,7 @@
 import { isImageLibraryCategory } from "@app/shared/image-library/categories"
 
 import { parseAccessSetting } from "./access"
+import { asList, asLocation, holdsDate, withZone } from "./field-values"
 import { parseNotifyRules } from "./notify-rule"
 import { parseReminderRule } from "./reminder-rule"
 
@@ -13,7 +14,7 @@ import type { DataCollection, DataField, DataModel, DerivedField, FieldType, Not
 
 export type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete, ReminderRule }
 
-const FIELD_TYPES: FieldType[] = ["string", "text", "number", "boolean", "date", "image", "enum", "relation"]
+export const FIELD_TYPES = ["string", "text", "number", "boolean", "date", "datetime", "image", "enum", "relation", "list", "json", "location"] as const satisfies readonly FieldType[]
 const ON_DELETE: OnDelete[] = ["cascade", "setNull", "restrict"]
 /** Names the server owns on every record, so a field can't use them. */
 const SYSTEM_FIELDS = ["id", "ownerId", "createdAt", "updatedAt"]
@@ -85,14 +86,17 @@ export function repairRelations(input: DataCollection[]): DataCollection[] {
   const ids = new Map(cols.map((c) => [c.name, new Set(c.seed.map((r) => String(r.id)))]))
   return cols.map((c) => {
     const relations = c.fields.filter((f) => f.type === "relation")
+    const shaped = c.fields.filter((f) => f.type === "list" || f.type === "location" || holdsDate(f.type))
     const fieldNames = new Set(c.fields.map((f) => f.name))
-    const seed = relations.length
-      ? c.seed.map((r) => {
-          const row = { ...r }
-          for (const f of relations) if (row[f.name] !== undefined && !ids.get(f.to!)?.has(String(row[f.name]))) row[f.name] = null
-          return row
-        })
-      : c.seed
+    const seed =
+      relations.length || shaped.length
+        ? c.seed.map((r) => {
+            const row = { ...r }
+            for (const f of relations) if (row[f.name] !== undefined && !ids.get(f.to!)?.has(String(row[f.name]))) row[f.name] = null
+            for (const f of shaped) if (row[f.name] !== undefined) row[f.name] = f.type === "list" ? asList(row[f.name]) : f.type === "location" ? asLocation(row[f.name]) : withZone(row[f.name])
+            return row
+          })
+        : c.seed
     const unique = (c.unique ?? [])
       .filter((set) => Array.isArray(set) && set.length > 0 && set.length <= 3 && set.every((n) => typeof n === "string" && (n === "ownerId" || fieldNames.has(n))))
       .slice(0, 4)
@@ -202,9 +206,13 @@ const FIELD_TS_TYPE: Record<FieldType, string> = {
   number: "number",
   boolean: "boolean",
   date: "string",
+  datetime: "string",
   image: "string",
   enum: "string",
   relation: "string",
+  list: "string[]",
+  json: "Json",
+  location: "GeoPoint | null",
 }
 
 const pascalCase = (s: string) =>
@@ -264,10 +272,15 @@ export type Collections = Record<string, never>
     })
     .join("\n\n")
   const map = m.collections.map((c) => `  ${JSON.stringify(c.name)}: ${collectionTypeName(c.name)}`).join("\n")
+  const used = new Set(m.collections.flatMap((c) => c.fields.map((f) => f.type)))
+  const helpers = [
+    ...(used.has("json") ? ["/** Any JSON value: narrow it before reading it. */\nexport type Json = string | number | boolean | null | Json[] | { [key: string]: Json }"] : []),
+    ...(used.has("location") ? ["/** A point on the map. */\nexport type GeoPoint = { lat: number; lng: number }"] : []),
+  ]
   return `// Generated from the app's data model (lib/app-runtime/data-model.ts). Do not edit: it is
 // rewritten whenever the data model changes.
 
-${types}
+${helpers.map((h) => `${h}\n\n`).join("")}${types}
 
 /** Maps a collection name to its record type, for typing a Zustand store's state or a query result. */
 export type Collections = {

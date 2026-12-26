@@ -422,8 +422,8 @@ export function WorkspaceShell({
       ) : (
         <>
           <main className="min-h-0 flex-1">{pane === "chat" ? chat : pane === "canvas" ? canvas : preview}</main>
-          <nav className="flex shrink-0 justify-center border-t border-border bg-background px-4 py-2" aria-label="Workspace panels">
-            <div role="tablist" className="grid w-full max-w-sm grid-cols-3 gap-1 rounded-(--r-md) bg-muted p-1">
+          <nav className="shrink-0 border-t border-border bg-background pb-[env(safe-area-inset-bottom)]" aria-label="Workspace panels">
+            <div role="tablist" className="grid grid-cols-3">
               {panes.map((p) => (
                 <button
                   key={p.id}
@@ -432,14 +432,18 @@ export function WorkspaceShell({
                   aria-selected={pane === p.id}
                   onClick={() => setPane(p.id)}
                   className={cn(
-                    "relative flex h-9 items-center justify-center gap-1.5 rounded-(--r-sm) text-sm font-medium transition-colors",
-                    pane === p.id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"
+                    "relative flex h-14 flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors active:bg-muted",
+                    pane === p.id ? "text-primary" : "text-muted-foreground"
                   )}
                 >
-                  <p.icon className="size-4" /> {p.label}
-                  {p.id === "chat" && pane !== "chat" && agent.phase === "awaiting_approval" && (
-                    <span className="absolute top-1.5 right-2 size-1.5 rounded-full bg-amber-500" aria-label="Waiting for you" />
-                  )}
+                  {pane === p.id && <span aria-hidden className="absolute inset-x-6 top-0 h-0.5 rounded-b bg-primary" />}
+                  <span className="relative">
+                    <p.icon className="size-5" />
+                    {p.id === "chat" && pane !== "chat" && agent.phase === "awaiting_approval" && (
+                      <span className="absolute -top-0.5 -right-1 size-2 rounded-full bg-amber-500 ring-2 ring-background" aria-label="Waiting for you" />
+                    )}
+                  </span>
+                  {p.label}
                 </button>
               ))}
             </div>

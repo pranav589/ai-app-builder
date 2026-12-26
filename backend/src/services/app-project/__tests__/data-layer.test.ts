@@ -39,7 +39,18 @@ const data = normalizeDataModel(
         seed: [{ id: "s1", author: "p1", text: "hello" }],
       },
       { name: "likes", label: "Likes", fields: [{ name: "post", type: "relation", to: "posts", onDelete: "cascade" }], unique: [["post", "ownerId"]], seed: [] },
-      { name: "habit_logs", label: "Logs", fields: [{ name: "note", type: "string" }], seed: [] },
+      {
+        name: "habit_logs",
+        label: "Logs",
+        fields: [
+          { name: "note", type: "string" },
+          { name: "loggedAt", type: "datetime" },
+          { name: "tags", type: "list" },
+          { name: "place", type: "location" },
+          { name: "details", type: "json" },
+        ],
+        seed: [],
+      },
       // A thread: a reply points at the comment it answers, and each comment counts its replies.
       {
         name: "comments",
@@ -87,7 +98,9 @@ export default function Feed() {
   update("s1", { text: null })
   remove("s1")
   toggle("s1")
-  logs.create({ note: "x" })
+  logs.create({ note: "x", loggedAt: new Date().toISOString(), tags: ["calm"], place: { lat: 41.9, lng: -87.7 }, details: { mood: 3 } })
+  const calm = logs.items.filter((l) => l.tags.includes("calm") && (l.place?.lat ?? 0) > 0 && typeof l.details === "object")
+  void calm
   // A parent made first, then a child attached to it by the id the save returned.
   const attach = async () => {
     const post = await create({ author: "p1", text: "parent" })
