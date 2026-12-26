@@ -252,6 +252,28 @@ export interface CreditLedgerPage {
   nextCursor: number | null
 }
 
+/** An account connection that works today; the Integrations page lists the rest as coming soon. */
+export type LiveIntegrationId = "github" | "expo" | "supabase"
+
+/** A project that uses a connection, and how (its repository, its Supabase project, its builds). */
+export interface IntegrationProject {
+  id: string
+  name: string
+  detail: string
+}
+
+export interface IntegrationStatus {
+  /** This server has the client credentials to connect it at all. */
+  configured: boolean
+  connected: boolean
+  /** The connected account's name, where the service tells us one. */
+  account: string | null
+  projects: IntegrationProject[]
+}
+
+/** GET /api/integrations */
+export type IntegrationsView = Record<LiveIntegrationId, IntegrationStatus>
+
 /** GET /api/projects/:id/store-settings: what the store build will use, and what is still missing. */
 export interface StoreSettingsView {
   /** null means the app's own name (`appName`) is used. */

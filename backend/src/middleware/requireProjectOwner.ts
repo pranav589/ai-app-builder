@@ -32,3 +32,9 @@ export async function requireProjectOwner(req: Request, res: Response, next: Nex
     next(err)
   }
 }
+
+/** requireProjectOwner, but only when a project is named: a connect flow may start from a project or from the account's own pages. */
+export function requireProjectOwnerIfNamed(req: Request, res: Response, next: NextFunction) {
+  if (req.params.projectId || req.query.projectId) return requireProjectOwner(req, res, next)
+  next()
+}

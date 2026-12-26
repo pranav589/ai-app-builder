@@ -799,9 +799,9 @@ hand (no Express there) in `self-host-files.ts` `SERVER_INDEX`.
 Start linking the creator's account on `provider` (`supabase`), an OAuth-like flow.
 **Always a redirect**, not JSON.
 
-- **Request**: query params `projectId` (required), `services` (comma list), `reconnect` ("1")
-- **Response**: `303` redirect to the provider's authorize URL, or back to the
-  workspace with `?provider=...&backend=connected` / `?provider=...&backend=error&reason=...`.
+- **Request**: query params `projectId` (optional; when given it must be the caller's project, else `404`), `services` (comma list), `reconnect` ("1"), `from` (optional, `integrations`)
+- **Response**: `303` redirect to the provider's authorize URL, or back with `?provider=...&backend=connected` / `?provider=...&backend=error&reason=...`:
+  to `/workspace/{projectId}` when a project is named, else to `/integrations` with `from=integrations`, else to `/`.
   Unknown `provider`: `404`.
 
 ### `GET /api/backend-providers/:provider/callback`
@@ -810,8 +810,8 @@ OAuth callback, the URL registered with the provider. **Always a redirect.**
 - **Request**: query params `code`, `state`, or `error`
 - **Response**: `303` redirect to `/` (not signed in), `/?backend=expired` (state cookie
   missing/expired/for another provider), or
-  `/workspace/{projectId}?provider=...&backend=connected&services=...` /
-  `?provider=...&backend=error&reason=denied|failed|expired|not_configured`
+  `/workspace/{projectId}?provider=...&backend=connected&services=...` (or `/integrations?...` / `/?...` when the flow
+  started without a project, following `from`) / `?provider=...&backend=error&reason=denied|failed|expired|not_configured`
 
 ---
 
@@ -970,14 +970,14 @@ Download the full project as a standalone, runnable Expo project in a `.zip` arc
 Initiate GitHub OAuth flow with `repo` scope. Sets signed `gh_connect` state cookie and redirects to GitHub.
 
 - **Auth**: required
-- **Query**: `?projectId=<projectId>&reconnect=1`. `projectId` is optional: with one, the flow returns to that project's workspace; without (connecting from the home page, to import), it returns to `/`.
-- **Response 303**: Redirects to `https://github.com/login/oauth/authorize?...`. Without `reconnect=1`, an account that is already connected with every required scope skips GitHub and redirects straight back with `?github=connected` (to `/workspace/<projectId>` or `/`). If the server has no GitHub OAuth app configured it redirects to `?github=error&reason=not_configured`.
+- **Query**: `?projectId=<projectId>&reconnect=1&from=integrations`. `projectId` is optional: with one (it must be the caller's project, else `404`), the flow returns to that project's workspace; without, it returns to `/integrations` when `from=integrations` (the Integrations page) and to `/` otherwise (the home page's import).
+- **Response 303**: Redirects to `https://github.com/login/oauth/authorize?...`. Without `reconnect=1`, an account that is already connected with every required scope skips GitHub and redirects straight back with `?github=connected` (to `/workspace/<projectId>`, `/integrations` or `/`). If the server has no GitHub OAuth app configured it redirects to `?github=error&reason=not_configured`.
 
 ### `GET /api/github/callback`
 GitHub OAuth callback handler. Verifies state against `gh_connect` cookie, exchanges code for token, fetches user profile, and stores encrypted token in `github_connections`.
 
 - **Query**: `?code=<code>&state=<state>` (or `?error=access_denied&state=...`)
-- **Response 303**: Redirects to `/workspace/<projectId>?github=connected`, or `?github=error&reason=denied|expired|not_configured|failed` (`denied` = the user cancelled, `expired` = a stale code, `not_configured` = bad client credentials). Redirects to `/` when the caller isn't signed in and to `/?github=expired` when the state cookie is missing, expired or for another user.
+- **Response 303**: Redirects to `/workspace/<projectId>?github=connected` (`/integrations` or `/` when the flow started without a project), or `?github=error&reason=denied|expired|not_configured|failed` (`denied` = the user cancelled, `expired` = a stale code, `not_configured` = bad client credentials). Redirects to `/` when the caller isn't signed in and to `/?github=expired` when the state cookie is missing, expired or for another user.
 
 ### `GET /api/github/status`
 Check whether GitHub export is configured on the server and whether the current user has connected their account.
@@ -1189,6 +1189,28 @@ Sets the new password and signs the person in. Origin + JSON guard. The `reset_v
 
 ### `POST /api/auth/sign-out`
 **Request**: none. **Response 200**: `{ "ok": true }`.
+
+---
+
+## Integrations
+
+The account-level connections the Integrations page (`/integrations`) shows. Connecting still goes through each service's own route (`/api/github/connect`, `/api/backend-providers/:provider/connect`, `POST /api/expo/connect`).
+
+### `GET /api/integrations`
+**Auth**: required. Each live integration's state and the caller's projects that use it.
+
+**Response 200**:
+```json
+{
+  "github":   { "configured": true, "connected": true,  "account": "octocat", "projects": [{ "id": "p1", "name": "Snapshelf", "detail": "octocat/snapshelf" }] },
+  "expo":     { "configured": true, "connected": true,  "account": "octo",    "projects": [{ "id": "p2", "name": "Ladle", "detail": "3 app builds" }] },
+  "supabase": { "configured": true, "connected": false, "account": null,      "projects": [{ "id": "p3", "name": "Huddle", "detail": "huddle-db" }] }
+}
+```
+`configured` is false when the server has no OAuth app for it. A Supabase project's `detail` is its Supabase project name, or "Setting up" / "Setup failed".
+
+### `DELETE /api/integrations/:integrationId`
+**Auth**: required; trusted origin. Forgets the account link for `github`, `expo` or `supabase`. Projects keep what was already made with it (repos, builds, databases). **Response 200**: `{ "ok": true }`. Any other id: `404`.
 
 ---
 

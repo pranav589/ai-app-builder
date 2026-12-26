@@ -4,23 +4,18 @@ import { beginConnectState, readConnectState, STATE_COOKIE } from "../services/a
 import { disconnectBackend, getBackendStatus, handlePreviewDataOp } from "../services/app-backend/backend.service"
 import { getProvider } from "../services/app-backend/registry"
 import { ConnectError } from "../services/app-backend/types"
-import { FRONTEND_URL } from "../services/frontend-url"
+import { connectOriginOf, connectReturnUrl, FRONTEND_URL } from "../services/frontend-url"
 
 const COOKIE_PATH = "/api/backend-providers"
-
-/** Back to the workspace, with the outcome the Connect control reads from the query. */
-const workspaceUrl = (projectId: string, q: Record<string, string>) => {
-  const u = new URL(`${FRONTEND_URL}/workspace/${encodeURIComponent(projectId)}`)
-  for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v)
-  return u.toString()
-}
 
 export async function connect(req: Request, res: Response, next: NextFunction) {
   try {
     const provider = getProvider(req.params.provider)
     const projectId = String(req.query.projectId || "")
+    const origin = connectOriginOf(req.query.from)
     const services = parseServices(provider.id, req.query.services)
-    const back = (q: Record<string, string>) => workspaceUrl(projectId, { provider: provider.id, ...q })
+    // Back to the workspace (which then sets the app's backend up) or to Integrations, with the outcome in the query.
+    const back = (q: Record<string, string>) => connectReturnUrl(projectId, origin, { provider: provider.id, ...q })
 
     if (!provider.connect.isConfigured()) {
       res.redirect(303, back({ backend: "error", reason: "not_configured" }))
@@ -32,7 +27,7 @@ export async function connect(req: Request, res: Response, next: NextFunction) {
       return
     }
 
-    const { nonce, cookie, maxAge } = beginConnectState(req.user!.id, projectId, provider.id, services)
+    const { nonce, cookie, maxAge } = beginConnectState(req.user!.id, projectId, provider.id, services, origin)
     res.cookie(STATE_COOKIE, cookie, { httpOnly: true, secure: req.secure, sameSite: "lax", path: COOKIE_PATH, maxAge: maxAge * 1000 })
     res.redirect(303, provider.connect.authorizeUrl(nonce))
   } catch (err) {
@@ -56,7 +51,7 @@ export async function callback(req: Request, res: Response, next: NextFunction) 
       res.redirect(303, `${FRONTEND_URL}/?backend=expired`)
       return
     }
-    const back = (q: Record<string, string>) => workspaceUrl(state.p, { provider: provider.id, ...q })
+    const back = (q: Record<string, string>) => connectReturnUrl(state.p, state.o, { provider: provider.id, ...q })
 
     if (req.query.error) {
       res.redirect(303, back({ backend: "error", reason: req.query.error === "access_denied" ? "denied" : "failed" }))

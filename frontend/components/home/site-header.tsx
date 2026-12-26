@@ -1,25 +1,36 @@
 "use client"
 
 import Link from "next/link"
+import { usePathname } from "next/navigation"
 import { Menu as MenuIcon } from "lucide-react"
 
 import { Logo } from "@/components/logo"
 import { AccountMenu } from "@/components/auth/account-menu"
 import { useAuth } from "@/components/auth/auth-provider"
+import { CreditsPill } from "@/components/credits/credits-pill"
 import { Button } from "@/components/ui/button"
 import {
   Sheet,
   SheetContent,
   SheetTrigger,
 } from "@/components/ui/sheet"
+import { cn } from "@/lib/utils"
 
 export function SiteHeader() {
   const { user, isPending, openAuthDialog } = useAuth()
-  // Only links that land somewhere on this page.
-  const NAV_LINKS = [
-    { label: "How it works", href: "#how-it-works" },
-    { label: user ? "Your projects" : "Community", href: "#gallery" },
-  ]
+  const pathname = usePathname()
+  // Rooted at "/" so the home page's sections are reachable from the other pages too.
+  const NAV_LINKS = user
+    ? [
+        { label: "Projects", href: "/#gallery" },
+        { label: "Integrations", href: "/integrations" },
+        { label: "Credits", href: "/credits" },
+      ]
+    : [
+        { label: "How it works", href: "/#how-it-works" },
+        { label: "Community", href: "/#gallery" },
+      ]
+  const isActive = (href: string) => href === pathname
 
   return (
     <header className="sticky top-0 z-50 w-full bg-background/85 backdrop-blur-md">
@@ -30,13 +41,14 @@ export function SiteHeader() {
 
         <nav className="hidden items-center gap-8 md:flex">
           {NAV_LINKS.map((link) => (
-            <a
+            <Link
               key={link.href}
               href={link.href}
-              className="ulink text-sm font-medium text-muted-foreground hover:text-foreground"
+              aria-current={isActive(link.href) ? "page" : undefined}
+              className={cn("ulink text-sm font-medium hover:text-foreground", isActive(link.href) ? "text-foreground" : "text-muted-foreground")}
             >
               {link.label}
-            </a>
+            </Link>
           ))}
         </nav>
 
@@ -44,7 +56,10 @@ export function SiteHeader() {
           {isPending ? (
             <div className="h-11 w-44" aria-hidden />
           ) : user ? (
-            <AccountMenu />
+            <>
+              <CreditsPill />
+              <AccountMenu />
+            </>
           ) : (
             <Button
               className="h-10 rounded-(--r-sm) px-4 text-sm sm:h-11 sm:px-6 sm:text-base"
@@ -65,13 +80,14 @@ export function SiteHeader() {
             <SheetContent side="right" className="w-72">
               <div className="mt-8 flex flex-col gap-1">
                 {NAV_LINKS.map((link) => (
-                  <a
+                  <Link
                     key={link.href}
                     href={link.href}
-                    className="rounded-md px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                    aria-current={isActive(link.href) ? "page" : undefined}
+                    className={cn("rounded-md px-3 py-2 text-sm font-medium hover:bg-muted hover:text-foreground", isActive(link.href) ? "bg-muted text-foreground" : "text-muted-foreground")}
                   >
                     {link.label}
-                  </a>
+                  </Link>
                 ))}
                 {!user && (
                   <div className="mt-4 flex flex-col gap-2 px-3">

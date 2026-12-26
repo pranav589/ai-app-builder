@@ -11,6 +11,7 @@ import { projectsRouter } from "./routes/projects.routes"
 import { backendProvidersRouter } from "./routes/backend-providers.routes"
 import { githubRouter } from "./routes/github.routes"
 import { expoRouter } from "./routes/expo.routes"
+import { integrationsRouter } from "./routes/integrations.routes"
 import { publishRouter } from "./routes/publish.routes"
 import { appRuntimeRouter } from "./routes/app-runtime.routes"
 import { appFilesRouter } from "./routes/app-files.routes"
@@ -92,6 +93,7 @@ app.use("/api/projects", projectsRouter)
 app.use("/api/backend-providers", backendProvidersRouter)
 app.use("/api/github", githubRouter)
 app.use("/api/expo", expoRouter)
+app.use("/api/integrations", integrationsRouter)
 app.use("/api/app-files", appFilesRouter)
 app.use("/api/device", deviceRouter)
 app.use("/api/imagekit", imagekitRouter)
