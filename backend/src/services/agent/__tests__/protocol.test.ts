@@ -319,3 +319,23 @@ describe("screenBuildHash and navigation", () => {
     expect(screenBuildHash(topped, plan.screens[1])).toBe(screenBuildHash(plan, plan.screens[1]))
   })
 })
+
+describe("normalizePlan server", () => {
+  const base = { appName: "Movies", screens: [{ name: "Browse", presentation: "tab" }] }
+  const server = {
+    secrets: { TMDB_KEY: { label: "TMDB key" } },
+    apis: { movieDb: { label: "TMDB", baseUrl: "https://api.themoviedb.org/3", key: "TMDB_KEY", auth: { in: "header", name: "Authorization", prefix: "Bearer " }, endpoints: { search: { path: "/search/movie", params: ["query"], sample: { results: [] } } } } },
+  }
+
+  it("keeps a valid server section, also when it comes as a JSON string", () => {
+    expect(normalizePlan({ ...base, server })?.server?.apis.movieDb.endpoints.search.method).toBe("GET")
+    expect(normalizePlan({ ...base, server: JSON.stringify(server) })?.server?.secrets.TMDB_KEY.label).toBe("TMDB key")
+  })
+
+  it("leaves out one the manifest would reject, or one with no APIs, and keeps the rest of the plan", () => {
+    const broken = normalizePlan({ ...base, server: { ...server, secrets: {} } })
+    expect(broken?.server).toBeUndefined()
+    expect(broken?.screens).toHaveLength(1)
+    expect(normalizePlan({ ...base, server: { secrets: { TMDB_KEY: { label: "TMDB key" } } } })?.server).toBeUndefined()
+  })
+})

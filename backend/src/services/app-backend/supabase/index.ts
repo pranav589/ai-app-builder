@@ -6,6 +6,7 @@ import { exportFiles } from "./export-files"
 import { publicConfig } from "./public-config"
 import { schemaHash, syncSchema } from "./sync"
 import { selfHost } from "./self-host"
+import { syncServerFunctions } from "./server-functions"
 import { appServices, readFile } from "./services"
 
 // Supabase as a backend provider: OAuth to link the creator's organization, the
@@ -23,6 +24,7 @@ export const supabaseProvider: BackendProvider = {
   provision: runBackendSetup,
   syncSchema,
   schemaHash,
+  syncServer: syncServerFunctions,
   publicConfig,
   exportFiles,
   proxy: { runtime: appServices, readFile, selfHost },

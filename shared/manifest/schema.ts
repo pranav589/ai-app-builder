@@ -18,6 +18,7 @@ import { isMemberRule, memberLink } from "@app/shared/app-runtime/access"
 import { FIELD_TYPES } from "@app/shared/app-runtime/data-model"
 import { MAX_NOTIFY, notifyRuleProblems } from "@app/shared/app-runtime/notify-rule"
 import { reminderRuleProblems } from "@app/shared/app-runtime/reminder-rule"
+import { serverProblems, serverSchema } from "./server"
 import type { Diagnostic, JsonPatchOp } from "@app/shared/verify/types"
 
 const SCREEN_ID = /^[a-z][a-z0-9-]*$/
@@ -129,6 +130,7 @@ export const manifestSchema = z
       .strict(),
     collections: z.record(z.string(), manifestCollectionSchema).default({}),
     allowedPackages: z.array(z.string()).default([...ALLOWED_PACKAGES]),
+    server: serverSchema.optional(),
   })
   .strict()
 
@@ -191,6 +193,7 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
     })
   }
   out.push(...relationIssues(m), ...notifyIssues(m), ...memberIssues(m))
+  if (m.server) out.push(...serverProblems(m.server).map((p) => issue(p.path, "server_secret", p.message)))
   return { manifest: out.length ? undefined : m, diagnostics: out }
 }
 

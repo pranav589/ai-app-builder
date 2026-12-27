@@ -602,6 +602,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
       const result = await runChange({ files: allFiles, packages: doc.packages }, prompt, model, {
         debugFail: verifyDebugFail(),
         projectKey: projectId,
+        requiredFiles: [path],
         onDelta: (delta) => {
           hb.touch()
           // A retry that rewrites the file replaces the live preview (the

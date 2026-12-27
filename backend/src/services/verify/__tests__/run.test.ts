@@ -26,6 +26,16 @@ describe("runChange", () => {
     expect(result.attempts[0].ok).toBe(true)
   })
 
+  it("sends a change back when it leaves out a required file, keeping what it did write", async () => {
+    const part = `<intent>Add a row</intent>\n<file path="components/Row.tsx">\nimport { Text } from "react-native"\nexport function Row() {\n  return <Text>Row</Text>\n}\n</file>`
+    const screen = `<intent>Add the screen</intent>\n<file path="app/search.tsx">\nimport { Row } from "@/components/Row"\nexport default function Search() {\n  return <Row />\n}\n</file>`
+    const result = await runChange(base, "add search", adapter([part, screen]), { requiredFiles: ["app/search.tsx"] })
+    expect(result.attempts.map((a) => a.failedAt)).toEqual(["parse", undefined])
+    expect(result.attempts[0].diagnostics).toContain("doesn't write app/search.tsx")
+    expect(result.state).toBe("committed")
+    if (result.state === "committed") expect(Object.keys(result.ws.files)).toEqual(expect.arrayContaining(["app/search.tsx", "components/Row.tsx"]))
+  }, 30_000)
+
   it("repairs and commits after two failed attempts", async () => {
     const result = await runChange(base, "make it nicer", adapter([badReply, badReply, okReply]))
     expect(result.state).toBe("committed")

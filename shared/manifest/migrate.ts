@@ -11,7 +11,7 @@ import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { AppPlan, PlanScreen } from "@app/shared/agent/types"
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import { withFittedNotify } from "./push"
-import { matchCollection, screenRecord } from "./screen-record"
+import { matchCollection, screenApiItem, screenRecord } from "./screen-record"
 import { applyPatch } from "./schema"
 import type { JsonPatchOp } from "@app/shared/verify/types"
 import type { AppManifest } from "./schema"
@@ -121,13 +121,14 @@ function patchForAddedScreens(manifest: AppManifest, referencePlan: AppPlan, add
     // Only a screen about a record takes its id: the rest are told "no params", and an id they were never written to
     // read made every go() to them (sign-in, checkout, history) fail the type check.
     const record = takesId ? screenRecord(s, collections) : undefined
+    const apiItem = takesId && !record && screenApiItem(s, referencePlan.server ?? manifest.server)
     ops.push({
       op: "add",
       path: `/screens/${s.id}`,
       value: {
         title: s.name,
         presentation: s.presentation,
-        ...(record ? { params: { id: "string" as const } } : {}),
+        ...(record || apiItem ? { params: { id: "string" as const } } : {}),
         ...(s.presentation === "tab" ? { icon: guessIcon(s) } : {}),
         ...(record ? { collection: record.collection } : {}),
       },
@@ -180,7 +181,15 @@ export function syncManifest(doc: AppDoc, plan: AppPlan): AppManifest {
   const next = added.length ? applyPatch(pruned, patchForAddedScreens(pruned, plan, added, doc.data)).doc ?? pruned : pruned
   // A rebuild may have made a new data model (a plan change that adds comments): the manifest follows it.
   const collections = doc.data ? collectionsFrom(doc.data, next.screens) : next.collections
-  return fixDanglingInitial(withPlanPlacement(JSON.stringify(collections) === JSON.stringify(next.collections) ? next : { ...next, collections }, plan))
+  return withPlanServer(fixDanglingInitial(withPlanPlacement(JSON.stringify(collections) === JSON.stringify(next.collections) ? next : { ...next, collections }, plan)), plan)
+}
+
+/** The plan's APIs join the manifest's; one an edit already changed keeps the edit's version. */
+function withPlanServer(manifest: AppManifest, plan: AppPlan): AppManifest {
+  if (!plan.server) return manifest
+  const current = manifest.server
+  const server = { secrets: { ...plan.server.secrets, ...current?.secrets }, apis: { ...plan.server.apis, ...current?.apis } }
+  return JSON.stringify(server) === JSON.stringify(current) ? manifest : { ...manifest, server }
 }
 
 /** Where screens sit and whether the tabs are a drawer are the plan's to decide (edits are told to leave them), so every rebuild takes them from it. */

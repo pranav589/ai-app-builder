@@ -5,7 +5,7 @@
 import { autoImport, fixLibImports, fixSeedAccess, projectExports } from "@app/shared/app-project/project"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
-import { compileManifest, dataFromManifest, NATIVE_INTENT_PATH } from "@app/shared/manifest/compile"
+import { compileManifest, dataFromManifest } from "@app/shared/manifest/compile"
 import { appClientFor } from "@/lib/app-backend/clients"
 import { screenFile } from "@app/shared/manifest/routes"
 import { applyPatch, validateManifest, type AppManifest } from "@app/shared/manifest/schema"
@@ -182,9 +182,10 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
       files[path] = code
     }
     // A layout the compiler no longer writes (a tab that stopped hosting a stack, tabs that became a drawer) would still route,
-    // and a launch-link redirect to a copy that is gone would open nothing.
+    // a launch-link redirect to a copy that is gone would open nothing, and an API client for APIs the app dropped would
+    // still be imported. The files it always writes are never missing from `generated`.
     for (const path of Object.keys(files)) {
-      if ((path.endsWith("/_layout.tsx") || path === NATIVE_INTENT_PATH) && isCompilerOwned(path) && generated[path] === undefined) {
+      if (isCompilerOwned(path) && generated[path] === undefined) {
         delete files[path]
         changed.add(path)
       }

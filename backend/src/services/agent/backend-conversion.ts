@@ -126,9 +126,10 @@ export async function convertBackend(run: LiveRun | null, projectId: string, pre
   // The client builds its preview and code tab from the event stream, not a
   // fresh read of the commit, so without these it keeps the pre-conversion
   // code until the page is reloaded. committedDoc (not updatedDoc): the commit may prune files.
+  // Files first: a screen that arrived before the files it imports would crash the preview.
+  run?.emit({ type: "files", files: committedDoc.files ?? {} })
   for (const screen of committedDoc.screens) {
     if (screen.code !== undefined && screen.code !== (doc.screens.find((s) => s.id === screen.id)?.code)) run?.emit({ type: "screen_done", screen })
   }
-  run?.emit({ type: "files", files: committedDoc.files ?? {} })
   return { converted: true, message, doc: committedDoc }
 }

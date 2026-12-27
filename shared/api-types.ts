@@ -278,6 +278,15 @@ export interface IntegrationsView {
   pushApps: (IntegrationProject & { ready: boolean })[]
 }
 
+/**
+ * GET /api/projects/:id/server-keys: the keys the app's server side declares, and which are set in its Supabase
+ * project. Values never leave Supabase. `backend` is "none" until the app has a Supabase backend that is ready.
+ */
+export interface ServerKeysView {
+  backend: "none" | "ready"
+  keys: { name: string; label: string; help: string | null; url: string | null; set: boolean }[]
+}
+
 /** GET /api/projects/:id/store-settings: what the store build will use, and what is still missing. */
 export interface StoreSettingsView {
   /** null means the app's own name (`appName`) is used. */

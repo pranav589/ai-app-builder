@@ -113,6 +113,9 @@ describe("convertBackend", () => {
     // The client builds its preview from the stream, so the converted code must be pushed to it.
     expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "screen_done", screen: expect.objectContaining({ id: "home", code: "export default function Home() { return null }" }) }))
     expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: "files" }))
+    // Files before screens: a screen that arrives before the files it imports crashes the preview.
+    const types = emit.mock.calls.map(([e]) => (e as { type: string }).type)
+    expect(types.indexOf("files")).toBeLessThan(types.indexOf("screen_done"))
     expect(m.ensureAppKey).toHaveBeenCalled()
     // The connected root layout must already be in place when runChange verifies the
     // conversion (a converted screen's useQuery/useMutation needs QueryClientProvider in

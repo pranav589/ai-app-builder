@@ -5,7 +5,8 @@
 
 import { MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
-import { ANIMATION_RULES, CRAFT_RULES, FORMAT_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, packagesBlock, REMINDER_RULE_DOC, TECH_RULES } from "@/lib/agent/prompts"
+import { ANIMATION_RULES, CRAFT_RULES, FORMAT_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, packagesBlock, REMINDER_RULE_DOC, SERVER_API_DOC, TECH_RULES } from "@/lib/agent/prompts"
+import { serverApisDoc } from "@app/shared/manifest/server-client"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
 import { designDocBlock } from "@app/shared/agent/default-design"
 import { artDirectionLines, LAYOUT_ARCHETYPES, LAYOUT_RECIPES, type ArtDirection } from "@app/shared/agent/design"
@@ -111,7 +112,7 @@ dashboard (a home screen built around one number, using StatHero, like a streak,
 The headline number is the biggest thing on the screen and is a StatHero (a full-width gradient block: label, the number very large, a caption; day dots and a flame icon only for a streak or daily-completion count, never for a balance or total), never a small floating card with a tiny icon and never a hand-built glow. Pass the real computed value; it must agree with the numbers shown further down the screen. Show a populated state from the sample data, and make each list row open its detail screen.
 
 # When a request is out of scope
-- A public, keyless HTTP API the user named is fine: call it with fetch from a hook (hooks/use<Name>.ts) using only the URL and fields they gave, returning { data, isLoading, error } and showing loading and error states in the screen. An API that needs a key can't be built yet: call ask_question rather than putting a key in the code.
+- A public, keyless HTTP API the user named is fine: call it with fetch from a hook (hooks/use<Name>.ts) using only the URL and fields they gave, returning { data, isLoading, error } and showing loading and error states in the screen. An API that needs a key goes through the app's server: declare it in the manifest (see "An API that needs a key" below) and call it from "@/lib/server"; a key never goes in the code.
 - If it needs a capability this app can't do yet (a live map, a camera, payments, a package outside the allowed list; reminders at a set time are supported, see REMINDERS, and so are push notifications about what other people do, see Changing the data), build the closest version that works with what you have -- or, if nothing useful can be built at all, call ask_question explaining what's missing and asking how to proceed. Never import a package outside the allowed list, fake a feature with static content presented as if it worked, or silently drop the request.
 - If the request is too vague to act on (e.g. "make it better", "make it nicer"), don't guess: call ask_question offering 2 or 3 concrete directions to choose from.
 
@@ -129,6 +130,7 @@ The data collections (listed with the request) live in the same manifest, under 
 - A new collection: "add" at "/collections/<name>" with { "label", "fields": { ... }, "seed": [] }, and write its hook (hooks/use<Name>.ts) in the same shape as the existing ones. It can also take "unique" (sets of field names that can't repeat, e.g. [["post", "ownerId"]] for one like per person) and "derived" ({ "likeCount": { "count": "likes.post" }, "liked": { "exists": "likes.post", "by": "owner" } }, computed on read).
 - Reminders about a collection's records: "add" at "/collections/<name>/reminder", after adding any field it needs (in the same patch). ${REMINDER_RULE_DOC}
 - Push notifications about what other people do: "add" at "/collections/<name>/notify" on the collection whose new or changed record is the event, after adding any relation or field it needs (in the same patch). They need sign-in: collections with "access". Pick "opens" and "openId" from the screens listed: the screen must load a record of the collection "openId" points at (check what its file reads from its "id" param). ${NOTIFY_RULE_DOC} In report_change, say they work on Android once the app is connected to Supabase, are tested on a phone in the Tendril app, and a published app needs a Firebase project, set up in Publish.
+- An API that needs a key: "add" at "/server" when the manifest has no "server" yet, else at "/server/secrets/<KEY>" and "/server/apis/<name>" (or an endpoint under it), in the same turn as the code that calls it. ${SERVER_API_DOC} The screens then read it with useApi or callApi from "@/lib/server", typed as <Api><Endpoint> (TMDB's search above is MovieDbSearch). In report_change, say which key the person needs and that they paste it in the workspace's Integrations panel (Keys) once the app is connected to Supabase; until then the app shows the sample answers.
 - "id", "ownerId", "createdAt" and "updatedAt" are added automatically; never declare them.
 - Who may see and change a collection's records is its "access" ("add" or "replace" at "/collections/<name>/access"): "private" (only the person who created a record can read, change or delete it; for a person's own tasks, notes, entries), "shared" (everyone reads, signed-in people create, only the creator changes or deletes; posts, comments, listings) or "open" (everyone may do everything, the default when it's missing). It only takes effect once the app has a real backend. When a request adds sign-in or sign-up to an app, or the user asks that data belong to each person, set "private" on every collection holding a person's own data and "shared" on ones many people create and everyone reads, in the same patch_manifest turn. Records created before then have no owner, so a "private" collection no longer shows them to anyone. For groups only their members see (group chats, teams): add a "memberships" collection (one relation to the group, access "private", unique [["group", "ownerId"]]; people join by creating their own membership), then spell out the rules with { "member": "memberships.group" }: the group collection gets { "read": <that>, "create": "signedIn", "update": "owner", "delete": "owner" } and each collection belonging to a group (exactly one relation to it) gets { "read": <that>, "create": <that>, "update": "owner", "delete": "owner" }. A record's group field can't be changed afterwards. Someone who hasn't joined can't read the group, so joining never looks it up: the invite code is the group's id, and joining creates the membership straight from it ({ group: code }), showing "not found" only when that create() resolves to undefined; never check the code against the groups list first.
 
@@ -206,7 +208,7 @@ Data collections:
 ${describeDataModel(ctx.data)}
 ${hooksBlock(ctx.hooks)}${storesBlock(ctx.stores)}${packagesBlock(ctx.packages)}
 ${designDocBlock(ctx.designDoc)}
-${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${layoutBlock(ctx.layout, ctx.kitParts)}${styleBlock(files)}
+${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(manifest.server)}${layoutBlock(ctx.layout, ctx.kitParts)}${styleBlock(files)}
 Current files to change:
 ${files.map((f) => `<current path="${f.path}">\n${f.code.trimEnd()}\n</current>`).join("\n\n")}
 
@@ -250,7 +252,7 @@ The app's shared components (import them from "@/components/..."):
 ${componentsText || "(none)"}
 
 ${designDocBlock(ctx.designDoc)}
-${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${flowsBlock(ctx.flows)}`
+${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(ctx.manifest.server)}${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${flowsBlock(ctx.flows)}`
   // The data goes here, not in the head: its seed records land mid-build and would change the head.
   const tail = `Data collections (use these exact names and fields):
 ${describeDataModel(ctx.data)}

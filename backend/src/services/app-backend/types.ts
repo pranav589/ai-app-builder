@@ -1,3 +1,5 @@
+import type { ServerConfig } from "@app/shared/manifest/server"
+import type { BackendRow } from "./app-backend"
 import type { LiveRun } from "@/lib/agent/registry"
 import type { BackendProviderId, BackendService } from "@app/shared/app-backend/providers"
 import type { BackendLayout } from "@app/shared/app-runtime/app-doc"
@@ -50,6 +52,9 @@ export interface BackendProvider {
 
   /** Changes exactly when syncSchema has something new to apply. */
   schemaHash(model: DataModel, layout: BackendLayout): string
+
+  /** For a direct app: deploys what the manifest's `server` section declares (and removes what it dropped). */
+  syncServer?(projectId: string, row: BackendRow, server: ServerConfig | undefined): Promise<void>
 
   /** What a built app is configured with, for this provider's AppClient: only values that are public by design. */
   publicConfig(env: AppEnv): Record<string, string>

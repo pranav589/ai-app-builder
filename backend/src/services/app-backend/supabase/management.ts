@@ -30,7 +30,8 @@ async function call<T>(token: string, path: string, init: { method?: string; bod
   const data = await res.json().catch(() => null)
   if (!res.ok) {
     const detail = typeof data?.message === "string" ? data.message : `HTTP ${res.status}`
-    throw new SupabaseApiError(res.status === 402 || res.status === 403 ? `Supabase wouldn't create the project: ${detail}` : `Supabase answered: ${detail}`, res.status)
+    const creating = path === "/projects" && init.method === "POST"
+    throw new SupabaseApiError(creating && (res.status === 402 || res.status === 403) ? `Supabase wouldn't create the project: ${detail}` : `Supabase answered: ${detail}`, res.status)
   }
   return data as T
 }
@@ -82,4 +83,26 @@ export function deployFunction(token: string, ref: string, name: string, source:
   form.set("metadata", JSON.stringify({ name, entrypoint_path: "index.ts", verify_jwt: false }))
   form.set("file", new Blob([source], { type: "application/typescript" }), "index.ts")
   return call<unknown>(token, `/projects/${encodeURIComponent(ref)}/functions/deploy?slug=${encodeURIComponent(name)}`, { method: "POST", body: form })
+}
+
+/** The names of the project's Edge Function secrets. Supabase also returns the values; they stop here. */
+export async function listSecretNames(token: string, ref: string): Promise<string[]> {
+  const secrets = await call<{ name: string }[]>(token, `/projects/${encodeURIComponent(ref)}/secrets`)
+  return secrets.map((s) => s.name)
+}
+
+/** Creates or replaces Edge Function secrets. */
+export const setSecrets = (token: string, ref: string, secrets: { name: string; value: string }[]) =>
+  call<unknown>(token, `/projects/${encodeURIComponent(ref)}/secrets`, { method: "POST", body: secrets })
+
+export const deleteSecrets = (token: string, ref: string, names: string[]) =>
+  call<unknown>(token, `/projects/${encodeURIComponent(ref)}/secrets`, { method: "DELETE", body: names })
+
+/** Removes an Edge Function; one that isn't there is already gone. */
+export async function deleteFunction(token: string, ref: string, name: string) {
+  try {
+    await call<unknown>(token, `/projects/${encodeURIComponent(ref)}/functions/${encodeURIComponent(name)}`, { method: "DELETE" })
+  } catch (e) {
+    if (!(e instanceof SupabaseApiError && e.status === 404)) throw e
+  }
 }

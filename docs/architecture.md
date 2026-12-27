@@ -598,6 +598,32 @@ run by schema sync and shipped in exports.
 - When a session ends or the user changes, the app drops everything it had loaded.
 - Deleting an account needs the secret key, so it is the one Edge Function (`delete-account`).
 
+### Server side (Phase 5)
+
+What runs in the creator's Supabase project rather than on the phone is declared in the manifest's `server` section
+(`shared/manifest/server.ts`), never written by the AI: Tendril generates and deploys whatever runs from it. The first
+part is **keys** (`server.secrets`): names the app's server side reads, such as an API key. The creator pastes each one
+into the workspace Integrations panel, and it goes through `PUT /api/projects/:id/server-keys/:name` straight into the
+Supabase project's secret store (`supabase/server-keys.ts`, Management API `/projects/{ref}/secrets`). Tendril keeps no
+copy and never reads one back: the panel only learns which declared names are set. Keys need a ready Supabase backend.
+
+**APIs that need a key** (`server.apis`) are declared the same way: a base URL, which key and where it goes (a header
+or a query parameter), and endpoints with their path, method, allowed query parameters and a trimmed sample answer.
+From that one declaration:
+
+- the manifest compiler writes `lib/server.ts` (`shared/manifest/server-client.ts`, compiler-owned): `useApi` /
+  `callApi` typed from the samples. In a direct Supabase app it calls the Edge Function through
+  `supabase.functions.invoke`; without a backend, and in the preview while the key is unset, it answers with the samples;
+- `syncBackendSchema` calls the provider's `syncServer` (Supabase: `supabase/server-functions.ts`), which deploys one
+  Edge Function, `app-api` (`supabase/api-function.ts`), and a call-limit table with its `app_api_allow` function. It runs
+  only when `app_backends.server_hash` changes and removes the function once no API is left. Connecting Supabase
+  deploys it too.
+
+The function has the APIs baked in. It forwards only declared endpoints and listed parameters to the fixed base URL,
+and adds the key from the project's secrets. It refuses redirects, caps time and response size, and allows 60 calls a
+minute per signed-in user (or per address). The planner can declare APIs in the plan (`AppPlan.server`, merged into
+the manifest by `syncManifest`), and edits add them with `patch_manifest`.
+
 ### Push notifications
 
 A collection's `notify` rules (`shared/app-runtime/notify-rule.ts`) say who hears about a new or changed record: "tell
