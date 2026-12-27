@@ -10,6 +10,7 @@ import { compileManifest, dataFromManifest } from "@app/shared/manifest/compile"
 import { appClientFor } from "@/lib/app-backend/clients"
 import { screenFile } from "@app/shared/manifest/routes"
 import { applyPatch, validateManifest, type AppManifest } from "@app/shared/manifest/schema"
+import { connectedHooks } from "@/lib/app-project/data-layer"
 import { dataFiles } from "@/lib/app-project/templates"
 import { isAppOwned, isCompilerOwned, isPlatformOwned } from "@app/shared/verify/ownership"
 import type { ChangeSet, Diagnostic, FileMap, Workspace } from "@app/shared/verify/types"
@@ -23,7 +24,7 @@ export function workspaceFromDoc(doc: AppDoc): Workspace {
   // Always the provider's current version, so an app connected before the file existed (or before it changed) has
   // what its next compiled push and API code import.
   if (client?.calls) files[BACKEND_CALLS_PATH] = client.calls
-  return { files, manifest: doc.manifest, queryClientModule: client?.queryClientModule, features: backendFeatures(doc.backend), packages: doc.packages }
+  return { files, manifest: doc.manifest, backend: doc.backend, queryClientModule: client?.queryClientModule, features: backendFeatures(doc.backend), packages: doc.packages }
 }
 
 const THEMES_PATH = "theme/themes.json"
@@ -196,6 +197,16 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
       }
     }
     const before = base.manifest as AppManifest | undefined
+    // A collection the patch adds gets its connected client's hook, as a build gives it, replacing any the model wrote:
+    // the model copies the hooks it sees, and an app's first collection has none, so it kept the records on the phone.
+    const client = base.backend && appClientFor(base.backend)
+    const added = Object.keys(manifest.collections).filter((name) => !before?.collections[name])
+    if (client && added.length) {
+      for (const [path, code] of Object.entries(connectedHooks(dataFromManifest(undefined, manifest), added, client))) {
+        if (files[path] !== code) changed.add(path)
+        files[path] = code
+      }
+    }
     for (const id of Object.keys(manifest.screens)) {
       const path = screenFile(manifest, id)
       // A screen the patch moved (pushed within a tab, put in a group) keeps its code, unless the change wrote it anew.

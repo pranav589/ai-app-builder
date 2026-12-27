@@ -9,8 +9,9 @@ import { parseAccessSetting, settleMemberRules } from "./access"
 import { asList, asLocation, holdsDate, withZone } from "./field-values"
 import { parseNotifyRules } from "./notify-rule"
 import { parseReminderRule } from "./reminder-rule"
+import { parseScheduleRules } from "./schedule-rule"
 
-import type { DataCollection, DataField, DataModel, DerivedField, FieldType, NotifyRule, OnDelete, ReminderRule } from "./data-model-types"
+import type { DataCollection, DataField, DataModel, DerivedField, FieldType, NotifyRule, OnDelete, ReminderRule, ScheduleRule } from "./data-model-types"
 
 export type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete, ReminderRule }
 
@@ -70,7 +71,7 @@ export function withSeeds(model: DataModel, raw: unknown): DataModel {
 }
 
 /**
- * Makes a model's relations, unique sets, derived fields and notify rules consistent, quietly dropping what can't be:
+ * Makes a model's relations, unique sets, derived fields, notify and schedule rules consistent, quietly dropping what can't be:
  * a relation to a missing collection becomes a plain string (one to its own collection, or one that closes a cycle, is fine),
  * a seed value pointing at a record the parent's seed doesn't have is cleared, and a unique set or derived
  * field that names something missing is removed. The AI's output is never trusted to be consistent.
@@ -107,8 +108,9 @@ export function repairRelations(input: DataCollection[]): DataCollection[] {
         .slice(0, MAX_DERIVED)
     )
     const notify = parseNotifyRules(c.notify, c, cols)
-    const { unique: _u, derived: _d, notify: _n, ...rest } = c
-    return { ...rest, seed, ...(unique.length ? { unique } : {}), ...(Object.keys(derived).length ? { derived } : {}), ...(notify.length ? { notify } : {}) }
+    const schedule = parseScheduleRules(c.schedule, c, cols)
+    const { unique: _u, derived: _d, notify: _n, schedule: _s, ...rest } = c
+    return { ...rest, seed, ...(unique.length ? { unique } : {}), ...(Object.keys(derived).length ? { derived } : {}), ...(notify.length ? { notify } : {}), ...(schedule.length ? { schedule } : {}) }
   })
 }
 
@@ -179,6 +181,7 @@ export function normalizeDataModel(raw: unknown, hash: string): DataModel {
       ...(access ? { access } : {}),
       ...(reminder ? { reminder } : {}),
       ...(Array.isArray(col.notify) ? { notify: col.notify as NotifyRule[] } : {}),
+      ...(Array.isArray(col.schedule) ? { schedule: col.schedule as ScheduleRule[] } : {}),
       ...(Array.isArray(col.unique) ? { unique: col.unique as string[][] } : {}),
       ...(col.derived && typeof col.derived === "object" && !Array.isArray(col.derived) ? { derived: col.derived as Record<string, DerivedField> } : {}),
     })

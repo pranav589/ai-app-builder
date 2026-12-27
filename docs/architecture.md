@@ -699,6 +699,27 @@ In the app, `shared/manifest/push.ts` adds `<PushNotifications />` to the root l
   the Tendril app's, so testing needs no Firebase; the browser preview has none, so nothing runs there.
 - Expo Go can't receive pushes on Android, so `needsTendrilApp` is true for these apps.
 
+### Schedule rules (on a clock)
+
+A collection's `schedule` rules (`shared/app-runtime/schedule-rule.ts`) are what the app's database does by itself once a
+record's moment comes: the moment is a date or datetime field, or `createdAt`, moved by some minutes ("an hour before
+`startsAt`", "a day after it was added"), optionally only for records whose fields hold given values (`done: false`).
+Each rule does one thing: sends a push (`notify`, as in a notify rule but without {actor}), changes plain fields (`set`)
+or deletes the record. `app-backend/supabase/schedule-sql.ts` compiles every rule into one function,
+`app_schedule_tick()`, which `pg_cron` calls every 5 minutes, so it works without Tendril and with no phone open.
+
+- Each rule is its own block in the function: one that fails becomes a database warning and the others still run.
+  Neither the function nor `app_schedule_sent` is reachable by clients.
+- `set` only touches records it would still change, and `set` and `delete` work through at most 500 records a run.
+- A scheduled push goes through `app_push_send` (so its per-person limits apply) once per record and moment
+  (`app_schedule_sent`, kept two days): a record moved to a new time is told again. A moment over a day old is never
+  told about, so turning rules on doesn't send old news.
+- Without `pg_cron` the setup is a database warning and nothing runs on the clock. An app with no rules left has the job
+  unscheduled and the function dropped.
+- Apps without sign-in keep `set` and `delete` rules but not pushes (`withAccountFeaturesIfSignIn`). Scheduled pushes
+  register the phone and count as pushes for Publish and the Integrations page, like notify rules.
+- Nothing runs in the preview or on the local backend.
+
 A published Android app sends its pushes through the creator's own Firebase project. The workspace's Integrations panel
 (`project-integrations.tsx`, push row: `push-setup.tsx`) lists the rules in plain words and walks through it. The chat
 (after the build that adds pushes, dismissible) and the Publish dialog's Mobile tab (Android) show a "Set up push" note
@@ -774,7 +795,9 @@ saved record (Supabase inserts with `.select().single()`, REST returns the recor
 or to `undefined` when saving failed, which the hook has already reported; so a screen saves a parent and then its
 children with the parent's id (a workout and its sets). A new app gets all its hooks, an
 app that already has hooks gets any that are missing (`generation.ts`, `missingDataLayer`), and an older app that
-reads its stores directly is left as it is. **Hook versions.** The templates are versioned (`HookVersion` in
+reads its stores directly is left as it is. A collection that an edit's manifest patch adds to a connected app gets its
+client's hook right when the patch is applied (`applyChangeSet` in `verify/workspace.ts`, `connectedHooks`), replacing any
+the model wrote: the model copies the hooks it sees, and an app's first collection has none to copy. **Hook versions.** The templates are versioned (`HookVersion` in
 `data-layer.ts`: 1 before messages, 2 with messages, 3 with `create()` returning the record, 4 with a local `create()` that fails, resolving to `undefined` with an
 error message, when a relation points at a record that doesn't exist, as a backend's foreign key would: a typed invite
 code is checked by trying to join, in the preview as in the connected app), and the earlier

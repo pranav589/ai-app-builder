@@ -49,34 +49,42 @@ function whenProblems({ when, to }: NotifyRule, c: Collection): string[] {
   return out
 }
 
-/** Why a rule can't work, in words the AI can act on; empty when it can. */
-export function notifyRuleProblems(rule: NotifyRule, c: Collection, all: Collection[]): string[] {
+/** What a push says and where it goes: the part a "notify" rule shares with a schedule's "notify". */
+export type PushMessage = Pick<NotifyRule, "to" | "title" | "body" | "opens" | "openId">
+
+/** Why a push can't be sent as written; `actor` says whether {actor} (who did it) exists, which it doesn't on a schedule. */
+export function messageProblems(message: PushMessage, c: Collection, all: Collection[], actor: boolean): string[] {
   const out: string[] = []
   // Without accounts no record has an owner, so there is nobody to send to.
   if (!all.some((x) => x.access)) out.push(`Push notifications need an app people sign in to: give the collections "access" rules.`)
-  for (const path of rule.to) {
+  for (const path of message.to) {
     if (!recipientPath(path, c, all)) out.push(`"to" has "${path}". Use "ownerId", or a path over one or two relation fields that ends in it, e.g. "photo.ownerId".`)
   }
-  if (rule.on === "create" && rule.to.every((path) => path === OWNER)) out.push(`Whoever creates a record owns it and is never notified of their own action, so "to" must go through a relation.`)
-  if (rule.on === "update" && rule.when?.field === undefined) out.push(`An "update" rule needs "when": { "field": ... }, or every edit would notify.`)
-  if (rule.on === "create" && rule.when?.field !== undefined && rule.when.becomes === undefined) out.push(`"when.field" on a "create" rule needs "becomes".`)
-  out.push(...whenProblems(rule, c))
-
   const { read } = resolveAccess(c.access)
-  const readable = read === "public" || read === "signedIn" || (read === "owner" && rule.to.every((path) => path === OWNER))
-  for (const part of notifyTextParts(`${rule.title}${rule.body ?? ""}`)) {
-    if (part.name === undefined || part.name === "actor") continue
+  const readable = read === "public" || read === "signedIn" || (read === "owner" && message.to.every((path) => path === OWNER))
+  for (const part of notifyTextParts(`${message.title}${message.body ?? ""}`)) {
+    if (part.name === undefined || (actor && part.name === "actor")) continue
     const field = c.fields.find((f) => f.name === part.name)
-    if (!field) out.push(`The text uses {${part.name}}. Use {actor} (who did it) or a field of "${c.name}".`)
+    if (!field) out.push(`The text uses {${part.name}}. Use ${actor ? "{actor} (who did it) or " : ""}a field of "${c.name}".`)
     else if (!TEXT_TYPES.includes(field.type)) out.push(`The text uses {${part.name}}, a ${field.type} field. Only ${TEXT_TYPES.join(", ")} fields can be shown.`)
     else if (!readable) out.push(`The text uses {${part.name}}, but the person notified isn't allowed to read "${c.name}" records.`)
   }
-  if (rule.openId !== undefined && rule.openId !== "id" && c.fields.find((f) => f.name === rule.openId)?.type !== "relation") out.push(`"openId" must be "id" or a relation field of "${c.name}"; "${rule.openId}" is neither.`)
+  if (message.openId !== undefined && message.openId !== "id" && c.fields.find((f) => f.name === message.openId)?.type !== "relation") out.push(`"openId" must be "id" or a relation field of "${c.name}"; "${message.openId}" is neither.`)
+  return out
+}
+
+/** Why a rule can't work, in words the AI can act on; empty when it can. */
+export function notifyRuleProblems(rule: NotifyRule, c: Collection, all: Collection[]): string[] {
+  const out: string[] = []
+  if (rule.on === "create" && rule.to.every((path) => path === OWNER)) out.push(`Whoever creates a record owns it and is never notified of their own action, so "to" must go through a relation.`)
+  if (rule.on === "update" && rule.when?.field === undefined) out.push(`An "update" rule needs "when": { "field": ... }, or every edit would notify.`)
+  if (rule.on === "create" && rule.when?.field !== undefined && rule.when.becomes === undefined) out.push(`"when.field" on a "create" rule needs "becomes".`)
+  out.push(...whenProblems(rule, c), ...messageProblems(rule, c, all, true))
   return out
 }
 
 const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.replace(/\p{Cc}+/gu, " ").trim().slice(0, max) : undefined)
-const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
+export const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
 
 function parseWhen(raw: unknown): NotifyRule["when"] {
   if (!isObject(raw)) return undefined
@@ -89,25 +97,33 @@ function parseWhen(raw: unknown): NotifyRule["when"] {
   }
 }
 
+/** A push's words, recipients and tap target from raw input; undefined without a title or anyone to tell. */
+export function parseMessage(r: Record<string, unknown>): PushMessage | undefined {
+  const title = text(r.title, 80)
+  const to = (Array.isArray(r.to) ? r.to : []).filter((path): path is string => typeof path === "string").slice(0, 2)
+  if (!title || !to.length) return undefined
+  const body = text(r.body, 160)
+  const opens = text(r.opens, 60)
+  const openId = text(r.openId, 40)
+  return { to, title, ...(body ? { body } : {}), ...(opens ? { opens } : {}), ...(openId ? { openId } : {}) }
+}
+
 /** A collection's rules from the AI or an imported project, keeping only those that are well-formed and can work. */
 export function parseNotifyRules(raw: unknown, c: Collection, all: Collection[]): NotifyRule[] {
   return (Array.isArray(raw) ? raw : [])
     .filter(isObject)
     .flatMap((r): NotifyRule[] => {
-      const title = text(r.title, 80)
-      const to = (Array.isArray(r.to) ? r.to : []).filter((path): path is string => typeof path === "string").slice(0, 2)
-      if (!title || !to.length || (r.on !== "create" && r.on !== "update")) return []
+      const message = parseMessage(r)
+      if (!message || (r.on !== "create" && r.on !== "update")) return []
       const when = parseWhen(r.when)
-      const body = text(r.body, 160)
-      const opens = text(r.opens, 60)
-      const openId = text(r.openId, 40)
-      const rule: NotifyRule = { on: r.on, to, ...(when ? { when } : {}), title, ...(body ? { body } : {}), ...(opens ? { opens } : {}), ...(openId ? { openId } : {}) }
+      const { to, title, ...rest } = message
+      const rule: NotifyRule = { on: r.on, to, ...(when ? { when } : {}), title, ...rest }
       return notifyRuleProblems(rule, c, all).length ? [] : [rule]
     })
     .slice(0, MAX_NOTIFY)
 }
 
-const whoReads = (path: string) => {
+export const whoReads = (path: string) => {
   const via = path.split(".").slice(0, -1)
   return via.length ? `the ${via.join("'s ")}'s owner` : "its owner"
 }

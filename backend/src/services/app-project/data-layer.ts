@@ -278,6 +278,11 @@ export function missingDataLayer(existing: FileMap, data: DataModel, mode: DataL
   return Object.fromEntries(Object.entries(dataLayerFiles(data, mode, appSlug)).filter(([p]) => !(p in existing)))
 }
 
+/** The connected client's hook for each named collection: what an edit that adds a collection to a connected app gets. */
+export function connectedHooks(data: DataModel, names: string[], client: AppClient): FileMap {
+  return Object.fromEntries(data.collections.filter((c) => names.includes(c.name)).map((c) => [hookPath(c), client.collectionHook(hookShape(c, data, HOOK_VERSION))]))
+}
+
 /** The platform's own version, in `mode`, of each given hook and (locally) the store behind it: what converting a hook the AI edited starts from, so it keeps the app's real stores and ownership rules. */
 export function platformVersions(hooks: string[], data: DataModel, mode: DataLayerMode, appSlug: string): FileMap {
   const all = dataLayerFiles(data, mode, appSlug)

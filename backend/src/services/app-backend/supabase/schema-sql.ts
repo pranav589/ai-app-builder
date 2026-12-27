@@ -4,6 +4,7 @@ import { hasAccounts } from "../../app-project/auth-layer"
 import { effectiveFields, PG_TYPE, type EffectiveField } from "../postgres-data/data"
 import { MAX_UPLOAD, UPLOAD_TYPES } from "../uploads"
 import { pushSql } from "./push-sql"
+import { scheduleSql } from "./schedule-sql"
 import { directTableName, limit, table } from "./table-names"
 
 // The schema of an app that talks to its Supabase project directly. Such an app holds only the publishable key, so
@@ -194,7 +195,8 @@ export function schemaSql(model: DataModel, prefix = ""): string {
   const links = new Map(memberLinks(model).map((link) => [memberFunction(link, model, prefix).name, link]))
   const members = [...links.values()].flatMap((link) => memberFunctionSql(link, model, prefix))
   const policies = collections.map((c) => policySql(table(c.name, prefix), c, model, prefix).join("\n"))
-  return [TOUCH, ...collections.map((c) => tableSql(c, model, prefix)), ...relations, ...members, ...policies, ...derived, ...pushSql(model, prefix), "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
+  const schedules = scheduleSql(model, prefix)
+  return [TOUCH, ...collections.map((c) => tableSql(c, model, prefix)), ...relations, ...members, ...policies, ...derived, ...pushSql(model, prefix, schedules.sends), ...schedules.sql, "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
 }
 
 /**

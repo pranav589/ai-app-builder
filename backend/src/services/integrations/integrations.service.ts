@@ -43,7 +43,7 @@ async function expoProjects(userId: string): Promise<IntegrationProject[]> {
 }
 
 // Read in the database so the whole app document never leaves it; the same rule as `pushRules` in store-settings.service.
-const SENDS_PUSH = sql`jsonb_path_exists(${projects.previewScreens}, '$.data.collections[*].notify[*]')`
+const SENDS_PUSH = sql`jsonb_path_exists(${projects.previewScreens}, '$.data.collections[*] ? (exists(@.notify[*]) || exists(@.schedule[*].notify))')`
 
 async function pushApps(userId: string): Promise<IntegrationsView["pushApps"]> {
   const rows = await db

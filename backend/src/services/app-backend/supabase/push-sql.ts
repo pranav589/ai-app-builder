@@ -18,7 +18,7 @@ const RETRY_WITHIN = "15 minutes"
 const SEND = (body: string) => `net.http_post(url := '${EXPO_PUSH}', body := ${body}, headers := '{"Content-Type": "application/json", "Accept": "application/json"}'::jsonb)`
 
 /** An escaped literal that is also safe inside a dollar-quoted function body. */
-const literal = (s: string) => `E'${s.replace(/\\/g, "\\\\").replace(/'/g, "''").replace(/\$/g, "\\x24")}'`
+export const literal = (s: string) => `E'${s.replace(/\\/g, "\\\\").replace(/'/g, "''").replace(/\$/g, "\\x24")}'`
 
 const internal = (signature: string) => `revoke all on function public.${signature} from public, anon, authenticated;`
 const forClients = (signature: string, roles: string) => `${internal(signature)}\ngrant execute on function public.${signature} to ${roles};`
@@ -157,10 +157,10 @@ end $$;
 ${internal("app_push_send(text, uuid, uuid[], text, text, text, text, text)")}`
 
 /** The column a field is stored in, for fields that have one (see effectiveFields). */
-const columnOf = (c: DataCollection, field: string) => effectiveFields(c.fields).find((f) => f.name === field)?.column
+export const columnOf = (c: DataCollection, field: string) => effectiveFields(c.fields).find((f) => f.name === field)?.column
 
 /** The user id a recipient path leads to from the row called `row`; undefined when a field on it has no column. */
-function personSql(path: string, row: string, c: DataCollection, model: DataModel, prefix: string): string | undefined {
+export function personSql(path: string, row: string, c: DataCollection, model: DataModel, prefix: string): string | undefined {
   const steps = recipientPath(path, c, model.collections) ?? []
   if (!steps.length) return `${row}.owner_id`
   const [first, second] = steps
@@ -174,8 +174,9 @@ function personSql(path: string, row: string, c: DataCollection, model: DataMode
 const ACTOR = "app_actor"
 const ACTOR_NAME = `coalesce((select nullif(left(btrim(u.raw_user_meta_data ->> 'name'), 60), '') from auth.users u where u.id = ${ACTOR}), 'Someone')`
 
-function textSql(text: string, c: DataCollection) {
-  const parts = notifyTextParts(text).map((p) => (p.name === undefined ? literal(p.text) : p.name === "actor" ? ACTOR_NAME : `new."${columnOf(c, p.name)}"::text`))
+/** A push's text with {field} read from the row called `row` ({actor} only exists in a trigger). */
+export function textSql(text: string, c: DataCollection, row = "new") {
+  const parts = notifyTextParts(text).map((p) => (p.name === undefined ? literal(p.text) : p.name === "actor" ? ACTOR_NAME : `${row}."${columnOf(c, p.name)}"::text`))
   return `concat(${parts.join(", ")})`
 }
 
@@ -213,8 +214,11 @@ function ruleSql(rule: NotifyRule, name: string, c: DataCollection, model: DataM
   end if;`
 }
 
-/** The push setup and one trigger per collection with rules; for the others, removes the one an earlier version had. */
-export function pushSql(model: DataModel, prefix: string): string[] {
+/**
+ * The push setup and one trigger per collection with rules; for the others, removes the one an earlier version had.
+ * `scheduled` says the app's schedule rules send pushes too, which need the same setup.
+ */
+export function pushSql(model: DataModel, prefix: string, scheduled = false): string[] {
   const triggers = model.collections.map((c) => {
     const t = table(c.name, prefix)
     const drop = `drop trigger if exists app_push on ${t};`
@@ -238,5 +242,5 @@ ${drop}
 create trigger app_push after insert or update on ${t} for each row execute function ${fn}();`,
     }
   })
-  return [...(triggers.some((x) => x.sends) ? [SETUP] : []), ...triggers.map((x) => x.sql)]
+  return [...(scheduled || triggers.some((x) => x.sends) ? [SETUP] : []), ...triggers.map((x) => x.sql)]
 }

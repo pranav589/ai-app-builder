@@ -162,6 +162,19 @@ describe("applyChangeSet with a manifest patch", () => {
     expect(r.changed).toContain("lib/nav.ts")
   })
 
+  it("gives a collection added to a connected app its client's hook, over one the model wrote; a local app keeps the model's", () => {
+    const add = cs({
+      manifestPatch: [{ op: "add", path: "/collections/picks", value: { label: "Picks", fields: { title: { type: "string" } }, seed: [] } }],
+      files: [{ path: "hooks/usePicks.ts", op: "write", content: "export function usePicks() { return { items: [] } }\n" }],
+    })
+    const connected = applyChangeSet({ ...base, backend: { provider: "supabase", projectRef: "r", direct: true } }, add)
+    expect(connected.diagnostics).toEqual([])
+    expect(connected.ws?.files["hooks/usePicks.ts"]).toContain("supabase")
+    expect(connected.changed).toContain("hooks/usePicks.ts")
+    const local = applyChangeSet({ ...base, backend: { provider: "local" } }, add)
+    expect(local.ws?.files["hooks/usePicks.ts"]).toBe("export function usePicks() { return { items: [] } }\n")
+  })
+
   it("rejects a manifest patch that adds a screen without its file", () => {
     const r = applyChangeSet(base, cs({ manifestPatch: [{ op: "add", path: "/screens/settings", value: { title: "Settings", presentation: "stack" } }] }))
     expect(r.ws).toBeUndefined()

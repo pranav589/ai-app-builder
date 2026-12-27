@@ -577,6 +577,7 @@ version. After that the app talks only to the creator's project.
 | `app-backend/supabase/push-tokens.ts`, `store/test-push.ts` | The test push: the provider's `push.tokensFor` reads the creator's phones from the app's database |
 | `app-backend/supabase/schema-sql.ts`, `sync.ts` | Data model -> tables, grants, policies, computed fields; applying it and seeding. Foreign keys come after every table and seeds link their relations in a second pass (`seedEmpty`), so a relation to its own collection (comment replies) or a cycle works |
 | `app-backend/supabase/push-sql.ts`, `shared/app-runtime/notify-rule.ts` | A collection's `notify` rules: checked, then compiled into triggers that send push notifications from the app's own database |
+| `app-backend/supabase/schedule-sql.ts`, `shared/app-runtime/schedule-rule.ts` | A collection's `schedule` rules (push, change fields or delete once a record's moment comes): checked, then compiled into `app_schedule_tick()`, which `pg_cron` runs every 5 minutes in the app's own database |
 | `app-project/push.ts`, `shared/manifest/push.ts` | The app's side of push: links the phone to who is signed in, asks for permission, opens the screen a tapped push names; `fitNotifyToScreens` fixes a fresh app's tap targets to the screens it has |
 | `app-backend/supabase/delete-account.ts` | The Edge Function that removes a user and their files |
 | `app-backend/supabase/export-files.ts` | The `supabase/` folder and README section an export gets |

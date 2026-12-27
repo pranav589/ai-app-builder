@@ -72,6 +72,22 @@ export type NotifyRule = {
 }
 
 /**
+ * Something the app's database does by itself once a record's moment comes: tells people (a listing about to expire,
+ * an event starting soon), changes fields (marks a task overdue) or deletes the record (a story after a day). It looks
+ * every few minutes, so it is never to the minute.
+ */
+export type ScheduleRule = {
+  /** The moment: a date or datetime field, or "createdAt", moved by `minutes` (negative: before it). */
+  at: { field: string; minutes?: number }
+  /** Only records whose fields hold these values. */
+  match?: Record<string, string | number | boolean>
+  /** Exactly one of these. `notify` is told once per record and moment, and only while that moment is under a day old. */
+  notify?: { to: string[]; title: string; body?: string; opens?: string; openId?: string }
+  set?: Record<string, string | number | boolean>
+  delete?: true
+}
+
+/**
  * Members only: "<memberships collection>.<its relation to the group>", e.g. "memberships.group". The caller must have
  * created a membership record pointing at the group this record is (on the group collection itself) or belongs to
  * (through its one relation to the group). A membership belongs to whoever created it, so people only ever add
@@ -100,6 +116,7 @@ export type DataCollection = {
   derived?: Record<string, DerivedField>
   reminder?: ReminderRule
   notify?: NotifyRule[]
+  schedule?: ScheduleRule[]
   /** Closest match from IMAGE_LIBRARY_CATEGORIES, when this collection has an "image" field; hard-filters its seed image lookup. Omitted when nothing fits. */
   category?: string
 }

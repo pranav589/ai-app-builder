@@ -47,6 +47,7 @@ function collectionsFrom(data: DataModel, screens: AppManifest["screens"]): AppM
       ...(c.derived ? { derived: c.derived } : {}),
       ...(c.reminder ? { reminder: c.reminder } : {}),
       ...(c.notify ? { notify: c.notify } : {}),
+      ...(c.schedule ? { schedule: c.schedule } : {}),
     }
   }
   return collections

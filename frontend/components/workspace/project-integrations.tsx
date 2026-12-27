@@ -25,8 +25,8 @@ export type IntegrationsFocus = "all" | "push"
 
 type Tone = "ok" | "needed" | "off"
 
-/** The app sends push notifications when a collection has a notify rule (the same rule the server uses). */
-export const sendsPush = (dataModel: DataModel | null) => Boolean(dataModel?.collections.some((c) => c.notify?.length))
+/** The app sends push notifications when a collection has a notify rule or a schedule rule that notifies (the same rule the server uses). */
+export const sendsPush = (dataModel: DataModel | null) => Boolean(dataModel?.collections.some((c) => c.notify?.length || c.schedule?.some((rule) => rule.notify)))
 
 function Row({
   Icon,

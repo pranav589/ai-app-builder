@@ -377,6 +377,7 @@ const toCollection = (name: string, c: AppManifest["collections"][string], field
   ...(c.derived ? { derived: c.derived } : {}),
   ...(c.reminder ? { reminder: c.reminder } : {}),
   ...(c.notify ? { notify: c.notify } : {}),
+  ...(c.schedule ? { schedule: c.schedule } : {}),
 })
 
 function toDataModel(m: AppManifest): DataModel {
