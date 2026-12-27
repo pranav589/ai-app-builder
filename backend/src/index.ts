@@ -24,6 +24,7 @@ import { nativeReleasesRouter } from "./routes/native-releases.routes"
 import { refreshReleased } from "./services/native-releases/releases"
 import { startReleaseScheduler } from "./services/native-releases/dispatch"
 import { creditsRouter } from "./routes/credits.routes"
+import { appAiRouter } from "./routes/app-ai.routes"
 import { paymentsWebhookRouter } from "./routes/payments.routes"
 import { storeCredentialsRouter } from "./routes/store-credentials.routes"
 import { warmPool } from "@/db"
@@ -101,6 +102,7 @@ app.use("/api/public", publicRouter)
 app.use("/api/packages", packagesRouter)
 app.use("/api/native-releases", nativeReleasesRouter)
 app.use("/api/credits", creditsRouter)
+app.use("/api/app-ai", appAiRouter)
 app.use("/api/store-credentials", storeCredentialsRouter)
 
 // Error handling

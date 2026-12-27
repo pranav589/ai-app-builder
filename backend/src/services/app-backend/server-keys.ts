@@ -14,15 +14,21 @@ import { providerFor } from "./registry"
 
 const MAX_VALUE = 4000
 
-async function declared(projectId: string) {
+/** The app's manifest `server` section, and whether the app talks to its backend directly. */
+export async function appServer(projectId: string) {
   const [project] = await db.select({ doc: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1)
   if (!project) throw new AppBackendError("Project not found.", 404)
   const doc = readAppDoc(project.doc)
-  return { keys: doc.manifest?.server?.secrets ?? {}, direct: !!doc.backend.direct }
+  return { server: doc.manifest?.server, direct: !!doc.backend.direct }
+}
+
+async function declared(projectId: string) {
+  const { server, direct } = await appServer(projectId)
+  return { keys: server?.secrets ?? {}, direct }
 }
 
 /** Where the app's keys are kept: a ready backend it talks to directly, whose provider has a server side. Null otherwise. */
-async function keyStore(projectId: string, direct: boolean) {
+export async function keyStore(projectId: string, direct: boolean) {
   const row = await getBackend(projectId)
   const keys = row && direct && row.status === "ready" ? providerFor(row).server?.keys : undefined
   return row && keys ? { row, keys } : null
@@ -53,12 +59,12 @@ export async function setServerKey(projectId: string, userId: string, name: stri
   if (!v) throw new AppBackendError("Paste the key first.")
   if (v.length > MAX_VALUE) throw new AppBackendError("That is too long to be a key.")
   const { row, keys } = await storeFor(projectId, name)
-  await keys.set(userId, row, name, v)
+  await keys.set(userId, row, { [name]: v })
   return getServerKeys(projectId, userId)
 }
 
 export async function clearServerKey(projectId: string, userId: string, name: string) {
   const { row, keys } = await storeFor(projectId, name)
-  await keys.clear(userId, row, name)
+  await keys.clear(userId, row, [name])
   return getServerKeys(projectId, userId)
 }

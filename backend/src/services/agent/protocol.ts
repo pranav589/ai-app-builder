@@ -5,7 +5,7 @@ import { ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS } from "@app/shared/agent/design
 import { withoutEchoes } from "@app/shared/agent/flows"
 import { FONT_PAIRING_IDS } from "@app/shared/app-project/fonts"
 import { MAX_TOP_TABS } from "@app/shared/manifest/schema"
-import { serverProblems, serverSchema } from "@app/shared/manifest/server"
+import { serverProblems, serverSchema, usesAi } from "@app/shared/manifest/server"
 import type { AppPlan, FlowStep, PlanScreen, UserFlow } from "@app/shared/agent/types"
 
 // The planner answers in prose and, when it proposes or revises a plan,
@@ -199,7 +199,7 @@ export function normalizePlan(raw: unknown): AppPlan | null {
   })
   const useDrawer = drawer === true && tabs.length >= 2 && tabs.length <= MAX_DRAWER_ITEMS
   // A server section the manifest would reject would block every later manifest edit, so it is left out instead.
-  const apis = server && Object.keys(server.apis).length && !serverProblems(server).length ? { server } : {}
+  const apis = server && (Object.keys(server.apis).length || usesAi(server)) && !serverProblems(server).length ? { server } : {}
   return { ...rest, ...(useDrawer ? { drawer: true } : {}), appName: parsed.data.appName.trim(), screens, ...(flows ? { flows } : {}), ...apis }
 }
 

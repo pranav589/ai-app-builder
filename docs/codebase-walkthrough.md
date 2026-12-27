@@ -569,7 +569,7 @@ version. After that the app talks only to the creator's project.
 | File | Role |
 |---|---|
 | `frontend/components/workspace/backend-connect.tsx` | The Connect UI, including "Move to direct Supabase" for apps connected earlier |
-| `shared/app-backend/providers.ts` | The provider catalogue both sides read: each provider's `features` (`push`, `serverApis`), reserved key prefixes and client paths; `backendFeatures(doc.backend)`, which everything else asks instead of a provider's name; and the `lib/backend-calls.ts` contract |
+| `shared/app-backend/providers.ts` | The provider catalogue both sides read: each provider's `features` (`push`, `serverApis`, `ai`), reserved key prefixes and client paths; `backendFeatures(doc.backend)`, which everything else asks instead of a provider's name; and the `lib/backend-calls.ts` contract |
 | `app-backend/types.ts`, `registry.ts` | `BackendProvider` (the server side of a provider) and the list of them |
 | `app-backend/app-client.ts`, `clients.ts` | `AppClient` (the code a built app talks to its backend with) and which one an app uses |
 | `app-backend/client-config.ts` | The public values written into an app's client |
@@ -618,6 +618,24 @@ one `{param}` ("movie-detail" and `movie`) gets an `id` param and loads the item
 | `shared/manifest/server-client.ts` | `lib/server.ts` (types from samples, `useApi`, `callApi`) and `serverApisDoc`, the calls as the coder sees them |
 | `backend/src/services/app-backend/supabase/api-function.ts`, `server-functions.ts` | The `app-api` Edge Function source and limit SQL, and deploying or removing them when `server_hash` changes (also at connect) |
 | `backend/src/services/agent/prompts.ts` (`SERVER_API_DOC`), `protocol.ts` (`server` in the plan), `shared/manifest/migrate.ts` (`withPlanServer`) | How the planner and coder declare APIs, and how a plan's APIs reach the manifest |
+
+**AI in apps (Phase 5, step 3):** `server.ai` declares **tasks** (one request with a typed result: summarize, suggest,
+read a photo into fields) and **chats** (an assistant, optionally taking photos). The compiler writes `lib/ai.ts`
+(`useAITask`, `runAITask`, `useAIChat`), and screens use it. Until the app has a backend and its AI is chosen, the
+calls answer with the samples. With a direct Supabase backend, a generated Edge Function (`app-ai`) runs the declared
+task or chat with the instructions baked in. It uses the creator's own OpenAI-compatible key, or Tendril AI paid from
+the creator's credits with a daily cap. The workspace Integrations panel's **AI** row picks which.
+
+| File | Role |
+|---|---|
+| `shared/manifest/server.ts` (`ai`, `AI_KEYS`, `usesAi`) | The section, its limits, and the AI's key names, which `secrets` may not use |
+| `shared/manifest/ai-client.ts` | `lib/ai.ts` (result types from samples, hooks, photo reading, sample fallback) and `serverAiDoc` for the coder |
+| `backend/src/services/app-backend/supabase/ai-function.ts`, `function-common.ts`, `server-functions.ts` | The `app-ai` Edge Function source (own key through `npm:openai`, or Tendril AI), the prelude it shares with `app-api`, and deploying both |
+| `backend/src/services/app-ai/tendril-ai.ts`, `controllers/app-ai.controller.ts`, `routes/app-ai.routes.ts` | `POST /api/app-ai/:projectId`: token check, daily cap, the gateway call, usage row and charge |
+| `backend/src/services/app-ai/ai-settings.ts` | The AI row's view and changes: issuing a Tendril token (only its hash is kept), or setting the creator's own key, through `BackendProvider.server.keys` |
+| `backend/src/services/credits/credits.service.ts` (`chargeAppAi`) | Fractions of a credit collect in `app_ai_access.owed`; whole credits go to the ledger as `app_ai` |
+| `frontend/components/workspace/app-ai-setup.tsx`, `project-integrations.tsx` (`AiRow`), `hooks/use-app-ai.ts` | The AI row and its form |
+| `backend/src/services/agent/prompts.ts` (`SERVER_AI_DOC`), `verify/prompts.ts` | How the planner and coder declare AI features and use `@/lib/ai` |
 
 **How to explain it to someone technical**: "Connecting a backend is a verified code change, not a flag. The app's
 hooks move from local stores to `supabase-js`, and row level security generated from the data model protects the
@@ -1037,6 +1055,7 @@ into the cache, `@types` second (`packages/location.ts` `typeLookup`), and its s
 **Previewing.** The package files come from `package.json` (`addedImports(files)`), so nothing extra is streamed.
 - Web preview: `hooks/use-package-bundles.ts` fetches `GET /api/packages/bundle` per import and `app-runtime.tsx` adds them to the module map under `pkg:<spec>`
   (`preview-runtime/modules.ts` `requireModule`). The previous modules are kept while one loads, so no half-loaded crash reaches the self-repair.
+  The hook returns the same `bundles` object until a result changes (a memoized `combine`): each new module map is resent to the frames, and the app reboots on it.
 - Render and layout checks: `withPackageModules(ws)` puts the same bundles in the workspace before it goes to the sandbox, which can't read the cache.
 - Phone: each bundle is added as `_packages/<spec>.js` (`withPackageFiles`, in `device.service.ts`), and the phone runtime's loader
   serves it for the bare import (a stored export's `metroConfigForDevice` has one fixed resolver for the same). React and the platform's packages resolve to the shared install, so there is one copy of React.

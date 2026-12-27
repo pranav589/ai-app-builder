@@ -9,9 +9,9 @@ export const SERVER_CLIENT_PATH = "lib/server.ts"
 /** The Edge Function every app with APIs gets: one, so a new API is a config change, not a new deployment target. */
 export const API_FUNCTION = "app-api"
 
-const pascal = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+export const pascal = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const IDENT = /^[A-Za-z_$][\w$]*$/
-const prop = (k: string) => (IDENT.test(k) ? k : JSON.stringify(k))
+export const prop = (k: string) => (IDENT.test(k) ? k : JSON.stringify(k))
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
 /** A TypeScript type for a JSON sample: objects in an array are merged, and a key some of them lack is optional. */
@@ -90,8 +90,9 @@ const PREVIEW = typeof __DEV__ === "undefined" || __DEV__
 export async function callApi<A extends keyof Apis, E extends Endpoint<A>>(api: A, endpoint: E, ...[params, body]: Args<A, E>): Promise<Response<A, E>> {
   const { data, error } = await callFunction(${JSON.stringify(API_FUNCTION)}, { api, endpoint, params: params ?? {}, body })
   if (!error) return data as Response<A, E>
-  // Until the creator sets the key, the preview keeps showing the sample; a published app says what's wrong.
-  if (PREVIEW && error.code === "key_missing") {
+  // Until the creator sets the key, and where the server can't be reached at all (Tendril's checks run the app
+  // offline), the preview keeps showing the sample; a published app says what's wrong.
+  if (PREVIEW && (error.code === "key_missing" || !error.code)) {
     console.warn(\`[\${String(api)}] \${error.message} Showing sample data.\`)
     return SAMPLES[api as string][endpoint] as Response<A, E>
   }

@@ -64,8 +64,9 @@ export interface BackendProvider {
     keys: {
       /** Which of `names` are set. */
       setNames(userId: string, row: BackendRow, names: string[]): Promise<string[]>
-      set(userId: string, row: BackendRow, name: string, value: string): Promise<void>
-      clear(userId: string, row: BackendRow, name: string): Promise<void>
+      /** Sets each key in `values`, by name. */
+      set(userId: string, row: BackendRow, values: Record<string, string>): Promise<void>
+      clear(userId: string, row: BackendRow, names: string[]): Promise<void>
     }
   }
 

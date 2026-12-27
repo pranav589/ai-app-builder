@@ -37,9 +37,11 @@ export type BackendFeatures = {
   push: boolean
   /** Runs the app's server side for APIs that need a key, and keeps those keys. */
   serverApis: boolean
+  /** Runs the app's AI tasks and chats (server.ai) with the creator's AI: their own OpenAI-compatible key, or Tendril's. */
+  ai: boolean
 }
 
-export const NO_BACKEND_FEATURES: BackendFeatures = { push: false, serverApis: false }
+export const NO_BACKEND_FEATURES: BackendFeatures = { push: false, serverApis: false, ai: false }
 
 type ProviderInfo = {
   label: string;
@@ -69,7 +71,7 @@ export const BACKEND_PROVIDERS = {
       "Usage is billed to your Supabase organization. A free organization can only keep two active projects.",
     services: ["postgres", "auth", "storage"],
     required: ["postgres", "auth", "storage"],
-    features: { push: true, serverApis: true },
+    features: { push: true, serverApis: true, ai: true },
     reservedKeyPrefixes: ["SUPABASE_"],
     clientPaths: ["lib/supabase.ts", "lib/supabase-config.ts"],
   },

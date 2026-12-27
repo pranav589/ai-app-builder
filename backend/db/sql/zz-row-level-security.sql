@@ -6,6 +6,7 @@
 -- file last, after the files that create tables.
 alter table if exists public.agent_events enable row level security;
 alter table if exists public.agent_runs enable row level security;
+alter table if exists public.app_ai_access enable row level security;
 alter table if exists public.app_backends enable row level security;
 alter table if exists public.app_snapshots enable row level security;
 alter table if exists public.builds enable row level security;

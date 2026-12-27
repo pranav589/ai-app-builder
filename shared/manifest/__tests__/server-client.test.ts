@@ -1,8 +1,8 @@
-import ts from "typescript"
 import { describe, expect, it } from "vitest"
 import { BACKEND_CALLS_MODULE, NO_BACKEND_FEATURES, type BackendFeatures } from "@app/shared/app-backend/providers"
 import { serverSchema } from "@app/shared/manifest/server"
 import { sampleType, serverClientSource } from "@app/shared/manifest/server-client"
+import { typeErrors } from "./type-check"
 
 const server = serverSchema.parse({
   secrets: { TMDB_KEY: { label: "TMDB key" } },
@@ -20,33 +20,6 @@ const server = serverSchema.parse({
     },
   },
 })
-
-// Just enough of react and the app's backend-calls module for the generated file to type-check on its own.
-const STUBS = `
-declare const __DEV__: boolean
-declare module "react" {
-  export function useState<T>(init: T): [T, (next: T | ((prev: T) => T)) => void]
-  export function useEffect(run: () => void | (() => void), deps: unknown[]): void
-  export function useCallback<T>(fn: T, deps: unknown[]): T
-}
-declare module "${BACKEND_CALLS_MODULE}" {
-  export function callFunction(name: string, body: unknown): Promise<{ data?: unknown; error?: { code?: string; message: string } }>
-}
-`
-
-/** Type errors in the generated lib/server.ts plus a screen that uses it. */
-function typeErrors(source: string, usage: string): string[] {
-  const files: Record<string, string> = { "/app/stubs.d.ts": STUBS, "/app/lib/server.ts": source, "/app/screen.ts": usage }
-  const options: ts.CompilerOptions = { strict: true, noEmit: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, lib: ["lib.es2022.d.ts", "lib.dom.d.ts"], types: [] }
-  const host = ts.createCompilerHost(options)
-  const getSourceFile = host.getSourceFile
-  host.getSourceFile = (name, version) => (files[name] !== undefined ? ts.createSourceFile(name, files[name], version) : getSourceFile(name, version))
-  host.fileExists = (name) => files[name] !== undefined || ts.sys.fileExists(name)
-  host.readFile = (name) => files[name] ?? ts.sys.readFile(name)
-  host.directoryExists = (dir) => dir.startsWith("/app") || ts.sys.directoryExists(dir)
-  const program = ts.createProgram(Object.keys(files), options, host)
-  return ts.getPreEmitDiagnostics(program).map((d) => `${d.file?.fileName ?? ""}: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`)
-}
 
 const USAGE = `
 import { callApi, useApi, type MovieDbSearch } from "./lib/server"
@@ -67,7 +40,7 @@ export function useScreen() {
 }
 `
 
-const RUNS_APIS: BackendFeatures = { push: false, serverApis: true }
+const RUNS_APIS: BackendFeatures = { push: false, serverApis: true, ai: false }
 
 describe("lib/server.ts", () => {
   it("types a sample: array objects merged, missing keys optional, null kept", () => {
@@ -82,13 +55,13 @@ describe("lib/server.ts", () => {
     ["without one", undefined],
   ])("type-checks %s, with typed params and responses", (_name, features) => {
     const source = serverClientSource(server, features)
-    expect(typeErrors(source, USAGE)).toEqual([])
+    expect(typeErrors({ name: "server", source }, USAGE)).toEqual([])
     expect(source.includes(BACKEND_CALLS_MODULE)).toBe(!!features?.serverApis)
   }, 30_000)
 
   it("refuses an unknown endpoint, a missing path param and a param it doesn't list", () => {
     const source = serverClientSource(server, RUNS_APIS)
-    const bad = (call: string) => typeErrors(source, `import { callApi } from "./lib/server"\nexport const x = ${call}`).length
+    const bad = (call: string) => typeErrors({ name: "server", source }, `import { callApi } from "./lib/server"\nexport const x = ${call}`).length
     expect(bad(`callApi("movieDb", "nope")`)).toBeGreaterThan(0)
     expect(bad(`callApi("movieDb", "movie")`)).toBeGreaterThan(0)
     expect(bad(`callApi("movieDb", "search", { language: "en" })`)).toBeGreaterThan(0)

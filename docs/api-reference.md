@@ -604,6 +604,39 @@ storage, so the open workspace can show it without a reload. Both are omitted if
 ### `DELETE /api/projects/[projectId]/server-keys/[name]`
 **Auth**: owner; trusted origin. Removes the key from the backend's secret store. **Response 200**: the `GET` view. Errors as for `PUT`.
 
+### `GET /api/projects/[projectId]/ai`
+**Auth**: owner. The AI behind the app's `server.ai`, read from which AI keys are set in its backend's secret store. Keys are never returned.
+
+**Response 200**:
+```json
+{ "declared": true, "backend": "ready", "provider": "Supabase", "source": "tendril", "baseUrlSet": false, "modelSet": false, "dailyCap": 20, "spentToday": 1.4, "tendrilAvailable": true }
+```
+`source` is `"tendril"` (Tendril AI, paid with the owner's credits), `"own"` (the creator's own OpenAI-compatible provider) or null (not set up: the app shows sample answers). `baseUrlSet`/`modelSet` say whether the own provider's `AI_BASE_URL`/`AI_MODEL` are set. `spentToday` is credits used this UTC day, to one decimal. `tendrilAvailable` is false when this server has no public https `PUBLIC_API_URL` for app servers to reach. **Error 409**: the provider account must be connected again.
+
+### `PUT /api/projects/[projectId]/ai`
+**Auth**: owner; trusted origin, JSON. **Request**: `{ "source": "tendril", "dailyCap": 20 }` (1-500 credits a day) or `{ "source": "own", "apiKey"?: "<key>", "baseUrl"?: "https://…", "model"?: "gpt-4o-mini" }`.
+- `"tendril"` issues a new token into the backend (`TENDRIL_AI_TOKEN`, `TENDRIL_AI_URL`) and keeps only its hash. When the app already has one, only the cap changes.
+- `"own"` sets `AI_API_KEY`, plus `AI_BASE_URL` and `AI_MODEL` when given. Any of the three left out keeps what is already set; `DELETE` clears them.
+
+Either choice clears the other's keys; `"own"` also revokes the Tendril token. **Response 200**: the `GET` view. **Error 400**: invalid settings, a missing key, or a base URL that isn't a public https address. **Error 409**: no ready backend that keeps keys, Tendril AI not available from this server, or the provider account must be connected again.
+
+### `DELETE /api/projects/[projectId]/ai`
+**Auth**: owner; trusted origin. Clears every AI key that is set and revokes the Tendril token. **Response 200**: the `GET` view.
+
+### `POST /api/app-ai/[projectId]`
+**Auth**: `Authorization: Bearer <the app's Tendril AI token>`. Called by the app's own `app-ai` Edge Function, not by browsers. Runs one call on the platform's fast model and charges the project's owner its cost times the credit margin; fractions of a credit build up and are charged as whole credits (ledger kind `app_ai`).
+
+**Request**: `{ "messages": [{ "role": "system", "content": "…" }, { "role": "user", "content": "…" | [{ "type": "text", "text": "…" }, { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,…" } }] }], "json": true, "maxTokens": 1500 }`. At most 21 messages, 2 photos (data URLs or https) and 1500 tokens.
+
+**Response 200**: `{ "text": "…" }`.
+
+**Errors** (`{ "error": code, "message" }`, the message fit to show in the app):
+- **400** `input`: invalid request.
+- **401** `token`: missing or wrong token.
+- **402** `no_credits`: the owner has no credits.
+- **429** `ai_cap`: the app reached its daily cap.
+- **502** `upstream`: the model didn't answer; nothing is charged.
+
 ### `POST /api/projects/[projectId]/backend/data`
 Generic data-access endpoint the *builder's own preview* calls at runtime (op-based RPC).
 Requires the creator's session (same-origin JSON). Built apps (APK, Expo Go, web deploy,
@@ -1249,7 +1282,7 @@ The account-level connections the Integrations page (`/integrations`) shows. Con
   "nextCursor": null
 }
 ```
-`kind` is `signup`, `topup` (bonus credits are included in the amount), `usage` or `images` (AI photos: one entry for a build's seed photos once they have all rendered, with its `projectId`, or one image made in the editor, with `projectId: null`); `amount` is signed (negative spends). `projectName` is `null` for entries without a project and for a project that has since been deleted. `nextCursor` is `null` on the last page. **Error 401** when signed out.
+`kind` is `signup`, `topup` (bonus credits are included in the amount), `usage` or `images` (AI photos: one entry for a build's seed photos once they have all rendered, with its `projectId`, or one image made in the editor, with `projectId: null`) or `app_ai` (whole credits of a generated app's Tendril AI use, with its `projectId`); `amount` is signed (negative spends). `projectName` is `null` for entries without a project and for a project that has since been deleted. `nextCursor` is `null` on the last page. **Error 401** when signed out.
 
 ### `POST /api/credits/orders`
 **Auth**: required; origin + JSON guard. Creates a Razorpay order for a credit pack (`CREDIT_PACKS` in `shared/credits.ts`: `p50` ₹50 → 50 credits, `p100` ₹100 → 110, `p500` ₹500 → 600) and records it in `payment_orders`. The amount is fixed here, never taken from the browser.

@@ -5,7 +5,8 @@
 
 import { MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
-import { ANIMATION_RULES, CRAFT_RULES, FORMAT_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, packagesBlock, REMINDER_RULE_DOC, SERVER_API_DOC, TECH_RULES } from "@/lib/agent/prompts"
+import { ANIMATION_RULES, CRAFT_RULES, FORMAT_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, packagesBlock, REMINDER_RULE_DOC, SERVER_AI_DOC, SERVER_API_DOC, TECH_RULES } from "@/lib/agent/prompts"
+import { serverAiDoc } from "@app/shared/manifest/ai-client"
 import { serverApisDoc } from "@app/shared/manifest/server-client"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
 import { designDocBlock } from "@app/shared/agent/default-design"
@@ -131,6 +132,7 @@ The data collections (listed with the request) live in the same manifest, under 
 - Reminders about a collection's records: "add" at "/collections/<name>/reminder", after adding any field it needs (in the same patch). ${REMINDER_RULE_DOC}
 - Push notifications about what other people do: "add" at "/collections/<name>/notify" on the collection whose new or changed record is the event, after adding any relation or field it needs (in the same patch). They need sign-in: collections with "access". Pick "opens" and "openId" from the screens listed: the screen must load a record of the collection "openId" points at (check what its file reads from its "id" param). ${NOTIFY_RULE_DOC} In report_change, say they work on Android once the app is connected to a backend, are tested on a phone in the Tendril app, and a published app needs a Firebase project, set up in Publish.
 - An API that needs a key: "add" at "/server" when the manifest has no "server" yet, else at "/server/secrets/<KEY>" and "/server/apis/<name>" (or an endpoint under it), in the same turn as the code that calls it. ${SERVER_API_DOC} The screens then read it with useApi or callApi from "@/lib/server", typed as <Api><Endpoint> (TMDB's search above is MovieDbSearch). In report_change, say which key the person needs and that they paste it in the workspace's Integrations panel (Keys) once the app is connected to a backend; until then the app shows the sample answers.
+- An AI feature (a chat assistant, a task such as summarize, suggest or read a photo): "add" at "/server" when the manifest has no "server" yet, at "/server/ai" when it has no "ai", else at "/server/ai/tasks/<name>" or "/server/ai/chats/<name>", in the same turn as the code that uses it. ${SERVER_AI_DOC} The screens then use useAITask, runAITask or useAIChat from "@/lib/ai" (a task's result is typed <Task>Result, planMeals above is PlanMealsResult). In report_change, say the AI runs once the app is connected to a backend and the AI is chosen in the workspace's Integrations panel (AI); until then the app shows the sample answers.
 - "id", "ownerId", "createdAt" and "updatedAt" are added automatically; never declare them.
 - Who may see and change a collection's records is its "access" ("add" or "replace" at "/collections/<name>/access"): "private" (only the person who created a record can read, change or delete it; for a person's own tasks, notes, entries), "shared" (everyone reads, signed-in people create, only the creator changes or deletes; posts, comments, listings) or "open" (everyone may do everything, the default when it's missing). It only takes effect once the app has a real backend. When a request adds sign-in or sign-up to an app, or the user asks that data belong to each person, set "private" on every collection holding a person's own data and "shared" on ones many people create and everyone reads, in the same patch_manifest turn. Records created before then have no owner, so a "private" collection no longer shows them to anyone. For groups only their members see (group chats, teams): add a "memberships" collection (one relation to the group, access "private", unique [["group", "ownerId"]]; people join by creating their own membership), then spell out the rules with { "member": "memberships.group" }: the group collection gets { "read": <that>, "create": "signedIn", "update": "owner", "delete": "owner" } and each collection belonging to a group (exactly one relation to it) gets { "read": <that>, "create": <that>, "update": "owner", "delete": "owner" }. A record's group field can't be changed afterwards. Someone who hasn't joined can't read the group, so joining never looks it up: the invite code is the group's id, and joining creates the membership straight from it ({ group: code }), showing "not found" only when that create() resolves to undefined; never check the code against the groups list first.
 
@@ -208,7 +210,7 @@ Data collections:
 ${describeDataModel(ctx.data)}
 ${hooksBlock(ctx.hooks)}${storesBlock(ctx.stores)}${packagesBlock(ctx.packages)}
 ${designDocBlock(ctx.designDoc)}
-${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(manifest.server)}${layoutBlock(ctx.layout, ctx.kitParts)}${styleBlock(files)}
+${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(manifest.server)}${serverAiDoc(manifest.server)}${layoutBlock(ctx.layout, ctx.kitParts)}${styleBlock(files)}
 Current files to change:
 ${files.map((f) => `<current path="${f.path}">\n${f.code.trimEnd()}\n</current>`).join("\n\n")}
 
@@ -252,7 +254,7 @@ The app's shared components (import them from "@/components/..."):
 ${componentsText || "(none)"}
 
 ${designDocBlock(ctx.designDoc)}
-${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(ctx.manifest.server)}${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${flowsBlock(ctx.flows)}`
+${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(ctx.manifest.server)}${serverAiDoc(ctx.manifest.server)}${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${flowsBlock(ctx.flows)}`
   // The data goes here, not in the head: its seed records land mid-build and would change the head.
   const tail = `Data collections (use these exact names and fields):
 ${describeDataModel(ctx.data)}

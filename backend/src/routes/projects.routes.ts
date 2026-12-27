@@ -8,6 +8,7 @@ import * as agentController from "../controllers/agent.controller"
 import * as versionsController from "../controllers/versions.controller"
 import * as backendController from "../controllers/backend.controller"
 import * as serverKeysController from "../controllers/server-keys.controller"
+import * as appAiController from "../controllers/app-ai.controller"
 import * as deviceController from "../controllers/device.controller"
 import * as githubController from "../controllers/github.controller"
 import * as publishController from "../controllers/publish.controller"
@@ -60,6 +61,9 @@ projectsRouter.post("/:projectId/backend/data", requireUser, requireTrustedOrigi
 projectsRouter.get("/:projectId/server-keys", requireUser, requireProjectOwner, serverKeysController.list)
 projectsRouter.put("/:projectId/server-keys/:name", requireUser, requireTrustedOriginJson, requireProjectOwner, serverKeysController.put)
 projectsRouter.delete("/:projectId/server-keys/:name", requireUser, requireTrustedOrigin, requireProjectOwner, serverKeysController.remove)
+projectsRouter.get("/:projectId/ai", requireUser, requireProjectOwner, appAiController.get)
+projectsRouter.put("/:projectId/ai", requireUser, requireTrustedOriginJson, requireProjectOwner, appAiController.put)
+projectsRouter.delete("/:projectId/ai", requireUser, requireTrustedOrigin, requireProjectOwner, appAiController.remove)
 
 // Device preview
 projectsRouter.get("/:projectId/device-preview", requireUser, deviceController.getDevicePreview)

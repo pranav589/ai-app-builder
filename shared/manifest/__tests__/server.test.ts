@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { MAX_SECRETS } from "@app/shared/manifest/server"
+import { MAX_AI_IMAGES, MAX_AI_TASKS, MAX_SECRETS } from "@app/shared/manifest/server"
 import { validateManifest, type AppManifest } from "@app/shared/manifest/schema"
 
 const manifest = (server: unknown) =>
@@ -81,5 +81,33 @@ describe("manifest server apis", () => {
     expect(codes(withApi(weatherApi({ endpoints: { current: { path: "/weather" } } }))).length).toBeGreaterThan(0)
     const big = { items: Array.from({ length: 2000 }, (_, i) => ({ id: i, title: "x".repeat(10) })) }
     expect(codes(withApi(weatherApi({ endpoints: { current: { path: "/weather", sample: big } } }))).join("\n")).toMatch(/sample is over/)
+  })
+})
+
+const task = (over: Record<string, unknown> = {}) => ({ label: "Summary", instructions: "Summarize the entry in one line.", input: { entry: "text" }, sample: { summary: "A calm day." }, ...over })
+
+describe("manifest server ai", () => {
+  it("accepts tasks and chats, with defaults for inputs and photos", () => {
+    const ok = validateManifest(manifest({ ai: { tasks: { summarize: task({ input: undefined }) }, chats: { coach: { label: "Coach", instructions: "You are a running coach.", sample: "Run easy." } } } }))
+    expect(ok.diagnostics).toEqual([])
+    expect(ok.manifest?.server?.ai?.tasks.summarize.input).toEqual({})
+    expect(ok.manifest?.server?.ai?.chats.coach.images).toBe(false)
+  })
+
+  it("keeps the AI's own key names out of secrets", () => {
+    expect(codes({ secrets: { AI_API_KEY: { label: "OpenAI key" } } })[0]).toMatch(/declare the AI in "server.ai"/)
+  })
+
+  it("caps tasks and photos, and asks for camelCase names", () => {
+    const tasks = Object.fromEntries(Array.from({ length: MAX_AI_TASKS + 1 }, (_, i) => [`task${i}`, task()]))
+    expect(codes({ ai: { tasks } }).join("\n")).toContain(`at most ${MAX_AI_TASKS} AI tasks`)
+    const photos = Object.fromEntries(Array.from({ length: MAX_AI_IMAGES + 1 }, (_, i) => [`photo${i}`, "image"]))
+    expect(codes({ ai: { tasks: { read: task({ input: photos }) } } }).join("\n")).toContain(`at most ${MAX_AI_IMAGES} images`)
+    expect(codes({ ai: { tasks: { Read_It: task() } } }).join("\n")).toMatch(/camelCase/)
+  })
+
+  it("wants a result shaped like an object, and only the kinds of input it knows", () => {
+    expect(codes({ ai: { tasks: { summarize: task({ sample: "A calm day." }) } } }).length).toBeGreaterThan(0)
+    expect(codes({ ai: { tasks: { summarize: task({ input: { when: "date" } }) } } }).length).toBeGreaterThan(0)
   })
 })

@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto"
-
 import type { ServerConfig } from "@app/shared/manifest/server"
+import { FUNCTION_PRELUDE } from "./function-common"
 
 // The Edge Function behind `server.apis` (lib/server.ts calls it): it forwards a declared endpoint of a declared API,
 // with the creator's key from the project's secrets, and nothing else. The config is baked into the source, so the
@@ -59,26 +58,7 @@ const APIS: Record<string, {
   endpoints: Record<string, { path: string; method: "GET" | "POST"; params: string[] }>
 }> = ${JSON.stringify(routes(server), null, 2)}
 
-const headers = {
-  "access-control-allow-origin": "*",
-  "access-control-allow-methods": "POST, OPTIONS",
-  "access-control-allow-headers": "authorization, apikey, content-type, x-client-info",
-  "content-type": "application/json",
-}
-const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers })
-const fail = (status: number, error: string, message: string) => reply(status, { error, message })
-
-const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } })
-
-/** The signed-in person, else the address the call came from: whose calls count against the limit. */
-async function callerOf(req: Request): Promise<string> {
-  const token = (req.headers.get("authorization") ?? "").replace(/^Bearer /i, "")
-  if (token.split(".").length === 3) {
-    const { data } = await admin.auth.getUser(token)
-    if (data.user) return "user:" + data.user.id
-  }
-  return "ip:" + (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim()
-}
+${FUNCTION_PRELUDE}
 
 async function readCapped(res: Response): Promise<string | null> {
   const reader = res.body?.getReader()
@@ -161,10 +141,3 @@ Deno.serve(async (req) => {
 })
 `
 }
-
-/** Changes exactly when what is deployed for the app's server side would change. */
-export const serverHash = (server: ServerConfig | undefined) =>
-  createHash("sha256")
-    .update(Object.keys(server?.apis ?? {}).length ? apiFunctionSource(server!) + API_LIMIT_SQL : "")
-    .digest("hex")
-    .slice(0, 16)

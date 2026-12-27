@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { ArrowUpRight, BellRing, ChevronDown, Database, GitBranch, KeyRound, type LucideIcon, Smartphone } from "lucide-react"
+import { ArrowUpRight, BellRing, ChevronDown, Database, GitBranch, KeyRound, type LucideIcon, Smartphone, Sparkles } from "lucide-react"
 
 import type { BackendInfo } from "@app/shared/agent/types"
 import { providerInfo } from "@app/shared/app-backend/providers"
@@ -11,10 +11,12 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Spinner } from "@/components/ui/spinner"
 import { useExpoStatus, useProjectGithubLink } from "@/hooks/use-project-links"
+import { useAppAi } from "@/hooks/use-app-ai"
 import { useServerKeys } from "@/hooks/use-server-keys"
 import { useStoreSettings } from "@/hooks/use-store-settings"
 import { getApiErrorMessage } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
+import { AppAiSetup } from "./app-ai-setup"
 import { PushSetup } from "./push-setup"
 import { ServerKeyList } from "./server-keys"
 
@@ -104,7 +106,7 @@ function PushRow({ projectId, open, usesPush, expanded, onToggle }: { projectId:
   )
 }
 
-/** Keys the app's server side needs (API keys, an AI provider's), declared by the AI in the manifest. */
+/** Keys the app's server APIs need, declared by the AI in the manifest. */
 function KeysRow({ projectId, open, onOpenBackend }: { projectId: string; open: boolean; onOpenBackend: () => void }) {
   const keys = useServerKeys(projectId, open)
   const [expanded, setExpanded] = React.useState(false)
@@ -143,6 +145,51 @@ function KeysRow({ projectId, open, onOpenBackend }: { projectId: string; open: 
       {expanded && (
         <div className="mt-4 rounded-(--r-md) border border-border bg-muted/40 p-4">
           <ServerKeyList projectId={projectId} keys={list} provider={keys.data.provider ?? "backend"} />
+        </div>
+      )}
+    </Row>
+  )
+}
+
+/** The AI behind the app's AI features (manifest `server.ai`): Tendril's, paid in credits, or the creator's own key. */
+function AiRow({ projectId, open, onOpenBackend }: { projectId: string; open: boolean; onOpenBackend: () => void }) {
+  const ai = useAppAi(projectId, open)
+  const [expanded, setExpanded] = React.useState(false)
+  const view = ai.data
+
+  if (ai.isError) return <Row Icon={Sparkles} name="AI" status={getApiErrorMessage(ai.error, "We couldn't check the AI.")} tone="needed" />
+  if (!view) return <Row Icon={Sparkles} name="AI" status="Checking…" tone="off" />
+  if (!view.declared) return <Row Icon={Sparkles} name="AI" status="Not used: ask the AI for a feature like a chat assistant or photo reading" tone="off" />
+  if (view.backend === "none")
+    return (
+      <Row
+        Icon={Sparkles}
+        name="AI"
+        status="Needs a backend to run on"
+        tone="needed"
+        action={
+          <Button size="sm" variant="outline" onClick={onOpenBackend}>
+            Add backend
+          </Button>
+        }
+      />
+    )
+  const status = view.source === "tendril" ? `Tendril AI: ${view.spentToday} of ${view.dailyCap} credits used today` : view.source === "own" ? "Your own AI key" : "Not set up: the preview shows sample answers"
+  return (
+    <Row
+      Icon={Sparkles}
+      name="AI"
+      status={status}
+      tone={view.source ? "ok" : "needed"}
+      action={
+        <Button size="sm" variant={view.source ? "outline" : "default"} aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          {view.source ? "Manage" : "Set up"} <ChevronDown className={cn("transition-transform", expanded && "rotate-180")} />
+        </Button>
+      }
+    >
+      {expanded && (
+        <div className="mt-4 rounded-(--r-md) border border-border bg-muted/40 p-4">
+          <AppAiSetup projectId={projectId} view={view} />
         </div>
       )}
     </Row>
@@ -205,6 +252,7 @@ export function ProjectIntegrations({
             }
           />
           <KeysRow projectId={projectId} open={open} onOpenBackend={handOff(onOpenBackend)} />
+          <AiRow projectId={projectId} open={open} onOpenBackend={handOff(onOpenBackend)} />
           <PushRow projectId={projectId} open={open} usesPush={sendsPush(dataModel)} expanded={pushExpanded} onToggle={() => setPushExpanded((v) => !v)} />
           <Row
             Icon={GitBranch}
