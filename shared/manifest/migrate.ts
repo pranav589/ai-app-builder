@@ -184,11 +184,13 @@ export function syncManifest(doc: AppDoc, plan: AppPlan): AppManifest {
   return withPlanServer(fixDanglingInitial(withPlanPlacement(JSON.stringify(collections) === JSON.stringify(next.collections) ? next : { ...next, collections }, plan)), plan)
 }
 
-/** The plan's APIs join the manifest's; one an edit already changed keeps the edit's version. */
+/** The plan's APIs and AI join the manifest's; one an edit already changed keeps the edit's version. */
 function withPlanServer(manifest: AppManifest, plan: AppPlan): AppManifest {
   if (!plan.server) return manifest
   const current = manifest.server
-  const server = { secrets: { ...plan.server.secrets, ...current?.secrets }, apis: { ...plan.server.apis, ...current?.apis } }
+  const planAi = plan.server.ai
+  const ai = planAi || current?.ai ? { tasks: { ...planAi?.tasks, ...current?.ai?.tasks }, chats: { ...planAi?.chats, ...current?.ai?.chats } } : undefined
+  const server = { secrets: { ...plan.server.secrets, ...current?.secrets }, apis: { ...plan.server.apis, ...current?.apis }, ...(ai ? { ai } : {}) }
   return JSON.stringify(server) === JSON.stringify(current) ? manifest : { ...manifest, server }
 }
 

@@ -52,6 +52,9 @@ export const modelCallLoad = () => modelCalls.load()
 // One retry covers transient gateway errors.
 const getClient = () => (client ??= createClient(1))
 
+/** The gateway client for a plain chat call outside the agents: a generated app's Tendril AI (services/app-ai). */
+export const gatewayClient = () => getClient()
+
 /**
  * The coder never retries inside the SDK: a reply the gateway cuts off at ~30s fails the same way again, so
  * the SDK's own retry only doubled the wait (~62s) before the coder (verify/coder.ts) could ask for a smaller rewrite.

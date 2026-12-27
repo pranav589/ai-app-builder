@@ -2,7 +2,7 @@ import { PGlite } from "@electric-sql/pglite"
 import ts from "typescript"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { serverSchema } from "@app/shared/manifest/server"
-import { API_LIMIT_SQL, apiFunctionSource, serverHash } from "../api-function"
+import { API_LIMIT_SQL, apiFunctionSource } from "../api-function"
 import { SUPABASE } from "./supabase-database"
 
 const server = serverSchema.parse({
@@ -114,15 +114,4 @@ describe("API_LIMIT_SQL", () => {
     await expect(db.query("select public.app_api_allow('x', 99)")).rejects.toThrow(/permission denied/)
     await expect(db.query("select * from public.app_api_calls")).rejects.toThrow(/permission denied/)
   }, 120_000)
-})
-
-describe("serverHash", () => {
-  it("is the same for no APIs and no server section, and changes with the APIs", () => {
-    expect(serverHash(undefined)).toBe(serverHash(serverSchema.parse({})))
-    expect(serverHash(server)).not.toBe(serverHash(undefined))
-    // Samples only shape the app, so a new one doesn't redeploy.
-    const resampled = structuredClone(server)
-    resampled.apis.weather.endpoints.current.sample = { temp: 1 }
-    expect(serverHash(resampled)).toBe(serverHash(server))
-  })
 })

@@ -1,6 +1,6 @@
 import { and, count, eq, isNull, notInArray, or, sql } from "drizzle-orm"
 
-import { creditLedger, db, imageJobs, llmUsage, projects, users } from "@/db"
+import { appAiAccess, creditLedger, db, imageJobs, llmUsage, projects, users } from "@/db"
 import type { Waived } from "../usage/context"
 
 /** What a user is charged is the gateway's cost times this, so it also pays for hosting, builds and the repairs we absorb (about 30% of a build's AI cost). */
@@ -62,6 +62,37 @@ export async function chargeRun(runId: string, projectId: string, waived?: Waive
     if (!inserted.length) return 0
     await tx.update(users).set({ credits: sql`${users.credits} - ${amount}` }).where(eq(users.id, userId))
     return amount
+  })
+}
+
+/** A generated app's AI call the gateway didn't price is charged as this many credits, so it is never free. */
+const UNPRICED_APP_AI_CALL = 1
+
+/**
+ * Adds one call of a generated app's Tendril AI to the app's spend for `day` and to its owner's bill: the call's cost
+ * times the margin. A call costs a fraction of a credit, so it collects in the app's `owed` and the ledger takes whole
+ * credits once there are some, in the same transaction. Returns the credits taken now.
+ */
+export async function chargeAppAi(projectId: string, userId: string, costInr: number | null, day: string): Promise<number> {
+  const credits = costInr === null ? UNPRICED_APP_AI_CALL : costInr * MARGIN
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(appAiAccess)
+      .set({
+        owed: sql`${appAiAccess.owed} + ${credits}`,
+        // Every right-hand side reads the row as it was, so a new day starts its count from this call.
+        spentToday: sql`case when ${appAiAccess.day} = ${day} then ${appAiAccess.spentToday} else 0 end + ${credits}`,
+        day,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(appAiAccess.projectId, projectId))
+      .returning({ owed: appAiAccess.owed })
+    const whole = Math.floor(row?.owed ?? 0)
+    if (whole < 1) return 0
+    await tx.update(appAiAccess).set({ owed: sql`${appAiAccess.owed} - ${whole}` }).where(eq(appAiAccess.projectId, projectId))
+    await tx.insert(creditLedger).values({ userId, amount: -whole, kind: "app_ai", projectId })
+    await tx.update(users).set({ credits: sql`${users.credits} - ${whole}` }).where(eq(users.id, userId))
+    return whole
   })
 }
 

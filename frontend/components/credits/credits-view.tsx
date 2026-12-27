@@ -1,6 +1,6 @@
 "use client"
 
-import { Gift, Hammer, Image as ImageIcon, Plus } from "lucide-react"
+import { Gift, Hammer, Image as ImageIcon, Plus, Sparkles } from "lucide-react"
 
 import type { CreditLedgerEntry } from "@app/shared/api-types"
 import { useAuth } from "@/components/auth/auth-provider"
@@ -16,6 +16,7 @@ const KINDS = {
   topup: { Icon: Plus, label: () => "Credits added" },
   usage: { Icon: Hammer, label: (e: CreditLedgerEntry) => e.projectName ?? "A deleted project" },
   images: { Icon: ImageIcon, label: (e: CreditLedgerEntry) => (e.projectId ? `AI photos for ${e.projectName ?? "a deleted project"}` : "AI image in the editor") },
+  app_ai: { Icon: Sparkles, label: (e: CreditLedgerEntry) => `AI used by ${e.projectName ?? "a deleted app"}` },
 }
 
 function TopUp() {

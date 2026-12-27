@@ -89,7 +89,7 @@ const planInputSchema = z.object({
     .optional()
     .describe("2-4 things a person does with the app, step by step, played in the preview after the build to prove the core features work."),
   // A JSON string: the SDK can't turn a free-form object nested in the plan into a tool schema. normalizePlan decodes it.
-  server: z.string().optional().describe(`Only when the app calls an API that needs a key: the "server" object ({ "secrets", "apis" }, see "APIs that need a key") as a JSON string.`),
+  server: z.string().optional().describe(`Only when the app calls an API that needs a key or has AI features: the "server" object ({ "secrets", "apis", "ai" }, see "APIs that need a key" and "AI features") as a JSON string.`),
 })
 
 /** Reused by both the planner (propose a plan) and the planFixer (submit a corrected plan). */

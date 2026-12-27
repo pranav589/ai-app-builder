@@ -102,7 +102,7 @@ The architecture is cleanly separated into three npm workspaces:
 | API probe | `backend/src/services/api-probe/` | `safeGet` (SSRF-safe GET) and response sampling for the "use this public API" flow (§6) |
 | Design language | `shared/agent/default-design.ts`, `shared/agent/design-presets/`, `agent/design-pick.ts` | Default `design.md`, ten presets, and the one-shot preset picker run at project creation (§11) |
 | Images | `backend/src/services/image-library/`, `backend/src/services/imagekit/`, `agent/seed-images.ts`, `/api/imagekit/*` | Curated seed-image library (Postgres full-text search over photos hosted on ImageKit) used when a build fills data, plus AI image generation, URL transforms and uploads for the canvas image editor (§9a) |
-| Credits | `backend/src/services/credits/` | Prepaid credits: a minimum balance is checked before a run starts, and a successful run is charged its `llm_usage` cost × `CREDIT_MARGIN` (default 4), with repair calls and failed work (a screen that didn't build, an edit that never passed the checks) free. AI photos the gateway renders are charged too, a flat 1 credit each (`CREDITS_PER_IMAGE`): a build's seed photos as one `images` entry once none is left to render (the image worker adds them up), an editor image when it is made; Cloudflare's free allowance costs nothing. Every change is a `credit_ledger` row; `users.credits` is the running balance (§9). Top-ups: `services/payments/` (Razorpay order, signed confirmation or webhook, one credit per payment id) |
+| Credits | `backend/src/services/credits/` | Prepaid credits: a minimum balance is checked before a run starts, and a successful run is charged its `llm_usage` cost × `CREDIT_MARGIN` (default 4), with repair calls and failed work (a screen that didn't build, an edit that never passed the checks) free. AI photos the gateway renders are charged too, a flat 1 credit each (`CREDITS_PER_IMAGE`): a build's seed photos as one `images` entry once none is left to render (the image worker adds them up), an editor image when it is made; Cloudflare's free allowance costs nothing. A generated app's Tendril AI is charged per call by cost × margin, whole credits at a time (`app_ai` entries, §Server side). Every change is a `credit_ledger` row; `users.credits` is the running balance (§9). Top-ups: `services/payments/` (Razorpay order, signed confirmation or webhook, one credit per payment id) |
 | Usage metering | `backend/src/services/usage/` | One `llm_usage` row per model call: tokens, gateway cost, latency, tagged with run, step and screen (§9) |
 | Live status | `backend/src/services/http/` | `sse.ts` framing and `project-events.ts`: one Postgres `LISTEN` connection fanned out to `status-stream` SSE clients (§8) |
 | Verified-code gateway | `backend/src/services/verify/**` | `ChangeSet` application, gates, bounded repair, commit |
@@ -567,7 +567,7 @@ flowchart LR
 | App code | `AppClient` (`app-backend/app-client.ts`): client module and config files, dependencies, hook templates, account hook, conversion guide, and `calls` (its `lib/backend-calls.ts`) | `app-backend/clients.ts` | Everything about the code a built app contains. Pure |
 
 The hook generator, conversion, prompts and gates use only `AppClient`. What a provider can do beyond data, auth and
-files is declared once, as `features` in `shared/app-backend/providers.ts` (`push`, `serverApis`), next to its
+files is declared once, as `features` in `shared/app-backend/providers.ts` (`push`, `serverApis`, `ai`), next to its
 reserved key prefixes and client file paths. Everything else asks `backendFeatures(doc.backend)`, never a provider's
 name: the manifest compiler (whether to write push registration and a live API client), the store checklist, the
 test push and the Integrations panels. Only an app that talks to its provider directly has features.
@@ -639,6 +639,31 @@ The function has the APIs baked in. It forwards only declared endpoints and list
 and adds the key from the project's secrets. It refuses redirects, caps time and response size, and allows 60 calls a
 minute per signed-in user (or per address). The planner can declare APIs in the plan (`AppPlan.server`, merged into
 the manifest by `syncManifest`), and edits add them with `patch_manifest`.
+
+**AI features** (`server.ai`) are declared the same way: **tasks** (instructions, typed inputs of kind text, number,
+boolean or image, and a sample JSON result) and **chats** (instructions, whether photos are allowed, a sample reply).
+From that declaration:
+
+- the compiler writes `lib/ai.ts` (`shared/manifest/ai-client.ts`, compiler-owned): `useAITask`, `runAITask` and
+  `useAIChat`, with each task's result typed from its sample. When the backend has the `ai` feature they call the AI
+  function through `callFunction`. Without one, and in the preview until the AI is set up (`ai_missing`), they answer
+  with the samples;
+- the provider deploys a second Edge Function, `app-ai` (`supabase/ai-function.ts`), next to `app-api`. The
+  instructions are baked into it, so the app can't change what the model is told. It sends only declared inputs, checks
+  photos, and allows 10 calls a minute per caller.
+
+The function uses one of two AIs, both chosen in the Integrations panel's **AI** row (`/api/projects/:id/ai`,
+`services/app-ai/ai-settings.ts`) and stored as keys in the backend's secret store:
+
+- **the creator's own provider**, any OpenAI-compatible one (`AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`), called with the
+  OpenAI SDK;
+- **Tendril AI**: `TENDRIL_AI_TOKEN` and `TENDRIL_AI_URL`, pointing at `POST /api/app-ai/:projectId`
+  (`services/app-ai/tendril-ai.ts`). That endpoint checks the token against its hash in `app_ai_access`, calls the
+  platform gateway's fast model and records the call in `llm_usage`. It charges the project's owner the call's cost
+  times the credit margin. Fractions build up in `app_ai_access.owed`, and the ledger (`kind: "app_ai"`) takes whole
+  credits. A per-app daily cap (credits per UTC day, 20 by default) bounds what a leaked token or a busy app can cost.
+  App servers reach Tendril at `PUBLIC_API_URL`, which must be a public https address; without one, Tendril AI isn't
+  offered.
 
 ### Push notifications
 

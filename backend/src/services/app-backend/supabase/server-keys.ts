@@ -40,10 +40,10 @@ export const supabaseKeys: NonNullable<BackendProvider["server"]>["keys"] = {
     const set = new Set(await onSupabase(userId, row, listSecretNames))
     return names.filter((n) => set.has(n))
   },
-  async set(userId, row, name, value) {
-    await onSupabase(userId, row, (token, ref) => setSecrets(token, ref, [{ name, value }]))
+  async set(userId, row, values) {
+    await onSupabase(userId, row, (token, ref) => setSecrets(token, ref, Object.entries(values).map(([name, value]) => ({ name, value }))))
   },
-  async clear(userId, row, name) {
-    await onSupabase(userId, row, (token, ref) => deleteSecrets(token, ref, [name]))
+  async clear(userId, row, names) {
+    await onSupabase(userId, row, (token, ref) => deleteSecrets(token, ref, names))
   },
 }

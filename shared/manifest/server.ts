@@ -56,24 +56,87 @@ const api = z
   })
   .strict()
 
+/** What a task input holds. An image is a photo the person picked (a file or https address); the app sends it along. */
+export const AI_INPUT_KINDS = ["text", "number", "boolean", "image"] as const
+export const MAX_AI_TASKS = 6
+export const MAX_AI_CHATS = 2
+export const MAX_AI_INPUTS = 8
+export const MAX_AI_IMAGES = 2
+
+/**
+ * The keys behind `server.ai`, which the creator sets from the AI row of the Integrations panel, never the AI: their own
+ * OpenAI-compatible provider (base URL, key, model), or Tendril's AI (a per-app token, paid with the creator's credits).
+ */
+export const AI_KEYS = { apiKey: "AI_API_KEY", baseUrl: "AI_BASE_URL", model: "AI_MODEL", tendrilToken: "TENDRIL_AI_TOKEN", tendrilUrl: "TENDRIL_AI_URL" } as const
+const AI_KEY_NAMES = new Set<string>(Object.values(AI_KEYS))
+
+const aiTask = z
+  .object({
+    label: z.string().min(1).max(60),
+    /** What the model is told to do with the input, as for a careful assistant: the role, the rules, what to leave out. */
+    instructions: z.string().min(10).max(2000),
+    /** The fields the screen sends, by name. */
+    input: z.record(z.string(), z.enum(AI_INPUT_KINDS)).default({}),
+    /** A realistic result, a JSON object: the model answers in its shape, the preview shows it until AI is set up, and the result's type comes from it. */
+    sample: z.record(z.string(), z.unknown()),
+  })
+  .strict()
+
+const aiChat = z
+  .object({
+    label: z.string().min(1).max(60),
+    /** Who the assistant is and how it answers. */
+    instructions: z.string().min(10).max(2000),
+    /** Whether the person can send a photo with a message. */
+    images: z.boolean().default(false),
+    /** A reply the preview shows until AI is set up. */
+    sample: z.string().min(1).max(1000),
+  })
+  .strict()
+
+const ai = z
+  .object({
+    /** One request, one typed result: summarize, suggest, tag, read a photo. */
+    tasks: z.record(z.string(), aiTask).default({}),
+    /** Conversations with an assistant. */
+    chats: z.record(z.string(), aiChat).default({}),
+  })
+  .strict()
+
 export const serverSchema = z
   .object({
     /** Keys the creator types into the Integrations panel; they go straight to the backend's own secret store. */
     secrets: z.record(z.string(), secret).default({}),
     /** APIs called through the app's own Edge Function, which adds the key: it never reaches the phone. */
     apis: z.record(z.string(), api).default({}),
+    /** AI the app uses, run by the app's own server side with the creator's AI (their key, or Tendril's). */
+    ai: ai.optional(),
   })
   .strict()
 
 export type ServerConfig = z.infer<typeof serverSchema>
+export type ServerAi = NonNullable<ServerConfig["ai"]>
+export type AiTask = ServerAi["tasks"][string]
+export type AiChat = ServerAi["chats"][string]
+
+/** Whether the app declares any AI. */
+export const usesAi = (server: ServerConfig | undefined): server is ServerConfig & { ai: ServerAi } =>
+  !!server?.ai && Object.keys(server.ai.tasks).length + Object.keys(server.ai.chats).length > 0
 export type ServerApi = ServerConfig["apis"][string]
 export type ServerEndpoint = ServerApi["endpoints"][string]
 
 /** The `{name}` parts of an endpoint path. */
 export const pathParams = (path: string) => [...path.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)].map((m) => m[1])
 
-function baseUrlProblem(raw: string): string | null {
-  const url = new URL(raw)
+/** What keeps `raw` from being a plain public https address a server may call, or null when nothing does. */
+export function publicHttpsProblem(raw: string): string | null {
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return "isn't a web address."
+  }
+  if (url.protocol !== "https:") return "must start with https://."
   if (url.search || url.hash || url.username || url.password) return "must be a plain https address with no query, fragment or login in it."
   const host = url.hostname
   if (!host.includes(".") || /^[\d.]+$/.test(host) || host.includes(":") || /(^|\.)(localhost|local|internal)$/.test(host)) return "must be a public domain name, not an IP address or local host."
@@ -93,6 +156,7 @@ export function serverProblems(server: ServerConfig): { path: string; message: s
     else {
       const reserved = RESERVED_KEY_PREFIXES.find((p) => name.startsWith(p))
       if (reserved) add(at, `"${name}" starts with ${reserved}, which the app's backend keeps for itself. Pick another name.`)
+      else if (AI_KEY_NAMES.has(name)) add(at, `"${name}" is the app's AI key, set from the AI row by the creator: declare the AI in "server.ai" instead.`)
     }
   }
 
@@ -102,7 +166,7 @@ export function serverProblems(server: ServerConfig): { path: string; message: s
     const at = `/server/apis/${id}`
     if (!NAME.test(id)) add(at, `"${id}" must be a short camelCase name, like "weather" or "movieDb".`)
     if (!server.secrets[a.key]) add(`${at}/key`, `"${a.key}" isn't in server.secrets. Declare it there with a label and where to get it. Keys: ${names.join(", ") || "none"}.`)
-    const base = baseUrlProblem(a.baseUrl)
+    const base = publicHttpsProblem(a.baseUrl)
     if (base) add(`${at}/baseUrl`, `"${a.baseUrl}" ${base}`)
     if (a.auth.in === "header" && RESERVED_HEADERS.has(a.auth.name.toLowerCase())) add(`${at}/auth/name`, `The key can't go in the "${a.auth.name}" header.`)
     const endpoints = Object.entries(a.endpoints)
@@ -117,5 +181,23 @@ export function serverProblems(server: ServerConfig): { path: string; message: s
       if (JSON.stringify(e.sample).length > MAX_SAMPLE_BYTES) add(`${ep}/sample`, `The sample is over ${MAX_SAMPLE_BYTES / 1000} KB: keep a few items and the fields the screens use.`)
     }
   }
+  if (server.ai) aiProblems(server.ai, add)
   return out
+}
+
+function aiProblems(ai: ServerAi, add: (path: string, message: string) => void) {
+  const tasks = Object.entries(ai.tasks)
+  const chats = Object.entries(ai.chats)
+  if (tasks.length > MAX_AI_TASKS) add("/server/ai/tasks", `Declare at most ${MAX_AI_TASKS} AI tasks, not ${tasks.length}.`)
+  if (chats.length > MAX_AI_CHATS) add("/server/ai/chats", `Declare at most ${MAX_AI_CHATS} AI chats, not ${chats.length}.`)
+  for (const [id, t] of tasks) {
+    const at = `/server/ai/tasks/${id}`
+    if (!NAME.test(id)) add(at, `"${id}" must be a short camelCase name, like "summarize" or "suggestRecipes".`)
+    const inputs = Object.entries(t.input)
+    if (inputs.length > MAX_AI_INPUTS) add(`${at}/input`, `A task takes at most ${MAX_AI_INPUTS} inputs, not ${inputs.length}.`)
+    if (inputs.filter(([, kind]) => kind === "image").length > MAX_AI_IMAGES) add(`${at}/input`, `A task takes at most ${MAX_AI_IMAGES} images.`)
+    for (const [name] of inputs) if (!NAME.test(name)) add(`${at}/input/${name}`, `"${name}" must be a short camelCase name, like "entry" or "photo".`)
+    if (JSON.stringify(t.sample).length > MAX_SAMPLE_BYTES) add(`${at}/sample`, `The sample is over ${MAX_SAMPLE_BYTES / 1000} KB: keep it to what the screen shows.`)
+  }
+  for (const [id] of chats) if (!NAME.test(id)) add(`/server/ai/chats/${id}`, `"${id}" must be a short camelCase name, like "coach" or "tutor".`)
 }

@@ -237,8 +237,8 @@ export interface DeviceErrorEntry {
 /** One change to a user's credit balance (signup grant, top-up, or the charge for a run). `amount` is signed. */
 export interface CreditLedgerEntry {
   id: number
-  /** images: AI photos, a build's seed photos as one entry or one image made in the editor. */
-  kind: "signup" | "topup" | "usage" | "images"
+  /** images: AI photos, a build's seed photos as one entry or one image made in the editor. app_ai: the AI a generated app used through Tendril's AI. */
+  kind: "signup" | "topup" | "usage" | "images" | "app_ai"
   amount: number
   projectId: string | null
   /** null when the entry isn't tied to a project, or the project has since been deleted. */
@@ -289,6 +289,28 @@ export interface ServerKeysView {
   provider: string | null
   keys: { name: string; label: string; help: string | null; url: string | null; set: boolean }[]
 }
+
+/**
+ * GET /api/projects/:id/ai: the AI behind the app's `server.ai`. `source` is which AI its server uses: Tendril's
+ * (paid with the creator's credits, at most `dailyCap` a day) or the creator's own OpenAI-compatible provider. Keys
+ * never leave the backend. `tendrilAvailable` is false when this Tendril server can't be reached by app servers.
+ */
+export interface AppAiView {
+  declared: boolean
+  backend: "none" | "ready"
+  provider: string | null
+  source: "tendril" | "own" | null
+  /** Whether the own provider's base URL and model are set (their values are never returned). */
+  baseUrlSet: boolean
+  modelSet: boolean
+  dailyCap: number | null
+  /** Credits the app's AI used today (UTC), to one decimal. */
+  spentToday: number
+  tendrilAvailable: boolean
+}
+
+/** PUT /api/projects/:id/ai. With "own", leaving `apiKey`, `baseUrl` or `model` out keeps what is already set; DELETE clears them all. */
+export type AppAiSettings = { source: "tendril"; dailyCap: number } | { source: "own"; apiKey?: string; baseUrl?: string; model?: string }
 
 /** GET /api/projects/:id/store-settings: what the store build will use, and what is still missing. */
 export interface StoreSettingsView {
