@@ -5,6 +5,7 @@ import Link from "next/link"
 import { ArrowUpRight, BellRing, ChevronDown, Database, GitBranch, KeyRound, type LucideIcon, Smartphone } from "lucide-react"
 
 import type { BackendInfo } from "@app/shared/agent/types"
+import { providerInfo } from "@app/shared/app-backend/providers"
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -118,7 +119,7 @@ function KeysRow({ projectId, open, onOpenBackend }: { projectId: string; open: 
       <Row
         Icon={KeyRound}
         name="Keys"
-        status="Needs a Supabase backend to keep them in"
+        status="Needs a backend to keep them in"
         tone="needed"
         action={
           <Button size="sm" variant="outline" onClick={onOpenBackend}>
@@ -141,7 +142,7 @@ function KeysRow({ projectId, open, onOpenBackend }: { projectId: string; open: 
     >
       {expanded && (
         <div className="mt-4 rounded-(--r-md) border border-border bg-muted/40 p-4">
-          <ServerKeyList projectId={projectId} keys={list} />
+          <ServerKeyList projectId={projectId} keys={list} provider={keys.data.provider ?? "backend"} />
         </div>
       )}
     </Row>
@@ -194,7 +195,7 @@ export function ProjectIntegrations({
         <ul className="px-4">
           <Row
             Icon={Database}
-            name="Backend (Supabase)"
+            name={backend ? `Backend (${providerInfo(backend.provider).label})` : "Backend"}
             status={back.status}
             tone={back.tone}
             action={

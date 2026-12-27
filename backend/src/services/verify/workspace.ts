@@ -2,6 +2,7 @@
 // Ported from poc/verified-code/src/core/workspace.ts, plus (Phase 6) the
 // manifest patch and recompile applyChangeSet now does.
 
+import { BACKEND_CALLS_PATH, backendFeatures } from "@app/shared/app-backend/providers"
 import { autoImport, fixLibImports, fixSeedAccess, projectExports } from "@app/shared/app-project/project"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
@@ -18,7 +19,11 @@ export function workspaceFromDoc(doc: AppDoc): Workspace {
   const files: FileMap = { ...(doc.files ?? {}) }
   for (const s of doc.screens) if (s.path && s.code !== undefined) files[s.path] = s.code
   if (doc.themes && files[THEMES_PATH]) files[THEMES_PATH] = withActiveTheme(files[THEMES_PATH], doc.themes.activeId)
-  return { files, manifest: doc.manifest, queryClientModule: appClientFor(doc.backend)?.queryClientModule, packages: doc.packages }
+  const client = appClientFor(doc.backend)
+  // Always the provider's current version, so an app connected before the file existed (or before it changed) has
+  // what its next compiled push and API code import.
+  if (client?.calls) files[BACKEND_CALLS_PATH] = client.calls
+  return { files, manifest: doc.manifest, queryClientModule: client?.queryClientModule, features: backendFeatures(doc.backend), packages: doc.packages }
 }
 
 const THEMES_PATH = "theme/themes.json"
@@ -176,7 +181,7 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
   }
 
   if (manifest && cs.manifestPatch.length) {
-    const generated = compileManifest(manifest, { queryClientModule: base.queryClientModule, files })
+    const generated = compileManifest(manifest, { queryClientModule: base.queryClientModule, features: base.features, files })
     for (const [path, code] of Object.entries(generated)) {
       if (files[path] !== code) changed.add(path)
       files[path] = code

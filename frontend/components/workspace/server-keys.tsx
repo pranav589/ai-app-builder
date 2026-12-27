@@ -93,11 +93,11 @@ function KeyItem({ projectId, item }: { projectId: string; item: Key }) {
   )
 }
 
-/** The app's server keys, each set straight into its Supabase project; Tendril keeps no copy and shows none back. */
-export function ServerKeyList({ projectId, keys }: { projectId: string; keys: Key[] }) {
+/** The app's server keys, each set straight into its backend's secret store; Tendril keeps no copy and shows none back. */
+export function ServerKeyList({ projectId, keys, provider }: { projectId: string; keys: Key[]; provider: string }) {
   return (
     <div className="space-y-3">
-      <p className="text-xs text-muted-foreground">Each key goes straight to this app&apos;s Supabase project. Tendril keeps no copy, and the app never sees it: only its server side does.</p>
+      <p className="text-xs text-muted-foreground">Each key goes straight to this app&apos;s {provider} project. Tendril keeps no copy, and the app never sees it: only its server side does.</p>
       <ul>
         {keys.map((k) => (
           <KeyItem key={k.name} projectId={projectId} item={k} />

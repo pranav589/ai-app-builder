@@ -1,30 +1,11 @@
-import { eq } from "drizzle-orm"
-
-import { db, projects } from "@/db"
-import type { ServerKeysView } from "@app/shared/api-types"
-import { readAppDoc } from "@app/shared/app-runtime/app-doc"
-import { getBackend } from "../app-backend"
+import type { BackendRow } from "../app-backend"
 import { AppBackendError } from "../contract"
+import type { BackendProvider } from "../types"
 import { getAccessToken, markRevoked } from "./connect"
 import { deleteSecrets, listSecretNames, setSecrets, SupabaseApiError, SupabaseRevokedError } from "./management"
 
-// The keys an app's server side needs (manifest `server.secrets`), kept in its Supabase project's secret store. A
-// value goes from the creator's browser through here to Supabase and is never stored or logged by Tendril, and
-// nothing reads it back: the view only says whether each declared key is set.
-
-const MAX_VALUE = 4000
-
-async function declaredKeys(projectId: string) {
-  const [project] = await db.select({ doc: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1)
-  if (!project) throw new AppBackendError("Project not found.", 404)
-  return readAppDoc(project.doc).manifest?.server?.secrets ?? {}
-}
-
-/** The app's Supabase project, or null while it has no Supabase backend that is ready. */
-async function readyRef(projectId: string) {
-  const backend = await getBackend(projectId)
-  return backend?.provider === "supabase" && backend.status === "ready" ? backend.externalProjectId : null
-}
+// The app's keys on Supabase: its project's Edge Function secrets, set with the creator's linked account. A value is
+// passed straight on and never kept or logged here.
 
 async function tokenFor(userId: string) {
   const token = await getAccessToken(userId)
@@ -32,9 +13,14 @@ async function tokenFor(userId: string) {
   return token
 }
 
-async function onSupabase<T>(userId: string, call: () => Promise<T>): Promise<T> {
+function projectRef(row: BackendRow) {
+  if (!row.externalProjectId) throw new AppBackendError("This app's Supabase project isn't ready yet.", 409)
+  return row.externalProjectId
+}
+
+async function onSupabase<T>(userId: string, row: BackendRow, call: (token: string, ref: string) => Promise<T>): Promise<T> {
   try {
-    return await call()
+    return await call(await tokenFor(userId), projectRef(row))
   } catch (e) {
     if (e instanceof SupabaseRevokedError) {
       await markRevoked(userId)
@@ -49,34 +35,15 @@ async function onSupabase<T>(userId: string, call: () => Promise<T>): Promise<T>
   }
 }
 
-export async function getServerKeys(projectId: string, userId: string): Promise<ServerKeysView> {
-  const [declared, ref] = await Promise.all([declaredKeys(projectId), readyRef(projectId)])
-  const names = Object.keys(declared)
-  const set = new Set(ref && names.length ? await onSupabase(userId, async () => listSecretNames(await tokenFor(userId), ref)) : [])
-  return {
-    backend: ref ? "ready" : "none",
-    keys: Object.entries(declared).map(([name, k]) => ({ name, label: k.label, help: k.help ?? null, url: k.url ?? null, set: set.has(name) })),
-  }
-}
-
-async function forDeclared(projectId: string, userId: string, name: string) {
-  if (!Object.hasOwn(await declaredKeys(projectId), name)) throw new AppBackendError("This app doesn't use that key.", 404)
-  const ref = await readyRef(projectId)
-  if (!ref) throw new AppBackendError("Add a Supabase backend to this app first: keys are kept in its Supabase project.", 409)
-  return { token: await tokenFor(userId), ref }
-}
-
-export async function setServerKey(projectId: string, userId: string, name: string, value: string) {
-  const v = value.trim()
-  if (!v) throw new AppBackendError("Paste the key first.")
-  if (v.length > MAX_VALUE) throw new AppBackendError("That is too long to be a key.")
-  const { token, ref } = await forDeclared(projectId, userId, name)
-  await onSupabase(userId, () => setSecrets(token, ref, [{ name, value: v }]))
-  return getServerKeys(projectId, userId)
-}
-
-export async function clearServerKey(projectId: string, userId: string, name: string) {
-  const { token, ref } = await forDeclared(projectId, userId, name)
-  await onSupabase(userId, () => deleteSecrets(token, ref, [name]))
-  return getServerKeys(projectId, userId)
+export const supabaseKeys: NonNullable<BackendProvider["server"]>["keys"] = {
+  async setNames(userId, row, names) {
+    const set = new Set(await onSupabase(userId, row, listSecretNames))
+    return names.filter((n) => set.has(n))
+  },
+  async set(userId, row, name, value) {
+    await onSupabase(userId, row, (token, ref) => setSecrets(token, ref, [{ name, value }]))
+  },
+  async clear(userId, row, name) {
+    await onSupabase(userId, row, (token, ref) => deleteSecrets(token, ref, [name]))
+  },
 }

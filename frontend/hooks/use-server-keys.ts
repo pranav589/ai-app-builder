@@ -8,7 +8,7 @@ import { apiClient } from "@/lib/api-client"
 const key = (projectId: string) => ["server-keys", projectId]
 const path = (projectId: string, name: string) => `/api/projects/${projectId}/server-keys/${encodeURIComponent(name)}`
 
-/** The keys the app's server side declares and whether each is set in its Supabase project. Values never come back. */
+/** The keys the app's server side declares and whether each is set in its backend. Values never come back. */
 export function useServerKeys(projectId: string, enabled: boolean) {
   return useQuery({
     queryKey: key(projectId),

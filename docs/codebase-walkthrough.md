@@ -569,11 +569,12 @@ version. After that the app talks only to the creator's project.
 | File | Role |
 |---|---|
 | `frontend/components/workspace/backend-connect.tsx` | The Connect UI, including "Move to direct Supabase" for apps connected earlier |
-| `shared/app-backend/providers.ts` | The provider catalogue both sides read |
+| `shared/app-backend/providers.ts` | The provider catalogue both sides read: each provider's `features` (`push`, `serverApis`), reserved key prefixes and client paths; `backendFeatures(doc.backend)`, which everything else asks instead of a provider's name; and the `lib/backend-calls.ts` contract |
 | `app-backend/types.ts`, `registry.ts` | `BackendProvider` (the server side of a provider) and the list of them |
 | `app-backend/app-client.ts`, `clients.ts` | `AppClient` (the code a built app talks to its backend with) and which one an app uses |
 | `app-backend/client-config.ts` | The public values written into an app's client |
-| `app-backend/supabase/client/` | Supabase's `AppClient`: `lib/supabase.ts`, its config and the hook templates |
+| `app-backend/supabase/client/` | Supabase's `AppClient`: `lib/supabase.ts`, its config, the hook templates and `CALLS_SOURCE` (its `lib/backend-calls.ts`: Edge Functions and RPCs) |
+| `app-backend/supabase/push-tokens.ts`, `store/test-push.ts` | The test push: the provider's `push.tokensFor` reads the creator's phones from the app's database |
 | `app-backend/supabase/schema-sql.ts`, `sync.ts` | Data model -> tables, grants, policies, computed fields; applying it and seeding. Foreign keys come after every table and seeds link their relations in a second pass (`seedEmpty`), so a relation to its own collection (comment replies) or a cycle works |
 | `app-backend/supabase/push-sql.ts`, `shared/app-runtime/notify-rule.ts` | A collection's `notify` rules: checked, then compiled into triggers that send push notifications from the app's own database |
 | `app-project/push.ts`, `shared/manifest/push.ts` | The app's side of push: links the phone to who is signed in, asks for permission, opens the screen a tapped push names; `fitNotifyToScreens` fixes a fresh app's tap targets to the screens it has |
@@ -611,7 +612,8 @@ one `{param}` ("movie-detail" and `movie`) gets an `id` param and loads the item
 | File | Role |
 |---|---|
 | `shared/manifest/server.ts`, `manifest/schema.ts` (`server`) | The section and its checks (`server_secret` diagnostics) |
-| `backend/src/services/app-backend/supabase/server-keys.ts`, `management.ts` (`listSecretNames`, `setSecrets`, `deleteSecrets`), `controllers/server-keys.controller.ts` | Declared keys plus which are set, and setting or removing one; no value is stored or returned |
+| `backend/src/services/app-backend/server-keys.ts`, `controllers/server-keys.controller.ts` | Declared keys plus which are set, and setting or removing one, on whichever backend keeps them (`BackendProvider.server.keys`); no value is stored or returned |
+| `backend/src/services/app-backend/supabase/server-keys.ts`, `management.ts` (`listSecretNames`, `setSecrets`, `deleteSecrets`) | Supabase's keys: its project's Edge Function secrets, with the creator's linked account |
 | `frontend/components/workspace/server-keys.tsx`, `project-integrations.tsx` (`KeysRow`), `hooks/use-server-keys.ts` | The Keys row and its list |
 | `shared/manifest/server-client.ts` | `lib/server.ts` (types from samples, `useApi`, `callApi`) and `serverApisDoc`, the calls as the coder sees them |
 | `backend/src/services/app-backend/supabase/api-function.ts`, `server-functions.ts` | The `app-api` Edge Function source and limit SQL, and deploying or removing them when `server_hash` changes (also at connect) |

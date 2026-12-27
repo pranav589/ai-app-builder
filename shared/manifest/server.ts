@@ -1,9 +1,10 @@
 import { z } from "zod"
+import { RESERVED_KEY_PREFIXES } from "@app/shared/app-backend/providers"
 
-// The app's server side: what runs in the creator's own Supabase project rather than on the phone. The AI only
+// The app's server side: what runs in the creator's own backend (its provider's project) rather than on the phone. The AI only
 // declares things here; Tendril generates and deploys whatever runs from them, so no AI-written code runs on a server.
 
-/** How the AI names a key: what the server code reads it as. Supabase keeps names starting SUPABASE_ for itself. */
+/** How the AI names a key: what the server code reads it as. Providers keep some prefixes for themselves (RESERVED_KEY_PREFIXES). */
 export const SECRET_NAME = /^[A-Z][A-Z0-9_]{2,39}$/
 export const MAX_SECRETS = 8
 export const MAX_APIS = 4
@@ -57,7 +58,7 @@ const api = z
 
 export const serverSchema = z
   .object({
-    /** Keys the creator types into the Integrations panel; they go straight to Supabase's secret store. */
+    /** Keys the creator types into the Integrations panel; they go straight to the backend's own secret store. */
     secrets: z.record(z.string(), secret).default({}),
     /** APIs called through the app's own Edge Function, which adds the key: it never reaches the phone. */
     apis: z.record(z.string(), api).default({}),
@@ -89,7 +90,10 @@ export function serverProblems(server: ServerConfig): { path: string; message: s
   for (const name of names) {
     const at = `/server/secrets/${name}`
     if (!SECRET_NAME.test(name)) add(at, `"${name}" must be UPPER_SNAKE_CASE: a capital letter, then 2-39 capitals, digits or underscores.`)
-    else if (name.startsWith("SUPABASE_")) add(at, `"${name}" starts with SUPABASE_, which Supabase keeps for itself. Pick another name.`)
+    else {
+      const reserved = RESERVED_KEY_PREFIXES.find((p) => name.startsWith(p))
+      if (reserved) add(at, `"${name}" starts with ${reserved}, which the app's backend keeps for itself. Pick another name.`)
+    }
   }
 
   const apis = Object.entries(server.apis)

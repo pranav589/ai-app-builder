@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { BACKEND_CALLS_PATH, NO_BACKEND_FEATURES, providerInfo } from "@app/shared/app-backend/providers"
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import { applyChangeSet, docFromWorkspace, workspaceFromDoc } from "@/lib/verify/workspace"
 import { policyGate } from "@/lib/verify/gates/policy"
@@ -20,6 +21,15 @@ describe("workspaceFromDoc", () => {
 
   it("leaves the file alone when it doesn't have the picked theme", () => {
     expect(active(doc("gone"))).toBe("day")
+  })
+
+  it("gives a direct app its provider's backend-calls module and features; others get neither", () => {
+    const direct = workspaceFromDoc({ v: 2, screens: [], backend: { provider: "supabase", projectRef: "r", direct: true }, files: {} })
+    expect(direct.files[BACKEND_CALLS_PATH]).toContain("export async function callFunction")
+    expect(direct.features).toEqual(providerInfo("supabase").features)
+    const proxied = workspaceFromDoc({ v: 2, screens: [], backend: { provider: "supabase", projectRef: "r" }, files: {} })
+    expect(proxied.files[BACKEND_CALLS_PATH]).toBeUndefined()
+    expect(proxied.features).toEqual(NO_BACKEND_FEATURES)
   })
 })
 

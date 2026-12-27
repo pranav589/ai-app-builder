@@ -1,3 +1,4 @@
+import { backendFeatures } from "@app/shared/app-backend/providers"
 import { eq } from "drizzle-orm"
 
 import { db, messages } from "@/db"
@@ -489,7 +490,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     ...upgradedHooks(doc.files ?? {}, data, client ?? "local", projectId),
   }
   // After the data layer: whether the app opens on sign-in depends on it having an account hook.
-  const generated = compileManifest(manifest, { queryClientModule: client?.queryClientModule, files: { ...platform, ...sideFiles } })
+  const generated = compileManifest(manifest, { queryClientModule: client?.queryClientModule, features: backendFeatures(doc.backend), files: { ...platform, ...sideFiles } })
   let files: ProjectFiles = { ...platform, ...shellBuilt, ...generated, ...sideFiles }
   // Kept components were checked when they were written.
   const shellFiles = keepComponents ? shellBuilt : await typecheckComponents(run, projectId, shellBuilt, files, doc.packages)

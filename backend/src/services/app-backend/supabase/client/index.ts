@@ -1,7 +1,7 @@
-import { SUPABASE_MODULE } from "@app/shared/app-backend/providers"
+import { BACKEND_CALLS_PATH } from "@app/shared/app-backend/providers"
 import type { AppClient } from "../../app-client"
 import { directTableName } from "../table-names"
-import { CLIENT_SOURCE, configSource, SUPABASE_CONFIG_PATH, SUPABASE_PATH } from "./files"
+import { CALLS_SOURCE, CLIENT_SOURCE, configSource, SUPABASE_CONFIG_PATH, SUPABASE_MODULE, SUPABASE_PATH } from "./files"
 import { authHook, collectionHook } from "./hooks"
 
 const guide = (prefix: string) => `- Use "supabase" and "check" from "@/lib/supabase" (it already exists and is configured, don't rewrite it) inside React Query. Read with useQuery: queryFn: async () => check(await supabase.from("<table>").select("...").order("created_at", { ascending: false })). Write with useMutation: check(await supabase.from("<table>").insert(row) | .update(row).eq("id", id) | .delete().eq("id", id)), then invalidate the queries it affects with useQueryClient().
@@ -14,12 +14,13 @@ const guide = (prefix: string) => `- Use "supabase" and "check" from "@/lib/supa
 export const supabaseClient = (prefix: string): AppClient => ({
   queryClientModule: SUPABASE_MODULE,
   modules: [SUPABASE_MODULE, "@supabase/supabase-js"],
-  paths: [SUPABASE_PATH, SUPABASE_CONFIG_PATH],
+  paths: [SUPABASE_PATH, SUPABASE_CONFIG_PATH, BACKEND_CALLS_PATH],
   dependencies: { "@supabase/supabase-js": "^2.120.1", "@tanstack/react-query": "^5.108.0" },
-  files: ({ config }) => ({ [SUPABASE_PATH]: CLIENT_SOURCE, [SUPABASE_CONFIG_PATH]: configSource(config.SUPABASE_URL, config.SUPABASE_PUBLISHABLE_KEY) }),
+  files: ({ config }) => ({ [SUPABASE_PATH]: CLIENT_SOURCE, [SUPABASE_CONFIG_PATH]: configSource(config.SUPABASE_URL, config.SUPABASE_PUBLISHABLE_KEY), [BACKEND_CALLS_PATH]: CALLS_SOURCE }),
   // ".invalid" never resolves.
   nowhere: { SUPABASE_URL: "https://backend.invalid", SUPABASE_PUBLISHABLE_KEY: "none" },
   collectionHook: (shape) => collectionHook(shape, prefix),
   authHook,
   guide: guide(prefix),
+  calls: CALLS_SOURCE,
 })

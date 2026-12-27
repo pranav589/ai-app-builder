@@ -6,6 +6,7 @@
 // swap is for apps generated before this existed) -- styling and layout are
 // frozen by the uiFreeze gate, so only how data is read and written changes.
 
+import { backendFeatures } from "@app/shared/app-backend/providers"
 import { emptyDataModel } from "@app/shared/app-runtime/data-model"
 import { readAppDoc, type AppDoc, type BackendConfig } from "@app/shared/app-runtime/app-doc"
 import { importsOf, isCodeFile } from "@app/shared/app-project/project"
@@ -88,7 +89,7 @@ export async function convertBackend(run: LiveRun | null, projectId: string, pre
   // passed explicitly), so the render gate mounting it during the
   // conversion's own verification needs the connected root layout already
   // wrapping it in QueryClientProvider, the same as the real app will.
-  for (const [path, code] of Object.entries(compileManifest(doc.manifest as AppManifest, { queryClientModule: to?.queryClientModule, files }))) files[path] = code
+  for (const [path, code] of Object.entries(compileManifest(doc.manifest as AppManifest, { queryClientModule: to?.queryClientModule, features: backendFeatures(doc.backend), files }))) files[path] = code
 
   // Hooks still exactly as the data layer wrote them are swapped with no model call; only edited ones (an added
   // action) and an older app's screens are left for the model below.
@@ -100,7 +101,7 @@ export async function convertBackend(run: LiveRun | null, projectId: string, pre
   let message: string | undefined
   if (targets.length) {
     say(run, direction === "connect" ? "Switching the app's screens to the connected backend" : "Switching the app's screens back to local storage")
-    const ws: Workspace = { files, manifest: doc.manifest, queryClientModule: to?.queryClientModule, packages: doc.packages }
+    const ws: Workspace = { files, manifest: doc.manifest, queryClientModule: to?.queryClientModule, features: backendFeatures(doc.backend), packages: doc.packages }
     const targetFiles = targets.map((path) => ({ path, code: files[path] }))
     const platform = platformVersions(targets, data, to ?? "local", projectId)
     const prompt = conversionPrompt(to, targetFiles, data, Object.entries(platform).map(([path, code]) => ({ path, code })))

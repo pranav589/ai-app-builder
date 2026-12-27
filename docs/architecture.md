@@ -563,12 +563,26 @@ flowchart LR
 
 | Seam | Interface | Listed in | Holds |
 |---|---|---|---|
-| Server side | `BackendProvider` (`app-backend/types.ts`): `connect`, `provision`, `syncSchema`, `schemaHash`, `publicConfig`, `exportFiles`, optional `proxy` | `app-backend/registry.ts` | Accounts, projects, the database |
-| App code | `AppClient` (`app-backend/app-client.ts`): client module and config files, dependencies, hook templates, account hook, conversion guide | `app-backend/clients.ts` | Everything about the code a built app contains. Pure |
+| Server side | `BackendProvider` (`app-backend/types.ts`): `connect`, `provision`, `syncSchema`, `schemaHash`, `publicConfig`, `exportFiles`, optional `server` (deploy the server side, keep its keys), `push` (test-push tokens) and `proxy` | `app-backend/registry.ts` | Accounts, projects, the database |
+| App code | `AppClient` (`app-backend/app-client.ts`): client module and config files, dependencies, hook templates, account hook, conversion guide, and `calls` (its `lib/backend-calls.ts`) | `app-backend/clients.ts` | Everything about the code a built app contains. Pure |
 
-The hook generator, conversion, prompts and gates use only `AppClient`. **Adding a provider**: an entry in
-`shared/app-backend/providers.ts`, a folder implementing both interfaces, a line in `registry.ts` and in `clients.ts`,
-and a mark in `backend-connect.tsx`.
+The hook generator, conversion, prompts and gates use only `AppClient`. What a provider can do beyond data, auth and
+files is declared once, as `features` in `shared/app-backend/providers.ts` (`push`, `serverApis`), next to its
+reserved key prefixes and client file paths. Everything else asks `backendFeatures(doc.backend)`, never a provider's
+name: the manifest compiler (whether to write push registration and a live API client), the store checklist, the
+test push and the Integrations panels. Only an app that talks to its provider directly has features.
+
+Compiled code reaches the server side through one provider-neutral module, `lib/backend-calls.ts`
+(`BACKEND_CALLS_MODULE`): `callFunction(name, body)` answers `{ data }` or `{ error: { code, message } }`, and
+`callProcedure(name, args)` throws a message fit to show. Each provider writes its own version (`AppClient.calls`;
+Supabase: Edge Functions and RPCs), and `workspaceFromDoc` always puts the current one in a direct app's files, so an
+app connected before it existed has it by the time its next compiled push or API code imports it.
+
+**Adding a provider**: an entry in `shared/app-backend/providers.ts` (with its `features`), a folder implementing both
+interfaces (`server` and `push` only for the features it declares, and `calls` when it has any), a line in
+`registry.ts` and in `clients.ts`, a mark in `backend-connect.tsx`, and a card in the Integrations catalog
+(`frontend/components/integrations/catalog.ts`). The account link, its connect URL and its apps on the Integrations
+page come from the registry.
 
 `doc.backend` records the provider and the layout: `direct: true` (the app talks to its project) and, for an app first
 connected through this server, `tablePrefix: "app_c_"`.
@@ -600,21 +614,23 @@ run by schema sync and shipped in exports.
 
 ### Server side (Phase 5)
 
-What runs in the creator's Supabase project rather than on the phone is declared in the manifest's `server` section
+What runs in the creator's own backend rather than on the phone is declared in the manifest's `server` section
 (`shared/manifest/server.ts`), never written by the AI: Tendril generates and deploys whatever runs from it. The first
 part is **keys** (`server.secrets`): names the app's server side reads, such as an API key. The creator pastes each one
-into the workspace Integrations panel, and it goes through `PUT /api/projects/:id/server-keys/:name` straight into the
-Supabase project's secret store (`supabase/server-keys.ts`, Management API `/projects/{ref}/secrets`). Tendril keeps no
-copy and never reads one back: the panel only learns which declared names are set. Keys need a ready Supabase backend.
+into the workspace Integrations panel, and it goes through `PUT /api/projects/:id/server-keys/:name`
+(`app-backend/server-keys.ts`) straight into the backend's own secret store, through `BackendProvider.server.keys`
+(Supabase: `supabase/server-keys.ts`, Management API `/projects/{ref}/secrets`). Tendril keeps no copy and never reads
+one back: the panel only learns which declared names are set. Keys need a ready backend the app talks to directly, on a
+provider with `serverApis`.
 
 **APIs that need a key** (`server.apis`) are declared the same way: a base URL, which key and where it goes (a header
 or a query parameter), and endpoints with their path, method, allowed query parameters and a trimmed sample answer.
 From that one declaration:
 
 - the manifest compiler writes `lib/server.ts` (`shared/manifest/server-client.ts`, compiler-owned): `useApi` /
-  `callApi` typed from the samples. In a direct Supabase app it calls the Edge Function through
-  `supabase.functions.invoke`; without a backend, and in the preview while the key is unset, it answers with the samples;
-- `syncBackendSchema` calls the provider's `syncServer` (Supabase: `supabase/server-functions.ts`), which deploys one
+  `callApi` typed from the samples. When the app's backend has `serverApis` it calls the API function through
+  `callFunction` (`lib/backend-calls.ts`); without one, and in the preview while the key is unset, it answers with the samples;
+- `syncBackendSchema` calls the provider's `server.sync` (Supabase: `supabase/server-functions.ts`), which deploys one
   Edge Function, `app-api` (`supabase/api-function.ts`), and a call-limit table with its `app_api_allow` function. It runs
   only when `app_backends.server_hash` changes and removes the function once no API is left. Connecting Supabase
   deploys it too.

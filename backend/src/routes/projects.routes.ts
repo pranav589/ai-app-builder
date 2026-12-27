@@ -56,7 +56,7 @@ projectsRouter.post("/:projectId/messages/:messageId/undo", requireUser, require
 projectsRouter.get("/:projectId/backend", requireUser, requireProjectOwner, backendController.getBackend)
 projectsRouter.delete("/:projectId/backend", requireUser, requireTrustedOriginJson, requireProjectOwner, backendController.deleteBackend)
 projectsRouter.post("/:projectId/backend/data", requireUser, requireTrustedOriginJson, requireProjectOwner, backendController.postBackendData)
-// Keys the app's server side reads, kept in its Supabase project (manifest server.secrets)
+// Keys the app's server side reads, kept in its backend's secret store (manifest server.secrets)
 projectsRouter.get("/:projectId/server-keys", requireUser, requireProjectOwner, serverKeysController.list)
 projectsRouter.put("/:projectId/server-keys/:name", requireUser, requireTrustedOriginJson, requireProjectOwner, serverKeysController.put)
 projectsRouter.delete("/:projectId/server-keys/:name", requireUser, requireTrustedOrigin, requireProjectOwner, serverKeysController.remove)

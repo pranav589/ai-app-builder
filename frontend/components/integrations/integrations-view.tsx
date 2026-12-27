@@ -4,6 +4,7 @@ import * as React from "react"
 import { Search } from "lucide-react"
 
 import type { IntegrationsView } from "@app/shared/api-types"
+import { isBackendProviderId, providerInfo } from "@app/shared/app-backend/providers"
 import { useAuth } from "@/components/auth/auth-provider"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -21,12 +22,13 @@ const REASONS: Record<string, string> = {
   not_configured: "This one isn't set up on this server yet.",
 }
 
-/** GitHub and Supabase send people back here with the outcome in the query; it's read once and taken off the address. */
+/** GitHub and the backend providers send people back here with the outcome in the query; it's read once and taken off the address. */
 function useConnectOutcome(): string | null {
   const [message, setMessage] = React.useState<string | null>(null)
   React.useEffect(() => {
     const url = new URL(window.location.href)
-    const name = url.searchParams.has("github") ? "GitHub" : url.searchParams.get("provider") === "supabase" ? "Supabase" : null
+    const provider = url.searchParams.get("provider")
+    const name = url.searchParams.has("github") ? "GitHub" : isBackendProviderId(provider) ? providerInfo(provider).label : null
     const result = url.searchParams.get("github") ?? url.searchParams.get("backend")
     if (!name || !result) return
     setMessage(result === "connected" ? `${name} is connected.` : (REASONS[url.searchParams.get("reason") ?? ""] ?? `${name} couldn't be connected. Try again.`))

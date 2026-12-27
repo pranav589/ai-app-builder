@@ -1,8 +1,8 @@
 import type { NextFunction, Request, Response } from "express"
 
-import { clearServerKey, getServerKeys, setServerKey } from "../services/app-backend/supabase/server-keys"
+import { clearServerKey, getServerKeys, setServerKey } from "../services/app-backend/server-keys"
 
-// The app's server keys (Integrations panel). A value is passed straight on to Supabase and never echoed back.
+// The app's server keys (Integrations panel). A value is passed straight on to the app's backend and never echoed back.
 
 export async function list(req: Request, res: Response, next: NextFunction) {
   try {

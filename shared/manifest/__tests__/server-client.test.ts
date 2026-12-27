@@ -1,6 +1,6 @@
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
-import { SUPABASE_MODULE } from "@app/shared/app-backend/providers"
+import { BACKEND_CALLS_MODULE, NO_BACKEND_FEATURES, type BackendFeatures } from "@app/shared/app-backend/providers"
 import { serverSchema } from "@app/shared/manifest/server"
 import { sampleType, serverClientSource } from "@app/shared/manifest/server-client"
 
@@ -21,7 +21,7 @@ const server = serverSchema.parse({
   },
 })
 
-// Just enough of react and the app's supabase module for the generated file to type-check on its own.
+// Just enough of react and the app's backend-calls module for the generated file to type-check on its own.
 const STUBS = `
 declare const __DEV__: boolean
 declare module "react" {
@@ -29,8 +29,8 @@ declare module "react" {
   export function useEffect(run: () => void | (() => void), deps: unknown[]): void
   export function useCallback<T>(fn: T, deps: unknown[]): T
 }
-declare module "${SUPABASE_MODULE}" {
-  export const supabase: { functions: { invoke(name: string, options: { body: unknown }): Promise<{ data: unknown; error: unknown }> } }
+declare module "${BACKEND_CALLS_MODULE}" {
+  export function callFunction(name: string, body: unknown): Promise<{ data?: unknown; error?: { code?: string; message: string } }>
 }
 `
 
@@ -67,6 +67,8 @@ export function useScreen() {
 }
 `
 
+const RUNS_APIS: BackendFeatures = { push: false, serverApis: true }
+
 describe("lib/server.ts", () => {
   it("types a sample: array objects merged, missing keys optional, null kept", () => {
     expect(sampleType([{ a: 1 }, { a: 2, b: "x" }])).toBe("{\n  a: number\n  b?: string\n}[]")
@@ -75,16 +77,17 @@ describe("lib/server.ts", () => {
   })
 
   it.each([
-    ["with a Supabase backend", SUPABASE_MODULE],
+    ["with a backend that runs the API function", RUNS_APIS],
+    ["with a backend that doesn't", NO_BACKEND_FEATURES],
     ["without one", undefined],
-  ])("type-checks %s, with typed params and responses", (_name, module) => {
-    const source = serverClientSource(server, module)
+  ])("type-checks %s, with typed params and responses", (_name, features) => {
+    const source = serverClientSource(server, features)
     expect(typeErrors(source, USAGE)).toEqual([])
-    expect(source.includes(SUPABASE_MODULE)).toBe(module !== undefined)
+    expect(source.includes(BACKEND_CALLS_MODULE)).toBe(!!features?.serverApis)
   }, 30_000)
 
   it("refuses an unknown endpoint, a missing path param and a param it doesn't list", () => {
-    const source = serverClientSource(server, SUPABASE_MODULE)
+    const source = serverClientSource(server, RUNS_APIS)
     const bad = (call: string) => typeErrors(source, `import { callApi } from "./lib/server"\nexport const x = ${call}`).length
     expect(bad(`callApi("movieDb", "nope")`)).toBeGreaterThan(0)
     expect(bad(`callApi("movieDb", "movie")`)).toBeGreaterThan(0)

@@ -33,7 +33,7 @@ vi.mock("../../services/app-backend/supabase/management", async (orig) => ({
 const { app } = await import("../../index")
 
 const auth = { Authorization: "Bearer token" }
-const withKeys = { v: 2, screens: [], backend: { provider: "supabase" }, manifest: { server: { secrets: { WEATHER_KEY: { label: "Weather key", url: "https://weather.example/keys" } } } } }
+const withKeys = { v: 2, screens: [], backend: { provider: "supabase", direct: true }, manifest: { server: { secrets: { WEATHER_KEY: { label: "Weather key", url: "https://weather.example/keys" } } } } }
 const ready = { provider: "supabase", status: "ready", externalProjectId: "ref1" }
 
 beforeEach(() => {
@@ -51,7 +51,7 @@ describe("server keys", () => {
   it("lists the declared keys and which are set, never a value", async () => {
     const res = await request(app).get("/api/projects/p1/server-keys").set(auth)
     expect(res.status).toBe(200)
-    expect(res.body).toEqual({ backend: "ready", keys: [{ name: "WEATHER_KEY", label: "Weather key", help: null, url: "https://weather.example/keys", set: true }] })
+    expect(res.body).toEqual({ backend: "ready", provider: "Supabase", keys: [{ name: "WEATHER_KEY", label: "Weather key", help: null, url: "https://weather.example/keys", set: true }] })
     expect(m.listSecretNames).toHaveBeenCalledWith("tok", "ref1")
   })
 
@@ -59,8 +59,16 @@ describe("server keys", () => {
     m.backend = null
     const res = await request(app).get("/api/projects/p1/server-keys").set(auth)
     expect(res.body.backend).toBe("none")
+    expect(res.body.provider).toBeNull()
     expect(res.body.keys[0].set).toBe(false)
     expect(m.listSecretNames).not.toHaveBeenCalled()
+  })
+
+  it("keeps no keys for an app whose calls still go through Tendril: it has no server side of its own", async () => {
+    m.doc = { ...withKeys, backend: { provider: "supabase" } }
+    expect((await request(app).get("/api/projects/p1/server-keys").set(auth)).body.backend).toBe("none")
+    expect((await request(app).put("/api/projects/p1/server-keys/WEATHER_KEY").set(auth).send({ value: "x" })).status).toBe(409)
+    expect(m.setSecrets).not.toHaveBeenCalled()
   })
 
   it("sets a declared key in the app's Supabase project, trimmed, and answers without the value", async () => {

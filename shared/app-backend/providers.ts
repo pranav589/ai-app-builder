@@ -3,8 +3,15 @@
 // offering a new provider starts with one entry here plus a server adapter in
 // backend/src/services/app-backend/<id>/.
 
-/** The client module of an app that talks to its Supabase project directly. */
-export const SUPABASE_MODULE = "@/lib/supabase"
+/**
+ * The module compiled code reaches the app's server side through (push registration, APIs that need a key), so the
+ * compiler never knows which provider an app uses. Every provider with server features writes its own version of it
+ * (AppClient.calls on the server) exporting:
+ *   callFunction(name: string, body: unknown): Promise<{ data?: unknown; error?: { code?: string; message: string } }>
+ *   callProcedure(name: string, args: Record<string, unknown>): Promise<unknown>  (throws a message fit to show)
+ */
+export const BACKEND_CALLS_PATH = "lib/backend-calls.ts"
+export const BACKEND_CALLS_MODULE = "@/lib/backend-calls"
 
 /** Every service a provider may offer; each provider picks its own subset. */
 export const BACKEND_SERVICE_INFO = {
@@ -24,6 +31,16 @@ export const BACKEND_SERVICE_INFO = {
 
 export type BackendService = keyof typeof BACKEND_SERVICE_INFO;
 
+/** What an app's own backend does beyond data, auth and files. The compiler, checks and panels ask this, never a provider's name. */
+export type BackendFeatures = {
+  /** Sends the manifest's "notify" pushes from the app's database. */
+  push: boolean
+  /** Runs the app's server side for APIs that need a key, and keeps those keys. */
+  serverApis: boolean
+}
+
+export const NO_BACKEND_FEATURES: BackendFeatures = { push: false, serverApis: false }
+
 type ProviderInfo = {
   label: string;
   /** One line for the Connect dialog. */
@@ -35,6 +52,11 @@ type ProviderInfo = {
   services: readonly BackendService[];
   /** What the app runtime can't work without; always deployed. */
   required: readonly BackendService[];
+  features: BackendFeatures;
+  /** Key names the provider keeps for itself, so an app's own key can't take one. */
+  reservedKeyPrefixes: readonly string[];
+  /** The app files its client is made of (platform-owned: screens never write them). */
+  clientPaths: readonly string[];
 };
 
 export const BACKEND_PROVIDERS = {
@@ -47,6 +69,9 @@ export const BACKEND_PROVIDERS = {
       "Usage is billed to your Supabase organization. A free organization can only keep two active projects.",
     services: ["postgres", "auth", "storage"],
     required: ["postgres", "auth", "storage"],
+    features: { push: true, serverApis: true },
+    reservedKeyPrefixes: ["SUPABASE_"],
+    clientPaths: ["lib/supabase.ts", "lib/supabase-config.ts"],
   },
 } as const satisfies Record<string, ProviderInfo>;
 
@@ -89,3 +114,14 @@ export type BackendProviderStatus = {
   configured: boolean;
   accountConnected: boolean;
 };
+
+/** The features of the backend an app is connected to. Only an app that talks to its provider directly has any: one connected through this server (or none) has no server side of its own. */
+export function backendFeatures(backend: { provider: string; direct?: boolean }): BackendFeatures {
+  return backend.direct && isBackendProviderId(backend.provider) ? providerInfo(backend.provider).features : NO_BACKEND_FEATURES
+}
+
+/** Key names no provider lets an app use, whichever it is connected to now: it may move to another. */
+export const RESERVED_KEY_PREFIXES: readonly string[] = BACKEND_PROVIDER_IDS.flatMap((id) => BACKEND_PROVIDERS[id].reservedKeyPrefixes)
+
+/** Every provider's client files. */
+export const PROVIDER_CLIENT_PATHS: readonly string[] = BACKEND_PROVIDER_IDS.flatMap((id) => BACKEND_PROVIDERS[id].clientPaths)

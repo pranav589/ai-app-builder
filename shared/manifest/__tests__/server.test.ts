@@ -21,7 +21,7 @@ describe("manifest server keys", () => {
     expect(validateManifest(manifest(undefined)).diagnostics).toEqual([])
   })
 
-  it("asks for UPPER_SNAKE_CASE names and keeps SUPABASE_ for Supabase", () => {
+  it("asks for UPPER_SNAKE_CASE names and keeps the prefixes providers reserve", () => {
     expect(codes({ secrets: { openWeather: { label: "Key" } } })[0]).toMatch(/^server_secret .*UPPER_SNAKE_CASE/)
     expect(codes({ secrets: { SUPABASE_KEY: { label: "Key" } } })[0]).toMatch(/^server_secret .*keeps for itself/)
   })

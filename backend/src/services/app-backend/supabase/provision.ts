@@ -11,6 +11,7 @@ import { getAccessToken, markRevoked } from "./connect"
 import { deployFunction, enableAutoconfirm, createProject, getApiKeys, getPooler, getProject, listOrganizations, SupabaseApiError, SupabaseRevokedError } from "./management"
 import { ensureBucket } from "./storage"
 import { syncServerFunctions } from "./server-functions"
+import { supabaseKeys } from "./server-keys"
 import { schemaHash, syncSchema } from "./sync"
 
 // Sets up a Supabase project for an app through the Management API: no AI
@@ -60,7 +61,7 @@ export async function runBackendSetup(run: LiveRun, projectId: string, userId: s
     run,
     projectId,
     services,
-    provider: { syncSchema, schemaHash, syncServer: syncServerFunctions },
+    provider: { syncSchema, schemaHash, server: { sync: syncServerFunctions, keys: supabaseKeys } },
     setup: async ({ appName, previous, say, remember }) => {
       const token = await getAccessToken(userId)
       if (!token) throw new ProvisionError("I couldn't reach your Supabase account. Connect it again from **Connect Backend**, then I'll finish the setup.", true)

@@ -1,6 +1,7 @@
 import { BellRing, CreditCard, Database, GitBranch, IndianRupee, type LucideIcon, Play, Smartphone, Store } from "lucide-react"
 
 import type { LiveIntegrationId } from "@app/shared/api-types"
+import { BACKEND_PROVIDER_IDS } from "@app/shared/app-backend/providers"
 
 export const CATEGORIES = ["All", "Code", "Data", "Publishing", "Payments"] as const
 export type Category = Exclude<(typeof CATEGORIES)[number], "All">
@@ -114,5 +115,5 @@ export const LIVE_COUNT = CATALOG.filter((e) => e.live).length
 /** Where the Connect button goes for an OAuth link; Expo takes a pasted token instead. */
 export const CONNECT_URL: Partial<Record<LiveIntegrationId, string>> = {
   github: "/api/github/connect?from=integrations",
-  supabase: "/api/backend-providers/supabase/connect?from=integrations",
+  ...Object.fromEntries(BACKEND_PROVIDER_IDS.map((id) => [id, `/api/backend-providers/${id}/connect?from=integrations`])),
 }

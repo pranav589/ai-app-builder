@@ -114,7 +114,7 @@ export async function handleServeAppFile(projectId: string, fileKey: string) {
 
 /**
  * After the app changed (a build, an edit, a restored version): bring a connected app's tables and access rules up to
- * date, and for a direct Supabase app its server side (the API function). Never fails the caller; a failure shows on
+ * date, and for a direct app its server side (BackendProvider.server). Never fails the caller; a failure shows on
  * the backend's status and is retried after the next change.
  */
 export async function syncBackendSchema(projectId: string) {
@@ -146,10 +146,10 @@ async function syncTables(projectId: string, row: BackendRow, { data, backend }:
 }
 
 async function syncServer(projectId: string, row: BackendRow, doc: AppDoc) {
-  const { syncServer } = providerFor(row)
-  if (!syncServer) return
+  const { server } = providerFor(row)
+  if (!server) return
   try {
-    await syncServer(projectId, row, doc.manifest?.server)
+    await server.sync(projectId, row, doc.manifest?.server)
   } catch (e) {
     await saveBackend(projectId, row.provider, { error: "The app's server functions couldn't be updated. They're retried after your next change." })
     throw e
