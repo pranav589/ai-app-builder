@@ -334,7 +334,7 @@ is the `AgentEvent` union in `shared/agent/types.ts`:
 | `plan_progress` | `screens: string[]` | Screen names the planner has proposed so far |
 | `build_start` | `message`, `screens` | A build began; the chat shows a build card with these pending screens |
 | `foundation` | `themes`, `data` | The theme package and data model the screens are built on |
-| `files` | `files: Record<path, code>` | Non-screen project files (layouts, components, config), whole set |
+| `files` | `files: Record<path, code>` | Non-screen project files (layouts, components, config), whole set. Sent before the `screen_done` of the same change, so a screen never arrives before a helper it imports |
 | `screen_start` / `screen_delta` / `screen_done` | `id`, `index`, `total`; `id` + `delta`; `screen` (`GeneratedScreen`) | One screen streams in; a retry that rewrites the file resets the live draft |
 | `build_progress` | `messageId`, `build` | Per-screen states (`pending`, `generating`, `ready`, `error`) |
 | `snapshot` | `status`, `message?`, `screen?` | Catch-up state sent first when a client joins a live run |
@@ -588,6 +588,21 @@ storage, so the open workspace can show it without a reload. Both are omitted if
 ```
 
 ---
+
+### `GET /api/projects/[projectId]/server-keys`
+**Auth**: owner. The keys the app's server side declares (manifest `server.secrets`) and whether each is set in its backend's secret store (on Supabase, its project's Edge Function secrets). Values are never returned.
+
+**Response 200**:
+```json
+{ "backend": "ready", "provider": "Supabase", "keys": [{ "name": "OPENWEATHER_KEY", "label": "OpenWeather API key", "help": null, "url": "https://home.openweathermap.org/api_keys", "set": false }] }
+```
+`backend` is `"none"` (and `provider` null) until the app has a ready backend it talks to directly, on a provider that keeps keys; every key is then `set: false` and no provider is asked. `provider` is the backend's name. **Error 409**: the provider account must be connected again. **Error 502**: the provider refused.
+
+### `PUT /api/projects/[projectId]/server-keys/[name]`
+**Auth**: owner; trusted origin, JSON. **Request**: `{ "value": "<the key>" }` (trimmed, at most 4000 characters). Sets it in the app's backend's secret store; Tendril stores nothing. **Response 200**: the `GET` view, without the value. **Error 400**: empty or too long. **Error 404**: the app doesn't declare that name. **Error 409**: no ready backend that keeps keys, or the provider account must be connected again.
+
+### `DELETE /api/projects/[projectId]/server-keys/[name]`
+**Auth**: owner; trusted origin. Removes the key from the backend's secret store. **Response 200**: the `GET` view. Errors as for `PUT`.
 
 ### `POST /api/projects/[projectId]/backend/data`
 Generic data-access endpoint the *builder's own preview* calls at runtime (op-based RPC).
@@ -1210,10 +1225,10 @@ The account-level connections the Integrations page (`/integrations`) shows. Con
   "pushApps": [{ "id": "p4", "name": "Snapline", "ready": false, "detail": "Needs Firebase for Android" }]
 }
 ```
-`configured` is false when the server has no OAuth app for it. A Supabase project's `detail` is its Supabase project name, or "Setting up" / "Setup failed". `pushApps` lists the caller's apps that send push notifications (a collection with a `notify` rule); `ready` means a google-services.json is uploaded. Firebase is set up per app, so it has no account entry.
+`accounts` has `github`, `expo` and one entry per backend provider (`BACKEND_PROVIDERS`; today `supabase`). `configured` is false when the server has no OAuth app for it. A backend project's `detail` is its name at the provider, or "Setting up" / "Setup failed". `pushApps` lists the caller's apps that send push notifications (a collection with a `notify` rule); `ready` means a google-services.json is uploaded. Firebase is set up per app, so it has no account entry.
 
 ### `DELETE /api/integrations/:integrationId`
-**Auth**: required; trusted origin. Forgets the account link for `github`, `expo` or `supabase`. Projects keep what was already made with it (repos, builds, databases). **Response 200**: `{ "ok": true }`. Any other id: `404`.
+**Auth**: required; trusted origin. Forgets the account link for `github`, `expo` or a backend provider id (`supabase`). Projects keep what was already made with it (repos, builds, databases). **Response 200**: `{ "ok": true }`. Any other id: `404`.
 
 ---
 

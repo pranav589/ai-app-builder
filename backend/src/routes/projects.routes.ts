@@ -7,6 +7,7 @@ import * as projectsController from "../controllers/projects.controller"
 import * as agentController from "../controllers/agent.controller"
 import * as versionsController from "../controllers/versions.controller"
 import * as backendController from "../controllers/backend.controller"
+import * as serverKeysController from "../controllers/server-keys.controller"
 import * as deviceController from "../controllers/device.controller"
 import * as githubController from "../controllers/github.controller"
 import * as publishController from "../controllers/publish.controller"
@@ -55,6 +56,10 @@ projectsRouter.post("/:projectId/messages/:messageId/undo", requireUser, require
 projectsRouter.get("/:projectId/backend", requireUser, requireProjectOwner, backendController.getBackend)
 projectsRouter.delete("/:projectId/backend", requireUser, requireTrustedOriginJson, requireProjectOwner, backendController.deleteBackend)
 projectsRouter.post("/:projectId/backend/data", requireUser, requireTrustedOriginJson, requireProjectOwner, backendController.postBackendData)
+// Keys the app's server side reads, kept in its backend's secret store (manifest server.secrets)
+projectsRouter.get("/:projectId/server-keys", requireUser, requireProjectOwner, serverKeysController.list)
+projectsRouter.put("/:projectId/server-keys/:name", requireUser, requireTrustedOriginJson, requireProjectOwner, serverKeysController.put)
+projectsRouter.delete("/:projectId/server-keys/:name", requireUser, requireTrustedOrigin, requireProjectOwner, serverKeysController.remove)
 
 // Device preview
 projectsRouter.get("/:projectId/device-preview", requireUser, deviceController.getDevicePreview)

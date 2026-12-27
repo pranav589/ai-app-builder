@@ -269,6 +269,8 @@ export const appBackends = pgTable("app_backends", {
   appKey: text("app_key"),
   /** Data model hash the database tables were last synced to. */
   schemaHash: text("schema_hash"),
+  /** Hash of the server side last deployed for the manifest's `server` section (Edge Functions and their SQL); null before any. */
+  serverHash: text("server_hash"),
   error: text("error"),
   connectedAt: timestamp("connected_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),

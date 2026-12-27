@@ -1,8 +1,10 @@
 import { eq } from "drizzle-orm"
 import { db, projectAppIdentities, projects, users } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
-import { getBackend, readEnv } from "../app-backend/app-backend"
-import { appSql } from "../app-backend/postgres-data/pool"
+import { backendFeatures } from "@app/shared/app-backend/providers"
+import { getBackend } from "../app-backend/app-backend"
+import { AppBackendError } from "../app-backend/contract"
+import { providerFor } from "../app-backend/registry"
 
 // A push to the creator's own phone running their published Android app, so a missing or mismatched Firebase key shows
 // up here rather than as silence in front of their users. Sent from this server: the app's database only sends on
@@ -34,7 +36,7 @@ async function expo<T>(path: string, body: unknown): Promise<T> {
   return ((await res.json()) as { data: T }).data
 }
 
-/** The published app's push tokens of the app account with the creator's email. */
+/** The published app's push tokens of the app account with the creator's email, from the app's own backend. */
 async function creatorPhones(projectId: string, userId: string, easProjectId: string): Promise<{ tokens: string[]; email: string }> {
   const [[project], [user], backend] = await Promise.all([
     db.select({ previewScreens: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1),
@@ -43,17 +45,12 @@ async function creatorPhones(projectId: string, userId: string, easProjectId: st
   ])
   const doc = readAppDoc(project?.previewScreens)
   const email = user?.email ?? ""
-  if (!backend || backend.provider !== "supabase" || doc.backend.provider !== "supabase" || !doc.backend.direct) {
-    throw new TestPushError("Pushes are sent by the app's Supabase: connect it to Supabase directly first.")
-  }
+  const push = backend && backend.provider === doc.backend.provider && backendFeatures(doc.backend).push ? providerFor(backend).push : undefined
+  if (!backend || !push) throw new TestPushError("Pushes are sent by the app's own backend: connect it to a backend that sends pushes first.")
   try {
-    const rows = await appSql(projectId, readEnv(backend))<{ token: string }[]>`
-      select t.token from public.app_push_tokens t join auth.users u on u.id = t.user_id
-      where t.expo_project = ${easProjectId} and lower(u.email) = lower(${email})`
-    return { tokens: rows.map((r) => r.token), email }
+    return { tokens: await push.tokensFor(projectId, backend, easProjectId, email), email }
   } catch (e) {
-    // 42P01: the push tables aren't there until the app's schema has synced with its rules.
-    if ((e as { code?: string }).code === "42P01") throw new TestPushError("Push isn't set up in the app's database yet. Open the app in the workspace so its database updates, then try again.")
+    if (e instanceof AppBackendError) throw new TestPushError(e.message, e.status)
     throw e
   }
 }

@@ -2,18 +2,21 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { ArrowUpRight, BellRing, ChevronDown, Database, GitBranch, type LucideIcon, Smartphone } from "lucide-react"
+import { ArrowUpRight, BellRing, ChevronDown, Database, GitBranch, KeyRound, type LucideIcon, Smartphone } from "lucide-react"
 
 import type { BackendInfo } from "@app/shared/agent/types"
+import { providerInfo } from "@app/shared/app-backend/providers"
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Spinner } from "@/components/ui/spinner"
 import { useExpoStatus, useProjectGithubLink } from "@/hooks/use-project-links"
+import { useServerKeys } from "@/hooks/use-server-keys"
 import { useStoreSettings } from "@/hooks/use-store-settings"
 import { getApiErrorMessage } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
 import { PushSetup } from "./push-setup"
+import { ServerKeyList } from "./server-keys"
 
 /** Which row to open with: the chat's and Publish's push prompts, and links from the account Integrations page, open push. */
 export type IntegrationsFocus = "all" | "push"
@@ -101,6 +104,51 @@ function PushRow({ projectId, open, usesPush, expanded, onToggle }: { projectId:
   )
 }
 
+/** Keys the app's server side needs (API keys, an AI provider's), declared by the AI in the manifest. */
+function KeysRow({ projectId, open, onOpenBackend }: { projectId: string; open: boolean; onOpenBackend: () => void }) {
+  const keys = useServerKeys(projectId, open)
+  const [expanded, setExpanded] = React.useState(false)
+  const list = keys.data?.keys ?? []
+  const missing = list.filter((k) => !k.set).length
+
+  if (keys.isError) return <Row Icon={KeyRound} name="Keys" status={getApiErrorMessage(keys.error, "We couldn't check the keys.")} tone="needed" />
+  if (!keys.data) return <Row Icon={KeyRound} name="Keys" status="Checking…" tone="off" />
+  if (!list.length) return <Row Icon={KeyRound} name="Keys" status="None needed yet: an API that needs a key adds one" tone="off" />
+  if (keys.data.backend === "none")
+    return (
+      <Row
+        Icon={KeyRound}
+        name="Keys"
+        status="Needs a backend to keep them in"
+        tone="needed"
+        action={
+          <Button size="sm" variant="outline" onClick={onOpenBackend}>
+            Add backend
+          </Button>
+        }
+      />
+    )
+  return (
+    <Row
+      Icon={KeyRound}
+      name="Keys"
+      status={missing ? `${missing} of ${list.length} still to set` : list.length === 1 ? "Set" : `All ${list.length} set`}
+      tone={missing ? "needed" : "ok"}
+      action={
+        <Button size="sm" variant={missing ? "default" : "outline"} aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          {missing ? "Set" : "Manage"} <ChevronDown className={cn("transition-transform", expanded && "rotate-180")} />
+        </Button>
+      }
+    >
+      {expanded && (
+        <div className="mt-4 rounded-(--r-md) border border-border bg-muted/40 p-4">
+          <ServerKeyList projectId={projectId} keys={list} provider={keys.data.provider ?? "backend"} />
+        </div>
+      )}
+    </Row>
+  )
+}
+
 /** What this project connects to, and where each is set up. Opened from the header, and by the push prompts. */
 export function ProjectIntegrations({
   projectId,
@@ -147,7 +195,7 @@ export function ProjectIntegrations({
         <ul className="px-4">
           <Row
             Icon={Database}
-            name="Backend (Supabase)"
+            name={backend ? `Backend (${providerInfo(backend.provider).label})` : "Backend"}
             status={back.status}
             tone={back.tone}
             action={
@@ -156,6 +204,7 @@ export function ProjectIntegrations({
               </Button>
             }
           />
+          <KeysRow projectId={projectId} open={open} onOpenBackend={handOff(onOpenBackend)} />
           <PushRow projectId={projectId} open={open} usesPush={sendsPush(dataModel)} expanded={pushExpanded} onToggle={() => setPushExpanded((v) => !v)} />
           <Row
             Icon={GitBranch}

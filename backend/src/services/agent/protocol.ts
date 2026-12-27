@@ -5,6 +5,7 @@ import { ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS } from "@app/shared/agent/design
 import { withoutEchoes } from "@app/shared/agent/flows"
 import { FONT_PAIRING_IDS } from "@app/shared/app-project/fonts"
 import { MAX_TOP_TABS } from "@app/shared/manifest/schema"
+import { serverProblems, serverSchema } from "@app/shared/manifest/server"
 import type { AppPlan, FlowStep, PlanScreen, UserFlow } from "@app/shared/agent/types"
 
 // The planner answers in prose and, when it proposes or revises a plan,
@@ -104,6 +105,7 @@ export const planSchema = z.object({
   screens: z.array(screenSchema).min(1),
   packages: z.array(z.string()).max(MAX_PACKAGES).optional().catch(undefined),
   flows: z.array(z.unknown()).optional().catch(undefined),
+  server: z.preprocess(decodedPlan, serverSchema).optional().catch(undefined),
 })
 
 /**
@@ -172,7 +174,7 @@ export function normalizePlan(raw: unknown): AppPlan | null {
     for (const key of [s.id, s.name]) if (key && !screenIdFor.has(slug(key))) screenIdFor.set(slug(key), id)
     return { id, name: s.name.trim(), purpose: s.purpose, keyElements: s.keyElements, navigatesTo: s.navigatesTo, presentation: s.presentation, icon: s.icon, layout: s.layout }
   })
-  const { flows: rawFlows, drawer, ...rest } = parsed.data
+  const { flows: rawFlows, drawer, server, ...rest } = parsed.data
   const flows = normalizeFlows(rawFlows, screenIdFor)
   const tabs = screens.filter((s) => s.presentation === "tab").map((s) => s.id)
   // Only what the manifest accepts (schema.ts nestingIssues): a wrong placement is dropped, leaving the screen where it always was.
@@ -196,7 +198,9 @@ export function normalizePlan(raw: unknown): AppPlan | null {
     if (raw.topLabel && screens.some((s) => s.top === screens[i].id)) screens[i].topLabel = raw.topLabel
   })
   const useDrawer = drawer === true && tabs.length >= 2 && tabs.length <= MAX_DRAWER_ITEMS
-  return { ...rest, ...(useDrawer ? { drawer: true } : {}), appName: parsed.data.appName.trim(), screens, ...(flows ? { flows } : {}) }
+  // A server section the manifest would reject would block every later manifest edit, so it is left out instead.
+  const apis = server && Object.keys(server.apis).length && !serverProblems(server).length ? { server } : {}
+  return { ...rest, ...(useDrawer ? { drawer: true } : {}), appName: parsed.data.appName.trim(), screens, ...(flows ? { flows } : {}), ...apis }
 }
 
 const MAX_DRAWER_ITEMS = 8

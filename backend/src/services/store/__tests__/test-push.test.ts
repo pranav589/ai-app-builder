@@ -75,8 +75,8 @@ describe("sendTestPush", () => {
     expect(await run()).toEqual({ error: expect.stringMatching(/different Firebase projects/) })
   })
 
-  it("needs the app on Supabase directly", async () => {
+  it("needs a backend of the app's own that sends pushes", async () => {
     m.selects = [[{ easProjectId: "eas-1" }], [{ previewScreens: { v: 2, screens: [], backend: { provider: "local" } } }], [{ email: "a@x.dev" }]]
-    expect(await run()).toEqual({ error: expect.stringMatching(/Supabase directly/) })
+    expect(await run()).toEqual({ error: expect.stringMatching(/backend that sends pushes/) })
   })
 })

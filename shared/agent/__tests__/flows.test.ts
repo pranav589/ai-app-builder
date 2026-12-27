@@ -12,6 +12,13 @@ describe("withoutEchoes", () => {
 })
 
 describe("savedTextsToFind", () => {
+  it("looks for nothing after a search: what's typed into a search field isn't kept", () => {
+    const search = { name: "Search", steps: [{ open: "search" }, { type: "Dune", into: "Search movies" }, { tap: "Search" }, { see: "Dune" }] }
+    expect(savedTextsToFind(search)).toEqual([])
+    const filterThenAdd = { name: "Add", steps: [{ type: "gym", into: "Filter" }, { type: "Leg day", into: "Workout name" }, { tap: "Save" }] }
+    expect(savedTextsToFind(filterThenAdd)).toEqual(["Leg day"])
+  })
+
   it("asks a flow that stops at its Save tap to find what it typed again, longest first and without bare numbers", () => {
     const log = flow([{ open: "week" }, { tap: "Log workout" }, { type: "Push Day", into: "Workout name" }, { type: "Bench Press", into: "Exercise" }, { type: "3", into: "Sets" }, { tap: "Save workout" }])
     expect(savedTextsToFind(log)).toEqual(["Bench Press", "Push Day"])

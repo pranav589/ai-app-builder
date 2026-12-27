@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm"
 
 import { appBackends, db, projects } from "@/db"
 import type { BackendProviderStatus } from "@app/shared/app-backend/providers"
-import { readAppDoc } from "@app/shared/app-runtime/app-doc"
+import { readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
 import { convertBackend } from "../agent/backend-conversion"
 import { activeRun } from "../agent/run-store"
 import { backendInfo, getBackend, readEnv, saveBackend, setDocBackend, type BackendRow } from "./app-backend"
@@ -114,27 +114,44 @@ export async function handleServeAppFile(projectId: string, fileKey: string) {
 
 /**
  * After the app changed (a build, an edit, a restored version): bring a connected app's tables and access rules up to
- * date. Never fails the caller; a failure shows on the backend's status and is retried after the next change.
+ * date, and for a direct app its server side (BackendProvider.server). Never fails the caller; a failure shows on
+ * the backend's status and is retried after the next change.
  */
 export async function syncBackendSchema(projectId: string) {
   try {
     const row = await getBackend(projectId)
     if (!row || row.status !== "ready" || !row.envEnc) return
-    const { data, backend } = await currentDoc(projectId)
-    // No model, or a version from before the app was connected was restored: its collections aren't the database's.
-    if (!data || backend.provider === "local") return
-    const provider = providerFor(row)
-    // What the database holds, not the plan's hash: a changed field or rule must sync, a re-seed must not.
-    const schemaHash = provider.schemaHash(data, backend)
-    if (schemaHash === row.schemaHash) return
-    try {
-      await provider.syncSchema(readEnv(row), data, backend)
-    } catch (e) {
-      await saveBackend(projectId, row.provider, { error: "The database couldn't be updated with your latest changes. It's retried after your next change." })
-      throw e
-    }
-    await saveBackend(projectId, row.provider, { schemaHash, error: null })
+    const doc = await currentDoc(projectId)
+    // A version from before the app was connected was restored: its collections and APIs aren't the backend's.
+    if (doc.backend.provider === "local") return
+    await Promise.all([syncTables(projectId, row, doc), doc.backend.direct ? syncServer(projectId, row, doc) : undefined])
   } catch (e) {
-    console.error("syncing the app's backend tables failed", projectId, e)
+    console.error("syncing the app's backend failed", projectId, e)
+  }
+}
+
+async function syncTables(projectId: string, row: BackendRow, { data, backend }: AppDoc) {
+  if (!data) return
+  const provider = providerFor(row)
+  // What the database holds, not the plan's hash: a changed field or rule must sync, a re-seed must not.
+  const schemaHash = provider.schemaHash(data, backend)
+  if (schemaHash === row.schemaHash) return
+  try {
+    await provider.syncSchema(readEnv(row), data, backend)
+  } catch (e) {
+    await saveBackend(projectId, row.provider, { error: "The database couldn't be updated with your latest changes. It's retried after your next change." })
+    throw e
+  }
+  await saveBackend(projectId, row.provider, { schemaHash, error: null })
+}
+
+async function syncServer(projectId: string, row: BackendRow, doc: AppDoc) {
+  const { server } = providerFor(row)
+  if (!server) return
+  try {
+    await server.sync(projectId, row, doc.manifest?.server)
+  } catch (e) {
+    await saveBackend(projectId, row.provider, { error: "The app's server functions couldn't be updated. They're retried after your next change." })
+    throw e
   }
 }

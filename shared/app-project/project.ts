@@ -296,6 +296,16 @@ export function resolveProjectImport(from: string, spec: string, files: ProjectF
   return null
 }
 
+/** The code files that import any of `paths` directly. A path the change deleted still counts as imported, so its importers are found too. */
+export function importersOf(paths: string[], files: ProjectFiles): string[] {
+  const targets = new Set(paths)
+  const lookup: ProjectFiles = { ...files }
+  for (const p of paths) lookup[p] ??= ""
+  return Object.keys(files).filter(
+    (f) => !targets.has(f) && isCodeFile(f) && importsOf(files[f]).some((spec) => targets.has(resolveProjectImport(f, spec, lookup) ?? ""))
+  )
+}
+
 /**
  * Rewrites `@/X` imports that don't resolve to `@/lib/X` when that does
  * (the model drops the `lib/` segment of generated modules such as

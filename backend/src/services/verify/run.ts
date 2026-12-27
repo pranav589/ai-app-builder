@@ -5,6 +5,7 @@
 
 import type { ChangeSet, FileChange, GateName, RunState, Workspace } from "@app/shared/verify/types"
 import { formatDiagnostics, verifyChange, type Gate, type Verdict } from "./pipeline"
+import { applyChangeSet } from "./workspace"
 import { repairPrompt } from "./prompts"
 import { parseReply } from "./protocol"
 import { describeToolCalls, toolCallsToChangeSet, type ToolCallLog } from "./tools"
@@ -54,6 +55,8 @@ export type RunOpts = {
   onDelta?: (delta: string) => void
   /** Extra gates beyond the normal pipeline (parse/policy/tsc/render) -- the backend-conversion step adds uiFreezeGate, verified-edit and screen generation never do. */
   extraGates?: Gate[]
+  /** Files the change must leave written (a new screen's own file): a change without one goes back for a repair. */
+  requiredFiles?: string[]
 }
 
 /**
@@ -125,8 +128,22 @@ export async function runChange(base: Workspace, userPrompt: string | string[], 
       }
     } else {
       const cs: ChangeSet = draft ? onDraft(draft, parsed.changeSet) : parsed.changeSet
-      verdict = await verifyChange(base, cs, opts.projectKey, opts.extraGates)
-      if (verdict.ws) draft = { cs, ws: verdict.ws }
+      // A change that passes every gate without the file it was asked for would commit as nothing.
+      const missing = (opts.requiredFiles ?? []).filter((path) => !cs.files.some((f) => f.path === path && f.op === "write") && base.files[path] === undefined)
+      if (missing.length) {
+        // The repair is told its change is kept as a draft, so what it did write carries over.
+        const applied = applyChangeSet(base, cs).ws
+        if (applied) draft = { cs, ws: applied }
+        verdict = {
+          ok: false,
+          changed: [],
+          failedAt: "parse",
+          results: [{ gate: "parse", ok: false, ms: 0, diagnostics: missing.map((path) => ({ gate: "parse" as const, code: "missing_file", severity: "error" as const, file: path, message: `The change doesn't write ${path}. Call write_file for it with the complete file, alongside the files you already wrote.` })) }],
+        }
+      } else {
+        verdict = await verifyChange(base, cs, opts.projectKey, opts.extraGates)
+        if (verdict.ws) draft = { cs, ws: verdict.ws }
+      }
     }
     const diagnostics = verdict.ok ? undefined : formatDiagnostics(verdict)
     const gatesMs = performance.now() - g0

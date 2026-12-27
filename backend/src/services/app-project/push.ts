@@ -1,5 +1,5 @@
 // The push module ("notifications/push.ts"), used only by the compiled root layout of an app with "notify" rules on a
-// direct Supabase backend (shared/manifest/push.ts). It links the phone to the person signed in on it; the app's
+// backend of its own that sends pushes (shared/manifest/push.ts). It links the phone to the person signed in on it; the app's
 // database does the sending (app-backend/supabase/push-sql.ts).
 
 export const PUSH_SOURCE = `// Platform module: push notifications. The root layout uses it; screens never need to.

@@ -306,3 +306,21 @@ describe("version 2", () => {
     expect(screenFile(flat, "habit-detail")).toBe("app/habit-detail.tsx")
   })
 })
+
+describe("syncManifest server", () => {
+  const api = (label: string) => ({ label, baseUrl: "https://api.weather.test", key: "WEATHER_KEY", auth: { in: "query" as const, name: "appid" }, endpoints: { now: { path: "/now", method: "GET" as const, params: [], sample: {} } } })
+  const server = { secrets: { WEATHER_KEY: { label: "Weather key" } }, apis: { weather: api("Weather") } }
+
+  it("brings the plan's APIs into the manifest, valid", () => {
+    const m = syncManifest(doc, { ...plan, server })
+    expect(m.server).toEqual(server)
+    expect(validateManifest(m).diagnostics).toEqual([])
+  })
+
+  it("keeps an API an edit changed, and adds the plan's new ones", () => {
+    const edited = { ...syncManifest(doc, plan), server: { ...server, apis: { weather: api("Edited") } } }
+    const m = syncManifest({ ...doc, manifest: edited }, { ...plan, server: { ...server, apis: { weather: api("Weather"), forecast: api("Forecast") } } })
+    expect(m.server?.apis.weather.label).toBe("Edited")
+    expect(m.server?.apis.forecast.label).toBe("Forecast")
+  })
+})

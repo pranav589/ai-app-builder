@@ -3,10 +3,12 @@
 // gate from this phase on; extended with kit/** in Phase 7 and motion/**
 // (the animation kit) after it.
 
-const PLATFORM_PATHS = new Set(["theme/index.tsx", "theme/themes.json", "lib/backend/index.ts", "lib/supabase.ts", "lib/supabase-config.ts", "data/seed.json", "data/schema.json", "package.json", "app.json", "tsconfig.json"])
+import { BACKEND_CALLS_PATH, PROVIDER_CLIENT_PATHS } from "@app/shared/app-backend/providers"
 
-/** Written by the manifest compiler, never by the AI: the root layout, every route group's layout (manifest/routes.ts nests them up to three deep), the entry redirect, the launch-link redirect, typed navigation and the data types. */
-const COMPILER_PATH = /^app\/(\([^/)]+\)\/){0,3}_layout\.tsx$|^app\/index\.tsx$|^app\/\+native-intent\.tsx$|^lib\/nav\.ts$|^data\/types\.ts$/
+const PLATFORM_PATHS = new Set(["theme/index.tsx", "theme/themes.json", "lib/backend/index.ts", ...PROVIDER_CLIENT_PATHS, BACKEND_CALLS_PATH, "data/seed.json", "data/schema.json", "package.json", "app.json", "tsconfig.json"])
+
+/** Written by the manifest compiler, never by the AI: the root layout, every route group's layout (manifest/routes.ts nests them up to three deep), the entry redirect, the launch-link redirect, typed navigation, the data types and the server API client. */
+const COMPILER_PATH = /^app\/(\([^/)]+\)\/){0,3}_layout\.tsx$|^app\/index\.tsx$|^app\/\+native-intent\.tsx$|^lib\/nav\.ts$|^lib\/server\.ts$|^data\/types\.ts$/
 
 /**
  * The one slice of the platform's kit a project owns: its look. The kit itself stays locked so a fix to it reaches

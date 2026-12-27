@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { BACKEND_CALLS_PATH, NO_BACKEND_FEATURES, providerInfo } from "@app/shared/app-backend/providers"
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import { applyChangeSet, docFromWorkspace, workspaceFromDoc } from "@/lib/verify/workspace"
 import { policyGate } from "@/lib/verify/gates/policy"
@@ -20,6 +21,15 @@ describe("workspaceFromDoc", () => {
 
   it("leaves the file alone when it doesn't have the picked theme", () => {
     expect(active(doc("gone"))).toBe("day")
+  })
+
+  it("gives a direct app its provider's backend-calls module and features; others get neither", () => {
+    const direct = workspaceFromDoc({ v: 2, screens: [], backend: { provider: "supabase", projectRef: "r", direct: true }, files: {} })
+    expect(direct.files[BACKEND_CALLS_PATH]).toContain("export async function callFunction")
+    expect(direct.features).toEqual(providerInfo("supabase").features)
+    const proxied = workspaceFromDoc({ v: 2, screens: [], backend: { provider: "supabase", projectRef: "r" }, files: {} })
+    expect(proxied.files[BACKEND_CALLS_PATH]).toBeUndefined()
+    expect(proxied.features).toEqual(NO_BACKEND_FEATURES)
   })
 })
 
@@ -185,6 +195,20 @@ describe("applyChangeSet with a manifest patch", () => {
       })
     )
     for (const p of ["app/_layout.tsx", "app/(tabs)/_layout.tsx", "app/index.tsx", "lib/nav.ts", "data/types.ts"]) expect(r.ws?.files[p]).toBeTruthy()
+  })
+
+  it("writes lib/server.ts while the app declares APIs, and removes it once it drops them", () => {
+    const server = {
+      secrets: { WEATHER_KEY: { label: "Weather key" } },
+      apis: { weather: { label: "Weather", baseUrl: "https://api.weather.test", key: "WEATHER_KEY", auth: { in: "query", name: "appid" }, endpoints: { current: { path: "/now", sample: { temp: 30 } } } } },
+    }
+    const added = applyChangeSet(base, cs({ manifestPatch: [{ op: "add", path: "/server", value: server }] }))
+    expect(added.diagnostics).toEqual([])
+    expect(added.ws?.files["lib/server.ts"]).toContain("export type WeatherCurrent")
+    const dropped = applyChangeSet(added.ws!, cs({ manifestPatch: [{ op: "remove", path: "/server/apis/weather" }] }))
+    expect(dropped.diagnostics).toEqual([])
+    expect(dropped.ws?.files).not.toHaveProperty(["lib/server.ts"])
+    expect(dropped.changed).toContain("lib/server.ts")
   })
 })
 

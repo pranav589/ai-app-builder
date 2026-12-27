@@ -172,7 +172,10 @@ export async function runVerifiedEdit(
   }
 
   const updatedDoc = docFromWorkspace(doc, result.ws)
-  // The change is already verified: show it now rather than after the (remote, multi-statement) commit.
+  const changedFiles = result.changed.some((p) => !updatedDoc.screens.some((s) => s.path === p))
+  // The change is already verified: show it now rather than after the (remote, multi-statement) commit. Its other
+  // files go first: a screen that arrived before a helper it imports would crash the preview and set off a needless repair.
+  if (changedFiles) run.emit({ type: "files", files: updatedDoc.files ?? {} })
   for (const path of result.changed) {
     const screen = updatedDoc.screens.find((s) => s.path === path)
     if (screen) run.emit({ type: "screen_done", screen })
@@ -184,10 +187,8 @@ export async function runVerifiedEdit(
     runId: run.runId,
   })
   logTiming(projectId, "commit-snapshot", Date.now() - tCommit)
-  // committedDoc.files (not updatedDoc.files): commitSnapshot may have pruned
-  // package.json/app.json, and the client's code tab is built from this
-  // stream, not a fresh read of the commit.
-  if (result.changed.some((p) => !updatedDoc.screens.some((s) => s.path === p))) run.emit({ type: "files", files: committedDoc.files ?? {} })
+  // commitSnapshot may have pruned package.json/app.json, and the client's code tab is built from this stream, not a fresh read of the commit.
+  if (changedFiles && !sameFiles(committedDoc.files ?? {}, updatedDoc.files ?? {})) run.emit({ type: "files", files: committedDoc.files ?? {} })
 
   // The model's own one-sentence <intent> often carries something worth
   // telling the user (e.g. it built the closest version of an unsupported
@@ -211,4 +212,9 @@ export async function runVerifiedEdit(
       console.warn(`[edit ${projectId}] flow check failed`, e instanceof Error ? e.message : e)
     )
   return { needsPlan: false }
+}
+
+function sameFiles(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k])
 }

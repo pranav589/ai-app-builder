@@ -2,7 +2,7 @@
 
 import type { StoredMessage } from "@app/shared/agent/types"
 import type { DeviceInfo } from "@app/shared/preview/device-info"
-import type { BackendProviderStatus } from "@app/shared/app-backend/providers"
+import type { BackendProviderId, BackendProviderStatus } from "@app/shared/app-backend/providers"
 
 export interface User {
   id: string
@@ -253,9 +253,10 @@ export interface CreditLedgerPage {
 }
 
 /** An account connection that works today; the Integrations page lists the rest as coming soon. */
-export type LiveIntegrationId = "github" | "expo" | "supabase"
+/** An account connection: GitHub, Expo, or a backend provider (BACKEND_PROVIDERS). */
+export type LiveIntegrationId = "github" | "expo" | BackendProviderId
 
-/** A project that uses a connection, and how (its repository, its Supabase project, its builds). */
+/** A project that uses a connection, and how (its repository, its backend project, its builds). */
 export interface IntegrationProject {
   id: string
   name: string
@@ -276,6 +277,17 @@ export interface IntegrationsView {
   accounts: Record<LiveIntegrationId, IntegrationStatus>
   /** Apps that send push notifications; `detail` says whether their Firebase file is in. Set up per app, in its workspace. */
   pushApps: (IntegrationProject & { ready: boolean })[]
+}
+
+/**
+ * GET /api/projects/:id/server-keys: the keys the app's server side declares, and which are set in its backend's
+ * secret store. Values never leave the backend. `backend` is "none" until the app has a ready backend of its own that
+ * keeps keys; `provider` is that backend's name.
+ */
+export interface ServerKeysView {
+  backend: "none" | "ready"
+  provider: string | null
+  keys: { name: string; label: string; help: string | null; url: string | null; set: boolean }[]
 }
 
 /** GET /api/projects/:id/store-settings: what the store build will use, and what is still missing. */

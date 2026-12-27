@@ -6,11 +6,15 @@ import { exportFiles } from "./export-files"
 import { publicConfig } from "./public-config"
 import { schemaHash, syncSchema } from "./sync"
 import { selfHost } from "./self-host"
+import { pushTokensFor } from "./push-tokens"
+import { syncServerFunctions } from "./server-functions"
+import { supabaseKeys } from "./server-keys"
 import { appServices, readFile } from "./services"
 
 // Supabase as a backend provider: OAuth to link the creator's organization, the
 // Management API to create a project, and that project's Postgres, Auth and
-// Storage to serve the app.
+// Storage to serve the app. Its server side is Edge Functions and their secrets;
+// pushes go out from database triggers (push-sql.ts).
 export const supabaseProvider: BackendProvider = {
   id: "supabase",
   connect: {
@@ -23,6 +27,8 @@ export const supabaseProvider: BackendProvider = {
   provision: runBackendSetup,
   syncSchema,
   schemaHash,
+  server: { sync: syncServerFunctions, keys: supabaseKeys },
+  push: { tokensFor: pushTokensFor },
   publicConfig,
   exportFiles,
   proxy: { runtime: appServices, readFile, selfHost },

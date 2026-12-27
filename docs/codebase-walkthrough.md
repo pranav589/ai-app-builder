@@ -569,11 +569,12 @@ version. After that the app talks only to the creator's project.
 | File | Role |
 |---|---|
 | `frontend/components/workspace/backend-connect.tsx` | The Connect UI, including "Move to direct Supabase" for apps connected earlier |
-| `shared/app-backend/providers.ts` | The provider catalogue both sides read |
+| `shared/app-backend/providers.ts` | The provider catalogue both sides read: each provider's `features` (`push`, `serverApis`), reserved key prefixes and client paths; `backendFeatures(doc.backend)`, which everything else asks instead of a provider's name; and the `lib/backend-calls.ts` contract |
 | `app-backend/types.ts`, `registry.ts` | `BackendProvider` (the server side of a provider) and the list of them |
 | `app-backend/app-client.ts`, `clients.ts` | `AppClient` (the code a built app talks to its backend with) and which one an app uses |
 | `app-backend/client-config.ts` | The public values written into an app's client |
-| `app-backend/supabase/client/` | Supabase's `AppClient`: `lib/supabase.ts`, its config and the hook templates |
+| `app-backend/supabase/client/` | Supabase's `AppClient`: `lib/supabase.ts`, its config, the hook templates and `CALLS_SOURCE` (its `lib/backend-calls.ts`: Edge Functions and RPCs) |
+| `app-backend/supabase/push-tokens.ts`, `store/test-push.ts` | The test push: the provider's `push.tokensFor` reads the creator's phones from the app's database |
 | `app-backend/supabase/schema-sql.ts`, `sync.ts` | Data model -> tables, grants, policies, computed fields; applying it and seeding. Foreign keys come after every table and seeds link their relations in a second pass (`seedEmpty`), so a relation to its own collection (comment replies) or a cycle works |
 | `app-backend/supabase/push-sql.ts`, `shared/app-runtime/notify-rule.ts` | A collection's `notify` rules: checked, then compiled into triggers that send push notifications from the app's own database |
 | `app-project/push.ts`, `shared/manifest/push.ts` | The app's side of push: links the phone to who is signed in, asks for permission, opens the screen a tapped push names; `fitNotifyToScreens` fixes a fresh app's tap targets to the screens it has |
@@ -592,6 +593,31 @@ version. After that the app talks only to the creator's project.
 `api-client.ts`, `with-backend.ts`, `backend-remote.ts`, `routes/app-runtime.routes.ts`, `app-backend/app-ops.ts`
 (access rules), `postgres-data/`, `supabase/{auth,storage,services,self-host}.ts`, `self-host-files.ts` and
 `frontend/lib/backend/`.
+
+**Server keys (Phase 5, step 1):** the manifest's optional `server.secrets` names the keys an app's server side needs
+(`shared/manifest/server.ts`: UPPER_SNAKE_CASE, not `SUPABASE_…`, at most 8, a label, a sentence of help and an https
+link). The workspace Integrations panel's **Keys** row lists them; each is pasted in and goes straight into the app's
+Supabase project as an Edge Function secret.
+
+**APIs with a key (Phase 5, step 2):** `server.apis` declares an API (base URL, key, header or query auth, endpoints
+with a sample answer each). The planner puts it in the plan, or an edit patches it in. The compiler then writes
+`lib/server.ts` with typed `useApi`/`callApi`, and screens read the API through it. Until the key is set, or while the
+app has no Supabase backend, the calls answer with the samples. Once the app has a direct Supabase backend, the
+backend deploys a generated Edge Function (`app-api`) that adds the key, forwards only what is declared, and
+rate-limits callers. What an API answers is never a data collection. A detail screen named after an endpoint with
+one `{param}` ("movie-detail" and `movie`) gets an `id` param and loads the item from that endpoint
+(`screenRecord`'s sibling `screenApiItem`). Setting a key needs the Supabase OAuth app's
+`edge_functions_secrets_write` scope; a connection without it gets a "connect again" message.
+
+| File | Role |
+|---|---|
+| `shared/manifest/server.ts`, `manifest/schema.ts` (`server`) | The section and its checks (`server_secret` diagnostics) |
+| `backend/src/services/app-backend/server-keys.ts`, `controllers/server-keys.controller.ts` | Declared keys plus which are set, and setting or removing one, on whichever backend keeps them (`BackendProvider.server.keys`); no value is stored or returned |
+| `backend/src/services/app-backend/supabase/server-keys.ts`, `management.ts` (`listSecretNames`, `setSecrets`, `deleteSecrets`) | Supabase's keys: its project's Edge Function secrets, with the creator's linked account |
+| `frontend/components/workspace/server-keys.tsx`, `project-integrations.tsx` (`KeysRow`), `hooks/use-server-keys.ts` | The Keys row and its list |
+| `shared/manifest/server-client.ts` | `lib/server.ts` (types from samples, `useApi`, `callApi`) and `serverApisDoc`, the calls as the coder sees them |
+| `backend/src/services/app-backend/supabase/api-function.ts`, `server-functions.ts` | The `app-api` Edge Function source and limit SQL, and deploying or removing them when `server_hash` changes (also at connect) |
+| `backend/src/services/agent/prompts.ts` (`SERVER_API_DOC`), `protocol.ts` (`server` in the plan), `shared/manifest/migrate.ts` (`withPlanServer`) | How the planner and coder declare APIs, and how a plan's APIs reach the manifest |
 
 **How to explain it to someone technical**: "Connecting a backend is a verified code change, not a flag. The app's
 hooks move from local stores to `supabase-js`, and row level security generated from the data model protects the
@@ -1534,6 +1560,9 @@ uses the same virtual paths. Diagnostics are filtered: syntax errors always bloc
 errors only block if they're in a curated list (missing name/export, type
 mismatches, property-doesn't-exist, possibly-null, invalid JSX component) —
 everything else downgrades to a non-blocking warning.
+A check reports errors in the files the change touched and in the files that import them
+(`importersOf` in `shared/app-project/project.ts`), so deleting a helper or renaming its export fails
+the change instead of leaving an untouched screen that can't find it.
 
 ### Render gate (`lib/verify/gates/render.ts`)
 The deepest gate. One shared jsdom `Window` (created once, reused for every check)

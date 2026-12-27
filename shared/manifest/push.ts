@@ -1,4 +1,4 @@
-import { SUPABASE_MODULE } from "@app/shared/app-backend/providers"
+import { BACKEND_CALLS_MODULE, type BackendFeatures } from "@app/shared/app-backend/providers"
 import { PUSH_MODULE, PUSH_PATH } from "@app/shared/app-project/notifications"
 import type { DataModel, NotifyRule } from "@app/shared/app-runtime/data-model-types"
 import { detailScreenFor } from "./reminders"
@@ -46,23 +46,23 @@ export const withFittedNotify = (data: DataModel, screens: AppManifest["screens"
  * The root layout's part that registers the phone for the pushes the app's database sends and opens the screen a
  * tapped one names. Undefined for an app without "notify" rules, or without the backend that sends them.
  */
-export function pushSource(m: AppManifest, files: FileMap, queryClientModule: string | undefined): { imports: string; components: string; elements: string } | undefined {
+export function pushSource(m: AppManifest, files: FileMap, features: BackendFeatures | undefined): { imports: string; components: string; elements: string } | undefined {
   const rules = Object.entries(m.collections).flatMap(([name, c]) =>
     fitNotifyToScreens(c.notify ?? [], Object.entries(c.fields).map(([field, f]) => ({ name: field, ...f })), name, m.screens),
   )
-  if (!rules.length || queryClientModule !== SUPABASE_MODULE || files[PUSH_PATH] === undefined || files["hooks/useAuth.ts"] === undefined) return undefined
+  if (!rules.length || !features?.push || files[PUSH_PATH] === undefined || files["hooks/useAuth.ts"] === undefined) return undefined
   const screens = [...new Set(rules.flatMap((r) => r.opens ?? []))].filter((id) => m.screens[id]).sort()
   const open = screens.map((id) => `      ${JSON.stringify(id)}: ${Object.keys(m.screens[id].params ?? {}).length ? `(id) => go(${JSON.stringify(id)}, { id })` : `() => go(${JSON.stringify(id)})`},\n`).join("")
   return {
     imports: `import { useAuth } from "@/hooks/useAuth"
-${screens.length ? `import { go } from "@/lib/nav"\n` : ""}import { check, supabase } from "${SUPABASE_MODULE}"
+${screens.length ? `import { go } from "@/lib/nav"\n` : ""}import { callProcedure } from "${BACKEND_CALLS_MODULE}"
 import { usePush } from "${PUSH_MODULE}"
 `,
     components: `// Links this phone to whoever is signed in, for the "notify" rules in the manifest: the app's database sends them.
 function PushNotifications() {
   const { user, isLoading } = useAuth()
   usePush(isLoading ? undefined : (user?.id ?? null), {
-    rpc: async (name, args) => check(await supabase.rpc(name, args)),
+    rpc: callProcedure,
     onSaved: (listener) =>
       queryClient.getMutationCache().subscribe((e) => {
         if (e.type === "updated" && e.action.type === "success") listener()

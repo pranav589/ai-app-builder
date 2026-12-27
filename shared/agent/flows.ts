@@ -26,10 +26,12 @@ export function withoutEchoes(steps: FlowStep[]): FlowStep[] {
  * invite code, then "Code not found"), and for one that already proves it by opening a screen again and seeing the
  * text there.
  */
+// What is typed into a search or filter field only looks things up; nothing of it is kept.
+const LOOKUP_FIELD = /\b(search|find|filter|look ?up|query)\b/i
 const REFUSAL = /\b(not found|invalid|incorrect|wrong|error|couldn'?t|can'?t|cannot|failed|try again|doesn'?t exist|no such)\b/i
 
 export function savedTextsToFind(flow: UserFlow): string[] {
-  const typedAt = flow.steps.flatMap((s, i) => ("type" in s ? [i] : []))
+  const typedAt = flow.steps.flatMap((s, i) => ("type" in s && !LOOKUP_FIELD.test(s.into) ? [i] : []))
   const lastTyped = typedAt.at(-1)
   if (lastTyped === undefined || !flow.steps.slice(lastTyped).some((s) => "tap" in s) || flow.steps.slice(lastTyped).some((s) => "notSee" in s)) return []
   const typed = typedAt.map((i) => (flow.steps[i] as { type: string }).type.trim())

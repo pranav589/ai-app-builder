@@ -1,3 +1,5 @@
+import type { ServerConfig } from "@app/shared/manifest/server"
+import type { BackendRow } from "./app-backend"
 import type { LiveRun } from "@/lib/agent/registry"
 import type { BackendProviderId, BackendService } from "@app/shared/app-backend/providers"
 import type { BackendLayout } from "@app/shared/app-runtime/app-doc"
@@ -50,6 +52,28 @@ export interface BackendProvider {
 
   /** Changes exactly when syncSchema has something new to apply. */
   schemaHash(model: DataModel, layout: BackendLayout): string
+
+  /** The app's server side, for a provider whose BACKEND_PROVIDERS features include serverApis. Only direct apps have one. */
+  server?: {
+    /** Deploys what the manifest's `server` section declares (and removes what it dropped). */
+    sync(projectId: string, row: BackendRow, server: ServerConfig | undefined): Promise<void>
+    /**
+     * The app's keys, in the provider's own secret store: a value goes straight there and is never stored, logged or
+     * read back. `userId` is the creator, whose linked account does the calls. Failures are AppBackendErrors fit to show.
+     */
+    keys: {
+      /** Which of `names` are set. */
+      setNames(userId: string, row: BackendRow, names: string[]): Promise<string[]>
+      set(userId: string, row: BackendRow, name: string, value: string): Promise<void>
+      clear(userId: string, row: BackendRow, name: string): Promise<void>
+    }
+  }
+
+  /** Push sending, for a provider whose BACKEND_PROVIDERS features include push: the app's own backend sends on its "notify" rules. */
+  push?: {
+    /** The push tokens of the app account with `email` on phones running the build of `easProjectId`. An AppBackendError (409) says what to do while push isn't set up. */
+    tokensFor(projectId: string, row: BackendRow, easProjectId: string, email: string): Promise<string[]>
+  }
 
   /** What a built app is configured with, for this provider's AppClient: only values that are public by design. */
   publicConfig(env: AppEnv): Record<string, string>

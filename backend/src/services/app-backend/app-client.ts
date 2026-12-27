@@ -43,4 +43,6 @@ export type AppClient = {
   authHook(): string
   /** Prompt text telling the model how to read and write through this client when it converts a file. */
   guide: string
+  /** This provider's lib/backend-calls.ts (BACKEND_CALLS_PATH), for a provider with server features: what compiled push and API code call. */
+  calls?: string
 }

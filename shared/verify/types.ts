@@ -1,6 +1,8 @@
 // Shared contracts for the verified-code engine. Server and browser safe: no
 // Node imports, so this can be imported from client components too.
 
+import type { BackendFeatures } from "@app/shared/app-backend/providers"
+
 export type FileMap = Record<string, string>
 
 export type JsonPatchOp = { op: "add" | "replace"; path: string; value: unknown } | { op: "remove"; path: string }
@@ -11,6 +13,8 @@ export interface Workspace {
   files: FileMap
   /** The connected backend client's module, absent while data stays on the device; the compiled root layout wraps the app in its queryClient. */
   queryClientModule?: string
+  /** What the app's backend does beyond data (push, APIs that need a key); absent while it has no backend of its own. */
+  features?: BackendFeatures
   /** Extra npm packages the project may import, by exact version (AppDoc.packages). */
   packages?: Record<string, string>
   /** The pre-bundled code of the added packages the files import, by module key. Filled in by the render gates for the run, never stored. */

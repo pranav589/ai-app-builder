@@ -7,6 +7,7 @@ import type { BackendProviderId } from "@app/shared/app-backend/providers"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
 import type { ElementRef } from "@app/shared/preview/protocol"
+import type { ServerConfig } from "@app/shared/manifest/server"
 import type { GateName, RunState } from "@app/shared/verify/types"
 
 export type PlanScreen = {
@@ -63,6 +64,8 @@ export type AppPlan = {
   packages?: string[]
   /** What a person does with the app, step by step, played in the preview after a build to prove the features work. */
   flows?: UserFlow[]
+  /** APIs that need a key, called through the app's own server (the manifest's `server` section). */
+  server?: ServerConfig
 }
 
 /**
