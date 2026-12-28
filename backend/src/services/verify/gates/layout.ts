@@ -160,8 +160,8 @@ export function layoutViolations(file: string, code: string): Violation[] {
     if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "map" && collections.size) {
       const root = collectionRoot(n.expression.expression)
       const cb = n.arguments[0]
-      if (root && collections.has(root.text) && cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) && containsJsx(cb.body) && !enclosing(n).some((a) => tag(a) === "HScroll" || (SCROLLERS.has(tag(a)) && !isVertical(a))))
-        add(n, "layout_map", `${root.text}.map draws every record of a collection inside a screen that scrolls as one page, so the header scrolls away with the rows. Draw the collection with <ListScreen data={${root.text}} renderItem={...} keyExtractor={...}>; use .slice(0, n) only for a short preview.`)
+      if (root && collections.has(root.text) && cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb)) && containsJsx(cb.body) && !picks(cb.body) && !enclosing(n).some((a) => tag(a) === "HScroll" || (SCROLLERS.has(tag(a)) && !isVertical(a))))
+        add(n, "layout_map", `${root.text}.map draws every record of a collection inside a screen that scrolls as one page, so the header scrolls away with the rows. Draw the collection with <ListScreen data={${root.text}} renderItem={...} keyExtractor={...}>; use .slice(0, n) only for a short preview. Anything above the rows that is more than a title, search and filters (form fields, a summary) goes in its ListHeaderComponent, where it scrolls: in header it stays fixed, and the keyboard hides what does not fit.`)
     }
     if (isScreenFile && ts.isCallExpression(n) && n.expression.getText() === "Dimensions.get")
       add(n, "layout_dimensions", `Dimensions.get reads the window once and never updates. Use useLayout() from "@/kit" (width, size, contentWidth, columns(minTile)).`)
@@ -243,6 +243,13 @@ function isEmptyBlock(g: ts.JsxSelfClosingElement, parent: ts.JsxElement): boole
 function containsJsx(n: ts.Node): boolean {
   if (ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxFragment(n)) return true
   return !!ts.forEachChild(n, (c) => (containsJsx(c) ? true : undefined))
+}
+
+/** Rows to choose from in a form ("Paid by"), which scroll with its fields. Sent to a ListScreen, the form went into the fixed header, where the keyboard covered its Save button. */
+function picks(n: ts.Node): boolean {
+  const o = opening(n)
+  if (o && (attr(o, "selected") || attr(o, "checked"))) return true
+  return !!ts.forEachChild(n, (c) => (picks(c) ? true : undefined))
 }
 
 export function layoutDiagnostics(file: string, code: string, before?: string): Diagnostic[] {

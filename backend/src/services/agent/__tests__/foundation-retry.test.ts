@@ -43,6 +43,16 @@ describe("a failed foundation call", () => {
     expect(runWithTools).not.toHaveBeenCalled()
   })
 
+  it("asks again when the data model isn't one, and never keeps an empty model from it", async () => {
+    const broken = answer({ data: '{"collections":[{"name":"habits"' })
+    runWithTools.mockResolvedValueOnce(broken).mockResolvedValue(answer(habits))
+    expect((await buildData(run, plan, doc(), null)).data.collections.map((c) => c.name)).toEqual(["habits"])
+
+    runWithTools.mockReset().mockResolvedValue(broken)
+    const failed = await buildData(run, plan, doc(), null)
+    expect(failed.data).toMatchObject({ collections: [], hash: "" })
+  })
+
   it("leaves themes the next build makes again", async () => {
     runWithTools.mockRejectedValueOnce(new Error("402 Insufficient Balance"))
     const failed = await buildThemes(run, plan, doc(), null)

@@ -31,6 +31,8 @@ export type PlanScreen = {
   top?: string
   /** Tab screens with top tabs only: the short label of its own top tab (the tab's title stays the bar's). */
   topLabel?: string
+  /** A later step of a flow (pick a time, confirm): the names of what the steps before it chose, passed to it as params instead of a record's id. */
+  carries?: string[]
 }
 
 export type DesignDirection = {

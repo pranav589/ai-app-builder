@@ -12,7 +12,13 @@ export async function buildFromPrompt(projectId: string, prompt: string, given?:
   await saveUserMessage(projectId, prompt)
   if (given) await saveMessage(projectId, { sender: "assistant", kind: "plan", text: given.summary, plan: given })
   else await runPlanning(run, projectId, { first: true })
-  const plan = await latestPlan(projectId)
+  let plan = await latestPlan(projectId)
+  // The planner may ask first (live data or samples?), and nobody is there to answer.
+  if (!plan) {
+    await saveUserMessage(projectId, "Sample data is fine, and use your own judgement for the rest. Please plan the app now.")
+    await runPlanning(run, projectId, { first: false })
+    plan = await latestPlan(projectId)
+  }
   if (plan) await runGeneration(run, projectId)
   const doc = readAppDoc((await loadProject(projectId)).previewScreens)
   return { plan, doc, events }

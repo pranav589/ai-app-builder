@@ -1,4 +1,5 @@
 import { PGlite } from "@electric-sql/pglite"
+import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import type { AccessSetting, DataCollection, DataModel } from "@app/shared/app-runtime/data-model-types"
 import { beforeAll, describe, expect, it } from "vitest"
 import { schemaSql, storageSql } from "../schema-sql"
@@ -227,4 +228,31 @@ describe("running it again", () => {
     expect(await as(ALICE, "select id from app_c_notes")).toEqual([{ id: "r1" }])
     expect(await as(BOB, "select id from app_c_notes")).toEqual([])
   }, 60_000)
+})
+
+describe("a request the planner gave the wrong rule", () => {
+  const swaps = (access: string) =>
+    normalizeDataModel(
+      {
+        collections: [
+          { name: `tools_${access}`, access: "shared", fields: [{ name: "title", type: "string" }] },
+          { name: `swaps_${access}`, access, fields: [{ name: "status", type: "enum", options: ["pending", "accepted", "declined"] }, { name: "tool", type: "relation", to: `tools_${access}` }] },
+        ],
+      },
+      "h",
+    )
+
+  it.each(["shared", "private"])("can be accepted by the owner of the record it is about (%s)", async (access) => {
+    const carol = "33333333-3333-4333-8333-333333333333"
+    await db.exec(`insert into auth.users values ('${carol}', '{}') on conflict do nothing`)
+    await db.exec(schemaSql(swaps(access)))
+    const [{ id }] = await as<{ id: string }>(ALICE, `insert into tools_${access} (title) values ('Drill') returning id`)
+    await as(BOB, `insert into swaps_${access} (status, tool) values ('pending', '${id}')`)
+    const accept = `update swaps_${access} set status = 'accepted' returning status`
+    expect(await as(carol, accept)).toEqual([])
+    expect(await as(ALICE, accept)).toEqual([{ status: "accepted" }])
+    const read = `select status from swaps_${access}`
+    expect(await as(BOB, read)).toEqual([{ status: "accepted" }])
+    expect(await as(carol, read)).toHaveLength(access === "shared" ? 1 : 0)
+  })
 })

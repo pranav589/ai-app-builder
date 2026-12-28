@@ -255,6 +255,11 @@ describe("normalizePlan navigation", () => {
     expect(byId.welcome.group).toBeUndefined()
   })
 
+  it("keeps what a later step is handed when it can name a param, and never on a tab", () => {
+    const plan = normalizePlan({ appName: "Salon", screens: [{ name: "Services", presentation: "tab", carries: ["service"] }, { name: "Confirm", presentation: "modal", carries: ["service", "startsAt", "the stylist", "service"] }] })!
+    expect(plan.screens.map((s) => s.carries)).toEqual([undefined, ["service", "startsAt"]])
+  })
+
   it("puts a screen in the stack of every tab that opens it, in tab order, even one the planner left out", () => {
     const plan = normalizePlan({
       appName: "Recipes",

@@ -80,6 +80,8 @@ async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart,
   }
 }
 
+const hasCollections = (data: unknown) => Array.isArray((data as { collections?: unknown } | null | undefined)?.collections)
+
 /**
  * The data schema and motion level the screens are built on (kept when still
  * current), and `seeded`: the same model once a second call has written the
@@ -96,9 +98,16 @@ export async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, design
   if (doc.data?.hash === dHash) {
     data = doc.data
   } else {
-    const parsed = await foundationCall(run, plan, "schema", designDoc, doc.data)
-    const hash = parsed?.data ? dHash : ""
-    const fresh = parsed?.data ? seedsToUtc(withAccountFeaturesIfSignIn(plan, normalizeDataModel(parsed.data, hash)), run.timeZone) : emptyDataModel(hash)
+    const ask = () => foundationCall(run, plan, "schema", designDoc, doc.data)
+    let parsed = await ask()
+    // JSON that doesn't parse comes back as a string. Taken as a model with no collections, it left every screen on made-up records of its own.
+    if (parsed && !hasCollections(parsed.data)) {
+      console.warn("foundation (schema) came back without a data model, asking again")
+      parsed = await ask()
+    }
+    const usable = hasCollections(parsed?.data)
+    const hash = usable ? dHash : ""
+    const fresh = usable ? seedsToUtc(withAccountFeaturesIfSignIn(plan, normalizeDataModel(parsed?.data, hash)), run.timeZone) : emptyDataModel(hash)
     data = doc.data ? mergeDataModels(doc.data, fresh, hash) : fresh
     motion = parsed?.motion ? asMotionLevel(parsed.motion) : undefined
   }
