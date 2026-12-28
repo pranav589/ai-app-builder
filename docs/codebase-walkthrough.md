@@ -1529,7 +1529,7 @@ A fixed rule list, in order:
    `layout_list` (a hand-written vertical FlatList/SectionList: use `ListScreen`),
    `layout_scroll` (a vertical ScrollView inside a `Screen`/`ListScreen`: nested scrolls),
    `layout_map` (`items.map(...)` drawing a hook's whole collection as JSX in a screen: use
-   `ListScreen`; a `.slice(...)` preview, an `HScroll` carousel or a non-JSX map is fine),
+   `ListScreen`; a `.slice(...)` preview, an `HScroll` carousel, rows to choose from in a form (they have `selected` or `checked`) or a non-JSX map is fine),
    `layout_absolute` (an object with `position: "absolute"` and `bottom` in an `app/` file:
    use `fab`/`dock`/`footer`; a `LinearGradient`'s own style is exempt, since a photo scrim
    anchored to the bottom edge is what the rules prescribe), `layout_root` (a screen whose
@@ -2011,6 +2011,10 @@ The planner streams its reply and makes one `propose_plan` tool call (D2); the c
 This is shown to the user in the chat panel as the plan to approve — note this is
 still a loose, prose-friendly shape (free-text `design.style`, `navigation`), not
 the strict manifest yet.
+
+A later step of a flow lists what the steps before it chose in `"carries"` (`["service", "startsAt"]`
+on a confirm screen): `syncManifest` makes them the screen's params instead of a record's `id`, and
+`routeContracts` tells both screens to pass and show them, so a chosen service isn't lost on the way.
 
 The plan also decides where screens sit: `"within": ["home"]` opens Recipe Detail inside the
 Recipes tab (the tab bar stays under it; `normalizePlan` adds any other tab that opens it
