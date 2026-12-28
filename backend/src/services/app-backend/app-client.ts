@@ -45,4 +45,6 @@ export type AppClient = {
   guide: string
   /** This provider's lib/backend-calls.ts (BACKEND_CALLS_PATH), for a provider with server features: what compiled push and API code call. */
   calls?: string
+  /** Columns a file's code names that the app's tables don't have, each as a sentence the model can act on. Type checks can't see them: they are strings. */
+  columnProblems?(code: string, model: DataModel): string[]
 }

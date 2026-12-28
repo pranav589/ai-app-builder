@@ -76,3 +76,43 @@ describe("members-only access", () => {
     expect(await op("ta", { op: "list", collection: "groups" })).toHaveLength(1)
   })
 })
+
+describe("records between two parties", () => {
+  const PARTY = { party: "book" }
+  const lending = normalizeDataModel(
+    {
+      collections: [
+        col("books", [{ name: "title", type: "string" }], "shared"),
+        col("loans", [{ name: "status", type: "string" }, { name: "book", type: "relation", to: "books", onDelete: "cascade" }], { read: PARTY, create: "signedIn", update: PARTY, delete: "owner" }),
+      ],
+      settings: {},
+      user: { name: "A", email: "a@b.c" },
+    },
+    "h"
+  )
+
+  async function lent() {
+    const base = memoryServices({ collections: {}, settings: {}, user: null }, lending)
+    const services: AppServices = { ...base, auth: { ...base.auth, current: async (t: string) => users[t] ?? null } }
+    const op = (session: string, body: Record<string, unknown>) => runAppOp({ services, model: lending, session, declaredOnly: true } satisfies OpContext, body)
+    const book = (await op("ta", { op: "insert", collection: "books", values: { title: "Dune" } })) as AppRecord
+    const loan = (await op("tb", { op: "insert", collection: "loans", values: { status: "pending", book: book.id } })) as AppRecord
+    await op("ta", { op: "insert", collection: "loans", values: { status: "own copy", book: book.id } })
+    return { op, loan: String(loan.id) }
+  }
+
+  it("keeps a party rule that names a relation, and turns one that doesn't into owner-only", () => {
+    expect(lending.collections[1].access).toMatchObject({ read: PARTY, update: PARTY })
+    const bad = normalizeDataModel({ collections: [col("loans", [{ name: "status", type: "string" }], { read: { party: "status" }, create: { party: "status" }, update: "owner", delete: "owner" })], settings: {}, user: { name: "A", email: "a@b.c" } }, "h")
+    expect(bad.collections[0].access).toMatchObject({ read: "owner", create: "owner" })
+  })
+
+  it("lets the book's owner see and answer a request someone else made, and nobody else", async () => {
+    const { op, loan } = await lent()
+    expect(((await op("ta", { op: "list", collection: "loans" })) as AppRecord[]).map((l) => l.status).sort()).toEqual(["own copy", "pending"])
+    expect(((await op("tb", { op: "list", collection: "loans" })) as AppRecord[]).map((l) => l.status)).toEqual(["pending"])
+    await op("ta", { op: "update", collection: "loans", id: loan, patch: { status: "accepted" } })
+    expect(((await op("tb", { op: "get", collection: "loans", id: loan })) as AppRecord).status).toBe("accepted")
+    await expect(op("ta", { op: "remove", collection: "loans", id: loan })).rejects.toBeDefined()
+  })
+})

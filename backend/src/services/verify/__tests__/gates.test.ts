@@ -261,3 +261,24 @@ describe("policyGate", () => {
     expect(r.diagnostics.some((d) => d.code === "file_too_long")).toBe(true)
   })
 })
+
+describe("policy gate: columns the backend doesn't have", () => {
+  const manifest = {
+    schemaVersion: 1,
+    collections: { books: { label: "Books", fields: { title: { type: "string" }, ownerName: { type: "string" } }, seed: [] } },
+    screens: {},
+    navigation: { tabs: [] },
+  }
+  const hook = (select: string) => `const TABLE = "books"\nconst SELECT = "${select}"\nexport const x = 1\n`
+  const connected = (files: Record<string, string>): Workspace => ({ files, manifest, backend: { provider: "supabase", projectRef: "r", direct: true } })
+
+  it("flags a wrong column in any file, even one this change didn't touch, once the app talks to its backend directly", () => {
+    const res = policyGate(connected({ "hooks/useBooks.ts": hook("id,ownerName:owner_name"), "app/index.tsx": "export default function S() { return null }" }), ["app/index.tsx"])
+    expect(res.diagnostics.filter((d) => d.code === "unknown_column").map((d) => d.file)).toEqual(["hooks/useBooks.ts"])
+  })
+
+  it("says nothing for correct columns, or for an app whose data stays on the device", () => {
+    expect(policyGate(connected({ "hooks/useBooks.ts": hook("id,ownerName,title") })).diagnostics.filter((d) => d.code === "unknown_column")).toEqual([])
+    expect(policyGate({ files: { "hooks/useBooks.ts": hook("id,owner_name") }, manifest }).diagnostics.filter((d) => d.code === "unknown_column")).toEqual([])
+  })
+})

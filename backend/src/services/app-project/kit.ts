@@ -259,7 +259,10 @@ export function ListScreen<T>({ data, sections, renderItem, keyExtractor, header
   const { width: windowWidth } = useWindowDimensions()
   if (!f.ready) return <View style={{ flex: 1, backgroundColor: t.colors.background }} />
   const gap = t.spacing[itemGap]
-  const columns = numColumns === "auto" ? fitColumns(Math.min(windowWidth, MAX_CONTENT_WIDTH) - 2 * f.base, minTileWidth, gap) : numColumns
+  const inner = Math.min(windowWidth, MAX_CONTENT_WIDTH) - 2 * f.base
+  const columns = numColumns === "auto" ? fitColumns(inner, minTileWidth, gap) : numColumns
+  // A cell's width is capped, or the only tile on the last row (a search with one result) stretches across the screen.
+  const cell = { flex: 1, maxWidth: (inner - gap * (columns - 1)) / columns }
   // An inverted list is drawn upside down, so its top padding is the visual bottom.
   const content = { ...CENTERED, flexGrow: 1, paddingHorizontal: f.base, paddingTop: inverted ? f.pad.bottom : f.pad.top, paddingBottom: inverted ? f.pad.top : f.pad.bottom }
   const placeholder = loading ? (
@@ -307,7 +310,7 @@ export function ListScreen<T>({ data, sections, renderItem, keyExtractor, header
         key={columns}
         numColumns={columns}
         columnWrapperStyle={columns > 1 ? { gap } : undefined}
-        renderItem={({ item, index }) => (columns > 1 ? <View style={{ flex: 1 }}>{renderItem(item, index)}</View> : renderItem(item, index))}
+        renderItem={({ item, index }) => (columns > 1 ? <View style={cell}>{renderItem(item, index)}</View> : renderItem(item, index))}
       />
     ),
   )
@@ -490,7 +493,7 @@ export function TextField({ label, value, onChangeText, placeholder, keyboard = 
         multiline={multiline}
         keyboardType={keyboard === "number" ? "numeric" : keyboard === "email" ? "email-address" : "default"}
         placeholderTextColor={t.colors.textMuted}
-        style={[TYPE.body, { borderWidth: 1, borderColor: t.colors.border, borderRadius: cornerOf(t, STYLE.radius.field), paddingHorizontal: t.spacing.lg, paddingVertical: t.spacing.md, color: t.colors.text, backgroundColor: t.colors.surface, minHeight: multiline ? 112 : STYLE.height.field }]}
+        style={[TYPE.body, { borderWidth: 1, borderColor: t.colors.border, borderRadius: cornerOf(t, STYLE.radius.field), paddingHorizontal: t.spacing.lg, paddingVertical: t.spacing.md, color: t.colors.text, backgroundColor: t.colors.surface, minHeight: multiline ? 112 : STYLE.height.field, textAlignVertical: multiline ? "top" : "center" }]}
       />
     </View>
   )

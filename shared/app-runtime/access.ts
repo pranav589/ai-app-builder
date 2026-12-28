@@ -2,7 +2,7 @@
 // dispatcher (backend/src/services/app-backend/app-ops.ts, copied into self-host exports) and the
 // manifest validator share one definition.
 
-import type { AccessRule, AccessSetting, CollectionAccess, DataCollection, MemberRule } from "./data-model-types"
+import type { AccessRule, AccessSetting, CollectionAccess, DataCollection, MemberRule, PartyRule } from "./data-model-types"
 
 const OPEN: CollectionAccess = { read: "public", create: "public", update: "public", delete: "public" }
 
@@ -41,11 +41,13 @@ export function parseAccessSetting(raw: unknown): AccessSetting | undefined {
 
 function parseRule(raw: unknown): AccessRule | undefined {
   if (typeof raw === "string") return RULES.includes(raw) ? (raw as AccessRule) : undefined
-  const member = raw && typeof raw === "object" ? (raw as Record<string, unknown>).member : undefined
-  return typeof member === "string" && /^[A-Za-z][\w-]*\.[A-Za-z]\w*$/.test(member) ? { member } : undefined
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {}
+  if (typeof r.member === "string" && /^[A-Za-z][\w-]*\.[A-Za-z]\w*$/.test(r.member)) return { member: r.member }
+  return typeof r.party === "string" && /^[A-Za-z]\w*$/.test(r.party) ? { party: r.party } : undefined
 }
 
-export const isMemberRule = (rule: AccessRule): rule is MemberRule => typeof rule === "object"
+export const isMemberRule = (rule: AccessRule): rule is MemberRule => typeof rule === "object" && "member" in rule
+export const isPartyRule = (rule: AccessRule): rule is PartyRule => typeof rule === "object" && "party" in rule
 
 type Shape = Pick<DataCollection, "name" | "fields" | "access">
 
@@ -68,18 +70,32 @@ export function memberLink(rule: MemberRule, action: keyof CollectionAccess, col
   return { memberships: mName, group, field: links[0].name }
 }
 
-/** A rule as words, for the Publish dialog's access table. */
-export const describeRule = (rule: AccessRule) => (isMemberRule(rule) ? `members (${rule.member})` : rule)
+/** How a party rule is checked: the caller created the `parent` record this record's `field` points at. */
+export type PartyLink = { parent: string; field: string }
 
-/** An AI-written member rule that doesn't resolve becomes "owner": the closest rule that still works and exposes nothing. */
-export function settleMemberRules<T extends Shape>(all: T[]): T[] {
+/** The link a party rule on `collection` resolves to, or why it can't, in words the AI can act on. */
+export function partyLink(rule: PartyRule, action: keyof CollectionAccess, collection: string, all: Shape[]): PartyLink | { problem: string } {
+  if (action === "create") return { problem: `"party" can't decide who creates a record (nobody is its other party yet); use "signedIn".` }
+  const parent = all.find((c) => c.name === collection)?.fields.find((f) => f.name === rule.party && f.type === "relation")?.to
+  if (!parent || !all.some((c) => c.name === parent)) return { problem: `"party" is "${rule.party}"; it must name a relation field of "${collection}", the record whose owner is the other party.` }
+  return { parent, field: rule.party }
+}
+
+/** A rule as words, for the Publish dialog's access table. */
+export const describeRule = (rule: AccessRule) => (isMemberRule(rule) ? `members (${rule.member})` : isPartyRule(rule) ? `creator or ${rule.party}'s owner` : rule)
+
+/** Why an object rule (members, party) doesn't resolve, if it doesn't. */
+export function ruleProblem(rule: AccessRule, action: keyof CollectionAccess, collection: string, all: Shape[]): string | undefined {
+  const link = isMemberRule(rule) ? memberLink(rule, action, collection, all) : isPartyRule(rule) ? partyLink(rule, action, collection, all) : null
+  return link && "problem" in link ? link.problem : undefined
+}
+
+/** An AI-written members or party rule that doesn't resolve becomes "owner": the closest rule that still works and exposes nothing. */
+export function settleRules<T extends Shape>(all: T[]): T[] {
   return all.map((c) => {
     if (!c.access || typeof c.access === "string") return c
     const access = { ...c.access }
-    for (const k of ["read", "create", "update", "delete"] as const) {
-      const rule = access[k]
-      if (isMemberRule(rule) && "problem" in memberLink(rule, k, c.name, all)) access[k] = "owner"
-    }
+    for (const k of ["read", "create", "update", "delete"] as const) if (ruleProblem(access[k], k, c.name, all)) access[k] = "owner"
     return { ...c, access }
   })
 }

@@ -1,5 +1,5 @@
 import { AppBackendError, inGroup, narrows, type AppRecord, type AppServices, type AppUser, type Scope } from "./contract"
-import { groupField, isOpenAccess, memberLink, resolveAccess } from "@app/shared/app-runtime/access"
+import { groupField, isMemberRule, isOpenAccess, memberLink, partyLink, resolveAccess } from "@app/shared/app-runtime/access"
 import type { AccessRule, CollectionAccess, DataCollection, DataModel } from "@app/shared/app-runtime/data-model-types"
 import { normalizeQuery, type NormalizedQuery } from "@app/shared/app-runtime/query"
 
@@ -67,13 +67,19 @@ export async function runAppOp(ctx: OpContext, body: Record<string, unknown> | n
 
   const hasViewerDerived = (name: string) => Object.values(collectionOf(name)?.derived ?? {}).some((d) => "exists" in d)
 
-  /** The records of `name` the caller may `action` under `rule`: owner-only narrows to theirs, members-only to the groups they joined. Throws when the rule refuses them. */
+  /** The records of `name` the caller may `action` under `rule`: owner-only narrows to theirs, members-only to the groups they joined, party to theirs and those about records they created. Throws when the rule refuses them. */
   const scopeFor = async (name: string, action: keyof CollectionAccess, rule: AccessRule, user: AppUser | null): Promise<Scope> => {
     if (rule === "public") return {}
     if (rule === "none") throw new AppBackendError("You can't do that.", 403)
     if (!user) throw new AppBackendError("Sign in to continue.", 401)
     if (rule === "signedIn") return {}
     if (rule === "owner") return { ownerId: user.id }
+    if (!isMemberRule(rule)) {
+      const party = partyLink(rule, action, name, ctx.model?.collections ?? [])
+      if ("problem" in party) return { ownerId: user.id }
+      const mine = await data.list(party.parent, { ownerId: user.id })
+      return { within: { field: party.field, ids: mine.map((r) => String(r.id)), creator: user.id } }
+    }
     const link = memberLink(rule, action, name, ctx.model?.collections ?? [])
     // The same fallback the data model gets for a rule that doesn't resolve.
     if ("problem" in link) return { ownerId: user.id }

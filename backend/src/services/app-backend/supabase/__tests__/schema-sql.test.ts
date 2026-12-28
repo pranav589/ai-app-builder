@@ -17,6 +17,7 @@ const collection = (name: string, access: AccessSetting | undefined, extra: Part
 })
 
 const MEMBER = { member: "memberships.group" }
+const PARTY = { party: "book" }
 
 const model = (collections: DataCollection[]): DataModel => ({ collections, settings: {}, user: { name: "A", email: "a@example.com" }, hash: "h" })
 
@@ -30,6 +31,8 @@ const APP = model([
   collection("groups", { read: MEMBER, create: "signedIn", update: "owner", delete: "owner" }),
   collection("memberships", { read: MEMBER, create: "signedIn", update: "none", delete: "owner" }, { fields: [{ name: "group", type: "relation", to: "groups", onDelete: "cascade" }], unique: [["group", "ownerId"]] }),
   collection("messages", { read: MEMBER, create: MEMBER, update: "owner", delete: "owner" }, { fields: [{ name: "text", type: "string" }, { name: "group", type: "relation", to: "groups", onDelete: "cascade" }] }),
+  collection("books", "shared"),
+  collection("loans", { read: PARTY, create: "signedIn", update: PARTY, delete: "owner" }, { fields: [{ name: "status", type: "string" }, { name: "book", type: "relation", to: "books", onDelete: "cascade" }] }),
 ])
 
 let db: PGlite
@@ -172,6 +175,28 @@ describe("members-only records", () => {
     const [{ id: other }] = await as<{ id: string }>(BOB, "insert into groups (title) values ('elsewhere') returning id")
     await denied(as(ALICE, `update messages set "group" = '${other}' where text = 'hi all'`))
     expect(await as(ALICE, "update messages set text = 'hi everyone' where text = 'hi all' returning id")).toHaveLength(1)
+  })
+})
+
+describe("records between two parties", () => {
+  let alices = ""
+  beforeAll(async () => {
+    ;[{ id: alices }] = await as<{ id: string }>(ALICE, "insert into books (title) values ('Dune') returning id")
+    await as(BOB, `insert into loans (status, book) values ('pending', '${alices}')`)
+    await as(ALICE, `insert into loans (status, book) values ('own copy', '${alices}')`)
+  })
+
+  it("shows a request to whoever made it and to the owner of the record it is about, and to nobody else", async () => {
+    expect(await as(ALICE, "select status from loans order by created_at")).toEqual([{ status: "pending" }, { status: "own copy" }])
+    expect(await as(BOB, "select status from loans")).toEqual([{ status: "pending" }])
+    expect(await as(null, "select status from loans")).toHaveLength(0)
+  })
+
+  it("lets the owner of the record answer it, but only the creator delete it", async () => {
+    expect(await as(ALICE, "update loans set status = 'accepted' where status = 'pending' returning id")).toHaveLength(1)
+    expect(await as(BOB, "update loans set status = 'mine' where status = 'own copy' returning id")).toHaveLength(0)
+    expect(await as(ALICE, "delete from loans where status = 'accepted' returning id")).toHaveLength(0)
+    expect(await as(BOB, "delete from loans where status = 'accepted' returning id")).toHaveLength(1)
   })
 })
 

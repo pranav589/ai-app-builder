@@ -597,7 +597,7 @@ run by schema sync and shipped in exports.
 
 - Grants are revoked, then `select`/`delete` and column-level `insert`/`update` are granted, so a client can never set a
   record's `id`, `owner_id` or dates.
-- One policy per action from the collection's access rules (`public`, `signedIn`, `owner`, members-only; `none` means no policy).
+- One policy per action from the collection's access rules (`public`, `signedIn`, `owner`, members-only, party; `none` means no policy).
 - **Members-only rules** (`{ "member": "memberships.group" }`, for group chats and teams): a membership record belongs to
   whoever created it, so people only add themselves to a group. A `security definer` function per membership
   collection (`app_member_<table>_<column>(group)`) answers "has the caller joined this group?", because a policy on the
@@ -608,6 +608,13 @@ run by schema sync and shipped in exports.
   by looking up the caller's memberships and narrowing the call with a `within` scope. Local mode, like owner rules,
   doesn't emulate it: there is one person, who sees everything. A rule that can't be resolved
   (`shared/app-runtime/access.ts` `memberLink`) is a manifest diagnostic for the AI, and owner-only in a stored model.
+- **Party rules** (`{ "party": "book" }`, for requests between two people: a borrow request, a booking, an offer): the
+  record's creator, or whoever created the record its relation field points at (the book's owner). So both sides see a
+  request and either can change its status, and nobody else sees it. Not allowed for `create`. A `security definer`
+  function per parent collection (`app_owns_<table>(id)`) answers "did the caller create that record?", for the same
+  recursion reason as above. `app-ops.ts` applies it with the same `within` scope: the ids of the parent records the
+  caller owns, plus their own records. An unresolvable rule (`partyLink`: the field isn't a relation) is a
+  `party_rule` diagnostic, and owner-only in a stored model (`settleRules`).
 - `owner_id` is a `uuid` defaulting to `auth.uid()`, cascading from `auth.users`.
 - Derived fields (`likeCount`, `liked`) are `security definer` functions selected like columns.
 - Uploads go to the public `app-files` bucket (8 MB, listed types), each user directly into their own folder. The app
