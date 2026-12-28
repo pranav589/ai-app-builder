@@ -24,6 +24,7 @@ let coderClient: OpenAI | null = null
 let model: OpenAIChatCompletionsModel | null = null
 let fastModel: OpenAIChatCompletionsModel | null = null
 let coderModel: OpenAIChatCompletionsModel | null = null
+let strongModel: OpenAIChatCompletionsModel | null = null
 
 export class AgentConfigError extends Error {}
 
@@ -68,10 +69,12 @@ const EFFORTS: ReasoningEffort[] = ["none", "minimal", "low", "medium", "high"]
  * How much hidden reasoning the model may do before answering. Reasoning
  * tokens are billed and streamed to nobody: on long code files the default
  * spent ~11k tokens (~45s) before the first visible line. "low" roughly
- * halves that; "none" is fastest. Set with AI_REASONING_EFFORT.
+ * halves that; "none" is fastest. Set with AI_REASONING_EFFORT, or for one
+ * role with AI_REASONING_EFFORT_PLANNER / AI_REASONING_EFFORT_CODER.
  */
-export function reasoningEffort(): ReasoningEffort {
-  const v = process.env.AI_REASONING_EFFORT?.trim().toLowerCase() as ReasoningEffort | undefined
+export function reasoningEffort(role?: "planner" | "coder"): ReasoningEffort {
+  const own = role && process.env[`AI_REASONING_EFFORT_${role.toUpperCase()}`]
+  const v = (own || process.env.AI_REASONING_EFFORT)?.trim().toLowerCase() as ReasoningEffort | undefined
   return v && EFFORTS.includes(v) ? v : "low"
 }
 
@@ -80,9 +83,9 @@ export function reasoningEffort(): ReasoningEffort {
  * OpenRouter takes a `reasoning` object (and drops `reasoning_effort` for
  * some models), so send its form too.
  */
-export function reasoningProviderData(): Record<string, unknown> {
+export function reasoningProviderData(role?: "planner" | "coder"): Record<string, unknown> {
   if (!/openrouter\.ai/i.test(process.env.AI_BASE_URL ?? "")) return {}
-  const effort = reasoningEffort()
+  const effort = reasoningEffort(role)
   return { reasoning: effort === "none" ? { enabled: false } : { effort: effort === "minimal" ? "low" : effort } }
 }
 
@@ -137,4 +140,16 @@ export function getCoderModel() {
   const name = process.env.AI_MODEL_CODER?.trim() || process.env.AI_MODEL!
   coderModel ??= named(new OpenAIChatCompletionsModel(getCoderClient(), name), name)
   return coderModel
+}
+
+/**
+ * The model a repair moves to once the usual one has failed the same change twice (verify/run.ts). Set AI_MODEL_STRONG;
+ * without it, or when it is the coder's own model, there is nothing to move to and repairs stay where they are. It costs
+ * many times more per call, so it is never the first to try.
+ */
+export function getStrongModel(): OpenAIChatCompletionsModel | null {
+  const name = process.env.AI_MODEL_STRONG?.trim()
+  if (!name || name === (process.env.AI_MODEL_CODER?.trim() || process.env.AI_MODEL)) return null
+  strongModel ??= named(new OpenAIChatCompletionsModel(getCoderClient(), name), name)
+  return strongModel
 }

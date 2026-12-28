@@ -45,6 +45,7 @@ const screenSchema = z.object({
   group: z.string().optional().catch(undefined),
   top: z.string().optional().catch(undefined),
   topLabel: z.string().trim().min(1).max(24).optional().catch(undefined),
+  carries: z.array(z.string()).optional().catch(undefined),
 })
 
 const text = z.string().trim().min(1).max(60)
@@ -195,6 +196,9 @@ export function normalizePlan(raw: unknown): AppPlan | null {
     else if (group && group !== "tabs" && group !== "drawer") screen.group = group
   })
   parsed.data.screens.slice(0, MAX_SCREENS).forEach((raw, i) => {
+    // Param names in the app's code, so anything else ("the service") is left out.
+    const carries = [...new Set(raw.carries)].filter((name) => /^[a-z][a-zA-Z0-9]{0,30}$/.test(name)).slice(0, MAX_CARRIED)
+    if (carries.length && screens[i].presentation !== "tab" && !screens[i].top) screens[i].carries = carries
     if (raw.topLabel && screens.some((s) => s.top === screens[i].id)) screens[i].topLabel = raw.topLabel
   })
   const useDrawer = drawer === true && tabs.length >= 2 && tabs.length <= MAX_DRAWER_ITEMS
@@ -204,6 +208,7 @@ export function normalizePlan(raw: unknown): AppPlan | null {
 }
 
 const MAX_DRAWER_ITEMS = 8
+const MAX_CARRIED = 6
 
 function parseJsonLoose(text: string): unknown {
   const t = text

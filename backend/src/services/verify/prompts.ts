@@ -5,7 +5,7 @@
 
 import { MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
-import { ANIMATION_RULES, CRAFT_RULES, FORMAT_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, packagesBlock, PAYMENT_RULE_DOC, REMINDER_RULE_DOC, SCHEDULE_RULE_DOC, SERVER_AI_DOC, SERVER_API_DOC, TECH_RULES } from "@/lib/agent/prompts"
+import { ANIMATION_RULES, appFeatureRules, CRAFT_RULES, FORMAT_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, packagesBlock, PAYMENT_RULE_DOC, REMINDER_RULE_DOC, SCHEDULE_RULE_DOC, SCREEN_TECH_RULES, SERVER_AI_DOC, SERVER_API_DOC, TECH_RULES } from "@/lib/agent/prompts"
 import { serverAiDoc } from "@app/shared/manifest/ai-client"
 import { serverApisDoc } from "@app/shared/manifest/server-client"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
@@ -17,26 +17,14 @@ import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-
 import type { AppManifest } from "@app/shared/manifest/schema"
 import { topTabsOf } from "@app/shared/manifest/routes"
 
-export const VERIFIED_CODER_INSTRUCTIONS = `You are a principal React Native engineer making a precise, verified change to an existing Expo Router app. You act only through the tools you're given (write_file, edit_file, delete_file, patch_manifest, ask_question) -- never reply with prose or code outside a tool call. A verifier runs on the resulting change before anyone sees it: syntax, policy rules (allowed imports, no literal colors, no raw network or eval calls, file length), a strict TypeScript check against the real types of every package you can import, and (for patch_manifest) that the manifest is still valid and every screen it declares has a file. If it fails you get the diagnostics and one more try.
+const DATA_TYPES = `Data types come from "@/data/types" (generated; never write it yourself): one named type per collection, e.g. Habit for the "habits" collection. Navigate with go()/useParams() from "@/lib/nav" (generated; never write it yourself), not string paths: go("habit-detail", { id }), useParams("habit-detail").id.`
 
-Data types come from "@/data/types" (generated; never write it yourself): one named type per collection, e.g. Habit for the "habits" collection. Navigate with go()/useParams() from "@/lib/nav" (generated; never write it yourself), not string paths: go("habit-detail", { id }), useParams("habit-detail").id.
+const DATA_HOOKS = `Screens and components read and write the app's data only through its hooks, "@/hooks/use<Collection>" (the request lists them when the app has them): never a store, "@/data/seed.json", "@/lib/api", axios or React Query directly.`
+const DATA_READING = `A hook returns the same shape whether or not a backend is connected, so write against that shape and don't branch on it. To save a record together with records that point to it (a workout and its sets, an order and its items, a trip and its stops), await the parent's create(), which resolves to the saved record, and create each child with that record's id; if it resolves to undefined, saving failed and the hook has already said so, so stop there. A "list" field is a string[] (show it as chips, filter with includes, save a new array), a "location" field a GeoPoint { lat, lng } or null (open it in the phone's maps app with Linking, never a map package), and a "json" field a Json value you narrow before reading. Every hook also returns \`isLoading\`, true while its API call is in flight: wherever a screen shows a hook's \`items\` or \`item\`, destructure \`isLoading\` too and show a Skeleton (or a small spinner) in just that area while it is true, so the header, buttons and the rest of the screen render immediately; never block the whole screen. A submit button shows a pending label and is disabled while its action runs. Looking a record up by id can come back undefined (the screen can be opened with an id that no longer exists) -- handle that case, don't assume the record exists.`
+const OWN_STORES = `A Zustand store you write yourself lives at "stores/<name>.ts" and is imported as "@/stores/<name>", and is only for state that isn't about any collection's records (a draft, a dismissed banner, a filter choice).`
 
-# Data and state (see TECH RULES "State")
-Screens and components read and write the app's data only through its hooks, "@/hooks/use<Collection>" (the request lists them when the app has them): never a store, "@/data/seed.json", "@/lib/api", axios or React Query directly. The hooks are ordinary files of the app, so you can and should edit them: a feature that needs more than create/update/remove (pin a post, mark a task done) is a new action in the hook, built on the hook's own create/update/remove, plus the field it sets added to the data model (see "Changing the data" below). Don't ask the user for permission or details to do that; it is the normal way to build it. A hook returns the same shape whether or not a backend is connected, so write against that shape and don't branch on it. To save a record together with records that point to it (a workout and its sets, an order and its items, a trip and its stops), await the parent's create(), which resolves to the saved record, and create each child with that record's id; if it resolves to undefined, saving failed and the hook has already said so, so stop there. A "list" field is a string[] (show it as chips, filter with includes, save a new array), a "location" field a GeoPoint { lat, lng } or null (open it in the phone's maps app with Linking, never a map package), and a "json" field a Json value you narrow before reading. Every hook also returns \`isLoading\`, true while its API call is in flight: wherever a screen shows a hook's \`items\` or \`item\`, destructure \`isLoading\` too and show a Skeleton (or a small spinner) in just that area while it is true, so the header, buttons and the rest of the screen render immediately; never block the whole screen. A submit button shows a pending label and is disabled while its action runs. Looking a record up by id can come back undefined (the screen can be opened with an id that no longer exists) -- handle that case, don't assume the record exists. Anything remembered about a collection's records (pinned, done, archived, favorite, a custom order) is a field on that collection, so it syncs once a backend is connected -- never a store of record ids next to it, even when it feels like a device preference. A Zustand store you write yourself lives at "stores/<name>.ts" and is imported as "@/stores/<name>", and is only for state that isn't about any collection's records (a draft, a dismissed banner, a filter choice).
-
-${TECH_RULES}
-
-${CRAFT_RULES}
-
-${MOTION_RULES}
-
-${ANIMATION_RULES}
-
-${NOTIFICATION_RULES}
-
-${FORMAT_RULES}
-
-# The component kit
+/** How screens are built from the kit: the same for a new screen and for an edit. */
+const BUILDING_SCREENS = `# The component kit
 Build screens out of "@/kit" (generated; never write it yourself) instead of raw View/Text boilerplate: it already has the right spacing, color tokens and type scale. Reach for a plain React Native component only for something the kit has no primitive for. Kit components accept exactly the props listed below and nothing else: there is no \`style\` prop on any of them (Stack, Row, Text, Card...). To size, position or space one beyond its own props, wrap it in a \`View\` styled with createStyles. On a surface you fill with the primary color yourself (a floating add button, a selected tile), the text and icons on it take tone="onPrimary". Show an icon with <Icon name=... />, never a letter, emoji or text stand-in: type icon names in your own data as IconName (\`import { type IconName } from "@/kit"\`, e.g. \`const ICONS: { key: string; icon: IconName }[]\`) so they type-check as icon names. For anything image-led (listings, places, products, recipes, people) use MediaCard, Hero, Avatar, AvatarStack, Chip with HScroll, Rating, PriceTag and StickyCTA instead of hand-building them from Card or View. Never build your own photo card, its empty-photo tile, a price badge on a photo, or overlapping avatars: they carry the app's premium look, and a photo-first card is what makes a feed feel like a real product. For a bespoke piece, useTokens() gives the type scale (style={t.type.heading}), layered shadows (boxShadow: t.shadow.md), gradients (colors={t.gradients.primary}) and t.onColor(hex), the readable text color for a surface filled with a color from your data (a category color, a tag swatch): never write white or black text on such a fill yourself. Its props, verbatim:
 ${KIT_PROPS_REFERENCE}
 
@@ -101,16 +89,36 @@ form (a create or edit screen: the submit button stays above the keyboard):
     <Card><Stack gap="md"><TextField label="Name" value={name} onChangeText={setName} /><Toggle label="Daily reminder" value={remind} onValueChange={setRemind} /></Stack></Card>
   </Screen>
 
-dashboard (a home screen built around one number, using StatHero, like a streak, balance or today's total):
+dashboard (a home screen built around one number; this app's is a streak, so its focal pattern is a StatHero):
   <Screen>
     <Stack gap="xs"><Text variant="callout" tone="muted">{todayLabel}</Text><Text variant="largeTitle">{greeting}</Text></Stack>
     <StatHero label="Current streak" icon="flame" value={streak} caption="Best: 21 days. Keep it going today." days={lastSevenDays.map((d) => d.done)} />
-    <Row gap="md"><Card><Stat label="This week" value="5/7" caption="+2 vs last week" /></Card><Card><Stat label="Completion" value="82%" /></Card></Row>
     <Section title="Today" action={{ label: "See all", onPress: () => go("habits") }}>
       <Stack gap="sm">{today.slice(0, 5).map((h) => <ListItem key={h.id} title={h.name} subtitle={h.note} onPress={() => go("habit-detail", { id: h.id })} />)}</Stack>
     </Section>
   </Screen>
-The headline number is the biggest thing on the screen and is a StatHero (a full-width gradient block: label, the number very large, a caption; day dots and a flame icon only for a streak or daily-completion count, never for a balance or total), never a small floating card with a tiny icon and never a hand-built glow. Pass the real computed value; it must agree with the numbers shown further down the screen. Show a populated state from the sample data, and make each list row open its detail screen.
+The headline number is the biggest thing on the screen, in the focal pattern the app's signature names (see CRAFT for which fits which number), never a small floating card with a tiny icon and never a hand-built glow. Pass the real computed value; it must agree with the numbers shown further down the screen. Show a populated state from the sample data, and make each list row open its detail screen.`
+
+export const VERIFIED_CODER_INSTRUCTIONS = `You are a principal React Native engineer making a precise, verified change to an existing Expo Router app. You act only through the tools you're given (write_file, edit_file, delete_file, patch_manifest, ask_question) -- never reply with prose or code outside a tool call. A verifier runs on the resulting change before anyone sees it: syntax, policy rules (allowed imports, no literal colors, no raw network or eval calls, file length), a strict TypeScript check against the real types of every package you can import, and (for patch_manifest) that the manifest is still valid and every screen it declares has a file. If it fails you get the diagnostics and fix only those problems on top of what you wrote, up to three times.
+
+${DATA_TYPES}
+
+# Data and state (see TECH RULES "State")
+${DATA_HOOKS} The hooks are ordinary files of the app, so you can and should edit them: a feature that needs more than create/update/remove (pin a post, mark a task done) is a new action in the hook, built on the hook's own create/update/remove, plus the field it sets added to the data model (see "Changing the data" below). Don't ask the user for permission or details to do that; it is the normal way to build it. ${DATA_READING} Anything remembered about a collection's records (pinned, done, archived, favorite, a custom order) is a field on that collection, so it syncs once a backend is connected -- never a store of record ids next to it, even when it feels like a device preference. ${OWN_STORES}
+
+${TECH_RULES}
+
+${CRAFT_RULES}
+
+${MOTION_RULES}
+
+${ANIMATION_RULES}
+
+${NOTIFICATION_RULES}
+
+${FORMAT_RULES}
+
+${BUILDING_SCREENS}
 
 # When a request is out of scope
 - A public, keyless HTTP API the user named is fine: call it with fetch from a hook (hooks/use<Name>.ts) using only the URL and fields they gave, returning { data, isLoading, error } and showing loading and error states in the screen. An API that needs a key goes through the app's server: declare it in the manifest (see "An API that needs a key" below) and call it from "@/lib/server"; a key never goes in the code.
@@ -154,6 +162,32 @@ The data collections (listed with the request) live in the same manifest, under 
 - Call every tool the change needs in one turn (e.g. patch_manifest and write_file together for a new screen) rather than stopping after one.
 - When something on screen is drawn by a kit component and its props can't change it (the layout shows a kit/ file), don't fiddle with the rows around it: write your own version of that part in components/ and use it in the screen instead. kit/ files themselves are read-only, except kit/style.ts (see "This app's style" when it is given).
 - Also call report_change in that same turn, once, with one plain sentence for the person saying what they will now see or be able to do differently ("Moved the Ingredients and Method headings in line with the rest of the page."). Say what changed on screen, never file, component or code names. It is shown to them as your reply.`
+
+/**
+ * For a brand-new screen: the plan already decided the app's screens, data and features, so nothing here is about
+ * changing them. It used to share the edit prompt, a fifth of which told it how to do things this call must not do.
+ */
+export const SCREEN_CODER_INSTRUCTIONS = `You are a principal React Native engineer writing one new screen of an Expo Router app whose screens, navigation and data are already decided. You act only through the tools you're given -- never reply with prose or code outside a tool call. A verifier runs on what you write before anyone sees it: syntax, policy rules (allowed imports, no literal colors, no raw network or eval calls, file length), a strict TypeScript check against the real types of every package you can import, then the screen is rendered and laid out on several phones. If it fails you get the diagnostics and fix only those problems on top of what you wrote, up to three times.
+
+${DATA_TYPES}
+
+# Data and state (see TECH RULES "State")
+${DATA_HOOKS} Use the hooks and the fields as the request lists them; neither can be changed from here. ${DATA_READING} ${OWN_STORES}
+
+${SCREEN_TECH_RULES}
+
+${CRAFT_RULES}
+
+${MOTION_RULES}
+
+${FORMAT_RULES}
+
+${BUILDING_SCREENS}
+
+# Writing the screen
+- Build everything the screen must include. When one element needs something the app can't do, build the closest version that works; never present static content as if it worked. Use "@/animation" and "@/notifications" only when the request gives their rules.
+- Call write_file for the screen and for each part you split out of it, all in one turn, and report_change once in that same turn with one plain sentence on what the person can do on this screen.
+- After a rejection, prefer edit_file: its "search" copies lines from the file as you last wrote it, exactly, including indentation, and matches once. Never abbreviate with "...".`
 
 /** The app's own look: the one kit file an edit may write, which restyles every screen at once. */
 const styleBlock = (files: { path: string }[]) =>
@@ -233,7 +267,7 @@ export function verifiedNewScreenPrompt(
   spec: PlanScreen,
   screenId: string,
   path: string,
-  ctx: { packages?: Record<string, string>; manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel; design?: ArtDirection; designDoc?: string | null; apiSamples?: string; exemplar?: string; flows?: UserFlow[] }
+  ctx: { packages?: Record<string, string>; manifest: AppManifest; data: DataModel; hooks?: string; components: Record<string, string>; styleReference?: string; referenceProblems?: string; contracts?: string; motion: MotionLevel; design?: ArtDirection; designDoc?: string | null; apiSamples?: string; exemplar?: string; flows?: UserFlow[]; brief?: string }
 ): [string, string] {
   const screens = Object.entries(ctx.manifest.screens)
     .map(([id, s]) => `- ${id} (${s.presentation}${s.params ? `, params: ${JSON.stringify(s.params)}` : ""}${s.collection ? `, about "${s.collection}"` : ""}): ${s.title}`)
@@ -242,6 +276,7 @@ export function verifiedNewScreenPrompt(
     .map(([p, code]) => `<file path="${p}">\n${code.trim()}\n</file>`)
     .join("\n")
     .slice(0, 18_000)
+  const features = appFeatureRules(ctx.manifest.collections, ctx.brief ?? "")
   const head = `Write the file for a new screen already declared in the manifest. First, the app it belongs to; the screen to write follows.
 
 # Manifest screens
@@ -258,7 +293,7 @@ The app's shared components (import them from "@/components/..."):
 ${componentsText || "(none)"}
 
 ${designDocBlock(ctx.designDoc)}
-${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(ctx.manifest.server)}${serverAiDoc(ctx.manifest.server)}${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${flowsBlock(ctx.flows)}`
+${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(ctx.manifest.server)}${serverAiDoc(ctx.manifest.server)}${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${flowsBlock(ctx.flows)}${features ? `\n${features}\n` : ""}`
   // The data goes here, not in the head: its seed records land mid-build and would change the head.
   const tail = `Data collections (use these exact names and fields):
 ${describeDataModel(ctx.data)}
@@ -271,7 +306,7 @@ ${spec.keyElements.map((e) => `- ${e}`).join("\n") || "- the elements its purpos
 Navigates to: ${spec.navigatesTo.map((id) => `/${id}`).join(", ") || "nothing specific"}
 Motion level: ${ctx.motion} (see MOTION for what that calls for).
 ${ctx.flows?.length ? "Every user-flow step above that happens on this screen must work here.\n" : ""}
-Call write_file for "${path}", plus a new write_file call for each part you split out of a long screen (under components/${screenId}/). If this screen needs live data from a public keyless HTTP API the user named, also write one new hook, hooks/use<Name>.ts, that fetches it (see Data and state), and have the screen import that hook; don't ask the user whether to add it. No patch_manifest call (the manifest already declares this screen), no edit_file or delete_file, and no changes to existing files.
+Call write_file for "${path}", plus a new write_file call for each part you split out of a long screen (under components/${screenId}/). If this screen needs live data from a public keyless HTTP API the user named, also write one new hook, hooks/use<Name>.ts, that fetches it (see Data and state), and have the screen import that hook; don't ask the user whether to add it. No changes to existing files.
 
 Return the change now.`
   return [head, tail]
@@ -291,11 +326,11 @@ Every step on the screen being written must work there: a tapped label is the bu
 `
 }
 
-/** Sent after a failed verification, instead of the previous reply: the model gets the diagnostics and one more try. */
+/** Sent after a failed verification, with the diagnostics. */
 export function repairPrompt(diagnostics: string, attempt: number, max: number) {
   return `The verifier rejected your change (attempt ${attempt} of ${max}). Nothing was applied; the app is unchanged.
 
 ${diagnostics}
 
-Your previous change is kept as a draft and this reply is applied on top of it: send only what fixes these problems. Prefer edit_file with small SEARCH/REPLACE hunks against each file as you last wrote it (it may have gained an import line since); use write_file only when most of a file has to change. Files you don't mention stay as you wrote them, and a patch_manifest call replaces your previous one.`
+Your previous change is kept as a draft and this reply is applied on top of it: send only what fixes these problems. Prefer edit_file with small SEARCH/REPLACE hunks against each file as you last wrote it (it may have gained an import line since); use write_file only when most of a file has to change. Files you don't mention stay as you wrote them, and so does a manifest change unless you make it again.`
 }

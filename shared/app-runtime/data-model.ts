@@ -7,7 +7,7 @@ import pluralize from "pluralize"
 
 import { isImageLibraryCategory } from "@app/shared/image-library/categories"
 
-import { parseAccessSetting, settleRules } from "./access"
+import { answerableRequests, parseAccessSetting, settleRules } from "./access"
 import { asList, asLocation, holdsDate, withZone } from "./field-values"
 import { parseNotifyRules } from "./notify-rule"
 import { parseReminderRule } from "./reminder-rule"
@@ -197,7 +197,7 @@ export function normalizeDataModel(raw: unknown, hash: string): DataModel {
       ...(col.derived && typeof col.derived === "object" && !Array.isArray(col.derived) ? { derived: col.derived as Record<string, DerivedField> } : {}),
     })
   }
-  const repaired = settleRules(repairRelations(collections))
+  const repaired = answerableRequests(settleRules(repairRelations(collections)))
   collections.length = 0
   collections.push(...repaired)
   const settings = m.settings && typeof m.settings === "object" && !Array.isArray(m.settings) ? (m.settings as Record<string, unknown>) : {}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { ACCESS_PRESETS, describeRule, groupField, isOpenAccess, memberLink, parseAccessSetting, partyLink, resolveAccess } from "../access"
+import { ACCESS_PRESETS, answerableRequests, describeRule, groupField, isOpenAccess, memberLink, parseAccessSetting, partyLink, resolveAccess } from "../access"
 import { normalizeDataModel } from "../data-model"
 
 describe("resolveAccess", () => {
@@ -92,6 +92,26 @@ describe("members-only rules", () => {
     expect(groupField(m.collections[2], m.collections)).toBe("group")
     expect(groupField(m.collections[0], m.collections)).toBeUndefined()
     expect(memberLink(MEMBER, "read", "groups", m.collections)).toEqual({ memberships: "memberships", group: "group", field: "id" })
+  })
+})
+
+describe("answerableRequests", () => {
+  const books = { name: "books", fields: [{ name: "title", type: "string" as const }], access: "shared" as const }
+  const status = { name: "status", type: "enum" as const, options: ["pending", "accepted", "declined"] }
+  const requests = { name: "requests", fields: [{ name: "book", type: "relation" as const, to: "books" }, status], access: "shared" as const }
+  const fixed = (all: Parameters<typeof answerableRequests>[0]) => answerableRequests(all).at(-1)!.access
+
+  it("lets the owner of what a request is about answer it", () => {
+    expect(fixed([books, requests])).toEqual({ read: "public", create: "signedIn", update: { party: "book" }, delete: "owner" })
+    expect(fixed([books, { ...requests, access: "private" }])).toEqual({ read: { party: "book" }, create: "signedIn", update: { party: "book" }, delete: "owner" })
+  })
+
+  it("changes nothing when there is nobody to answer, or no telling who", () => {
+    const booking = { ...requests, fields: [requests.fields[0], { ...status, options: ["upcoming", "cancelled"] }] }
+    expect(fixed([books, booking])).toBe("shared")
+    expect(fixed([{ ...books, access: undefined }, requests])).toBe("shared")
+    expect(fixed([books, { ...requests, fields: [...requests.fields, { name: "swap", type: "relation", to: "books" }] }])).toBe("shared")
+    expect(fixed([books, { ...requests, access: undefined }])).toBeUndefined()
   })
 })
 

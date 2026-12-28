@@ -14,6 +14,7 @@ import { ANIMATION_PROPS_REFERENCE, FORMAT_REFERENCE, KIT_PROPS_REFERENCE, MOTIO
 import { animationCatalogDoc } from "@app/shared/animation/catalog"
 import { MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { IMAGE_LIBRARY_CATEGORIES } from "@app/shared/image-library/categories"
+import type { AppManifest } from "@app/shared/manifest/schema"
 import { screenApiItem, screenRecord, singularName } from "@app/shared/manifest/screen-record"
 import { MAX_SCREENS } from "./protocol"
 import { MAX_AI_CHATS, MAX_AI_IMAGES, MAX_AI_TASKS, MAX_APIS } from "@app/shared/manifest/server"
@@ -102,7 +103,8 @@ Whenever you propose a plan or change it in any way, after your prose, call prop
       "within": ["stack screens only, optional: the ids of the tab screens it opens from, each keeping it in its own stack"],
       "group": "stack screens only, optional: e.g. \"auth\" for the way in",
       "top": "stack screens only, optional: the id of the tab screen it sits beside as a top tab",
-      "topLabel": "tab screens with top tabs only: the short label of its own top tab, e.g. \"Upcoming\""
+      "topLabel": "tab screens with top tabs only: the short label of its own top tab, e.g. \"Upcoming\"",
+      "carries": ["later steps of a flow only, optional: what the steps before it chose, e.g. \"service\", \"startsAt\""]
     }
   ],
   "flows": [
@@ -150,6 +152,7 @@ Planning rules:
 - drawer: false keeps the tab screens in a bottom tab bar. Set true only when the app has 6-8 top-level sections, or the person asks for a side menu; the tab screens (2-8) then become the drawer's items, under a header with the menu button and the screen's title.
 - within: a stack screen opened from tabs (a recipe from Browse, a conversation from Inbox) lists every tab it is opened from, so it opens inside the tab it came from with the tab bar still under it, and each tab keeps its own back stack (["browse", "saved"] when both open the recipe). Leave it out for one that should take the whole screen (a checkout, a full-screen player or camera), and in apps without tabs.
 - top: when one section shows 2-5 parallel views of the same kind of thing (Upcoming | Past bookings, Following | For you), the tab screen is the first view and each other view is a stack screen with "top" set to that tab's id (at most 4 per tab); the tab screen gets a short "topLabel" for its own view. A top tab is not opened from anywhere (leave it out of every navigatesTo) and never also has within or group. Leave it out everywhere else.
+- carries: when something is made over several screens (pick a service, then a stylist and time, then confirm), each later step lists what was chosen before it, as short camelCase names (["service"] on the time screen, ["service", "stylist", "startsAt"] on the confirm screen), since it is handed only these. The last step is the one that saves. Leave it out for a screen that shows or edits one existing record, and for a first step.
 - group: the way into the app (welcome, sign-in, sign-up, onboarding steps) gets "group": "auth" (or "onboarding"), keeping it in a stack of its own apart from the app. Leave it out everywhere else.
 - icon: every tab screen gets its own icon that says what the section is (Profile is a person, Budgets a pie chart, a library a book); never the same icon twice, and "home-outline" only for a real home screen.
 - Colors must have good contrast (text on background, white text on primary). Choose a palette that fits the product's mood instead of defaulting to blue.
@@ -321,7 +324,13 @@ ${cols}`
 
 // ---------------------------------------------------------------- React Native code
 
-export const TECH_RULES = `TECH STACK (strict; current as of Expo SDK 58)
+const REMINDER_TECH = `- Reminders (a notification at a time the person picks) come from the platform module "@/notifications" (see REMINDERS), never from expo-notifications directly. Only when the app or the request is about being reminded.`
+
+const PUSH_TECH = `- Push notifications (one person told about what another did) are sent by the app's database from a collection's "notify" rule in the manifest, never from code. So is everything on a clock (expiring, closing, overdue, "starting soon" pushes): a collection's "schedule" rule, never a timer in a screen.`
+
+const PAYMENT_TECH = `- Payments: a collection with a "payment" rule is paid for from a screen with usePay() from "@/lib/payments": \`const { pay, paying } = usePay()\`, then \`const paid = await pay("<collection>", record.id)\` on the record the person created (create it first, then pay for it). It opens the payment page and resolves true once the payment is confirmed; the record's paid field is then set and the lists reload. Show the amount from the same data the server prices it from, show "Paid" from the paid field, and never write the paid field or charge an amount yourself. The button says "Paying…" while \`paying\`.`
+
+const techRules = (features: string[]) => `TECH STACK (strict; current as of Expo SDK 58)
 - Expo SDK 58, React Native 0.88 (New Architecture), React 19.3, TypeScript 6 (strict), Expo Router 58 (file-based routing). React Compiler is ON.
 - Function components and hooks only. Follow the Rules of React so the React Compiler can optimize: render is pure, never mutate props, state or objects created in an earlier render, never read or write ref.current during render. Don't add useMemo/useCallback/React.memo for performance; the compiler handles it. Keep hooks at the top level of components.
 - Allowed imports ONLY: React Native core components and APIs, these packages: ${ALLOWED_PACKAGES.join(", ")}, the platform modules "@/theme", "@/motion", "@/animation" and "@/notifications", and project files via "@/..." paths. Nothing else (no react-native-svg, no @react-navigation/*). Packages the person asked for are installed by the server and listed in the prompt as "installed in this app": import only those, never another npm package.
@@ -345,18 +354,21 @@ MODERN API CHOICES (use these, avoid the legacy ones)
 APP RULES
 - Colors ONLY from the theme (useTheme / createStyles). Never write hex/rgb colors except "#fff"/"#000" and rgba(0,0,0,a) / rgba(255,255,255,a) for shadows, scrims and tiny details. Never call StyleSheet.create with colors at module level: use createStyles so theme switching works live.
 - createStyles((t) => ({ ... })) must end with "as const" on the returned object: createStyles((t) => ({ title: { fontWeight: "600" } }) as const). Without it, TypeScript widens values like fontWeight, textAlign or flexDirection to plain string, and the strict type check rejects them against React Native's narrower style types (fontWeight only accepts "normal" | "bold" | "100".."900", not string).
-- Navigation: router.push("/screen-id"), router.push({ pathname: "/screen-id", params: { id } }), router.back(), router.replace(...) from "expo-router"; read params with useLocalSearchParams<{ id?: string }>(). Every screen id is a URL: "/" + id. Groups like (tabs) never appear in URLs.
-- State: the app's own data lives in state (no backend is connected yet). The one network exception is a public, keyless HTTP API the user named (weather, currency...): call it with fetch from an app-owned hook (hooks/use<Name>.ts), never from a screen or component, using only the URL and fields the user gave (never invent endpoints), and return { data, isLoading, error } so the screen shows a loading and an error state. An API that needs a key is called only through "@/lib/server" (see APIS WITH A KEY), never with fetch, and a key never goes in the code.
-  - A piece of data several screens read or write (a collection's records, a cart, settings), or that would otherwise mean passing props down more than ~2 levels: it goes behind an app-owned hook, hooks/use<Name>.ts, and screens and components import only that hook ("@/hooks/use<Name>"), never a store, "@/data/seed.json", "@/lib/api", axios or React Query. The app's collections already have their hooks (the request lists them): use them as they are, and add an action to a hook when a feature needs one. For shared data with no hook yet, write one in the same shape. Before a backend is connected the hook wraps a Zustand store under "stores/<name>.ts" (e.g. stores/useTasksStore.ts), persisted with zustand/middleware's persist + createJSONStorage(() => AsyncStorage) so it survives a reload, seeded from "@/data/seed.json", whose shape is { collections: { <collection name>: record[] }, settings, user }: read \`seed.collections.habits\`, never \`seed.habits\`. Type records from "@/data/types".
+- Navigation: router.back() and router.replace(...) come from "expo-router". Every screen id is a URL: "/" + id. Groups like (tabs) never appear in URLs.
+- State: the app's own data is read and written only through its hooks, which work the same whether or not a backend is connected. The one network exception is a public, keyless HTTP API the user named (weather, currency...): call it with fetch from an app-owned hook (hooks/use<Name>.ts), never from a screen or component, using only the URL and fields the user gave (never invent endpoints), and return { data, isLoading, error } so the screen shows a loading and an error state. An API that needs a key is called only through "@/lib/server" (see APIS WITH A KEY), never with fetch, and a key never goes in the code.
+  - A piece of data several screens read or write (a collection's records, a cart, settings), or that would otherwise mean passing props down more than ~2 levels: it goes behind an app-owned hook, hooks/use<Name>.ts, and screens and components import only that hook ("@/hooks/use<Name>"), never a store, "@/data/seed.json", "@/lib/api", axios or React Query. The app's collections already have their hooks (the request lists them): use them as they are, and add an action to a hook when a feature needs one. For shared data with no hook yet, write one in the same shape. In an app with no backend connected, the hook you write wraps a Zustand store under "stores/<name>.ts" (e.g. stores/useTasksStore.ts), persisted with zustand/middleware's persist + createJSONStorage(() => AsyncStorage) so it survives a reload, seeded from "@/data/seed.json", whose shape is { collections: { <collection name>: record[] }, settings, user }: read \`seed.collections.habits\`, never \`seed.habits\`. Type records from "@/data/types".
   - Anything scoped to one screen (or cheaply passed one or two levels via props): plain useState in that screen, not a store.
   - Never build your own pub/sub, context-based store, or manual AsyncStorage read/write loop: Zustand's persist already does that.
 - Native features through Expo modules, but only the ones a screen's purpose actually calls for — each import pulls a real native capability and permission into the app, so reach for expo-image-picker, expo-location, expo-local-authentication, expo-clipboard, expo-sharing, expo-camera (live camera view, scanning), expo-video (video playback) or react-native-maps (a map with markers) only when a key element genuinely needs photo/file picking, location, biometric lock, copy-to-clipboard, the OS share sheet, a live camera, video or a map, never speculatively "in case it's useful." When the person asks for a map, or a screen that shows places, build it with MapView and Marker from react-native-maps (real latitude and longitude): never draw a map by hand out of Views, images or positioned dots. expo-haptics is the one exception, light enough to use freely (light impact on key taps, selection on toggles and pickers, success notification after saving). Share from react-native and Alert.alert for confirmations (destructive ones with style "destructive") don't need an import decision either.
-- Reminders (a notification at a time the person picks) come from the platform module "@/notifications" (see REMINDERS), never from expo-notifications directly. Only when the app or the request is about being reminded.
-- Push notifications (one person told about what another did) are sent by the app's database from a collection's "notify" rule in the manifest, never from code. So is everything on a clock (expiring, closing, overdue, "starting soon" pushes): a collection's "schedule" rule, never a timer in a screen.
-- Payments: a collection with a "payment" rule is paid for from a screen with usePay() from "@/lib/payments": \`const { pay, paying } = usePay()\`, then \`const paid = await pay("<collection>", record.id)\` on the record the person created (create it first, then pay for it). It opens the payment page and resolves true once the payment is confirmed; the record's paid field is then set and the lists reload. Show the amount from the same data the server prices it from, show "Paid" from the paid field, and never write the paid field or charge an amount yourself. The button says "Paying…" while \`paying\`.
+${features.join("\n")}
 
 PLATFORM MODULES
 ${PLATFORM_API_DOCS}`
+
+/** Everything an app may need, for the shell and for edits, where any request can bring a feature in. */
+export const TECH_RULES = techRules([REMINDER_TECH, PUSH_TECH, PAYMENT_TECH])
+/** For a new screen: a feature's rules come with the request, and only when the app has it (appFeatureRules). */
+export const SCREEN_TECH_RULES = techRules([])
 
 export const CRAFT_RULES = `CRAFT (it must feel like a top App Store app in 2026, down to the last pixel, and the same on every screen. The app's look and feel comes from its design system, given with each request; these rules keep it correct and native)
 - Screen anatomy: every screen is the same four regions, built with the kit's Screen or ListScreen. Top (the header prop): back button, title, search field, filter chips; fixed, never scrolls. Body: the one scroll container, filling the height between the top and the bottom; a list of records (anything from a data hook, messages, results) is always a ListScreen, a short fixed layout is a Screen. Bottom (the footer prop): the primary button, StickyCTA or message composer; fixed, rises with the keyboard. Floating: the fab and dock props, laid over the body, which pads itself so the last row stays reachable. A fab covers the right end of the rows under it, so use one only when rows have no control of their own there; when each row carries a check, toggle or button on the right, the add action is an IconButton in the header instead. Where each element sits comes from the screen spec and the app's layout; when the spec says something stays put or scrolls, do exactly that. Never position anything at the bottom yourself, never add your own KeyboardAvoidingView or safe-area padding: the kit does it.
@@ -417,6 +429,22 @@ ${NOTIFICATIONS_PROPS_REFERENCE}
 - Call cancelAllReminders() when the person deletes their account.
 - These are not push notifications. Those (telling one person about what another did) come only from a collection's "notify" rule: the app registers the phone, asks for permission after the person's first save and opens the screen a tap names, so no screen sends, registers or asks for anything for them. A "Notifications" switch in settings can't turn them off yet: don't add one for push.`
 
+/**
+ * The rules of the optional features this app really has: from its data model, or because its plan talks about them.
+ * Sent to every new screen whatever the app was, they were a quarter of what it had to read.
+ */
+export function appFeatureRules(collections: AppManifest["collections"], brief: string): string {
+  const all = Object.values(collections)
+  const push = all.some((c) => c.notify?.length || c.schedule?.length)
+  const reminders = push || all.some((c) => c.reminder) || /\b(remind|notif|alarm|timer|countdown)/i.test(brief)
+  return [
+    ...(reminders ? [REMINDER_TECH, NOTIFICATION_RULES] : []),
+    ...(push ? [PUSH_TECH] : []),
+    ...(all.some((c) => c.payment) ? [PAYMENT_TECH] : []),
+    ...(/\b(animat|lottie|weather|forecast|confetti|celebrat|breath|meditat)/i.test(brief) ? [ANIMATION_RULES] : []),
+  ].join("\n\n")
+}
+
 export const FORMAT_RULES = `FORMATTING (dates, money and names, from "@/format", platform-owned: import it, never rewrite)
 Its API, verbatim:
 ${FORMAT_REFERENCE}
@@ -442,7 +470,7 @@ THE MOTION KIT ("@/motion", platform-owned: import it, never write it). Its prop
 ${MOTION_PROPS_REFERENCE}
 
 OUTPUT
-Call write_file once per file, no prose. What to write:
+Call write_file once per file, no prose. A component that opens a screen itself uses router.push("/screen-id") or router.push({ pathname: "/screen-id", params: { id } }) from "expo-router". What to write:
 components/*.tsx: only components that earn their place — something at least two screens will reuse, or a bespoke primitive "@/kit" (above) has no equivalent for (e.g. a branded TopBar, a domain-specific card). A screen that's well served by Screen, Button, Card, ListItem, TextField, Toggle, EmptyState, Stat, Badge and the rest of "@/kit" needs no new component at all. A persistent bar several tab screens show (a mini player) is one of these shared components, written to be passed to Screen's dock prop. For a small, simple app this can be 0-3 files; for a larger one with real shared patterns (a custom TopBar, a grouped-list row style, a domain card), up to around 6-8. Each file has named exports, typed props, and styles from createStyles. Keep each file focused and compact. Build tappable components on PressableScale and moving ones on the "@/motion" primitives (a SegmentedControl can wrap SegmentedTabs) so every screen inherits the motion.
 Don't write screens, layouts (app/**/_layout.tsx), app/index.tsx, theme or backend files: they exist already or are generated.`
 
@@ -479,6 +507,9 @@ export function routeContracts(plan: AppPlan, data: DataModel): string {
     .map((s) => {
       const href = screenHref(s)
       if (s.presentation === "tab") return `- ${href}: no params (a tab).`
+      if (s.carries) {
+        return `- ${href}: params { ${s.carries.map((name) => `${name}?: string`).join("; ")} }, what the steps before it chose (for a record, its id). Whatever opens it passes all of them: router.push({ pathname: "${href}", params: { ${s.carries.join(", ")} } }). It shows those choices, never the first record instead, and hands them on to the next step. Only the last step creates the record.`
+      }
       const record = targets.has(s.id) || s.presentation === "modal" ? screenRecord(s, data.collections) : undefined
       if (record?.lists) {
         const one = singularName(record.collection)

@@ -24,6 +24,12 @@ describe("routeContracts", () => {
     expect(line(contracts, "/comments")).toMatch(/the id of a record in "posts"; it shows the "comments" records whose "post" is that post/)
   })
 
+  it("hands a later step what the steps before it chose, not a record's id", () => {
+    const contracts = routeContracts(plan([feed, screen("post-detail", "Choose a post time", { carries: ["post", "startsAt"] })]), data)
+    expect(line(contracts, "/post-detail")).toContain("params { post?: string; startsAt?: string }")
+    expect(line(contracts, "/post-detail")).not.toContain("id?:")
+  })
+
   it("keeps a detail screen about one record on that record's id", () => {
     const contracts = routeContracts(plan([feed, screen("post-detail", "Post"), screen("comment-detail", "Comment")]), data)
     expect(line(contracts, "/post-detail")).toMatch(/the id of a record in "posts"; it shows that record/)

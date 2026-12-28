@@ -17,8 +17,8 @@ export type HookShape = {
   patch: string
   /** Relation fields whose parent record is embedded under `<field>_`. */
   expand: string[]
-  /** Set for a junction such as likes: the hook gets `toggle(<id>)` on this field. */
-  toggle: string | null
+  /** Set for a junction such as likes: the hook gets `toggle(<id>)` on `field`, taking `param`; `entry` is the two as an object literal's property. */
+  toggle: { field: string; param: string; entry: string } | null
   /** Query keys to refetch after a write: this collection and those that show it. */
   refetch: string[]
   /** What to say after a write (a junction's toggling says nothing). Null writes the hook as it was before apps said anything, to recognise one. */

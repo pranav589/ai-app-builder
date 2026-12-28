@@ -65,6 +65,22 @@ export default function Home() {
     expect(r.ok).toBe(true)
   }, 15000)
 
+  // A hook the platform wrote with `toggle: (class: string)` was left out of the app, so the AI was told
+  // "Cannot find @/hooks/useBookings" about a file that was there, and rewrote it.
+  it("names the real problem when a file the change didn't touch doesn't compile", async () => {
+    const ws = baseWorkspace(`import { Text } from "react-native"
+import { useBookings } from "@/hooks/useBookings"
+export default function Home() {
+  return <Text>{useBookings().length}</Text>
+}
+`)
+    ws.files["hooks/useBookings.ts"] = "export function useBookings() {\n  return { toggle: (class: string) => class }\n}\n"
+    const r = await renderGate(ws, ["app/home.tsx"])
+    expect(r.ok).toBe(false)
+    expect(r.diagnostics[0].message).toContain("hooks/useBookings.ts is broken")
+    expect(r.diagnostics.map((d) => d.message).join()).not.toContain("Cannot find")
+  }, 15000)
+
   // Regression: react-native-web's Animated referenced a bare `global`, which
   // esbuild's platform:"browser" bundle (scripts/build-preview.mjs) doesn't
   // define -- any screen using Animated.timing threw "global is not defined"

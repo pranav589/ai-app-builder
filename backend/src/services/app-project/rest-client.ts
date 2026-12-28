@@ -11,14 +11,16 @@ import { REST_GUIDE } from "./rest-guide"
 function collectionHook({ collection: c, hook, one, type, input, patch, expand, toggle, refetch, messages, returnsCreated }: HookShape): string {
   const { success, failure } = hookMessages(messages)
   const n = { hook, one, type, input, patch }
+  // A "pages" collection's own records are `Page`.
+  const page = type === "Page" ? "ResultPage" : "Page"
   const route = `/collections/${c.name}`
   const body = `limit: 30${expand.length ? `, expand: ${JSON.stringify(expand)}` : ""}`
   return `import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query"
 import { api } from "@/lib/api"
 import type { ${n.type}, ${n.input}, ${n.patch} } from "@/data/types"
 ${messages ? `import { toast } from "@/toast"\n` : ""}
-type Page = { items: ${n.type}[]; nextCursor?: string }
-type Pages = InfiniteData<Page>
+type ${page} = { items: ${n.type}[]; nextCursor?: string }
+type Pages = InfiniteData<${page}>
 
 const KEY = [${JSON.stringify(c.name)}] as const
 // JSON drops undefined, so a field set to undefined to clear it would reach the server as no change at all.
@@ -35,7 +37,7 @@ export function ${n.hook}() {
   const list = useInfiniteQuery({
     queryKey: KEY,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => api.post<Page>("${route}/query", { ${body}, cursor: pageParam }).then((r) => r.data),
+    queryFn: ({ pageParam }) => api.post<${page}>("${route}/query", { ${body}, cursor: pageParam }).then((r) => r.data),
     getNextPageParam: (last) => last.nextCursor,
   })
 
@@ -68,10 +70,10 @@ ${rollback(messages, "_id")}
     toggle
       ? `
   const toggle = useMutation({
-    mutationFn: async (${toggle}: string) => {
-      const mine = await api.post<Page>("${route}/query", { where: { ${toggle}, ownerId: "$me" }, limit: 1 })
+    mutationFn: async (${toggle.param}: string) => {
+      const mine = await api.post<${page}>("${route}/query", { where: { ${toggle.entry}, ownerId: "$me" }, limit: 1 })
       if (mine.data.items[0]) await api.delete(\`${route}/\${mine.data.items[0].id}\`)
-      else await api.post("${route}", { ${toggle} })
+      else await api.post("${route}", { ${toggle.entry} })
     },${failure}
     onSettled: refetch,
   })`
@@ -89,7 +91,7 @@ ${rollback(messages, "_id")}
     refresh: () => void list.refetch(),
     create: (values: ${n.input}) => ${returnsCreated ? `create.mutateAsync(values).catch(() => undefined)` : "create.mutate(values)"},
     update: (id: string, patch: ${n.patch}) => update.mutate({ id, patch }),
-    remove: (id: string) => remove.mutate(id),${toggle ? `\n    toggle: (${toggle}: string) => toggle.mutate(${toggle}),` : ""}
+    remove: (id: string) => remove.mutate(id),${toggle ? `\n    toggle: (${toggle.param}: string) => toggle.mutate(${toggle.param}),` : ""}
   }
 }
 
@@ -97,7 +99,7 @@ export function ${n.one}(id: string | undefined) {
   const q = useQuery({
     queryKey: [...KEY, "one", id],
     enabled: !!id,
-    queryFn: () => api.post<Page>("${route}/query", { where: { id }, limit: 1${expand.length ? `, expand: ${JSON.stringify(expand)}` : ""} }).then((r) => r.data.items[0]),
+    queryFn: () => api.post<${page}>("${route}/query", { where: { id }, limit: 1${expand.length ? `, expand: ${JSON.stringify(expand)}` : ""} }).then((r) => r.data.items[0]),
   })
   return { item: q.data, isLoading: q.isLoading, error: q.error }
 }

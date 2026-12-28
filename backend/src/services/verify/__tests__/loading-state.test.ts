@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { policyGate } from "@/lib/verify/gates/policy"
-import { missingLoadingState } from "@/lib/verify/gates/loading-state"
+import { missingLoadingState, withListLoading } from "@/lib/verify/gates/loading-state"
 import type { Workspace } from "@app/shared/verify/types"
 
 const hook = `import { useTaskStore } from "@/stores/useTaskStore"
@@ -44,7 +44,33 @@ describe("missingLoadingState", () => {
   })
 })
 
+describe("withListLoading", () => {
+  const list = (names: string, props = "") => `const ${names} = useTask()\n  return <ListScreen${props} data={items} keyExtractor={(t) => t.id} renderItem={row} />`
+
+  it("hands the one hook's isLoading to the one list, which passes the gate", () => {
+    const fixed = withListLoading(list("{ items, remove }"))
+    expect(fixed).toContain("const { items, remove, isLoading } = useTask()")
+    expect(fixed).toContain("<ListScreen loading={isLoading} data={items}")
+    expect(missingLoadingState(fixed)).toEqual([])
+  })
+
+  it("leaves alone what has more than one right answer", () => {
+    for (const code of [
+      list("{ items, isLoading }"),
+      list("{ items }", " loading={busy}"),
+      `const { items: people } = usePeople()\n${list("{ items }")}`,
+      `const { items } = useTask()\n  return <Screen>{items.length}</Screen>`,
+    ])
+      expect(withListLoading(code)).toBe(code)
+  })
+})
+
 describe("missing_loading_state gate", () => {
+  it("only warns about a second hook when the file already shows a loading state", () => {
+    const d = diags(ws(screen("const { items, isLoading } = useTask(); const { items: people } = usePeople()")))
+    expect(d.map((x) => x.severity)).toEqual(["warning"])
+  })
+
   it("rejects a new screen that reads items without isLoading, with a fixable message", () => {
     const d = diags(ws(screen("const { items } = useTask()")))
     expect(d).toHaveLength(1)

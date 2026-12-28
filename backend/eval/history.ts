@@ -3,7 +3,7 @@
 
 import type { AppScore } from "./score-app"
 
-export type Row = { id: string; score: AppScore; stats: { ms: number; attempts: number; firstPassScreens: number } }
+export type Row = { id: string; score: AppScore; stats: { ms: number; attempts: number; firstPassScreens: number; costInr?: number } }
 
 export type AppResult = "pass" | "fail" | "inconclusive"
 
@@ -12,15 +12,17 @@ export type RunSummary = {
   /** Short commit the run was made on; `dirty` when the working tree had changes, which the commit alone doesn't capture. */
   commit: string
   dirty: boolean
-  apps: { id: string; result: AppResult; screensReady: number; screensPlanned: number; firstPassScreens: number; ms: number; flowsPassed?: number; flowsTotal?: number }[]
+  /** What the run was trying (--label). */
+  label?: string
+  apps: { id: string; result: AppResult; screensReady: number; screensPlanned: number; firstPassScreens: number; ms: number; flowsPassed?: number; flowsTotal?: number; featuresPassed?: number; featuresTotal?: number; costInr?: number }[]
 }
 
 export const resultOf = (s: AppScore): AppResult => (s.misses.length ? "fail" : s.gatewayLost.length ? "inconclusive" : "pass")
 
-export function summarize(rows: Row[], meta: { at: string; commit: string; dirty: boolean }): RunSummary {
+export function summarize(rows: Row[], meta: { at: string; commit: string; dirty: boolean; label?: string }): RunSummary {
   return {
     ...meta,
-    apps: rows.map((r) => ({ id: r.id, result: resultOf(r.score), screensReady: r.score.screensReady, screensPlanned: r.score.screensPlanned, firstPassScreens: r.stats.firstPassScreens, ms: r.stats.ms, ...(r.score.flows ? { flowsPassed: r.score.flows.passed, flowsTotal: r.score.flows.total } : {}) })),
+    apps: rows.map((r) => ({ id: r.id, result: resultOf(r.score), screensReady: r.score.screensReady, screensPlanned: r.score.screensPlanned, firstPassScreens: r.stats.firstPassScreens, ms: r.stats.ms, ...(r.score.flows ? { flowsPassed: r.score.flows.passed, flowsTotal: r.score.flows.total } : {}), ...(r.score.features ? { featuresPassed: r.score.features.passed, featuresTotal: r.score.features.total } : {}), ...(r.stats.costInr === undefined ? {} : { costInr: Number(r.stats.costInr.toFixed(2)) }) })),
   }
 }
 
@@ -37,7 +39,9 @@ export function formatHistory(runs: RunSummary[]): string {
     const bad = r.apps.filter((a) => a.result === "fail").map((a) => a.id)
     const flowsTotal = r.apps.reduce((s, a) => s + (a.flowsTotal ?? 0), 0)
     const flows = flowsTotal ? `  flows ${pct(r.apps.reduce((s, a) => s + (a.flowsPassed ?? 0), 0), flowsTotal)}` : ""
-    return `${r.at.slice(0, 16).replace("T", " ")}  ${(r.commit + (r.dirty ? "*" : "")).padEnd(9)} apps ${passed}/${decided.length}  built ${pct(built, planned)}  first-pass ${pct(first, planned)}${flows}${bad.length ? `  failing: ${bad.join(", ")}` : ""}`
+    const tried = r.apps.filter((a) => a.featuresTotal)
+    const features = tried.length ? `  all features work ${tried.filter((a) => a.featuresPassed === a.featuresTotal).length}/${tried.length}` : ""
+    return `${r.at.slice(0, 16).replace("T", " ")}  ${(r.commit + (r.dirty ? "*" : "")).padEnd(9)} apps ${passed}/${decided.length}  built ${pct(built, planned)}  first-pass ${pct(first, planned)}${flows}${features}${r.label ? `  [${r.label}]` : ""}${bad.length ? `  failing: ${bad.join(", ")}` : ""}`
   })
   return lines.join("\n") || "No runs recorded yet."
 }

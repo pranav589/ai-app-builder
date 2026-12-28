@@ -118,7 +118,7 @@ function patchForAddedScreens(manifest: AppManifest, referencePlan: AppPlan, add
   // The collections the screens are written against: the new data model when a rebuild made one.
   const collections = data?.collections ?? Object.entries(manifest.collections).map(([name, c]) => ({ name, label: c.label, fields: Object.entries(c.fields).map(([f, d]) => ({ name: f, ...d })) }))
   for (const s of added) {
-    const takesId = s.presentation !== "tab" && (s.presentation === "modal" || referencePlan.screens.some((o) => o.navigatesTo.includes(s.id)))
+    const takesId = !s.carries && s.presentation !== "tab" && (s.presentation === "modal" || referencePlan.screens.some((o) => o.navigatesTo.includes(s.id)))
     // The same record routeContracts tells the screens about, so later edits read what the screens were written for.
     // Only a screen about a record takes its id: the rest are told "no params", and an id they were never written to
     // read made every go() to them (sign-in, checkout, history) fail the type check.
@@ -199,7 +199,7 @@ function withPlanServer(manifest: AppManifest, plan: AppPlan, connected: boolean
   return JSON.stringify(server) === JSON.stringify(current) ? manifest : { ...manifest, server }
 }
 
-/** Where screens sit and whether the tabs are a drawer are the plan's to decide (edits are told to leave them), so every rebuild takes them from it. */
+/** Where screens sit, what a step is handed and whether the tabs are a drawer are the plan's to decide (edits are told to leave them), so every rebuild takes them from it. */
 function withPlanPlacement(manifest: AppManifest, plan: AppPlan): AppManifest {
   const planned = new Map(plan.screens.map((s) => [s.id, s]))
   const screens = Object.fromEntries(
@@ -207,7 +207,8 @@ function withPlanPlacement(manifest: AppManifest, plan: AppPlan): AppManifest {
       const { within: _within, group: _group, top: _top, topLabel: _topLabel, ...rest } = screen
       const p = planned.get(id)
       const placement = { within: p?.within, group: p?.group, top: p?.top, topLabel: p?.topLabel }
-      return [id, { ...rest, ...Object.fromEntries(Object.entries(placement).filter(([, v]) => v !== undefined)) }]
+      const params = p?.carries && { ...rest.params, ...Object.fromEntries(p.carries.map((name) => [name, "string" as const])) }
+      return [id, { ...rest, ...(params ? { params } : {}), ...Object.fromEntries(Object.entries(placement).filter(([, v]) => v !== undefined)) }]
     })
   )
   const { drawer: _drawer, ...navigation } = manifest.navigation

@@ -3,6 +3,8 @@
 // manifest patch and recompile applyChangeSet now does.
 
 import { BACKEND_CALLS_PATH, backendFeatures } from "@app/shared/app-backend/providers"
+import { isUiFile } from "./gates/data-boundary"
+import { withListLoading } from "./gates/loading-state"
 import { autoImport, fixLibImports, fixSeedAccess, projectExports } from "@app/shared/app-project/project"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
@@ -187,9 +189,10 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
     if (!isAppOwned(path)) continue
     const code = files[path]
     if (code === undefined) continue // deleted
-    const fixed = autoImport(fixSeedAccess(fixLibImports(path, code, files), files), exports)
+    const imported = autoImport(fixSeedAccess(fixLibImports(path, code, files), files), exports)
+    const fixed = isUiFile(path) ? withListLoading(imported) : imported
     if (fixed !== code) {
-      console.info(`[verify] autoImport fixed imports in ${path}`)
+      console.info(`[verify] fixed imports or loading state in ${path}`)
       files[path] = fixed
     }
   }

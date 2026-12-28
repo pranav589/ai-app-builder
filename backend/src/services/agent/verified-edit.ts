@@ -43,7 +43,7 @@ export async function runVerifiedEdit(
   run: LiveRun,
   projectId: string,
   edit: EditRequest,
-  opts: { escalate?: boolean; lookReview?: boolean; flowCheck?: boolean; chat?: RecentChat; loaded?: { project: Awaited<ReturnType<typeof loadProject>>; plan: Awaited<ReturnType<typeof latestPlan>> } } = {}
+  opts: { escalate?: boolean; strong?: boolean; lookReview?: boolean; flowCheck?: boolean; chat?: RecentChat; loaded?: { project: Awaited<ReturnType<typeof loadProject>>; plan: Awaited<ReturnType<typeof latestPlan>> } } = {}
 ): Promise<{ needsPlan: boolean }> {
   const t0 = Date.now()
   // The router already read these in this run; nothing writes them in between.
@@ -107,6 +107,7 @@ export async function runVerifiedEdit(
   const tChange = Date.now()
   const attempt = (w: typeof ws, p: string) =>
     runChange(w, p, coderAdapter, {
+      strong: opts.strong,
       debugFail: verifyDebugFail(),
       projectKey: projectId,
       onState: (state) => {

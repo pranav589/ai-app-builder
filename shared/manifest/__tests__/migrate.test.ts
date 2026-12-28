@@ -295,6 +295,14 @@ describe("version 2", () => {
     expect(screenFile(flat, "habit-detail")).toBe("app/habit-detail.tsx")
   })
 
+  it("gives a later step the params the plan says it is handed, typed for go() and useParams", () => {
+    const carrying: AppPlan = { ...plan, screens: [...plan.screens, { ...plan.screens[0], id: "confirm-habit", name: "Confirm habit", presentation: "modal", navigatesTo: [], carries: ["habit", "startsAt"] }] }
+    const manifest = syncManifest(doc, carrying)
+    expect(manifest.screens["confirm-habit"].params).toEqual({ habit: "string", startsAt: "string" })
+    expect(validateManifest(manifest).diagnostics).toEqual([])
+    expect(compileManifest(manifest)["lib/nav.ts"]).toContain('"confirm-habit": { "habit": string; "startsAt": string }')
+  })
+
   it("takes top tabs and the main destination's top label from the plan", () => {
     const toppedPlan: AppPlan = { ...plan, screens: plan.screens.map((s) => (s.id === "habit-detail" ? { ...s, top: "home" } : s.id === "home" ? { ...s, topLabel: "Today" } : s)) }
     const topped = syncManifest(doc, toppedPlan)

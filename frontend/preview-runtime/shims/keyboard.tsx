@@ -120,7 +120,7 @@ export function SimulatedKeyboard() {
   const erase = <Key label="⌫" wide={layout === "number" ? undefined : 42} dark={dark} onPress={() => press("delete")} />
   const show = (next: Layout) => () => state.set({ ...state.get(), layout: next })
   return (
-    <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, height: HEIGHT, background: bg, transform: visible ? "none" : "translateY(100%)", transition: "transform 0.25s cubic-bezier(0.32, 0.72, 0, 1)", zIndex: 1000, pointerEvents: visible ? "auto" : "none", display: "flex", flexDirection: "column", padding: `0 ${IOS ? 3 : 4}px`, boxSizing: "border-box" }}>
+    <div data-testid="pv-keyboard" style={{ position: "fixed", left: 0, right: 0, bottom: 0, height: HEIGHT, background: bg, transform: visible ? "none" : "translateY(100%)", transition: "transform 0.25s cubic-bezier(0.32, 0.72, 0, 1)", zIndex: 1000, pointerEvents: visible ? "auto" : "none", display: "flex", flexDirection: "column", padding: `0 ${IOS ? 3 : 4}px`, boxSizing: "border-box" }}>
       <div style={{ height: BAR, display: "flex", alignItems: "center", justifyContent: "center", color: dark ? "#bbb" : "#666", fontSize: 15, fontFamily: IOS ? '-apple-system, "PV Inter", sans-serif' : '"PV Roboto", sans-serif' }}>Suggestions</div>
       <div style={{ display: "flex", flexDirection: "column", gap: IOS ? 12 : gap }}>
         {layout === "number" ? (

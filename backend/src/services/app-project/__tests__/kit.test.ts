@@ -46,7 +46,7 @@ describe("KIT_SOURCE", () => {
   })
 
   it("drops the bottom clearance while the keyboard is up, as the keyboard covers the home indicator or navigation bar", () => {
-    expect(KIT_SOURCE).toMatch(/<KeyboardLift floor=\{keyboardFloor\} navInset=\{navInset\} onOpen=\{setKeyboardOpen\}>/)
+    expect(KIT_SOURCE).toMatch(/<KeyboardLift floor=\{below\} navInset=\{navInset\} onOpen=\{setKeyboardOpen\}>/)
   })
 
   it("lifts a screen with the keyboard events, never useAnimatedKeyboard, measuring the clearance on a view the keyboard never resizes", () => {

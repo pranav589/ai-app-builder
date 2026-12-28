@@ -5,12 +5,13 @@ const { runAgent } = vi.hoisted(() => ({ runAgent: vi.fn() }))
 vi.mock("@openai/agents", async (importActual) => ({ ...(await importActual<typeof import("@openai/agents")>()), run: runAgent }))
 vi.mock("@/lib/agent/config", () => ({
   getCoderModel: () => "test-model",
+  getStrongModel: () => "strong-model",
   reasoningEffort: () => "low",
   reasoningProviderData: () => ({}),
   toolCallingMode: () => "off",
 }))
 
-const { coderAdapter } = await import("@/lib/verify/coder")
+const { coderAdapter, screenCoderAdapter } = await import("@/lib/verify/coder")
 const { compactNudge } = await import("@/lib/verify/retry")
 
 const ok = { finalOutput: "done", rawResponses: [] }
@@ -29,6 +30,27 @@ beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => {})
 })
 afterEach(() => vi.useRealTimers())
+
+describe("which model and prompt a call gets", () => {
+  const used = async (call: Promise<unknown>) => {
+    await call
+    return runAgent.mock.calls.at(-1)![0] as { model: string; instructions: string }
+  }
+  const turns = [{ role: "user" as const, content: "x" }]
+
+  it("moves to the stronger model only when asked", async () => {
+    runAgent.mockResolvedValue(ok)
+    expect((await used(coderAdapter(turns))).model).toBe("test-model")
+    expect((await used(coderAdapter(turns, undefined, { strong: true }))).model).toBe("strong-model")
+    expect((await used(coderAdapter(turns, undefined, { strong: false }))).model).toBe("test-model")
+  })
+
+  it("gives a new screen its own prompt", async () => {
+    runAgent.mockResolvedValue(ok)
+    expect((await used(screenCoderAdapter(turns))).instructions).toContain("writing one new screen")
+    expect((await used(coderAdapter(turns))).instructions).toContain("# Changing the data")
+  })
+})
 
 describe("coderAdapter cutoff handling", () => {
   it("answers a 30s cutoff with a smaller rewrite right away, not the same request after a wait", async () => {

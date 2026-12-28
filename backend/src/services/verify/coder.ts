@@ -1,28 +1,33 @@
 import { Agent, assistant, run as runAgent, user } from "@openai/agents"
 
-import { getCoderModel, reasoningEffort, reasoningProviderData, toolCallingMode, type ToolCallingMode } from "@/lib/agent/config"
-import { VERIFIED_CODER_INSTRUCTIONS } from "./prompts"
+import { getCoderModel, getStrongModel, reasoningEffort, reasoningProviderData, toolCallingMode, type ToolCallingMode } from "@/lib/agent/config"
+import { SCREEN_CODER_INSTRUCTIONS, VERIFIED_CODER_INSTRUCTIONS } from "./prompts"
 import type { ModelAdapter, Turn } from "./run"
 import { logTiming } from "../timing"
 import { rawUsageOf, recordModelCall } from "../usage/record"
 import { compactNudge, looksLikeCutoff, retryDelayMs } from "./retry"
-import { CODER_TOOLS, stopAfterToolCalls, type ToolCallLog } from "./tools"
+import { CODER_TOOLS, SCREEN_TOOLS, stopAfterToolCalls, type ToolCallLog } from "./tools"
 
-const agentsByMode = new Map<ToolCallingMode, Agent>()
+/** "screen" writes a new screen of an approved plan (and repairs that draft); "edit" is every change to an app that exists. */
+type CoderJob = "screen" | "edit"
+
+const agents = new Map<string, Agent>()
 
 /** AI_TOOL_CALLING=off (config.ts's toolCallingMode) is a manual kill switch: no tools attached at all. */
-function agent() {
-  const mode = toolCallingMode()
-  let coder = agentsByMode.get(mode)
+function agent(job: CoderJob, wantStrong = false) {
+  const mode: ToolCallingMode = toolCallingMode()
+  const strong = wantStrong ? getStrongModel() : null
+  const key = `${job} ${mode}${strong ? " strong" : ""}`
+  let coder = agents.get(key)
   if (!coder) {
     coder = new Agent({
       name: "Verified coder",
-      instructions: VERIFIED_CODER_INSTRUCTIONS,
-      model: getCoderModel(),
-      modelSettings: { maxTokens: 12_000, reasoning: { effort: reasoningEffort() }, providerData: reasoningProviderData() },
-      ...(mode === "off" ? {} : { tools: CODER_TOOLS, toolUseBehavior: stopAfterToolCalls }),
+      instructions: job === "screen" ? SCREEN_CODER_INSTRUCTIONS : VERIFIED_CODER_INSTRUCTIONS,
+      model: strong ?? getCoderModel(),
+      modelSettings: { maxTokens: 12_000, reasoning: { effort: reasoningEffort("coder") }, providerData: reasoningProviderData("coder") },
+      ...(mode === "off" ? {} : { tools: job === "screen" ? SCREEN_TOOLS : CODER_TOOLS, toolUseBehavior: stopAfterToolCalls }),
     })
-    agentsByMode.set(mode, coder)
+    agents.set(key, coder)
   }
   return coder
 }
@@ -47,7 +52,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 // How many times a cutoff (retry.ts looksLikeCutoff) is answered with a smaller rewrite before giving up.
 const MAX_COMPACT_RETRIES = 2
 
-export const coderAdapter: ModelAdapter = async (turns, onDelta) => {
+const adapterFor = (job: CoderJob): ModelAdapter => async (turns, onDelta, opts) => {
+  const coder = agent(job, opts?.strong)
   const t0 = Date.now()
   let compact = 0
   // Counts plain failures only, so a cutoff doesn't use up the longer waits meant for a real outage.
@@ -57,14 +63,14 @@ export const coderAdapter: ModelAdapter = async (turns, onDelta) => {
     try {
       const context: ToolCallLog = []
       const input = toAgentInput(compact ? [...turns, { role: "user", content: compactNudge(compact) }] : turns)
-      const result = await runAgent(agent(), input, { maxTurns: 1, context })
+      const result = await runAgent(coder, input, { maxTurns: 1, context })
       const text = typeof result.finalOutput === "string" ? result.finalOutput : ""
       if (onDelta) {
         for (const call of context) {
           if (call.name === "write_file") onDelta((call.args as { content: string }).content)
         }
       }
-      recordModelCall(agent(), rawUsageOf(result), Date.now() - started)
+      recordModelCall(coder, rawUsageOf(result), Date.now() - started)
       const usage = result.rawResponses.at(-1)?.usage
       logTiming("agent", '"Verified coder"', Date.now() - t0, `attempts=${failures + compact + 1}${compact ? ` compact=${compact}` : ""} in=${usage?.inputTokens ?? "?"} out=${usage?.outputTokens ?? "?"} calls=${context.map((c) => c.name).join(",") || "none"}`)
       return { text, toolCalls: context, modelMs: Date.now() - t0, tokens: usage ? { prompt: usage.inputTokens, completion: usage.outputTokens } : undefined }
@@ -82,3 +88,6 @@ export const coderAdapter: ModelAdapter = async (turns, onDelta) => {
     }
   }
 }
+
+export const coderAdapter = adapterFor("edit")
+export const screenCoderAdapter = adapterFor("screen")
