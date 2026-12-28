@@ -31,7 +31,8 @@ const KIND = /\s(?:library|package|lib|module|npm)$/i
 function namedInWords(text: string): string[] {
   const names: string[] = []
   for (const m of text.matchAll(USING)) {
-    const name = m[1].toLowerCase()
+    // A sentence's full stop is not part of the name: "pay with payments." would otherwise look dotted, like a package.
+    const name = m[1].toLowerCase().replace(/[._-]+$/, "")
     if (name.length >= 3 && (CLEAR.test(name) || KIND.test(m[0]))) names.push(name)
   }
   return names

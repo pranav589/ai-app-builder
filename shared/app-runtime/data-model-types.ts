@@ -72,6 +72,41 @@ export type NotifyRule = {
 }
 
 /**
+ * Something the app's database does by itself once a record's moment comes: tells people (a listing about to expire,
+ * an event starting soon), changes fields (marks a task overdue) or deletes the record (a story after a day). It looks
+ * every few minutes, so it is never to the minute.
+ */
+export type ScheduleRule = {
+  /** The moment: a date or datetime field, or "createdAt", moved by `minutes` (negative: before it). */
+  at: { field: string; minutes?: number }
+  /** Only records whose fields hold these values. */
+  match?: Record<string, string | number | boolean>
+  /** Exactly one of these. `notify` is told once per record and moment, and only while that moment is under a day old. */
+  notify?: { to: string[]; title: string; body?: string; opens?: string; openId?: string }
+  set?: Record<string, string | number | boolean>
+  delete?: true
+}
+
+/**
+ * What people pay for with this collection's records (a booking, an order, a ticket): a checkout with the app's payment
+ * provider, run by the app's own server, which reads the amount from the database when payment starts, so the phone
+ * can't change what is charged.
+ * Exactly one of `price` and `items`.
+ */
+export type PaymentRule = {
+  /** What the payment page says it is for, e.g. "Class booking". */
+  label: string
+  /** "<relation>.<number field>": the price in the provider's currency, on the record this one points at (the class booked, the product bought). */
+  price?: string
+  /** A number field of this record that multiplies the price (tickets, nights). */
+  quantity?: string
+  /** Instead of `price`: the sum over another collection's records that point at this one (an order's lines), each priced like `price`. */
+  items?: { collection: string; price: string; quantity?: string }
+  /** A datetime field the server sets when the payment goes through. Nothing else can set or change it. */
+  paid: string
+}
+
+/**
  * Members only: "<memberships collection>.<its relation to the group>", e.g. "memberships.group". The caller must have
  * created a membership record pointing at the group this record is (on the group collection itself) or belongs to
  * (through its one relation to the group). A membership belongs to whoever created it, so people only ever add
@@ -100,6 +135,8 @@ export type DataCollection = {
   derived?: Record<string, DerivedField>
   reminder?: ReminderRule
   notify?: NotifyRule[]
+  schedule?: ScheduleRule[]
+  payment?: PaymentRule
   /** Closest match from IMAGE_LIBRARY_CATEGORIES, when this collection has an "image" field; hard-filters its seed image lookup. Omitted when nothing fits. */
   category?: string
 }

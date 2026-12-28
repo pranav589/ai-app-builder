@@ -323,4 +323,11 @@ describe("syncManifest server", () => {
     expect(m.server?.apis.weather.label).toBe("Edited")
     expect(m.server?.apis.forecast.label).toBe("Forecast")
   })
+
+  it("brings the plan's AI only into an app connected to a backend, where it runs", () => {
+    const ai = { tasks: { tip: { label: "Tip", instructions: "Give one tip.", input: { spends: "text" as const }, sample: { tip: "Eat out less." } } }, chats: {} }
+    const planned = { ...plan, server: { ...server, ai } }
+    expect(syncManifest(doc, planned).server?.ai).toBeUndefined()
+    expect(syncManifest({ ...doc, backend: { provider: "supabase", projectRef: "r" } }, planned).server?.ai).toEqual(ai)
+  })
 })

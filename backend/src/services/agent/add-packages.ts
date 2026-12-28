@@ -3,7 +3,8 @@
 // chat and the work goes on without it: the build's import check then tells the model to use something else.
 
 import type { AddedPackage } from "@/lib/packages/location"
-import { addPackage } from "@/lib/packages/packages.service"
+import { addPackage, isBuiltIn } from "@/lib/packages/packages.service"
+import { parsePackageRequest } from "@/lib/packages/spec"
 import { queueNativePackage } from "@/lib/native-releases/requests"
 import { commitSnapshot } from "@/lib/versions/store"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
@@ -34,7 +35,12 @@ export async function addRequestedPackages(run: LiveRun, projectId: string, requ
   const has = readAppDoc((await loadProject(projectId)).previewScreens).packages ?? {}
   const seen = tried.get(run) ?? new Set<string>()
   tried.set(run, seen)
-  const wanted = [...new Set(requested ?? [])].filter((r) => !(r in has) && !seen.has(r))
+  // A built-in one (expo-notifications for "remind me") needs nothing: saying so would only puzzle the person.
+  const builtIn = (r: string) => {
+    const parsed = parsePackageRequest(r)
+    return !("error" in parsed) && isBuiltIn(parsed.name)
+  }
+  const wanted = [...new Set(requested ?? [])].filter((r) => !(r in has) && !seen.has(r) && !builtIn(r))
   for (const r of wanted) seen.add(r)
   if (!wanted.length) return false
   run.emit({ type: "status", text: `Adding ${list(wanted)}` })

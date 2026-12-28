@@ -47,6 +47,8 @@ function collectionsFrom(data: DataModel, screens: AppManifest["screens"]): AppM
       ...(c.derived ? { derived: c.derived } : {}),
       ...(c.reminder ? { reminder: c.reminder } : {}),
       ...(c.notify ? { notify: c.notify } : {}),
+      ...(c.schedule ? { schedule: c.schedule } : {}),
+      ...(c.payment ? { payment: c.payment } : {}),
     }
   }
   return collections
@@ -181,14 +183,17 @@ export function syncManifest(doc: AppDoc, plan: AppPlan): AppManifest {
   const next = added.length ? applyPatch(pruned, patchForAddedScreens(pruned, plan, added, doc.data)).doc ?? pruned : pruned
   // A rebuild may have made a new data model (a plan change that adds comments): the manifest follows it.
   const collections = doc.data ? collectionsFrom(doc.data, next.screens) : next.collections
-  return withPlanServer(fixDanglingInitial(withPlanPlacement(JSON.stringify(collections) === JSON.stringify(next.collections) ? next : { ...next, collections }, plan)), plan)
+  return withPlanServer(fixDanglingInitial(withPlanPlacement(JSON.stringify(collections) === JSON.stringify(next.collections) ? next : { ...next, collections }, plan)), plan, doc.backend.provider !== "local")
 }
 
-/** The plan's APIs and AI join the manifest's; one an edit already changed keeps the edit's version. */
-function withPlanServer(manifest: AppManifest, plan: AppPlan): AppManifest {
+/**
+ * The plan's APIs and AI join the manifest's; one an edit already changed keeps the edit's version. The plan's AI joins
+ * only an app connected to a backend: the AI runs on it, so an app without one never gets AI.
+ */
+function withPlanServer(manifest: AppManifest, plan: AppPlan, connected: boolean): AppManifest {
   if (!plan.server) return manifest
   const current = manifest.server
-  const planAi = plan.server.ai
+  const planAi = connected ? plan.server.ai : undefined
   const ai = planAi || current?.ai ? { tasks: { ...planAi?.tasks, ...current?.ai?.tasks }, chats: { ...planAi?.chats, ...current?.ai?.chats } } : undefined
   const server = { secrets: { ...plan.server.secrets, ...current?.secrets }, apis: { ...plan.server.apis, ...current?.apis }, ...(ai ? { ai } : {}) }
   return JSON.stringify(server) === JSON.stringify(current) ? manifest : { ...manifest, server }

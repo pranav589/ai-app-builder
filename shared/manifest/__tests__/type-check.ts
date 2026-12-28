@@ -16,9 +16,9 @@ declare module "${BACKEND_CALLS_MODULE}" {
 }
 `
 
-/** Type errors in a generated lib file (served at /app/lib/<name>.ts) plus a screen at /app/screen.ts that uses it. */
-export function typeErrors(lib: { name: string; source: string }, usage: string): string[] {
-  const files: Record<string, string> = { "/app/stubs.d.ts": STUBS, [`/app/lib/${lib.name}.ts`]: lib.source, "/app/screen.ts": usage }
+/** Type errors in a generated lib file (served at /app/lib/<name>.ts) plus a screen at /app/screen.ts that uses it; `stubs` declares any other module it imports. */
+export function typeErrors(lib: { name: string; source: string }, usage: string, stubs = ""): string[] {
+  const files: Record<string, string> = { "/app/stubs.d.ts": STUBS + stubs, [`/app/lib/${lib.name}.ts`]: lib.source, "/app/screen.ts": usage }
   const options: ts.CompilerOptions = { strict: true, noEmit: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, lib: ["lib.es2022.d.ts", "lib.dom.d.ts"], types: [] }
   const host = ts.createCompilerHost(options)
   const getSourceFile = host.getSourceFile

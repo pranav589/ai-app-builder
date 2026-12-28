@@ -16,9 +16,9 @@ const KEEP_MS = 30 * 60_000
 type Prebuild = { key: string; usageRunId: string; foundation: Foundation }
 const kept = new Map<string, Prebuild>()
 
-/** Everything a new app's foundation is built from: the plan, the design doc and the packages already added. */
-export const foundationKey = (plan: AppPlan, designDoc: string | null, packages: Record<string, string> | undefined) =>
-  createHash("sha1").update(JSON.stringify([plan, designDoc, packages ?? {}])).digest("hex")
+/** Everything a new app's foundation is built from: the plan, the design doc, the packages already added and the timezone its sample times are in. */
+export const foundationKey = (plan: AppPlan, designDoc: string | null, packages: Record<string, string> | undefined, timeZone: string | undefined) =>
+  createHash("sha1").update(JSON.stringify([plan, designDoc, packages ?? {}, timeZone ?? null])).digest("hex")
 
 export const hasPrebuild = (projectId: string, key: string) => kept.get(projectId)?.key === key
 

@@ -68,6 +68,15 @@ describe("responsive gate", () => {
     if (!available) return ctx.skip()
     const r = await codes(screen(`<View style={{ height: 10, overflow: "hidden" }}><Text variant="heading">Cut off heading</Text></View>`))
     expect(r.codes).toContain("responsive_clipped")
+    expect(r.messages.join(" ")).toContain("minHeight")
+  }, 60000)
+
+  it("says a box is too narrow, not too short, when text is cut off on the side", async (ctx) => {
+    // Found live: a fixed-width time column cut "12:30 PM" at large text, and height advice failed four repairs.
+    if (!available) return ctx.skip()
+    const r = await codes(screen(`<View style={{ width: 30, overflow: "hidden", flexDirection: "row" }}><Text style={{ flexShrink: 0 }}>Wednesday</Text></View>`))
+    expect(r.codes).toContain("responsive_clipped")
+    expect(r.messages.join(" ")).toContain("too narrow")
   }, 60000)
 
   it("flags text hidden behind a card pulled up over it, but not a card placed below it", async (ctx) => {
@@ -132,6 +141,34 @@ export default function Home() {
     await phone.page.waitForTimeout(150)
     return phone.page.evaluate(`[document.body.innerText.match(/probe [^\\n]*/)?.[0], getComputedStyle([...document.querySelectorAll("div")].find((d) => d.textContent === "Sized text")).fontSize]`)
   }
+
+  it("shrinks a Hero with no photo and nothing on it to its back button's row, and keeps a titled one tall", async (ctx) => {
+    if (!available) return ctx.skip()
+    const hero = (props: string) => `import { Screen, Hero, Text } from "@/kit"
+
+export default function Home() {
+  return (
+    <Screen>
+      <Hero ${props} onBack={() => {}} />
+      <Text>Below the hero</Text>
+    </Screen>
+  )
+}
+`
+    const browser = (await getBrowser())!
+    const below = async (code: string) => {
+      const phone = await openPhone(browser, baseWorkspace(code), DEVICES.find((d) => d.platform === "ios")!, false)
+      try {
+        await phone.reset("/home")
+        await phone.page.waitForTimeout(150)
+        return Number(await phone.page.evaluate(`[...document.querySelectorAll("div")].find((d) => d.textContent === "Below the hero").getBoundingClientRect().top`))
+      } finally {
+        await phone.context.close()
+      }
+    }
+    expect(await below(hero(""))).toBeLessThan(150)
+    expect(await below(hero(`title="Morning Hatha"`))).toBeGreaterThan(220)
+  }, 60000)
 
   it("draws each phone exactly as a fresh page opened at that size does", async (ctx) => {
     if (!available) return ctx.skip()

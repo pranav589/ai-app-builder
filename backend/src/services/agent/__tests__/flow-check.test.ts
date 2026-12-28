@@ -46,11 +46,18 @@ describe("repairFlows", () => {
   })
 
   it("stops after two rounds and says plainly what still fails", async () => {
-    runFlows.mockResolvedValue([fail("Delete a habit")])
+    runFlows.mockResolvedValueOnce([{ ...fail("Delete a habit"), problem: "Step 3 broke instead" }]).mockResolvedValue([fail("Delete a habit")])
     await repairFlows(run, "p1", [fail("Delete a habit")])
     expect(runVerifiedEdit).toHaveBeenCalledTimes(2)
     expect(lastMessage()).toContain("still doesn't")
     expect(lastMessage()).toContain("**Delete a habit**: Step 2 broke in Delete a habit")
+  })
+
+  it("doesn't pay for a second round when the first left the flow failing exactly as before", async () => {
+    runFlows.mockResolvedValue([fail("Delete a habit")])
+    await repairFlows(run, "p1", [fail("Delete a habit")])
+    expect(runVerifiedEdit).toHaveBeenCalledTimes(1)
+    expect(lastMessage()).toContain("still doesn't")
   })
 
   it("replays only the flows that failed and targets the opened screen when none was recorded", async () => {

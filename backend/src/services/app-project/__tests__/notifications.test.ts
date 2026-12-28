@@ -33,13 +33,15 @@ function workspace(screenCode?: string): Workspace {
   return { files: { ...files, ...PLATFORM_KIT_FILES, ...(screenCode ? { "app/home.tsx": screenCode } : {}) } }
 }
 
-const SCREEN = `import { Text } from "react-native"
+const SCREEN = `import { useState } from "react"
+import { Text } from "react-native"
 import { Screen, Button } from "@/kit"
 import { useNotificationPermission, useReminders } from "@/notifications"
 
 export default function Home() {
   const permission = useNotificationPermission()
-  useReminders("habits", [{ id: "1", title: "Drink water", when: { daily: "20:00" } }], { onOpen: (id) => console.log(id) })
+  const [on] = useState(false)
+  useReminders("habits", on ? [{ id: "1", title: "Drink water", when: { daily: "20:00" } }] : [], { onOpen: (id) => console.log(id) })
   return (
     <Screen>
       <Text>{permission.status}</Text>

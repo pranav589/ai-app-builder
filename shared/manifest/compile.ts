@@ -22,6 +22,7 @@ import { groupsOf, hostFolder, mainFolder, stackHosts, topFolder, topTabsOf } fr
 import type { AppManifest, ManifestScreen } from "./schema"
 import { SERVER_CLIENT_PATH, serverClientSource } from "./server-client"
 import { AI_CLIENT_PATH, aiClientSource } from "./ai-client"
+import { PAYMENTS_CLIENT_PATH, payable, paymentsClientSource } from "./payments-client"
 import { usesAi } from "./server"
 import type { BackendFeatures } from "@app/shared/app-backend/providers"
 
@@ -377,6 +378,8 @@ const toCollection = (name: string, c: AppManifest["collections"][string], field
   ...(c.derived ? { derived: c.derived } : {}),
   ...(c.reminder ? { reminder: c.reminder } : {}),
   ...(c.notify ? { notify: c.notify } : {}),
+  ...(c.schedule ? { schedule: c.schedule } : {}),
+  ...(c.payment ? { payment: c.payment } : {}),
 })
 
 function toDataModel(m: AppManifest): DataModel {
@@ -433,6 +436,7 @@ export function compileManifest(m: AppManifest, opts: CompileOptions = {}): File
   for (const group of groupsOf(m)) out[`app/(${group})/_layout.tsx`] = stackLayoutFile()
   if (Object.keys(m.server?.apis ?? {}).length) out[SERVER_CLIENT_PATH] = serverClientSource(m.server!, opts.features)
   if (usesAi(m.server)) out[AI_CLIENT_PATH] = aiClientSource(m.server, opts.features)
+  if (payable(m).length) out[PAYMENTS_CLIENT_PATH] = paymentsClientSource(m, { features: opts.features, queryClientModule: opts.queryClientModule, files })
   const shared = Object.entries(m.screens).flatMap(([id, s]) => (s.within && s.within.length > 1 ? [[id, hostFolder(m, s.within[0]).slice("app/".length)]] : []))
   if (shared.length) out[NATIVE_INTENT_PATH] = nativeIntentFile(Object.fromEntries(shared))
   return out

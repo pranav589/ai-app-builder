@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { RESERVED_KEY_PREFIXES } from "@app/shared/app-backend/providers"
+import { PAYMENT_KEY_NAMES } from "@app/shared/payments/providers"
 
 // The app's server side: what runs in the creator's own backend (its provider's project) rather than on the phone. The AI only
 // declares things here; Tendril generates and deploys whatever runs from them, so no AI-written code runs on a server.
@@ -156,6 +157,7 @@ export function serverProblems(server: ServerConfig): { path: string; message: s
     else {
       const reserved = RESERVED_KEY_PREFIXES.find((p) => name.startsWith(p))
       if (reserved) add(at, `"${name}" starts with ${reserved}, which the app's backend keeps for itself. Pick another name.`)
+      else if (PAYMENT_KEY_NAMES.has(name)) add(at, `"${name}" is a payment key, set from the Integrations panel when a collection has a "payment" rule: don't declare it.`)
       else if (AI_KEY_NAMES.has(name)) add(at, `"${name}" is the app's AI key, set from the AI row by the creator: declare the AI in "server.ai" instead.`)
     }
   }

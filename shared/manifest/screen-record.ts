@@ -1,4 +1,5 @@
 import type { PlanScreen } from "@app/shared/agent/types"
+import { singular as singularOf } from "@app/shared/app-runtime/data-model"
 import { pathParams, type ServerConfig } from "./server"
 
 // Which record a screen is opened with, decided once for the AI that writes the screens (routeContracts) and for the
@@ -7,12 +8,7 @@ import { pathParams, type ServerConfig } from "./server"
 type Collection = { name: string; label?: string; fields: { name: string; type: string; to?: string }[] }
 
 const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
-const singular = (w: string) =>
-  w
-    .toLowerCase()
-    .replace(/(ies)$/, "y")
-    .replace(/(ses|xes|ches|shes)$/, (m) => m.slice(0, -2))
-    .replace(/s$/, "")
+const singular = (w: string) => singularOf(w.toLowerCase())
 
 /** The collection a screen is about, by its id and name, else by its purpose. */
 export function matchCollection<C extends Collection>(s: Pick<PlanScreen, "id" | "name" | "purpose">, collections: C[]): C | undefined {

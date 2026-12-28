@@ -16,7 +16,9 @@ import { ICONS } from "@app/shared/app-project/icons"
 import { ALLOWED_PACKAGES } from "@app/shared/app-project/project"
 import { isMemberRule, memberLink } from "@app/shared/app-runtime/access"
 import { FIELD_TYPES } from "@app/shared/app-runtime/data-model"
-import { MAX_NOTIFY, notifyRuleProblems } from "@app/shared/app-runtime/notify-rule"
+import { MAX_NOTIFY, notifyRuleProblems, type PushMessage } from "@app/shared/app-runtime/notify-rule"
+import { paymentRuleProblems } from "@app/shared/app-runtime/payment-rule"
+import { MAX_SCHEDULE, scheduleRuleProblems } from "@app/shared/app-runtime/schedule-rule"
 import { reminderRuleProblems } from "@app/shared/app-runtime/reminder-rule"
 import { serverProblems, serverSchema } from "./server"
 import type { Diagnostic, JsonPatchOp } from "@app/shared/verify/types"
@@ -86,18 +88,44 @@ const reminderRule = z
   })
   .strict()
 
+const pushMessage = {
+  to: z.array(z.string().max(130)).min(1).max(2),
+  title: z.string().min(1).max(80),
+  body: z.string().max(160).optional(),
+  opens: screenId.optional(),
+  openId: fieldName.optional(),
+}
+
 const notifyRule = z
   .object({
     on: z.enum(["create", "update"]),
-    to: z.array(z.string().max(130)).min(1).max(2),
     when: z
       .object({ field: fieldName.optional(), becomes: z.union([z.string().max(60), z.number(), z.boolean()]).optional(), mutual: z.literal(true).optional() })
       .strict()
       .optional(),
-    title: z.string().min(1).max(80),
-    body: z.string().max(160).optional(),
-    opens: screenId.optional(),
-    openId: fieldName.optional(),
+    ...pushMessage,
+  })
+  .strict()
+
+const plainValues = z.record(fieldName, z.union([z.string().max(60), z.number(), z.boolean()]))
+
+const scheduleRule = z
+  .object({
+    at: z.object({ field: fieldName, minutes: z.number().int().optional() }).strict(),
+    match: plainValues.optional(),
+    notify: z.object(pushMessage).strict().optional(),
+    set: plainValues.optional(),
+    delete: z.literal(true).optional(),
+  })
+  .strict()
+
+const paymentRule = z
+  .object({
+    label: z.string().min(1).max(60),
+    price: z.string().max(80).optional(),
+    quantity: fieldName.optional(),
+    items: z.object({ collection: z.string().max(40), price: z.string().max(80), quantity: fieldName.optional() }).strict().optional(),
+    paid: fieldName,
   })
   .strict()
 
@@ -111,6 +139,8 @@ export const manifestCollectionSchema = z
     derived: z.record(z.string(), derivedField).optional(),
     reminder: reminderRule.optional(),
     notify: z.array(notifyRule).max(MAX_NOTIFY).optional(),
+    schedule: z.array(scheduleRule).max(MAX_SCHEDULE).optional(),
+    payment: paymentRule.optional(),
   })
   .strict()
 
@@ -192,7 +222,7 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
       }
     })
   }
-  out.push(...relationIssues(m), ...notifyIssues(m), ...memberIssues(m))
+  out.push(...relationIssues(m), ...notifyIssues(m), ...scheduleIssues(m), ...paymentIssues(m), ...memberIssues(m))
   if (m.server) out.push(...serverProblems(m.server).map((p) => issue(p.path, "server_secret", p.message)))
   return { manifest: out.length ? undefined : m, diagnostics: out }
 }
@@ -236,24 +266,51 @@ function memberIssues(m: AppManifest): Diagnostic[] {
   )
 }
 
+const issueCollections = (m: AppManifest) => Object.entries(m.collections).map(([name, c]) => ({ name, access: c.access, fields: Object.entries(c.fields).map(([f, d]) => ({ name: f, ...d })) }))
+type IssueCollection = ReturnType<typeof issueCollections>[number]
+
+/** A push's tap must open a screen that exists and takes the id it is given. */
+function tapIssues(message: PushMessage, c: IssueCollection, m: AppManifest, at: string): Diagnostic[] {
+  if (!message.opens) return []
+  const screen = m.screens[message.opens]
+  const params = Object.entries(screen?.params ?? {})
+  const about = message.openId && message.openId !== "id" ? c.fields.find((f) => f.name === message.openId)?.to : c.name
+  if (!screen) return [issue(at, "notify_screen", `"opens" names the screen "${message.opens}", which does not exist. Screens: ${Object.keys(m.screens).join(", ") || "none"}.`)]
+  if (params.length && (params.length > 1 || params[0][0] !== "id" || params[0][1] !== "string")) return [issue(at, "notify_screen", `"opens" must name a screen that takes no params or only a string "id"; "${message.opens}" takes more.`)]
+  if (params.length && screen.collection && about && screen.collection !== about)
+    return [issue(at, "notify_screen", `"${message.opens}" shows a "${screen.collection}" record, but it would be given the id of a "${about}" one. Set "openId" to the relation field that points at "${screen.collection}".`)]
+  return []
+}
+
 /** Notify rules: recipients, conditions and texts must resolve, and a tap must open a screen with the id it expects. */
 function notifyIssues(m: AppManifest): Diagnostic[] {
-  const all = Object.entries(m.collections).map(([name, c]) => ({ name, access: c.access, fields: Object.entries(c.fields).map(([f, d]) => ({ name: f, ...d })) }))
+  const all = issueCollections(m)
   return all.flatMap((c) =>
     (m.collections[c.name].notify ?? []).flatMap((rule, i) => {
       const at = `/collections/${c.name}/notify/${i}`
-      const out = notifyRuleProblems(rule, c, all).map((problem) => issue(at, "notify_rule", problem))
-      if (!rule.opens) return out
-      const screen = m.screens[rule.opens]
-      const params = Object.entries(screen?.params ?? {})
-      const about = rule.openId && rule.openId !== "id" ? c.fields.find((f) => f.name === rule.openId)?.to : c.name
-      if (!screen) out.push(issue(at, "notify_screen", `"opens" names the screen "${rule.opens}", which does not exist. Screens: ${Object.keys(m.screens).join(", ") || "none"}.`))
-      else if (params.length && (params.length > 1 || params[0][0] !== "id" || params[0][1] !== "string")) out.push(issue(at, "notify_screen", `"opens" must name a screen that takes no params or only a string "id"; "${rule.opens}" takes more.`))
-      else if (params.length && screen.collection && about && screen.collection !== about)
-        out.push(issue(at, "notify_screen", `"${rule.opens}" shows a "${screen.collection}" record, but it would be given the id of a "${about}" one. Set "openId" to the relation field that points at "${screen.collection}".`))
-      return out
+      return [...notifyRuleProblems(rule, c, all).map((problem) => issue(at, "notify_rule", problem)), ...tapIssues(rule, c, m, at)]
     })
   )
+}
+
+/** Schedule rules: the moment, values and any push must resolve. */
+function scheduleIssues(m: AppManifest): Diagnostic[] {
+  const all = issueCollections(m)
+  return all.flatMap((c) =>
+    (m.collections[c.name].schedule ?? []).flatMap((rule, i) => {
+      const at = `/collections/${c.name}/schedule/${i}`
+      return [...scheduleRuleProblems(rule, c, all).map((problem) => issue(at, "schedule_rule", problem)), ...(rule.notify ? tapIssues(rule.notify, c, m, `${at}/notify`) : [])]
+    })
+  )
+}
+
+/** Payment rules: the paid field, the price path and the lines must resolve, and the price must be out of the payer's reach. */
+function paymentIssues(m: AppManifest): Diagnostic[] {
+  const all = issueCollections(m)
+  return all.flatMap((c) => {
+    const rule = m.collections[c.name].payment
+    return rule ? paymentRuleProblems(rule, c, all).map((problem) => issue(`/collections/${c.name}/payment`, "payment_rule", problem)) : []
+  })
 }
 
 /** Relations, unique sets and derived fields: every reference must resolve, with messages the AI can act on. */

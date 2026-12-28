@@ -129,10 +129,14 @@ export function Hero({ title, subtitle, image, height, rounded = true, onPress, 
       // The box's top once lifted is the top of the phone; the sentinel does not move, so it will not report that again.
       setUnderBar(Math.max(0, insets.top - (lifted ? y - padTop + lift : y)))
     })
-  const box = { height: (height ?? Math.round(Math.min(340, Math.max(220, Math.min(width, MAX_CONTENT_WIDTH) * HERO_RATIO)))) + lift, marginTop: -lift, overflow: "hidden" as const, justifyContent: "flex-end" as const, borderRadius: rounded ? t.radius.xl : 0, marginHorizontal: rounded ? 0 : -margin }
+  // With no photo and nothing written on it, a full-height Hero is a big empty block of color (a detail screen for
+  // records that have no picture): it shrinks to the row its back button needs.
+  const bare = !image && !title && !subtitle && !children
+  const tall = bare ? 44 + t.spacing.md * 2 + underBar : (height ?? Math.round(Math.min(340, Math.max(220, Math.min(width, MAX_CONTENT_WIDTH) * HERO_RATIO))))
+  const box = { height: tall + lift, marginTop: -lift, overflow: "hidden" as const, justifyContent: "flex-end" as const, borderRadius: rounded ? t.radius.xl : 0, marginHorizontal: rounded ? 0 : -margin }
   const content = (
     <>
-      <Backdrop image={image} gradient={k.gradients.primary} />
+      {bare ? null : <Backdrop image={image} gradient={k.gradients.primary} />}
       {image ? <LinearGradient colors={k.gradients.scrim} style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: "75%" }} /> : null}
       <View ref={topRef} onLayout={measureTop} pointerEvents="none" style={{ position: "absolute", top: 0, left: 0, width: 1, height: 1 }} />
       {onBack && !parallax ? (

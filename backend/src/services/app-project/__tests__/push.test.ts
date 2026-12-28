@@ -188,6 +188,14 @@ describe("an app with notify rules", () => {
     expect(Object.keys(pruneProject(files))).toEqual(expect.arrayContaining([NOTIFICATIONS_PATH, PUSH_PATH]))
   }, 30_000)
 
+  it("registers the phone for scheduled pushes alone", () => {
+    const { notify: _notify, ...likes } = manifest.collections.likes
+    const schedule = [{ at: { field: "createdAt", minutes: 60 }, notify: { to: ["photo.ownerId"], title: "Your photo was liked", opens: "photo-detail", openId: "photo" } }]
+    const scheduled = { ...manifest, collections: { ...manifest.collections, likes: { ...likes, schedule } } }
+    const files = compileManifest(scheduled, { files: base, queryClientModule: client.queryClientModule, features: providerInfo("supabase").features })
+    expect(files["app/_layout.tsx"]).toContain('"photo-detail": (id) => go("photo-detail", { id })')
+  })
+
   it("has none of it while its backend doesn't send pushes", () => {
     expect(app(client.queryClientModule, NO_BACKEND_FEATURES)["app/_layout.tsx"]).not.toContain(PUSH_MODULE)
   })

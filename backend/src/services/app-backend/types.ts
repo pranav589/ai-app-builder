@@ -1,8 +1,7 @@
-import type { ServerConfig } from "@app/shared/manifest/server"
 import type { BackendRow } from "./app-backend"
 import type { LiveRun } from "@/lib/agent/registry"
 import type { BackendProviderId, BackendService } from "@app/shared/app-backend/providers"
-import type { BackendLayout } from "@app/shared/app-runtime/app-doc"
+import type { AppDoc, BackendLayout } from "@app/shared/app-runtime/app-doc"
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import type { FileMap } from "@app/shared/verify/types"
 import type { AppEnv, AppServices } from "./contract"
@@ -55,8 +54,10 @@ export interface BackendProvider {
 
   /** The app's server side, for a provider whose BACKEND_PROVIDERS features include serverApis. Only direct apps have one. */
   server?: {
-    /** Deploys what the manifest's `server` section declares (and removes what it dropped). */
-    sync(projectId: string, row: BackendRow, server: ServerConfig | undefined): Promise<void>
+    /** Deploys what the manifest's `server` section and the data model's payment rules declare (and removes what they dropped). */
+    sync(projectId: string, row: BackendRow, doc: AppDoc): Promise<void>
+    /** Where an app's server function `name` is called from outside the app (a payment provider's webhook). */
+    functionUrl(row: BackendRow, name: string): string
     /**
      * The app's keys, in the provider's own secret store: a value goes straight there and is never stored, logged or
      * read back. `userId` is the creator, whose linked account does the calls. Failures are AppBackendErrors fit to show.

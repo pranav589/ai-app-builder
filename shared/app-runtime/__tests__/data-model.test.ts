@@ -1,11 +1,28 @@
 import { describe, expect, it } from "vitest"
-import { collectionTypeName, emptyDataModel, generateDataTypes, normalizeDataModel, withSeeds } from "@app/shared/app-runtime/data-model"
+import { collectionTypeName, emptyDataModel, generateDataTypes, normalizeDataModel, seedsOf, withSeeds } from "@app/shared/app-runtime/data-model"
 
 describe("collectionTypeName", () => {
   it("singularizes and pascal-cases a plural collection name", () => {
     expect(collectionTypeName("habits")).toBe("Habit")
     expect(collectionTypeName("categories")).toBe("Category")
     expect(collectionTypeName("boxes")).toBe("Box")
+  })
+
+  it("singularizes words suffix rules get wrong, and leaves uncountable ones alone", () => {
+    expect(collectionTypeName("expenses")).toBe("Expense")
+    expect(collectionTypeName("movies")).toBe("Movie")
+    expect(collectionTypeName("courses")).toBe("Course")
+    expect(collectionTypeName("statuses")).toBe("Status")
+    expect(collectionTypeName("people")).toBe("Person")
+    expect(collectionTypeName("series")).toBe("Series")
+  })
+
+  it("keeps the old, suffix-rule name as an alias, so apps written with it still type-check", () => {
+    const out = generateDataTypes(normalizeDataModel({ collections: [{ name: "expenses", label: "Expenses", fields: [{ name: "amount", type: "number" }], seed: [] }, { name: "habits", label: "Habits", fields: [], seed: [] }] }, "h"))
+    expect(out).toContain("export type Expense = {")
+    expect(out).toContain("export type Expen = Expense\nexport type ExpenInput = ExpenseInput\nexport type ExpenPatch = ExpensePatch")
+    // Where both agree there is nothing to alias.
+    expect(out).not.toContain("export type Habit = Habit")
   })
 
   it("handles a multi-word kebab/camel name", () => {
@@ -24,6 +41,15 @@ describe("generateDataTypes", () => {
     const out = generateDataTypes(model)
     expect(out).toContain(`export type RecipeInput = Omit<Recipe, "id" | "ownerId" | "createdAt" | "updatedAt" | "photo"> & Partial<Pick<Recipe, "photo">>`)
     expect(out).toContain("photo: string")
+  })
+
+  it("leaves a payment rule's paid field out of a create, and empty until paid", () => {
+    // Only the payment function sets it (the database refuses it from the app), so code that creates the record mustn't.
+    const fields = [{ name: "seats", type: "number" as const }, { name: "paidAt", type: "datetime" as const }]
+    const model = { ...emptyDataModel(), collections: [{ name: "bookings", label: "Bookings", fields, payment: { label: "Seats", price: "screening.price", paid: "paidAt" }, seed: [] }] }
+    const out = generateDataTypes(model)
+    expect(out).toContain(`export type BookingInput = Omit<Booking, "id" | "ownerId" | "createdAt" | "updatedAt" | "paidAt">`)
+    expect(out).toContain("paidAt?: string | null")
   })
 
   it("emits one record type per collection with id/createdAt/updatedAt plus its fields", () => {
@@ -115,5 +141,10 @@ describe("withSeeds", () => {
   it("keeps the existing seed when the reply is malformed or empty", () => {
     expect(withSeeds(schema, null)).toEqual(schema)
     expect(withSeeds(schema, { collections: [{ name: "habits", seed: [] }] }).collections[0].seed).toEqual(schema.collections[0].seed)
+  })
+
+  it("names only the collections a reply gave records, so only those count as freshly written", () => {
+    expect([...seedsOf({ collections: [{ name: "habits", seed: [{ title: "Read" }] }, { name: "logs", seed: [] }, { seed: [{}] }] }).keys()]).toEqual(["habits"])
+    expect(seedsOf(null).size).toBe(0)
   })
 })

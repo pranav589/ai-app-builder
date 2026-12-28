@@ -110,11 +110,11 @@ export async function runProvisionSession(input: {
       error: null,
       connectedAt: previous?.connectedAt ?? new Date(),
     })
-    // The app's own API function, when its manifest declares APIs. The project may be a new one, so a hash recorded
-    // for an earlier project says nothing about this one. Not fatal: the next change retries it.
-    if (row && input.provider.server && Object.keys(doc.manifest?.server?.apis ?? {}).length) {
-      say("Setting up the app's server for its APIs")
-      await input.provider.server.sync(projectId, { ...row, serverHash: null }, doc.manifest?.server).catch((e) => console.error("server functions (connect) failed", projectId, e))
+    // The app's server functions, when it declares any (sync does nothing otherwise). The project may be a new one, so a
+    // hash recorded for an earlier project says nothing about this one. Not fatal: the next change retries it.
+    if (row && input.provider.server) {
+      say("Setting up the app's server")
+      await input.provider.server.sync(projectId, { ...row, serverHash: null }, doc).catch((e) => console.error("server functions (connect) failed", projectId, e))
     }
     // The app now runs on this provider in the preview (and in exports).
     await setDocBackend(projectId, backend)

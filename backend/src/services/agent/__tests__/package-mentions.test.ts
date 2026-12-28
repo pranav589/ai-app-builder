@@ -27,6 +27,10 @@ describe("packagesInMessage in plain words", () => {
     expect(packagesInMessage("format it with dayjs library")).toEqual(["dayjs"])
     expect(packagesInMessage("use a bigger font with state")).toEqual([])
   })
+  it("doesn't take a sentence's full stop for a dotted name", () => {
+    expect(packagesInMessage("Book it and pay for the booking with payments. Keep the rest.")).toEqual([])
+    expect(packagesInMessage("Format dates using date-fns.")).toEqual(["date-fns"])
+  })
 })
 
 describe("packagesInMessage install commands in a sentence", () => {
