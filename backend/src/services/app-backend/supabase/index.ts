@@ -7,7 +7,7 @@ import { publicConfig } from "./public-config"
 import { schemaHash, syncSchema } from "./sync"
 import { selfHost } from "./self-host"
 import { pushTokensFor } from "./push-tokens"
-import { syncServerFunctions } from "./server-functions"
+import { functionUrl, syncServerFunctions } from "./server-functions"
 import { supabaseKeys } from "./server-keys"
 import { appServices, readFile } from "./services"
 
@@ -27,7 +27,7 @@ export const supabaseProvider: BackendProvider = {
   provision: runBackendSetup,
   syncSchema,
   schemaHash,
-  server: { sync: syncServerFunctions, keys: supabaseKeys },
+  server: { sync: syncServerFunctions, keys: supabaseKeys, functionUrl },
   push: { tokensFor: pushTokensFor },
   publicConfig,
   exportFiles,

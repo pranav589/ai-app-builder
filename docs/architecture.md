@@ -720,6 +720,39 @@ or deletes the record. `app-backend/supabase/schedule-sql.ts` compiles every rul
   register the phone and count as pushes for Publish and the Integrations page, like notify rules.
 - Nothing runs in the preview or on the local backend.
 
+### Payment rules (payment providers)
+
+A collection's `payment` rule (`shared/app-runtime/payment-rule.ts`) says its records are paid for by the person who
+created them (a booking, an order, a ticket). It never names a payment provider: those are in
+`shared/payments/providers.ts` (label, currency, limits, the keys the creator sets; Razorpay is the first, and
+`APP_PAYMENT_PROVIDER` is the one apps use until a per-app choice exists). The amount always comes from the database,
+through a relation to a record the payer can't change: `price` is "<relation>.<number field>" (`class.price`, times an
+optional `quantity` field), or `items` sums another collection's lines that point at the record (`product.price` times
+their quantity). The rule names a datetime `paid` field. Validation refuses a price on a collection anyone may change,
+and a payable collection that isn't created by signed-in people; apps without sign-in lose the rule
+(`withAccountFeaturesIfSignIn`).
+
+- **Database** (`app-backend/supabase/payment-sql.ts`): the paid field is left out of the column grants clients get, so
+  only the service key sets it. Once a record is paid, a trigger refuses client changes to the fields its amount came
+  from, and to its order's lines. Payments are kept in `app_payments`, which clients can't read. The generated types
+  match (`generateDataTypes`): the paid field is optional and null until paid, and left out of `<Record>Input`, so code
+  that creates a record can't send it.
+- **Gateways** (`backend/src/services/app-payments/`): a provider's server side is a `PaymentGateway`, JavaScript that
+  defines `open` (a checkout for an amount), `status`, `returned` (its signed redirect) and `webhook` (its signed
+  event), checked against `GATEWAY_TYPE`. `razorpay.ts` uses Payment Links. Adding a provider is a `providers.ts` entry
+  plus a gateway in `registry.ts`.
+- **Server** (`payment-function.ts`, Edge Function `app-pay`, deployed by the server sync like the API and AI
+  functions): the provider-neutral part. `start` checks the record is the caller's and unpaid, works out the amount,
+  stores a payment and opens a checkout (30 minutes); `check` asks the gateway about it, and the redirect and webhook
+  mark it too. Marking is idempotent: the payment row first, then the record's paid field.
+- **App** (`lib/payments.ts`, compiler-owned, `shared/manifest/payments-client.ts`): `pay(collection, id)` /
+  `usePay()` open the payment page in the browser with `Linking` (no native module, so Expo Go and the preview run it),
+  check every few seconds and once more when the person comes back to the app, and reload every query once paid.
+  Without a backend the preview marks the record paid in its local store; a backend without server functions refuses.
+- **Keys**: an app with payment rules gets its provider's keys in the Integrations panel's Keys row
+  (`server-keys.ts`); the webhook key's help names the app's function URL (`BackendProvider.server.functionUrl`). The
+  AI can't declare those names.
+
 A published Android app sends its pushes through the creator's own Firebase project. The workspace's Integrations panel
 (`project-integrations.tsx`, push row: `push-setup.tsx`) lists the rules in plain words and walks through it. The chat
 (after the build that adds pushes, dismissible) and the Publish dialog's Mobile tab (Android) show a "Set up push" note

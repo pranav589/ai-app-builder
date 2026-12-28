@@ -149,7 +149,7 @@ async function syncServer(projectId: string, row: BackendRow, doc: AppDoc) {
   const { server } = providerFor(row)
   if (!server) return
   try {
-    await server.sync(projectId, row, doc.manifest?.server)
+    await server.sync(projectId, row, doc)
   } catch (e) {
     await saveBackend(projectId, row.provider, { error: "The app's server functions couldn't be updated. They're retried after your next change." })
     throw e

@@ -17,6 +17,7 @@ import { ALLOWED_PACKAGES } from "@app/shared/app-project/project"
 import { isMemberRule, memberLink } from "@app/shared/app-runtime/access"
 import { FIELD_TYPES } from "@app/shared/app-runtime/data-model"
 import { MAX_NOTIFY, notifyRuleProblems, type PushMessage } from "@app/shared/app-runtime/notify-rule"
+import { paymentRuleProblems } from "@app/shared/app-runtime/payment-rule"
 import { MAX_SCHEDULE, scheduleRuleProblems } from "@app/shared/app-runtime/schedule-rule"
 import { reminderRuleProblems } from "@app/shared/app-runtime/reminder-rule"
 import { serverProblems, serverSchema } from "./server"
@@ -118,6 +119,16 @@ const scheduleRule = z
   })
   .strict()
 
+const paymentRule = z
+  .object({
+    label: z.string().min(1).max(60),
+    price: z.string().max(80).optional(),
+    quantity: fieldName.optional(),
+    items: z.object({ collection: z.string().max(40), price: z.string().max(80), quantity: fieldName.optional() }).strict().optional(),
+    paid: fieldName,
+  })
+  .strict()
+
 export const manifestCollectionSchema = z
   .object({
     label: z.string().min(1).max(40),
@@ -129,6 +140,7 @@ export const manifestCollectionSchema = z
     reminder: reminderRule.optional(),
     notify: z.array(notifyRule).max(MAX_NOTIFY).optional(),
     schedule: z.array(scheduleRule).max(MAX_SCHEDULE).optional(),
+    payment: paymentRule.optional(),
   })
   .strict()
 
@@ -210,7 +222,7 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
       }
     })
   }
-  out.push(...relationIssues(m), ...notifyIssues(m), ...scheduleIssues(m), ...memberIssues(m))
+  out.push(...relationIssues(m), ...notifyIssues(m), ...scheduleIssues(m), ...paymentIssues(m), ...memberIssues(m))
   if (m.server) out.push(...serverProblems(m.server).map((p) => issue(p.path, "server_secret", p.message)))
   return { manifest: out.length ? undefined : m, diagnostics: out }
 }
@@ -290,6 +302,15 @@ function scheduleIssues(m: AppManifest): Diagnostic[] {
       return [...scheduleRuleProblems(rule, c, all).map((problem) => issue(at, "schedule_rule", problem)), ...(rule.notify ? tapIssues(rule.notify, c, m, `${at}/notify`) : [])]
     })
   )
+}
+
+/** Payment rules: the paid field, the price path and the lines must resolve, and the price must be out of the payer's reach. */
+function paymentIssues(m: AppManifest): Diagnostic[] {
+  const all = issueCollections(m)
+  return all.flatMap((c) => {
+    const rule = m.collections[c.name].payment
+    return rule ? paymentRuleProblems(rule, c, all).map((problem) => issue(`/collections/${c.name}/payment`, "payment_rule", problem)) : []
+  })
 }
 
 /** Relations, unique sets and derived fields: every reference must resolve, with messages the AI can act on. */

@@ -9,9 +9,10 @@ import { parseAccessSetting, settleMemberRules } from "./access"
 import { asList, asLocation, holdsDate, withZone } from "./field-values"
 import { parseNotifyRules } from "./notify-rule"
 import { parseReminderRule } from "./reminder-rule"
+import { parsePaymentRule } from "./payment-rule"
 import { parseScheduleRules } from "./schedule-rule"
 
-import type { DataCollection, DataField, DataModel, DerivedField, FieldType, NotifyRule, OnDelete, ReminderRule, ScheduleRule } from "./data-model-types"
+import type { DataCollection, DataField, DataModel, DerivedField, FieldType, NotifyRule, OnDelete, PaymentRule, ReminderRule, ScheduleRule } from "./data-model-types"
 
 export type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete, ReminderRule }
 
@@ -71,7 +72,7 @@ export function withSeeds(model: DataModel, raw: unknown): DataModel {
 }
 
 /**
- * Makes a model's relations, unique sets, derived fields, notify and schedule rules consistent, quietly dropping what can't be:
+ * Makes a model's relations, unique sets, derived fields, notify, schedule and payment rules consistent, quietly dropping what can't be:
  * a relation to a missing collection becomes a plain string (one to its own collection, or one that closes a cycle, is fine),
  * a seed value pointing at a record the parent's seed doesn't have is cleared, and a unique set or derived
  * field that names something missing is removed. The AI's output is never trusted to be consistent.
@@ -109,8 +110,9 @@ export function repairRelations(input: DataCollection[]): DataCollection[] {
     )
     const notify = parseNotifyRules(c.notify, c, cols)
     const schedule = parseScheduleRules(c.schedule, c, cols)
-    const { unique: _u, derived: _d, notify: _n, schedule: _s, ...rest } = c
-    return { ...rest, seed, ...(unique.length ? { unique } : {}), ...(Object.keys(derived).length ? { derived } : {}), ...(notify.length ? { notify } : {}), ...(schedule.length ? { schedule } : {}) }
+    const payment = parsePaymentRule(c.payment, c, cols)
+    const { unique: _u, derived: _d, notify: _n, schedule: _s, payment: _p, ...rest } = c
+    return { ...rest, seed, ...(unique.length ? { unique } : {}), ...(Object.keys(derived).length ? { derived } : {}), ...(notify.length ? { notify } : {}), ...(schedule.length ? { schedule } : {}), ...(payment ? { payment } : {}) }
   })
 }
 
@@ -182,6 +184,7 @@ export function normalizeDataModel(raw: unknown, hash: string): DataModel {
       ...(reminder ? { reminder } : {}),
       ...(Array.isArray(col.notify) ? { notify: col.notify as NotifyRule[] } : {}),
       ...(Array.isArray(col.schedule) ? { schedule: col.schedule as ScheduleRule[] } : {}),
+      ...(col.payment && typeof col.payment === "object" ? { payment: col.payment as PaymentRule } : {}),
       ...(Array.isArray(col.unique) ? { unique: col.unique as string[][] } : {}),
       ...(col.derived && typeof col.derived === "object" && !Array.isArray(col.derived) ? { derived: col.derived as Record<string, DerivedField> } : {}),
     })
@@ -260,13 +263,18 @@ export type Collections = Record<string, never>
     .map((c) => {
       const name = collectionTypeName(c.name)
       // A link to its own kind is empty on the records at the top of the tree (a comment that isn't a reply).
-      const fields = c.fields.map((f) => (f.type === "relation" && f.to === c.name ? `  ${f.name}?: string | null` : `  ${f.name}: ${fieldTsType(f)}`)).join("\n")
+      // So is a payment rule's paid field until the payment goes through.
+      const paid = c.payment?.paid
+      const fields = c.fields
+        .map((f) => ((f.type === "relation" && f.to === c.name) || f.name === paid ? `  ${f.name}?: string | null` : `  ${f.name}: ${fieldTsType(f)}`))
+        .join("\n")
       const computed = Object.entries(c.derived ?? {}).map(([n, d]) => `  readonly ${n}?: ${"count" in d ? "number" : "boolean"}`)
       // A query with `expand: ["author"]` embeds the parent record under "author_".
       const expanded = c.fields.filter((f) => f.type === "relation" && f.to).map((f) => `  readonly ${f.name}_?: ${collectionTypeName(f.to!)} | null`)
       const extra = [...computed, ...expanded].join("\n")
-      // What a create takes: the declared fields only. The server (or the local store) fills in the rest.
-      const omitted = ["id", "ownerId", "createdAt", "updatedAt", ...Object.keys(c.derived ?? {}), ...c.fields.filter((f) => f.type === "relation" && f.to).map((f) => `${f.name}_`)]
+      // What a create takes: the declared fields only. The server (or the local store) fills in the rest, the paid field
+      // included: only the payment function may set it, and the database refuses it from the app.
+      const omitted = ["id", "ownerId", "createdAt", "updatedAt", ...(paid ? [paid] : []), ...Object.keys(c.derived ?? {}), ...c.fields.filter((f) => f.type === "relation" && f.to).map((f) => `${f.name}_`)]
       // A photo is filled in after the record is saved (seed images, an upload), never by the code that creates it.
       const images = c.fields.filter((f) => f.type === "image").map((f) => JSON.stringify(f.name))
       const input = `Omit<${name}, ${[...omitted.map((k) => JSON.stringify(k)), ...images].join(" | ")}>${images.length ? ` & Partial<Pick<${name}, ${images.join(" | ")}>>` : ""}`

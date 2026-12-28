@@ -26,6 +26,15 @@ describe("generateDataTypes", () => {
     expect(out).toContain("photo: string")
   })
 
+  it("leaves a payment rule's paid field out of a create, and empty until paid", () => {
+    // Only the payment function sets it (the database refuses it from the app), so code that creates the record mustn't.
+    const fields = [{ name: "seats", type: "number" as const }, { name: "paidAt", type: "datetime" as const }]
+    const model = { ...emptyDataModel(), collections: [{ name: "bookings", label: "Bookings", fields, payment: { label: "Seats", price: "screening.price", paid: "paidAt" }, seed: [] }] }
+    const out = generateDataTypes(model)
+    expect(out).toContain(`export type BookingInput = Omit<Booking, "id" | "ownerId" | "createdAt" | "updatedAt" | "paidAt">`)
+    expect(out).toContain("paidAt?: string | null")
+  })
+
   it("emits one record type per collection with id/createdAt/updatedAt plus its fields", () => {
     const model = {
       ...emptyDataModel(),

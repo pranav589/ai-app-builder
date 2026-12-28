@@ -46,7 +46,7 @@ export function storedSideFiles(files: Record<string, string>, isShellFile: (pat
 
 
 /**
- * Access rules, per-user derived fields, "unique per owner" sets, notify rules and scheduled pushes (data-model-types.ts) all need a
+ * Access rules, per-user derived fields, "unique per owner" sets, notify rules, scheduled pushes and payments (data-model-types.ts) all need a
  * signed-in creator, which breaks (or silently shows nothing in) an app with no way to sign in. So the
  * AI's choice is kept only when the plan has a sign-in or sign-up screen; otherwise every collection
  * stays open and plain, as before these existed.
@@ -57,7 +57,7 @@ export function withAccountFeaturesIfSignIn(plan: AppPlan, data: DataModel): Dat
   if (plan.screens.some((s) => SIGN_IN.test(`${s.id} ${s.name} ${s.purpose}`))) return data
   return {
     ...data,
-    collections: data.collections.map(({ access: _a, derived: _d, unique: _u, notify: _n, schedule, ...rest }) => {
+    collections: data.collections.map(({ access: _a, derived: _d, unique: _u, notify: _n, payment: _p, schedule, ...rest }) => {
       // Setting fields and deleting records on a clock needs nobody signed in.
       const kept = schedule?.filter((rule) => !rule.notify)
       return kept?.length ? { ...rest, schedule: kept } : rest

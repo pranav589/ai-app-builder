@@ -106,7 +106,7 @@ function PushRow({ projectId, open, usesPush, expanded, onToggle }: { projectId:
   )
 }
 
-/** Keys the app's server APIs need, declared by the AI in the manifest. */
+/** Keys the app's server side needs: its APIs' (declared by the AI in the manifest) and its payment provider's for payments. */
 function KeysRow({ projectId, open, onOpenBackend }: { projectId: string; open: boolean; onOpenBackend: () => void }) {
   const keys = useServerKeys(projectId, open)
   const [expanded, setExpanded] = React.useState(false)
@@ -115,7 +115,7 @@ function KeysRow({ projectId, open, onOpenBackend }: { projectId: string; open: 
 
   if (keys.isError) return <Row Icon={KeyRound} name="Keys" status={getApiErrorMessage(keys.error, "We couldn't check the keys.")} tone="needed" />
   if (!keys.data) return <Row Icon={KeyRound} name="Keys" status="Checking…" tone="off" />
-  if (!list.length) return <Row Icon={KeyRound} name="Keys" status="None needed yet: an API that needs a key adds one" tone="off" />
+  if (!list.length) return <Row Icon={KeyRound} name="Keys" status="None needed yet: an API that needs a key, or payments, add them" tone="off" />
   if (keys.data.backend === "none")
     return (
       <Row

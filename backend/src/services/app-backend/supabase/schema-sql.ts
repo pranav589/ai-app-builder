@@ -3,6 +3,7 @@ import type { AccessRule, DataCollection, DataModel, DerivedField } from "@app/s
 import { hasAccounts } from "../../app-project/auth-layer"
 import { effectiveFields, PG_TYPE, type EffectiveField } from "../postgres-data/data"
 import { MAX_UPLOAD, UPLOAD_TYPES } from "../uploads"
+import { paymentSql } from "./payment-sql"
 import { pushSql } from "./push-sql"
 import { scheduleSql } from "./schedule-sql"
 import { directTableName, limit, table } from "./table-names"
@@ -31,9 +32,11 @@ function tableSql(c: DataCollection, model: DataModel, prefix: string) {
   const bare = directTableName(c.name, prefix)
   const t = table(c.name, prefix)
   const fields = effectiveFields(c.fields)
-  const columns = fields.map((f) => `"${f.column}"`)
+  // Only the payment function marks a record paid.
+  const writable = fields.filter((f) => f.name !== c.payment?.paid)
+  const columns = writable.map((f) => `"${f.column}"`)
   const fixed = groupField(c, model.collections)
-  const changeable = fields.filter((f) => f.name !== fixed).map((f) => `"${f.column}"`)
+  const changeable = writable.filter((f) => f.name !== fixed).map((f) => `"${f.column}"`)
   return [
     `create table if not exists ${t} (
   id text primary key default gen_random_uuid()::text,
@@ -181,7 +184,7 @@ begin
   return new;
 end $$;`
 
-/** The tables, keys, grants, policies, computed columns and push notifications for an app's data model. */
+/** The tables, keys, grants, policies, computed columns, push notifications, schedules and payment guards for an app's data model. */
 export function schemaSql(model: DataModel, prefix = ""): string {
   const collections = model.collections
   // Keys come after every table exists, so a relation to its own collection, or two collections pointing at each other, works.
@@ -196,7 +199,7 @@ export function schemaSql(model: DataModel, prefix = ""): string {
   const members = [...links.values()].flatMap((link) => memberFunctionSql(link, model, prefix))
   const policies = collections.map((c) => policySql(table(c.name, prefix), c, model, prefix).join("\n"))
   const schedules = scheduleSql(model, prefix)
-  return [TOUCH, ...collections.map((c) => tableSql(c, model, prefix)), ...relations, ...members, ...policies, ...derived, ...pushSql(model, prefix, schedules.sends), ...schedules.sql, "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
+  return [TOUCH, ...collections.map((c) => tableSql(c, model, prefix)), ...relations, ...members, ...policies, ...derived, ...pushSql(model, prefix, schedules.sends), ...schedules.sql, ...paymentSql(model, prefix), "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
 }
 
 /**
