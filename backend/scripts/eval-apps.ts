@@ -70,7 +70,7 @@ async function ownerId(): Promise<string | null> {
   return user.id
 }
 
-const projectId = (app: AppPrompt) => `eval-${app.id}-${Date.now().toString(36)}`
+const projectId = (app: AppPrompt) => `eval-${app.id}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
 class OutOfCredit extends Error {}
 
