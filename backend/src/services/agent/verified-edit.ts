@@ -172,7 +172,9 @@ export async function runVerifiedEdit(
   }
 
   const updatedDoc = docFromWorkspace(doc, result.ws)
-  const changedFiles = result.changed.some((p) => !updatedDoc.screens.some((s) => s.path === p))
+  // Not only the files the change wrote: verifying it also restores a platform module it now imports (@/notifications,
+  // dropped while unused), and a preview without it crashes and sets off a repair that takes the import back out.
+  const changedFiles = !sameFiles(updatedDoc.files ?? {}, doc.files ?? {})
   // The change is already verified: show it now rather than after the (remote, multi-statement) commit. Its other
   // files go first: a screen that arrived before a helper it imports would crash the preview and set off a needless repair.
   if (changedFiles) run.emit({ type: "files", files: updatedDoc.files ?? {} })

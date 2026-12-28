@@ -89,9 +89,12 @@ export const MEASURE_SCRIPT = `({ width, height, top, bottom }) => {
       const pr = p.getBoundingClientRect()
       const clipX = pc.overflowX !== "visible" && !scrollsX
       const clipY = pc.overflowY !== "visible" && !scrollsY
-      const cut = Math.max(clipY ? Math.max(r.bottom - pr.bottom, pr.top - r.top) : 0, clipX ? Math.max(r.right - pr.right, pr.left - r.left) : 0)
+      const cutY = clipY ? Math.max(r.bottom - pr.bottom, pr.top - r.top) : 0
+      const cutX = clipX ? Math.max(r.right - pr.right, pr.left - r.left) : 0
+      const cut = Math.max(cutX, cutY)
       if (cut > SLACK) {
-        issues.push({ code: "clipped", text: labelOf(el), eid: eidOf(el), amount: Math.round(cut) })
+        // Which side it's cut on decides the fix: a height can't help text that a fixed width cuts.
+        issues.push({ code: "clipped", text: labelOf(el), eid: eidOf(el), amount: Math.round(cut), axis: cutX > cutY ? "x" : "y" })
         break
       }
     }

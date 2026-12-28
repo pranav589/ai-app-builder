@@ -56,6 +56,12 @@ describe("historyToInput", () => {
     expect(system.content).toContain("See today's habits")
   })
 
+  it("tells the planner whether a backend is connected, which AI features need", () => {
+    const line = (p: Project) => (historyToInput(p, [], builtScreens, [], null)[0] as { content: string }).content
+    expect(line(project)).toContain("Backend: none connected yet.")
+    expect(line({ ...project, previewScreens: { v: 2, screens: [], backend: { provider: "supabase", projectRef: "r" } } } as unknown as Project)).toContain("Backend: connected.")
+  })
+
   it("omits the plan block entirely when no plan is passed", () => {
     const items = historyToInput(project, [], builtScreens, [], null)
     const system = items[0] as { content: string }

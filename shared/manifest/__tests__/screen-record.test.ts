@@ -21,6 +21,13 @@ describe("screenRecord", () => {
     expect(screenRecord(screen("comments", "Comments", { presentation: "modal" }), collections)).toEqual({ collection: "comments" })
   })
 
+  it("matches a detail screen to its collection whatever the plural looks like", () => {
+    const named = (...names: string[]) => names.map((name) => ({ name, fields: [{ name: "title", type: "string" }] }))
+    expect(screenRecord(screen("expense-detail", "Expense detail"), named("expenses"))).toEqual({ collection: "expenses" })
+    expect(screenRecord(screen("movie-detail", "Movie"), named("movies"))).toEqual({ collection: "movies" })
+    expect(screenRecord(screen("person", "Person"), named("people"))).toEqual({ collection: "people" })
+  })
+
   it("matches by purpose when the name says nothing, and finds nothing for an unrelated screen", () => {
     expect(screenRecord(screen("reader", "Reader", { purpose: "Shows one post full screen" }), collections)).toEqual({ collection: "posts" })
     expect(screenRecord(screen("settings", "Settings"), collections)).toBeUndefined()

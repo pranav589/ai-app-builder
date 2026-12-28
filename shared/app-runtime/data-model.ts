@@ -3,6 +3,8 @@
 // to these names declaratively; the backend (local storage, or the
 // provider the creator connected) stores them. Shared by the server and the browser.
 
+import pluralize from "pluralize"
+
 import { isImageLibraryCategory } from "@app/shared/image-library/categories"
 
 import { parseAccessSetting, settleMemberRules } from "./access"
@@ -54,12 +56,8 @@ function normalizeSeed(name: string, raw: unknown): Record<string, unknown>[] {
     }))
 }
 
-/**
- * Fills in seed records written by a separate call ({ collections: [{ name, seed }] })
- * for collections the model already has. A collection the reply leaves out,
- * or gives no usable records, keeps the seed it had.
- */
-export function withSeeds(model: DataModel, raw: unknown): DataModel {
+/** The seed records an AI answer holds, by collection name (only collections it gave at least one record). */
+export function seedsOf(raw: unknown): Map<string, Record<string, unknown>[]> {
   const list = raw && typeof raw === "object" && Array.isArray((raw as { collections?: unknown }).collections) ? (raw as { collections: unknown[] }).collections : []
   const seeds = new Map<string, Record<string, unknown>[]>()
   for (const c of list) {
@@ -68,6 +66,16 @@ export function withSeeds(model: DataModel, raw: unknown): DataModel {
     const seed = name ? normalizeSeed(name, (c as Record<string, unknown>).seed) : []
     if (name && seed.length) seeds.set(name, seed)
   }
+  return seeds
+}
+
+/**
+ * Fills in seed records written by a separate call ({ collections: [{ name, seed }] })
+ * for collections the model already has. A collection the reply leaves out,
+ * or gives no usable records, keeps the seed it had.
+ */
+export function withSeeds(model: DataModel, raw: unknown): DataModel {
+  const seeds = seedsOf(raw)
   return { ...model, collections: repairRelations(model.collections.map((c) => (seeds.has(c.name) ? { ...c, seed: seeds.get(c.name)! } : c))) }
 }
 
@@ -229,18 +237,23 @@ const pascalCase = (s: string) =>
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join("") || "Record"
 
-/** "habits" -> "habit", "categories" -> "category" (rough English singularization, good enough for collection names). */
-const singular = (s: string) =>
-  s
-    .replace(/(ies)$/i, "y")
-    .replace(/(ses|xes|ches|shes)$/i, (m) => m.slice(0, -2))
-    .replace(/s$/i, "")
+/**
+ * "expenses" -> "expense", "categories" -> "category", "people" -> "person". A library that knows English's irregular
+ * and uncountable nouns: suffix rules alone turn "expenses" into "expens", and an "expense-detail" screen then no
+ * longer matches its collection.
+ */
+export const singular = (word: string) => pluralize.singular(word)
 
 /** "habit_logs" -> "HabitLogs": the plural form the app's `use<Name>` hook and store are named with. */
 export const collectionPascalName = pascalCase
 
 /** The TypeScript type name a collection's records are given in the generated @/data/types module. */
 export const collectionTypeName = (collectionName: string) => pascalCase(singular(collectionName))
+
+// The type name apps written before 2026-12-28 were given ("Expen" for "expenses", "Clas" for "classes"), when the
+// singular came from suffix rules. Their screens import it, so it stays an alias of the right name.
+const legacyTypeName = (collectionName: string) =>
+  pascalCase(collectionName.replace(/(ies)$/i, "y").replace(/(ses|xes|ches|shes)$/i, (m) => m.slice(0, -2)).replace(/s$/i, ""))
 
 const fieldTsType = (f: DataField) => (f.type === "enum" && f.options?.length ? f.options.map((o) => JSON.stringify(o)).join(" | ") : FIELD_TS_TYPE[f.type])
 
@@ -282,6 +295,11 @@ export type Collections = Record<string, never>
       return `export type ${name} = {\n  id: string\n${fields}${extra ? `\n${extra}` : ""}\n  ownerId?: string | null\n  createdAt: string\n  updatedAt?: string\n}\n\nexport type ${name}Input = ${input}\n\nexport type ${name}Patch = { [K in keyof ${name}Input]?: ${name}Input[K] | null }`
     })
     .join("\n\n")
+  const names = new Set(m.collections.map((c) => collectionTypeName(c.name)))
+  const aliases = m.collections
+    .map((c) => ({ was: legacyTypeName(c.name), name: collectionTypeName(c.name) }))
+    .filter(({ was }) => !names.has(was))
+    .map(({ was, name }) => `/** @deprecated The old name of ${name}. */\nexport type ${was} = ${name}\nexport type ${was}Input = ${name}Input\nexport type ${was}Patch = ${name}Patch`)
   const map = m.collections.map((c) => `  ${JSON.stringify(c.name)}: ${collectionTypeName(c.name)}`).join("\n")
   const used = new Set(m.collections.flatMap((c) => c.fields.map((f) => f.type)))
   const helpers = [
@@ -292,7 +310,7 @@ export type Collections = Record<string, never>
 // rewritten whenever the data model changes.
 
 ${helpers.map((h) => `${h}\n\n`).join("")}${types}
-
+${aliases.map((a) => `\n${a}\n`).join("")}
 /** Maps a collection name to its record type, for typing a Zustand store's state or a query result. */
 export type Collections = {
 ${map}

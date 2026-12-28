@@ -172,6 +172,23 @@ describe("policyGate", () => {
     })
   })
 
+  describe("reminders that are always on", () => {
+    const fixed = 'useReminders("daily", [{ id: "daily", title: "Log your spends", when: { daily: "21:00" } }])'
+    const flagged = (code: string, before?: string) =>
+      policyGate(ws({ "app/home.tsx": code }), ["app/home.tsx"], undefined, before === undefined ? undefined : ws({ "app/home.tsx": before })).diagnostics.some((d) => d.code === "reminder_always_on")
+
+    it("rejects a list written out in the call, which never asks for permission", () => {
+      expect(flagged(`export default function Home() {\n  ${fixed}\n  return null\n}`)).toBe(true)
+    })
+
+    it("accepts one behind a switch, and leaves a screen that already had it alone", () => {
+      const switched = 'useReminders("daily", on ? [{ id: "daily", title: "Log", when: { daily: time } }] : [])'
+      expect(flagged(`export default function Home() {\n  ${switched}\n  return null\n}`)).toBe(false)
+      const code = `export default function Home() {\n  ${fixed}\n  return null\n}`
+      expect(flagged(code, code)).toBe(false)
+    })
+  })
+
   describe("Reanimated dependency arrays", () => {
     const screen = (hook: string) =>
       `import Animated, { useSharedValue, useAnimatedStyle, useDerivedValue, useAnimatedReaction } from "react-native-reanimated"\nexport default function Home() {\n  const p = useSharedValue(0)\n  ${hook}\n  return null\n}`

@@ -422,7 +422,10 @@ Supporting pieces:
     person's own records count, and signing out clears them. A file that already calls `useReminders`
     for the collection keeps doing so instead.
   - The policy gate rejects new direct imports of `expo-notifications`, and (`gates/reminders.ts`) a
-    screen that adds a reminder control in an app where nothing schedules.
+    screen that adds a reminder control in an app where nothing schedules, or a reminder that is always on
+    (a list written out in the `useReminders` call): the module asks for permission only when a reminder
+    appears after the screen opened, so such a reminder never asks and never fires. A setting reminder
+    sits behind a stored switch that starts off.
   - Optional like `@/animation`. On export, `notification-config.ts` gives the config plugin the
     status bar icon and theme colour, and turns off the iOS push entitlement (reminders are local).
   - In the preview, `shims/notifications.ts` keeps the scheduled list and reports it to the
@@ -640,7 +643,10 @@ and adds the key from the project's secrets. It refuses redirects, caps time and
 minute per signed-in user (or per address). The planner can declare APIs in the plan (`AppPlan.server`, merged into
 the manifest by `syncManifest`), and edits add them with `patch_manifest`.
 
-**AI features** (`server.ai`) are declared the same way: **tasks** (instructions, typed inputs of kind text, number,
+**AI features** (`server.ai`) run on the app's backend, so only an app connected to one gets them: the router
+answers an AI request in an app without one with "connect a backend first", the planner is told whether a backend is
+connected, `syncManifest` leaves a plan's AI out of a local app, and the change gateway (`verify/workspace.ts`)
+rejects a new AI task or chat in one (`ai_needs_backend`). They are declared the same way as APIs: **tasks** (instructions, typed inputs of kind text, number,
 boolean or image, and a sample JSON result) and **chats** (instructions, whether photos are allowed, a sample reply).
 From that declaration:
 
@@ -870,7 +876,8 @@ sends `undefined` as `null`, since JSON would drop it. Seed records get a `creat
 
 **Accounts (`hooks/useAuth.ts`).** An app with a sign-in screen (one whose collections carry access rules) also gets
 `useAuth()` -> `{ user, isLoading, error, signIn, signUp, signOut }` (`app-project/auth-layer.ts`). Locally signing in
-makes the app's one local user (`id: "local-user"`, the owner the local stores stamp on what it creates, so
+needs a password like the real backend does (sign-up at least 8 characters), so a sign-in screen without a password
+field fails in the preview and the flow check too, and makes the app's one local user (`id: "local-user"`, the owner the local stores stamp on what it creates, so
 `record.ownerId === user?.id` means "mine" in both modes, and a local "liked"/`toggle` only counts that user's rows);
 connected, it uses `supabase.auth` and the `delete-account` function (a proxied app calls the
 `/auth/*` routes) and refetches every other query
@@ -937,10 +944,16 @@ client sends them as JSON. Generated types: `string[]`, `Json` and `GeoPoint | n
 (copied into a self-host export) shapes values the AI writes loosely ("1,3,5" becomes a list, `latitude`/`longitude`
 becomes a point). Queries sort and filter a `datetime` like a `date`; a list, JSON or location field takes only
 `isNull` (screens filter those themselves). A reminder can fire at a `datetime` or repeat on a `list` of weekdays.
-Sample times carry the creator's offset: the browser sends its timezone with each agent action, the run keeps it
-(`RunInput.timeZone`, `LiveRun.timeZone`) and the seed prompt asks for times like `2026-12-27T19:30:00+05:30`
-(`agent/time-zone.ts`). A time that still comes back without a zone is pinned to UTC (`withZone`), since the
-preview would read it as the phone's local time and the database as UTC.
+Every stored time is UTC, the same moment on every phone; the app shows it in the phone's own timezone through
+`@/format` (`formatTime`, `formatDate`) and saves one with `toISOString()` (the coder is told both). Sample times
+start from the creator's clock: the browser sends its timezone with each agent action, the run keeps it
+(`RunInput.timeZone`, `LiveRun.timeZone`), the seed prompt asks for the creator's own clock time with no offset
+(`2026-12-27T19:30:00` for 7:30 pm), and `seedsToUtc` (`agent/time-zone.ts`) converts each one to UTC, since a
+model gets timezone arithmetic wrong. A time it writes with UTC's offset is read as the creator's clock time too
+("7am" never means 07:00 UTC there); any other offset already names the moment. Only the collections the AI just
+seeded are converted, so a stored time is never shifted twice. The prebuild that starts while the plan card waits
+gets the planning run's timezone too, and it is part of the prebuild's key. A time written anywhere else without a
+zone is pinned to UTC (`withZone`), since the preview would read it as the phone's local time and the database as UTC.
 
 **Edits reach the data model.** The runtime, `data/seed.json`, `data/schema.json` (what a self-host export
 reads) and the backend's tables all read `doc.data`, not the manifest. `docFromWorkspace` therefore rebuilds

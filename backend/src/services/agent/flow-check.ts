@@ -32,6 +32,9 @@ export async function playFlows(projectId: string, only?: string[]): Promise<Flo
   return results
 }
 
+const failureKey = (results: FlowResult[]) => results.map((r) => `${r.flow}\u0000${r.problem ?? ""}`).sort().join("\u0001")
+const sameFailures = (a: FlowResult[], b: FlowResult[]) => a.length > 0 && failureKey(a) === failureKey(b)
+
 function repairInstruction(failed: FlowResult[], flows: Map<string, UserFlow>): string {
   const blocks = failed.map((r) => {
     const flow = flows.get(r.flow)
@@ -57,7 +60,10 @@ export async function repairFlows(run: LiveRun, projectId: string, failed: FlowR
     await withUsageContext({ step: "flow-repair", repair: true, waived: nothingWaived() }, () => runVerifiedEdit(run, projectId, { targets, instruction: repairInstruction(still, flows) }, { flowCheck: false }))
     const again = await playFlows(projectId, still.map((r) => r.flow))
     if (!again) return
+    const before = still
     still = again.filter((r) => !r.ok)
+    // A round that left every flow failing exactly as before would most likely be repeated by the next one, at the same cost.
+    if (sameFailures(before, still)) break
   }
   const fixed = failed.filter((f) => !still.some((s) => s.flow === f.flow)).map((f) => `"${f.flow}"`)
   const text = still.length

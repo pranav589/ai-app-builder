@@ -94,6 +94,17 @@ function locate(code: string, search: string): { start: number; end: number } | 
   return { start, end: start + lines.slice(hits[0], hits[0] + want.length).join("\n").length }
 }
 
+const aiNames = (m: AppManifest) => [...Object.keys(m.server?.ai?.tasks ?? {}), ...Object.keys(m.server?.ai?.chats ?? {})]
+
+// The AI runs on the app's backend, so an app without one can't get a new AI task or chat.
+const addsAi = (before: AppManifest, after: AppManifest) => {
+  const had = new Set(aiNames(before))
+  return aiNames(after).some((name) => !had.has(name))
+}
+
+const AI_NEEDS_BACKEND =
+  "AI features need the app to be connected to a backend, and this one isn't. Change no AI and make report_change say that AI can be added once the app is connected (the Connect Backend button); do the rest of the request, if any."
+
 /**
  * Applies a ChangeSet to a copy of the workspace: file writes, edits and
  * deletes. (From Phase 6: the manifest patch and recompile too.) Returns the
@@ -111,6 +122,8 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
     if (patched.error) return { changed: [], diagnostics: [{ gate: "manifest", code: "patch_failed", severity: "error", message: patched.error }] }
     const validated = validateManifest(patched.doc)
     if (!validated.manifest) return { changed: [], diagnostics: validated.diagnostics }
+    if ((base.backend?.provider ?? "local") === "local" && addsAi(manifest, validated.manifest))
+      return { changed: [], diagnostics: [{ gate: "manifest", code: "ai_needs_backend", severity: "error", message: AI_NEEDS_BACKEND }] }
     manifest = validated.manifest
   }
 

@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm"
 
 import { db, messages } from "@/db"
 import { readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
-import { emptyDataModel, normalizeDataModel, withSeeds, type DataModel } from "@app/shared/app-runtime/data-model"
+import { emptyDataModel, normalizeDataModel, seedsOf, withSeeds, type DataModel } from "@app/shared/app-runtime/data-model"
 import { blankImageDescriptions } from "@app/shared/app-runtime/image-fields"
 import { asMotionLevel, baseThemeFromPlan, fallbackThemes, normalizeThemes, type AppTheme, type MotionLevel, type ThemePackage } from "@app/shared/app-runtime/theme"
 import { autoImport, checkFile, projectExports, type ProjectFiles } from "@app/shared/app-project/project"
@@ -53,7 +53,7 @@ import {
 } from "./protocol"
 import { toolCallsToFoundation } from "./tools"
 import type { LiveRun } from "./registry"
-import { sampleClock } from "./time-zone"
+import { sampleClock, seedsToUtc } from "./time-zone"
 import type { AppPlan, BuildProgress, GeneratedScreen } from "@app/shared/agent/types"
 import { emitAttempts, verifyDebugFail } from "./verify-glue"
 import { apiSamplesFor } from "../api-probe/sample"
@@ -98,7 +98,7 @@ export async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, design
   } else {
     const parsed = await foundationCall(run, plan, "schema", designDoc, doc.data)
     const hash = parsed?.data ? dHash : ""
-    const fresh = parsed?.data ? withAccountFeaturesIfSignIn(plan, normalizeDataModel(parsed.data, hash)) : emptyDataModel(hash)
+    const fresh = parsed?.data ? seedsToUtc(withAccountFeaturesIfSignIn(plan, normalizeDataModel(parsed.data, hash)), run.timeZone) : emptyDataModel(hash)
     data = doc.data ? mergeDataModels(doc.data, fresh, hash) : fresh
     motion = parsed?.motion ? asMotionLevel(parsed.motion) : undefined
   }
@@ -106,7 +106,7 @@ export async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, design
   // by a build that stopped before its seeds landed) get their full seed data.
   const thin = data.collections.filter((c) => c.seed.length <= 1)
   const schema = data
-  const seeded = thin.length ? foundationCall(run, plan, "seeds", designDoc, { ...schema, collections: thin }).then((r) => withSeeds(schema, r?.data)) : Promise.resolve(schema)
+  const seeded = thin.length ? foundationCall(run, plan, "seeds", designDoc, { ...schema, collections: thin }).then((r) => seedsToUtc(withSeeds(schema, r?.data), run.timeZone, [...seedsOf(r?.data).keys()])) : Promise.resolve(schema)
   // Screens start from the schema's example records, where an image description would show as a broken photo.
   return { data: blankImageDescriptions(data), motion, seeded }
 }
@@ -337,16 +337,17 @@ const isNewApp = (doc: AppDoc) => !doc.data && !doc.shellHash && !doc.screens.so
  * starts from it instead of from nothing: about 10-30 s of every first build. Does nothing for an app that already
  * has a foundation, or when this plan's is already under way.
  */
-export async function prebuildFoundation(projectId: string): Promise<void> {
+/** `timeZone` is the planning run's: the seeds' sample times are written in it. */
+export async function prebuildFoundation(projectId: string, timeZone: string | undefined): Promise<void> {
   const [plan, project] = await Promise.all([latestPlan(projectId), loadProject(projectId)])
   const doc = readAppDoc(project.previewScreens)
   if (!plan || project.status !== "awaiting_approval" || !isNewApp(doc)) return
-  const key = foundationKey(plan, project.designDoc, doc.packages)
+  const key = foundationKey(plan, project.designDoc, doc.packages, timeZone)
   if (hasPrebuild(projectId, key)) return
   const usageRunId = `prebuild-${projectId}-${Date.now()}`
   // Its own usage context: not the planning run's (whose bill is settled when it ends), nor any of its waivers.
   const foundation = withUsageContext({ runId: usageRunId, projectId, step: "prebuild", waived: undefined, screenId: undefined, repair: undefined, background: true }, () =>
-    startFoundation(silentRun(projectId), plan, doc, project.designDoc)
+    startFoundation({ ...silentRun(projectId), timeZone }, plan, doc, project.designDoc)
   )
   keepPrebuild(projectId, { key, usageRunId, foundation })
 }
@@ -389,7 +390,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
       : { id: s.id, name: s.name, state: "pending", specHash: hash, path }
   })
   const todo = screens.filter((s) => s.state !== "ready").map((s) => s.id)
-  const prebuilt = isNewApp(doc) ? takePrebuild(projectId, foundationKey(plan, project.designDoc, doc.packages)) : undefined
+  const prebuilt = isNewApp(doc) ? takePrebuild(projectId, foundationKey(plan, project.designDoc, doc.packages, run.timeZone)) : undefined
   if (prebuilt) logTiming(projectId, "prebuild used", 0)
 
   const progress = (): BuildProgress => ({ screens: screens.map(({ id, name, state }) => ({ id, name, state })) })

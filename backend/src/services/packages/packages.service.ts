@@ -21,6 +21,9 @@ const MAX_INSTALL_BYTES = 40 * 1024 * 1024
 
 export type AddResult = { added: AddedPackage } | { error: string }
 
+/** Every app already has it (or gets it the moment it imports it): there is nothing to add. */
+export const isBuiltIn = (name: string) => ALLOWED_PACKAGES.includes(name) || name in OPTIONAL_PACKAGE_VERSIONS
+
 /** Types for a package that ships none: DefinitelyTyped's when it has them, otherwise an empty declaration (strict mode rejects a typeless import). */
 async function ensureTypes(dir: string, name: string): Promise<void> {
   if (shipsTypes(path.join(dir, "node_modules", name))) return
@@ -36,7 +39,7 @@ export async function addPackage(request: string, root = packagesRoot()): Promis
   const parsed = parsePackageRequest(request)
   if ("error" in parsed) return parsed
   const { name, range } = parsed
-  if (ALLOWED_PACKAGES.includes(name) || name in OPTIONAL_PACKAGE_VERSIONS) return { error: `"${name}" is already built in: import it directly.` }
+  if (isBuiltIn(name)) return { error: `"${name}" is already built in: import it directly.` }
 
   fs.mkdirSync(root, { recursive: true })
   // Expo Go and the Tendril app each have one version of their own packages, so that's the one a project gets, whatever it asked for.

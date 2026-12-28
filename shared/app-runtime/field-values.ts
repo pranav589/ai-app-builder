@@ -7,9 +7,10 @@ import type { FieldType } from "./data-model-types"
 export const holdsDate = (type: FieldType) => type === "date" || type === "datetime"
 
 /**
- * A sample time with no timezone ("2026-12-26T19:30:00") is read as the phone's local time in the preview but as UTC
- * by the app's database, so the two would disagree; pinning it to UTC makes every reader see the same moment. The AI
- * is asked to write the creator's offset, so this only catches a time that left it out. A bare day is already UTC.
+ * A time with no timezone ("2026-12-26T19:30:00") is read as the phone's local time in the preview but as UTC by the
+ * app's database, so the two would disagree; pinning it to UTC makes every reader see the same moment. Every stored
+ * time is UTC. A new app's sample times are written as the creator's clock time and converted from it before they
+ * are stored (backend agent/time-zone.ts); this pins one written anywhere else. A bare day is already UTC.
  */
 export function withZone(v: unknown): unknown {
   return typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(v) ? `${v}Z` : v

@@ -223,6 +223,25 @@ describe("applyChangeSet with a manifest patch", () => {
     expect(dropped.ws?.files).not.toHaveProperty(["lib/server.ts"])
     expect(dropped.changed).toContain("lib/server.ts")
   })
+
+  describe("AI", () => {
+    const tip = { label: "Spending tip", instructions: "Point out where the spending could drop.", input: { spends: "text" }, sample: { tip: "Eat out less." } }
+    const addAi = cs({ manifestPatch: [{ op: "add", path: "/server", value: { secrets: {}, apis: {}, ai: { tasks: { tip } } } }] })
+    const connected: Workspace = { ...base, backend: { provider: "supabase", projectRef: "r" } }
+
+    it("refuses a new AI task in an app without a backend, where it can't run", () => {
+      const r = applyChangeSet(base, addAi)
+      expect(r.ws).toBeUndefined()
+      expect(r.diagnostics.map((d) => d.code)).toEqual(["ai_needs_backend"])
+    })
+
+    it("adds it once the app is connected, and lets a disconnected app still change the AI it has", () => {
+      const added = applyChangeSet(connected, addAi)
+      expect(added.diagnostics).toEqual([])
+      const reworded = applyChangeSet({ ...added.ws!, backend: { provider: "local" } }, cs({ manifestPatch: [{ op: "replace", path: "/server/ai/tasks/tip/label", value: "Tip" }] }))
+      expect(reworded.diagnostics).toEqual([])
+    })
+  })
 })
 
 describe("applyChangeSet moving screens", () => {
