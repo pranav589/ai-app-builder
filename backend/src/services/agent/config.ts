@@ -68,10 +68,12 @@ const EFFORTS: ReasoningEffort[] = ["none", "minimal", "low", "medium", "high"]
  * How much hidden reasoning the model may do before answering. Reasoning
  * tokens are billed and streamed to nobody: on long code files the default
  * spent ~11k tokens (~45s) before the first visible line. "low" roughly
- * halves that; "none" is fastest. Set with AI_REASONING_EFFORT.
+ * halves that; "none" is fastest. Set with AI_REASONING_EFFORT, or for one
+ * role with AI_REASONING_EFFORT_PLANNER / AI_REASONING_EFFORT_CODER.
  */
-export function reasoningEffort(): ReasoningEffort {
-  const v = process.env.AI_REASONING_EFFORT?.trim().toLowerCase() as ReasoningEffort | undefined
+export function reasoningEffort(role?: "planner" | "coder"): ReasoningEffort {
+  const own = role && process.env[`AI_REASONING_EFFORT_${role.toUpperCase()}`]
+  const v = (own || process.env.AI_REASONING_EFFORT)?.trim().toLowerCase() as ReasoningEffort | undefined
   return v && EFFORTS.includes(v) ? v : "low"
 }
 
@@ -80,9 +82,9 @@ export function reasoningEffort(): ReasoningEffort {
  * OpenRouter takes a `reasoning` object (and drops `reasoning_effort` for
  * some models), so send its form too.
  */
-export function reasoningProviderData(): Record<string, unknown> {
+export function reasoningProviderData(role?: "planner" | "coder"): Record<string, unknown> {
   if (!/openrouter\.ai/i.test(process.env.AI_BASE_URL ?? "")) return {}
-  const effort = reasoningEffort()
+  const effort = reasoningEffort(role)
   return { reasoning: effort === "none" ? { enabled: false } : { effort: effort === "minimal" ? "low" : effort } }
 }
 

@@ -5,7 +5,12 @@
 // Usage:
 //   node --env-file=.env --import tsx scripts/eval-apps.ts [--only social-feed,group-chat] [--concurrency 2] [--screens 4] [--owner <email>]
 //   node --env-file=.env --import tsx scripts/eval-apps.ts --adopt eval/runs/apps-<timestamp> --owner <email>   (free: saved apps become that account's projects)
+//     --set core          the fixed comparison set (eval/apps.ts CORE_APPS)
+//     --repeat 2          build each app that many times: one build says little about a change
+//     --plans <run dir>   build the plans saved in that run instead of planning again, to compare only what follows the plan
+//     --label <name>      what this run tries, kept in the history
 //   node --env-file=.env --import tsx scripts/eval-apps.ts --replay eval/runs/apps-<timestamp>
+//     --features          also has the feature tester try the saved apps (LIVE, but far cheaper than a build)
 //   node --env-file=.env --import tsx scripts/eval-apps.ts --replay eval/runs/apps-<timestamp> --shots <dir>   (free: renders the saved screens with the current kit)
 //   node --env-file=.env --import tsx scripts/eval-apps.ts --history      (the trend across live runs, free)
 
@@ -13,22 +18,25 @@ import { execFileSync } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
-import { eq } from "drizzle-orm"
+import { eq, sum } from "drizzle-orm"
 
-import { db, projects, users } from "@/db"
+import { db, llmUsage, projects, users } from "@/db"
 import { saveMessage, saveUserMessage } from "@/lib/agent/history"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { AppPlan } from "@app/shared/agent/types"
 import { buildFromPrompt } from "./build-from-prompt"
-import { APP_PROMPTS, type AppPrompt } from "../eval/apps"
+import { usageFlushed } from "@/lib/usage/record"
+import { withUsageContext } from "@/lib/usage/context"
+import { APP_PROMPTS, CORE_APPS, type AppPrompt } from "../eval/apps"
+import { testFeatures, type FeatureResult } from "../eval/feature-tester"
 import { formatHistory, summarize, type RunSummary } from "../eval/history"
-import { scoreApp, withFlows, type AppScore } from "../eval/score-app"
+import { buildAttempts, scoreApp, withFeatures, withFlows, type AppScore } from "../eval/score-app"
 import { routesOf, runFlows } from "../src/services/verify/flows"
 import { workspaceFromDoc } from "../src/services/verify/workspace"
 import { shootApp } from "../eval/shoot-app"
 
-type Saved = { prompt: AppPrompt; plan: AppPlan | null; doc: AppDoc; stats: Stats }
-type Stats = { ms: number; attempts: number; firstPassScreens: number; errors: string[]; failures?: { n: number; failedAt?: string; diagnostics?: string }[] }
+type Saved = { prompt: AppPrompt; plan: AppPlan | null; doc: AppDoc; stats: Stats; features?: FeatureResult[] | null }
+type Stats = { ms: number; attempts: number; firstPassScreens: number; flowRepairs?: number; costInr?: number; errors: string[]; failures?: { n: number; failedAt?: string; diagnostics?: string }[] }
 type Row = { id: string; family: string; score: AppScore; stats: Stats }
 
 const args = process.argv.slice(2)
@@ -48,7 +56,7 @@ function recordRun(rows: Row[]) {
   } catch {
     // Not a git checkout: the run is still worth recording.
   }
-  appendFileSync(HISTORY_FILE, JSON.stringify(summarize(rows, { at: new Date().toISOString(), commit, dirty })) + "\n")
+  appendFileSync(HISTORY_FILE, JSON.stringify(summarize(rows, { at: new Date().toISOString(), commit, dirty, label: arg("--label") })) + "\n")
 }
 
 const secs = (ms: number) => `${(ms / 1000).toFixed(0)}s`
@@ -64,18 +72,25 @@ async function ownerId(): Promise<string | null> {
 
 const projectId = (app: AppPrompt) => `eval-${app.id}-${Date.now().toString(36)}`
 
-async function runLive(app: AppPrompt, userId: string | null): Promise<Saved> {
+async function costOf(projectId: string): Promise<number> {
+  await usageFlushed()
+  const [row] = await db.select({ inr: sum(llmUsage.costInr).mapWith(Number) }).from(llmUsage).where(eq(llmUsage.projectId, projectId))
+  return row?.inr ?? 0
+}
+
+async function runLive(app: AppPrompt, userId: string | null, given?: AppPlan): Promise<Saved> {
   const id = projectId(app)
   const t0 = Date.now()
   await db.insert(projects).values({ id, userId, name: app.id, prompt: app.prompt, description: app.prompt.slice(0, 280), status: "draft", engine: "verified" })
   if (userId) console.log(`${app.id}: kept as project ${id}`)
   try {
-    const { plan, doc, events } = await buildFromPrompt(id, app.prompt)
+    const { plan, doc, events } = await withUsageContext({ projectId: id }, () => buildFromPrompt(id, app.prompt, given))
     const attempts = events.filter((e) => e.type === "attempt")
+    const building = buildAttempts(events)
     const errors = events.flatMap((e) => (e.type === "error" ? [e.message] : []))
     // Kept so a screen that fails its repair budget can be diagnosed from the saved run, without paying for another one.
     const failures = attempts.filter((a) => !a.ok).map((a) => ({ n: a.n, failedAt: a.failedAt, diagnostics: a.diagnostics }))
-    return { prompt: app, plan, doc, stats: { ms: Date.now() - t0, attempts: attempts.length, firstPassScreens: attempts.filter((a) => a.n === 1 && a.ok).length, errors, failures } }
+    return { prompt: app, plan, doc, stats: { ms: Date.now() - t0, attempts: attempts.length, firstPassScreens: building.filter((a) => a.n === 1 && a.ok).length, flowRepairs: attempts.length - building.length, costInr: await costOf(id), errors, failures } }
   } finally {
     // Cascades to the project's messages, runs and snapshots.
     if (!userId) await db.delete(projects).where(eq(projects.id, id))
@@ -96,10 +111,19 @@ async function adopt(dir: string, userId: string) {
 }
 
 /** Scores a built app, playing its plan's user flows on the saved result (free: no model calls). */
-async function scoreSaved(saved: { plan: AppPlan | null; doc: AppDoc }, expects: AppPrompt["expects"]): Promise<AppScore> {
+async function scoreSaved(saved: Pick<Saved, "plan" | "doc" | "features">, expects: AppPrompt["expects"]): Promise<AppScore> {
   const flows = saved.plan?.flows ?? []
   const played = flows.length ? await runFlows(workspaceFromDoc(saved.doc), flows, routesOf(saved.doc.screens)) : null
-  return withFlows(scoreApp(saved.plan, saved.doc, expects), played)
+  return withFeatures(withFlows(scoreApp(saved.plan, saved.doc, expects), played), saved.features ?? null)
+}
+
+/** Has the tester try what the prompt asked for. A gateway outage leaves the app without a feature score, not with a bad one. */
+async function tryFeatures(app: AppPrompt, doc: AppDoc): Promise<FeatureResult[] | null> {
+  if (!doc.screens.some((s) => s.state === "ready")) return null
+  return testFeatures(workspaceFromDoc(doc), app.features, routesOf(doc.screens)).catch((e) => {
+    console.warn(`${app.id}: features not tried`, e instanceof Error ? e.message : e)
+    return null
+  })
 }
 
 function report(rows: Row[]) {
@@ -112,6 +136,13 @@ function report(rows: Row[]) {
   const first = rows.reduce((s, r) => s + r.stats.firstPassScreens, 0)
   console.log(`Screens built                    ${built}/${planned}`)
   console.log(`Screens passing on first attempt ${first}/${planned}`)
+  const tried = rows.flatMap((r) => (r.score.features ? [r.score.features] : []))
+  if (tried.length) {
+    console.log(`Apps where every feature works   ${tried.filter((f) => f.passed === f.total).length}/${tried.length}   <- the number to compare`)
+    console.log(`Features working                 ${tried.reduce((s, f) => s + f.passed, 0)}/${tried.reduce((s, f) => s + f.total, 0)}`)
+  }
+  const costs = rows.flatMap((r) => (r.stats.costInr === undefined ? [] : [r.stats.costInr]))
+  if (costs.length) console.log(`Cost per app                     ₹${(costs.reduce((s, c) => s + c, 0) / costs.length).toFixed(2)}`)
   const flows = rows.flatMap((r) => (r.score.flows ? [r.score.flows] : []))
   if (flows.length) console.log(`User flows passing               ${flows.reduce((s, f) => s + f.passed, 0)}/${flows.reduce((s, f) => s + f.total, 0)}`)
   console.log(`Total verified model calls       ${rows.reduce((s, r) => s + r.stats.attempts, 0)}`)
@@ -152,16 +183,31 @@ async function main() {
     const rows: Row[] = []
     for (const f of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
       const s = JSON.parse(readFileSync(path.join(dir, f), "utf8")) as Saved
-      rows.push({ id: s.prompt.id, family: s.prompt.family, score: await scoreSaved(s, APP_PROMPTS.find((p) => p.id === s.prompt.id)?.expects ?? s.prompt.expects), stats: s.stats })
+      const app = APP_PROMPTS.find((p) => p.id === s.prompt.id) ?? s.prompt
+      if (args.includes("--features")) {
+        s.features = await tryFeatures(app, s.doc)
+        writeFileSync(path.join(dir, f), JSON.stringify(s))
+      }
+      rows.push({ id: f.replace(/\.json$/, ""), family: app.family, score: await scoreSaved(s, app.expects), stats: s.stats })
     }
     report(rows)
     return
   }
 
-  const only = arg("--only")?.split(",")
+  const only = arg("--set") === "core" ? CORE_APPS : arg("--only")?.split(",")
+  const plans = arg("--plans")
+  const planFor = (key: string): AppPlan | undefined => {
+    if (!plans) return undefined
+    const plan = (JSON.parse(readFileSync(path.join(path.resolve(plans), `${key}.json`), "utf8")) as Saved).plan
+    if (!plan) throw new Error(`${key}.json in ${plans} has no plan to build.`)
+    return plan
+  }
+  const repeat = Math.max(1, Number(arg("--repeat")) || 1)
   const maxScreens = Number(arg("--screens")) || 0
-  const queue = APP_PROMPTS.filter((p) => !only || only.includes(p.id)).map((p) => (maxScreens ? { ...p, prompt: `${p.prompt} Use at most ${maxScreens} screens.`, expects: { ...p.expects, minScreens: Math.min(p.expects.minScreens, maxScreens) } } : p))
-  if (!queue.length) throw new Error(`No prompt matches --only ${only?.join(",")}`)
+  const apps = APP_PROMPTS.filter((p) => !only || only.includes(p.id)).map((p) => (maxScreens ? { ...p, prompt: `${p.prompt} Use at most ${maxScreens} screens.`, expects: { ...p.expects, minScreens: Math.min(p.expects.minScreens, maxScreens) } } : p))
+  if (!apps.length) throw new Error(`No prompt matches --only ${only?.join(",")}`)
+  // "marketplace", then "marketplace-2": every app is built once before any is built again.
+  const queue = Array.from({ length: repeat }, (_, n) => apps.map((app) => ({ app, key: n ? `${app.id}-${n + 1}` : app.id }))).flat()
   const outDir = path.join(process.cwd(), "eval", "runs", `apps-${Date.now()}`)
   mkdirSync(outDir, { recursive: true })
   const concurrency = Math.max(1, Number(arg("--concurrency") ?? 2))
@@ -169,15 +215,17 @@ async function main() {
 
   const rows: Row[] = []
   const worker = async () => {
-    for (let app = queue.shift(); app; app = queue.shift()) {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const { app, key } = next
       try {
-        const saved = await runLive(app, owner)
-        writeFileSync(path.join(outDir, `${app.id}.json`), JSON.stringify(saved))
-        await shootApp(app.id, saved.plan, saved.doc, path.join(outDir, "shots")).catch((e) => console.warn(`${app.id}: no screenshots`, e instanceof Error ? e.message : e))
-        rows.push({ id: app.id, family: app.family, score: await scoreSaved(saved, app.expects), stats: saved.stats })
-        console.log(`done ${app.id}`)
+        const saved = await runLive(app, owner, planFor(key))
+        saved.features = await tryFeatures(app, saved.doc)
+        writeFileSync(path.join(outDir, `${key}.json`), JSON.stringify(saved))
+        await shootApp(key, saved.plan, saved.doc, path.join(outDir, "shots")).catch((e) => console.warn(`${key}: no screenshots`, e instanceof Error ? e.message : e))
+        rows.push({ id: key, family: app.family, score: await scoreSaved(saved, app.expects), stats: saved.stats })
+        console.log(`done ${key}`)
       } catch (e) {
-        console.error(`${app.id} failed:`, e instanceof Error ? e.message : e)
+        console.error(`${key} failed:`, e instanceof Error ? e.message : e)
       }
     }
   }

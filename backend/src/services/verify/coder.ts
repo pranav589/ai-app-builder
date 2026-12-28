@@ -19,7 +19,7 @@ function agent() {
       name: "Verified coder",
       instructions: VERIFIED_CODER_INSTRUCTIONS,
       model: getCoderModel(),
-      modelSettings: { maxTokens: 12_000, reasoning: { effort: reasoningEffort() }, providerData: reasoningProviderData() },
+      modelSettings: { maxTokens: 12_000, reasoning: { effort: reasoningEffort("coder") }, providerData: reasoningProviderData("coder") },
       ...(mode === "off" ? {} : { tools: CODER_TOOLS, toolUseBehavior: stopAfterToolCalls }),
     })
     agentsByMode.set(mode, coder)

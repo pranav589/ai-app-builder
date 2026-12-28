@@ -27,6 +27,13 @@ describe("run history", () => {
     expect(formatHistory([run])).toBe("2026-11-30 11:30  abc1234*  apps 2/2  built 100%  first-pass 50%  flows 75%")
   })
 
+  it("leads with whether every feature works, and names what the run tried", () => {
+    const tried = (id: string, passed: number): Row => ({ ...row(id, [], []), score: { ...row(id, [], []).score, features: { passed, total: 3 } } })
+    const line = formatHistory([summarize([tried("a", 3), tried("b", 2)], { ...meta, label: "medium effort" })])
+    expect(line).toContain("all features work 1/2")
+    expect(line).toContain("[medium effort]")
+  })
+
   it("says so when nothing has been recorded", () => {
     expect(formatHistory([])).toBe("No runs recorded yet.")
   })
