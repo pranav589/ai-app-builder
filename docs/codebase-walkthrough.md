@@ -128,7 +128,7 @@ flowchart TD
 | `lib/api-probe/` (`safe-get.ts`, `sample.ts`) | **Public-API probe.** `urlsIn` picks the API URLs out of a message (all of them if it says "API"/"endpoint", else only ones that look like an endpoint). `probeUrls` tests each: HTTPS only, 2xx, non-empty, not an HTML page; the working ones become a trimmed real-response sample (arrays cut to 3 items, long strings shortened, max 3 KB), the others a reason that can be shown to the user. `apiSamplesFor(text, { workingOnly })` builds the coder's block (a build leaves broken URLs out, an edit keeps them so the coder asks). `safeGet` is SSRF-hardened: http(s) only, no URL logins, the host is resolved and every address must be public (loopback, private, link-local, metadata, CGNAT and IPv6 equivalents are refused), the connection goes to the address it checked, redirects are re-validated per hop (max 3), 8 s total deadline, 64 KB cap, GET with no cookies or credentials |
 | `lib/agent/api-gate.ts` | **Runs before planning** (`execute.ts`, step `api-check`). `checkRequestedApis` tests the API URLs in the latest message; if any fails it saves a chat reply (reason per URL; send a working HTTPS URL or say "use sample data") and nothing is planned, otherwise it returns the real responses for the planner. Also `isApiQuestion`, which recognises the planner's "do you have a public HTTPS API?" reply (saved with `apiQuestion` so it is asked once; `API_ASKED_NUDGE` in `router.ts` keeps later turns from repeating it). When to ask is in the planner prompt's "Live data and public APIs" section |
 | `lib/agent/protocol.ts` | The old tagged-text reply parsers (`<plan>…</plan>`). Agents act through real tool calls now (`agent/tools.ts`, `verify/tools.ts`); these stay only as a fallback for a reply that has no tool call |
-| `lib/agent/config.ts` | The three model tiers (`getModel`, `getFastModel`, `getCoderModel`: env `AI_MODEL`, `AI_MODEL_FAST`, `AI_MODEL_CODER`, each falling back to the main one), `reasoningEffort` (`AI_REASONING_EFFORT`, default `low`) and `toolCallingMode` (`AI_TOOL_CALLING=off` is a debugging kill switch). Every model call goes through `limitFetch` (`services/limiter.ts`), at most `AI_MAX_CONCURRENT_CALLS` (default 16) at once across all runs, a streamed reply holding its slot until it ends (`modelCallLoad` for the `[mem]` line). A quarter of the slots are kept for calls outside a build, and those go first (`inBackground` from `usage/context.ts`; `createLimiter`'s reserve) |
+| `lib/agent/config.ts` | The three model tiers (`getModel`, `getFastModel`, `getCoderModel`, plus the optional `getStrongModel` from `AI_MODEL_STRONG`: env `AI_MODEL`, `AI_MODEL_FAST`, `AI_MODEL_CODER`, each falling back to the main one), `reasoningEffort` (`AI_REASONING_EFFORT`, default `low`, with `_PLANNER` and `_CODER` overrides) and `toolCallingMode` (`AI_TOOL_CALLING=off` is a debugging kill switch). Every model call goes through `limitFetch` (`services/limiter.ts`), at most `AI_MAX_CONCURRENT_CALLS` (default 16) at once across all runs, a streamed reply holding its slot until it ends (`modelCallLoad` for the `[mem]` line). A quarter of the slots are kept for calls outside a build, and those go first (`inBackground` from `usage/context.ts`; `createLimiter`'s reserve) |
 | `lib/agent/agents.ts` | Defines every agent (`getAgents()`: planner, planFixer, foundation, shell, fixer, router, designPicker) and the call helpers: `runWithTools`, `streamText`, `streamTextWithTools`, with retries (§2a) |
 | `lib/agent/tools.ts`, `lib/verify/tools.ts` | The tools the agents call (`propose_plan`, `request_edit`, `approve_build`, `submit_fix`, `set_foundation`, `pick_design`, `classify`, `write_file`, `edit_file`, `delete_file`, `patch_manifest`, `ask_question`) and the functions that turn a recorded call log back into a plan, edit, foundation or `ChangeSet`. The tools are inert: they only record their arguments |
 | `lib/agent/messages-api.ts` | `messagesFetch`: the OpenAI client's `fetch`. Sends Claude chat calls to the gateway's `/messages` endpoint with prompt-cache breakpoints (including the shared head of a first message sent in parts, such as a new screen's prompt) and translates request, reply and stream both ways (`toMessagesRequest`, `toChatCompletion`, `chunkTranslator`), because only `/messages` caches. `AI_MESSAGES_API=off` turns it off |
@@ -154,7 +154,7 @@ Several different AIs are involved, each with one narrow job. Three model sizes 
 | Design picker | Picks one of ten design presets for a new project (called at creation, not inside a run) | `pick_design` | fast |
 | Design system (foundation) | Writes the theme colors, motion level and the data model with sample records | `set_foundation` | fast |
 | App shell | Writes the shared components, hooks and stores | `write_file` | main |
-| Verified coder | Writes each screen and each edit as a change set, and every repair round after a failed check | `write_file`, `edit_file`, `delete_file`, `patch_manifest`, `ask_question` | coder |
+| Verified coder | Writes each screen and each edit as a change set, and every repair round after a failed check | `write_file`, `edit_file`, `delete_file`, `patch_manifest`, `ask_question` (a new screen gets only the first two) | coder; strong after two failed attempts, if set |
 | Code fixer | Fixes problems found in the shell files | `write_file`, `edit_file` | fast |
 | Backend conversion coder | Rewrites the app's data code when a backend is connected or disconnected | same as the verified coder | fast |
 
@@ -214,7 +214,7 @@ flowchart TD
 |---|---|
 | `shared/verify/types.ts` | Shared contracts: `Workspace`, `ChangeSet`, `Diagnostic`, `RunState` |
 | `lib/verify/coder.ts` | `coderAdapter` — calls the coder model once, **non-streaming** (tool calls come back reliably that way), with the tools `write_file`, `edit_file`, `delete_file`, `patch_manifest`, `ask_question`, to produce a `ChangeSet`. Retries on failure (longer waits for a gateway outage, `retry.ts`) and re-asks for a smaller rewrite when a reply was cut off (the gateway kills a reply still being written after about 30s; the coder's client has no SDK-level retry so this is seen at ~30s, and the second rewrite asks for less than the first, `compactNudge` in `retry.ts`). The coder prompt also asks for a short reply up front (about 4,000 tokens across all files). With an `onDelta` it reveals each written file once the whole reply has arrived |
-| `lib/verify/prompts.ts` | The coder and repair prompts |
+| `lib/verify/prompts.ts` | The coder prompts (`SCREEN_CODER_INSTRUCTIONS` for a new screen, `VERIFIED_CODER_INSTRUCTIONS` for everything else) and the repair prompt |
 | `lib/verify/protocol.ts` | Fallback parser for a tagged reply that has no tool call. The normal path is `lib/verify/tools.ts` (`toolCallsToChangeSet`) |
 | `lib/verify/workspace.ts` | `applyChangeSet` — actually applies a `ChangeSet` to an in-memory `Workspace`; converts to/from the DB's `AppDoc` shape |
 | `shared/verify/ownership.ts` | `isAppOwned` / `isPlatformOwned` — decides which files the AI is even allowed to touch. `kit/style.ts` is carved out of the locked `kit/` folder as app-owned; `changesEveryScreen` marks it so a change re-checks every screen. `isCompilerOwned` covers every `_layout.tsx` up to two route groups deep, since the compiler writes the nested ones |
@@ -1332,7 +1332,10 @@ flowchart TD
   removed that part on purpose). `repairFlows` passes `flowCheck: false`, since it replays on its own.
 - **Flows in the evals** (`scripts/eval-apps.ts` `scoreSaved`, `eval/score-app.ts` `withFlows`): every
   live or `--replay` run plays each app's flows on the saved result; a failing flow is a miss, and the
-  pass rate goes to the report and `eval/history.jsonl`.
+  pass rate goes to the report and `eval/history.jsonl`. `eval/feature-tester.ts` then tries the app's
+  hand-written goals (paid; on a saved run with `--replay <dir> --features`).
+- **Only the screen in front counts** (`verify/flows.ts`): the stack keeps earlier screens mounted underneath,
+  so a flow marks them covered (`data-pv-covered`) and neither reads their text nor taps their buttons.
 - **Design check after a first build** (`agent/design-polish.ts`, run by `runGeneration` once
   the summary is posted; it never fails or bills the build). Off unless `DESIGN_POLISH=on`:
   in the 2026-12-23 eval its fix pass made two of five apps worse. It screenshots the tab screens
@@ -1517,6 +1520,8 @@ A fixed rule list, in order:
 9. **Loading state** (`loading-state.ts`, `missing_loading_state`) — a screen that
    destructures a data hook's `items`/`item` must also read that hook's `isLoading`, so only
    the area the records fill shows a skeleton while a connected app's first call is in flight.
+   One hook feeding one `ListScreen` is fixed without the model (`withListLoading`), and a further
+   hook in a file that already shows a loading state is only a warning.
    `useAuth` is not a data hook; a hook result kept whole (`tasks.isLoading`) is not judged.
 10. **Screen layout** (`layout.ts`, `layout_*`) — a TypeScript-AST check that a screen follows the
    kit's anatomy (fixed `header`, one scrolling body, fixed `footer`, floating `fab`/`dock`),

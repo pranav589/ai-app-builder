@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeAll, describe, expect, it } from "vitest"
 import { DEVICES } from "@app/shared/preview/devices"
-import { getBrowser, openPhone, responsiveGate, type Phone } from "@/lib/verify/gates/responsive"
+import { getBrowser, isMinor, openPhone, responsiveGate, type Phone } from "@/lib/verify/gates/responsive"
 import { baseWorkspace } from "../../app-project/__tests__/test-workspace"
 
 // These drive a real Chromium (CHROMIUM_PATH, Playwright's own, or an installed Chrome) and are skipped without one.
@@ -194,4 +194,13 @@ export default function Home() {
       await switched.context.close()
     }
   }, 60000)
+})
+
+describe("isMinor", () => {
+  it("lets through only a few points cut at the large text size", () => {
+    expect(isMinor({ code: "clipped", amount: 5, largeText: true })).toBe(true)
+    expect(isMinor({ code: "clipped", amount: 5, largeText: false })).toBe(false)
+    expect(isMinor({ code: "clipped", amount: 12, largeText: true })).toBe(false)
+    expect(isMinor({ code: "overflow", amount: 5, largeText: true })).toBe(false)
+  })
 })

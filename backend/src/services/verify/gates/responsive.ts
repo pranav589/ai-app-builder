@@ -47,7 +47,7 @@ const SETTLE_MS = 150
 const MOUNT_TIMEOUT_MS = 3000
 const BASE_CACHE_SIZE = 30
 
-export type Issue = { code: "overflow" | "clipped" | "under_bar" | "overlap" | "broken_word" | "under_fab"; text: string; other?: string | null; eid: string | null; amount: number; axis?: "x" | "y"; profile: string; screen: string }
+export type Issue = { code: "overflow" | "clipped" | "under_bar" | "overlap" | "broken_word" | "under_fab"; text: string; other?: string | null; eid: string | null; amount: number; axis?: "x" | "y"; profile: string; largeText: boolean; screen: string }
 
 /** Off in tests (they must not depend on a browser) and wherever RESPONSIVE_GATE=off. */
 export const responsiveEnabled = () => process.env.RESPONSIVE_GATE !== "off" && !(process.env.NODE_ENV === "test" && process.env.RESPONSIVE_GATE !== "on")
@@ -238,8 +238,8 @@ async function audit(browser: Browser, ws: Workspace, changed: string[] | undefi
           // The first mount compiles and evaluates the whole app; a screen that renders nothing is the render gate's to report.
           await phone.reset(pathnameOf(screen) + (id ? `?id=${encodeURIComponent(id)}` : ""))
           await page.waitForTimeout(SETTLE_MS)
-          const found = (await page.evaluate(`(${MEASURE_SCRIPT})(${JSON.stringify({ width: profile.width, height: profile.height, top: profile.insets.top, bottom: profile.insets.bottom })})`)) as { issues: Omit<Issue, "profile" | "screen">[] }
-          for (const i of found.issues) issues.push({ ...i, profile: name, screen })
+          const found = (await page.evaluate(`(${MEASURE_SCRIPT})(${JSON.stringify({ width: profile.width, height: profile.height, top: profile.insets.top, bottom: profile.insets.bottom })})`)) as { issues: Omit<Issue, "profile" | "largeText" | "screen">[] }
+          for (const i of found.issues) issues.push({ ...i, profile: name, largeText, screen })
         }
       } catch {
         // A phone that can't be audited (the bundle failed to load, the page crashed) is skipped; the render gate reports broken screens.
@@ -254,6 +254,13 @@ async function audit(browser: Browser, ws: Workspace, changed: string[] | undefi
 }
 
 // ---------------------------------------------------------------- the gate
+
+/**
+ * A few points shaved off a text, and only at the large text size: worth saying, not worth losing the screen. "12:30 PM"
+ * cut by 5pt once used up all four attempts.
+ */
+const MINOR_CLIP_PT = 6
+export const isMinor = (i: Pick<Issue, "code" | "amount" | "largeText">) => i.code === "clipped" && i.largeText && i.amount <= MINOR_CLIP_PT
 
 const signature = (i: Issue) => `${i.code}|${i.screen}|${i.text}`
 
@@ -317,11 +324,12 @@ async function check(ws: Workspace, changed: string[] | undefined, base: Workspa
   // One report per problem, at the narrowest phone it shows on.
   const seen = new Set<string>()
   const diagnostics: Diagnostic[] = []
-  for (const i of found) {
+  // The ones that block go first, so a text also cut off at the normal size isn't reported as the minor case.
+  for (const i of [...found.filter((x) => !isMinor(x)), ...found.filter(isMinor)]) {
     if (seen.has(signature(i))) continue
     seen.add(signature(i))
     const [file, line] = (i.eid ?? "").split(":")
-    diagnostics.push({ gate: "responsive", code: `responsive_${i.code}`, severity: "error", file: file || i.screen, line: Number(line) || undefined, message: describe(i) })
+    diagnostics.push({ gate: "responsive", code: `responsive_${i.code}`, severity: isMinor(i) ? "warning" : "error", file: file || i.screen, line: Number(line) || undefined, message: describe(i) })
   }
   if (now.skipped) diagnostics.push({ gate: "responsive", code: "responsive_skipped", severity: "warning", message: "The layout check ran out of time, so not every phone size or screen was checked." })
   return result(diagnostics)

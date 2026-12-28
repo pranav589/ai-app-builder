@@ -53,6 +53,24 @@ describe("runChange", () => {
     expect(result.attempts.every((a) => !a.ok)).toBe(true)
   })
 
+  it("turns to the stronger model once two attempts have failed, or from the start when told to", async () => {
+    const asked = async (strong?: boolean) => {
+      const seen: (boolean | undefined)[] = []
+      const reply = adapter([badReply])
+      await runChange(base, "make it nicer", (turns, signal, opts) => (seen.push(opts?.strong), reply(turns, signal, opts)), { maxRepairs: 3, strong })
+      return seen.map(Boolean)
+    }
+    expect(await asked()).toEqual([false, false, true, true])
+    expect(await asked(true)).toEqual([true, true, true, true])
+  }, 30_000)
+
+  it("reports a broken rule and a type error in the same round", async () => {
+    const both = `<intent>Fix the header</intent>\n<file path="app/home.tsx">\nimport { pad } from "left-pad"\nimport { Text } from "react-native"\nexport default function Home() {\n  const n: number = "x"\n  return <Text>{n}</Text>\n}\n</file>`
+    const { attempts } = await runChange(base, "make it nicer", adapter([both]), { maxRepairs: 0 })
+    expect(attempts[0].diagnostics).toContain("left-pad")
+    expect(attempts[0].diagnostics).toContain("not assignable to type 'number'")
+  }, 30_000)
+
   it("asks the user when the model replies with only a question", async () => {
     const question = `<question>Maps aren't supported yet. Want a list of places instead?</question>`
     const result = await runChange(base, "add a map", adapter([question]))

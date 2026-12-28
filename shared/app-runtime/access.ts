@@ -100,6 +100,25 @@ export function settleRules<T extends Shape>(all: T[]): T[] {
   })
 }
 
+const ANSWERED = /accept|approv|declin|reject/i
+
+/**
+ * A request someone else has to answer (its status has accepted, declined...) that only its sender may change: the
+ * database then refuses the answer without an error, and "Accept" does nothing. The AI is told to write { party } for
+ * these and doesn't always, so the owner of what the request is about is let in here. Only when that is one record,
+ * belonging to a person, so nobody else gains anything.
+ */
+export function answerableRequests<T extends Shape>(all: T[]): T[] {
+  return all.map((c) => {
+    const access = resolveAccess(c.access)
+    if (!c.access || access.update !== "owner" || !c.fields.some((f) => f.options?.some((o) => ANSWERED.test(o)))) return c
+    const about = c.fields.filter((f) => f.type === "relation" && f.to !== c.name && all.some((p) => p.name === f.to && p.access && resolveAccess(p.access).update === "owner"))
+    if (about.length !== 1) return c
+    const party = { party: about[0].name }
+    return { ...c, access: { ...access, read: access.read === "owner" ? party : access.read, update: party } }
+  })
+}
+
 /**
  * The field tying a collection's records to a group under its members-only rules, if any. It can't change after
  * creation, or a record could be moved into a group its author isn't a member of.

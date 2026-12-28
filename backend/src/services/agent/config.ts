@@ -24,6 +24,7 @@ let coderClient: OpenAI | null = null
 let model: OpenAIChatCompletionsModel | null = null
 let fastModel: OpenAIChatCompletionsModel | null = null
 let coderModel: OpenAIChatCompletionsModel | null = null
+let strongModel: OpenAIChatCompletionsModel | null = null
 
 export class AgentConfigError extends Error {}
 
@@ -139,4 +140,16 @@ export function getCoderModel() {
   const name = process.env.AI_MODEL_CODER?.trim() || process.env.AI_MODEL!
   coderModel ??= named(new OpenAIChatCompletionsModel(getCoderClient(), name), name)
   return coderModel
+}
+
+/**
+ * The model a repair moves to once the usual one has failed the same change twice (verify/run.ts). Set AI_MODEL_STRONG;
+ * without it, or when it is the coder's own model, there is nothing to move to and repairs stay where they are. It costs
+ * many times more per call, so it is never the first to try.
+ */
+export function getStrongModel(): OpenAIChatCompletionsModel | null {
+  const name = process.env.AI_MODEL_STRONG?.trim()
+  if (!name || name === (process.env.AI_MODEL_CODER?.trim() || process.env.AI_MODEL)) return null
+  strongModel ??= named(new OpenAIChatCompletionsModel(getCoderClient(), name), name)
+  return strongModel
 }

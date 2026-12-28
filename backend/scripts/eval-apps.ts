@@ -72,6 +72,8 @@ async function ownerId(): Promise<string | null> {
 
 const projectId = (app: AppPrompt) => `eval-${app.id}-${Date.now().toString(36)}`
 
+class OutOfCredit extends Error {}
+
 async function costOf(projectId: string): Promise<number> {
   await usageFlushed()
   const [row] = await db.select({ inr: sum(llmUsage.costInr).mapWith(Number) }).from(llmUsage).where(eq(llmUsage.projectId, projectId))
@@ -85,6 +87,8 @@ async function runLive(app: AppPrompt, userId: string | null, given?: AppPlan): 
   if (userId) console.log(`${app.id}: kept as project ${id}`)
   try {
     const { plan, doc, events } = await withUsageContext({ projectId: id }, () => buildFromPrompt(id, app.prompt, given))
+    // What an empty wallet leaves half built says nothing about the generator, and neither would the apps after it.
+    if (/\b402\b/.test([...events.flatMap((e) => (e.type === "error" ? [e.message] : [])), ...doc.screens.map((s) => s.error ?? "")].join(" "))) throw new OutOfCredit("The AI gateway's wallet is empty.")
     const attempts = events.filter((e) => e.type === "attempt")
     const building = buildAttempts(events)
     const errors = events.flatMap((e) => (e.type === "error" ? [e.message] : []))
@@ -225,6 +229,7 @@ async function main() {
         rows.push({ id: key, family: app.family, score: await scoreSaved(saved, app.expects), stats: saved.stats })
         console.log(`done ${key}`)
       } catch (e) {
+        if (e instanceof OutOfCredit) throw e
         console.error(`${key} failed:`, e instanceof Error ? e.message : e)
       }
     }

@@ -1,8 +1,8 @@
 import { restClient } from "../../app-project/rest-client"
 import { describe, expect, it } from "vitest"
-import { TECH_RULES } from "@/lib/agent/prompts"
+import { appFeatureRules, TECH_RULES } from "@/lib/agent/prompts"
 import { CONVERSION_INSTRUCTIONS, conversionPrompt } from "@/lib/verify/conversion-prompts"
-import { VERIFIED_CODER_INSTRUCTIONS, verifiedEditPrompt, verifiedNewScreenPrompt } from "@/lib/verify/prompts"
+import { SCREEN_CODER_INSTRUCTIONS, VERIFIED_CODER_INSTRUCTIONS, verifiedEditPrompt, verifiedNewScreenPrompt } from "@/lib/verify/prompts"
 import { emptyDataModel } from "@app/shared/app-runtime/data-model"
 import type { AppManifest } from "@app/shared/manifest/schema"
 
@@ -17,6 +17,25 @@ describe("the app's style in an edit's prompt", () => {
     expect(edit).toContain("This app's style")
     expect(edit).toContain('<current path="kit/style.ts">')
     expect(verifiedEditPrompt("x", [{ path: "app/home.tsx", code: "" }], { manifest, components: "", data })).not.toContain("This app's style")
+  })
+})
+
+describe("what a new screen is told", () => {
+  const plain = { tasks: { label: "Tasks", fields: { title: { type: "string" as const } }, seed: [] } }
+
+  it("leaves out how to change the app and the features it may not have", () => {
+    for (const text of ["# Changing the data", "# The manifest", "patch_manifest", "ask_question", "REMINDERS (", "usePay()", "Lottie"]) {
+      expect(VERIFIED_CODER_INSTRUCTIONS).toContain(text)
+      expect(SCREEN_CODER_INSTRUCTIONS).not.toContain(text)
+    }
+    for (const text of ["# The component kit", "# Consistency across screens", "# Layout examples", "MOTION (", "FORMATTING ("]) expect(SCREEN_CODER_INSTRUCTIONS).toContain(text)
+  })
+
+  it("gets a feature's rules when the app has it, from its data or from what the plan says", () => {
+    expect(appFeatureRules(plain, "A list of tasks")).toBe("")
+    expect(appFeatureRules(plain, "Remind me of each task")).toContain("REMINDERS (")
+    expect(appFeatureRules(plain, "Today's weather")).toContain("ANIMATIONS (")
+    expect(appFeatureRules({ tasks: { ...plain.tasks, payment: { amount: "price", paidField: "paidAt" } as never } }, "")).toContain("usePay()")
   })
 })
 

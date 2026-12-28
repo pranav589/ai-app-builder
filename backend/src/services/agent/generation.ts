@@ -21,7 +21,7 @@ import { withDependencies } from "@/lib/app-project/api-client"
 import { compileManifest } from "@app/shared/manifest/compile"
 import { syncManifest } from "@app/shared/manifest/migrate"
 import { withFittedNotify } from "@app/shared/manifest/push"
-import { coderAdapter } from "@/lib/verify/coder"
+import { screenCoderAdapter } from "@/lib/verify/coder"
 import { polishDesign } from "./design-polish"
 import { playFlows, repairFlows } from "./flow-check"
 import { MAX_REPAIRS, runChange, type ModelAdapter } from "@/lib/verify/run"
@@ -541,6 +541,9 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // What each screen is opened with, agreed before any screen is written, so callers and callees match.
   const contracts = routeContracts(plan, data)
 
+  // What the plan says the app does, for the rules of the features it talks about.
+  const brief = [plan.summary, ...plan.coreFeatures, ...plan.screens.flatMap((x) => [x.purpose, ...x.keyElements])].join("\n")
+
   // One status line for everything in flight.
   const active = new Set<string>()
   const statusText = () => (active.size ? `Building ${[...active].join(", ")}` : "Finishing up")
@@ -594,9 +597,10 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         apiSamples: await apiSamples,
         exemplar: exemplarFor(spec.layout, plan.design?.signature, screenId),
         flows: plan.flows,
+        brief,
       })
-      const model: ModelAdapter = async (turns, onDelta) => {
-        const reply = await coderAdapter(turns, onDelta)
+      const model: ModelAdapter = async (turns, onDelta, opts) => {
+        const reply = await screenCoderAdapter(turns, onDelta, opts)
         await seedsLanded
         allFiles["data/seed.json"] = files["data/seed.json"]
         return reply

@@ -13,6 +13,8 @@ import { logTiming } from "../timing"
 import { currentUsageContext, withUsageContext } from "../usage/context"
 
 export const MAX_REPAIRS = 3
+/** Attempts the usual model gets before a stronger one takes over: most drafts pass by their second, and one that hasn't tends to fail the same way again. */
+const USUAL_ATTEMPTS = 2
 
 /** A user turn in parts is sent as separate blocks: the first one is cached on its own (agent/messages-api.ts), so a long head every call of a build shares is read from the cache. */
 export type Turn = { role: "user"; content: string | string[] } | { role: "assistant"; content: string }
@@ -26,8 +28,8 @@ export type ModelReply = {
   tokens?: { prompt?: number; completion?: number }
 }
 
-/** `onDelta`, when given, is called with each streamed chunk of the model's reply as it arrives. */
-export type ModelAdapter = (turns: Turn[], onDelta?: (delta: string) => void) => Promise<ModelReply>
+/** `onDelta`, when given, is called with each streamed chunk of the model's reply as it arrives. `strong` asks for the stronger model, if one is set up. */
+export type ModelAdapter = (turns: Turn[], onDelta?: (delta: string) => void, opts?: { strong?: boolean }) => Promise<ModelReply>
 
 export type Attempt = {
   n: number
@@ -46,6 +48,8 @@ export type RunResult =
 
 export type RunOpts = {
   maxRepairs?: number
+  /** Start with the stronger model: the usual one already had its go at this elsewhere (a second round of flow repair). */
+  strong?: boolean
   onState?: (s: RunState, info?: string) => void
   /** VERIFY_DEBUG_FAIL: makes `gate` fail the first `n` attempts with a synthetic diagnostic. */
   debugFail?: { gate: GateName; n: number }
@@ -92,7 +96,8 @@ export async function runChange(base: Workspace, userPrompt: string | string[], 
   for (let n = 1; n <= maxRepairs + 1; n++) {
     emit(n === 1 ? "writing" : "repairing", n === 1 ? undefined : `round ${n - 1} of ${maxRepairs}`)
     // Every call after the first only fixes our own failed draft, so it is recorded but not billed to the user.
-    const out = await (n === 1 ? model(turns, opts.onDelta) : withUsageContext({ repair: true }, () => model(turns, opts.onDelta)))
+    const call = () => model(turns, opts.onDelta, { strong: opts.strong || n > USUAL_ATTEMPTS })
+    const out = await (n === 1 ? call() : withUsageContext({ repair: true }, call))
     turns.push({ role: "assistant", content: out.toolCalls?.length ? describeToolCalls(out.toolCalls) : out.text })
     const parsed = out.toolCalls?.length ? { ...toolCallsToChangeSet(out.toolCalls, ""), problems: [] as string[] } : parseReply(out.text)
 
