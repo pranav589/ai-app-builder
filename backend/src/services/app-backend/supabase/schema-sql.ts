@@ -1,4 +1,4 @@
-import { groupField, isMemberRule, memberLink, resolveAccess, type MemberLink } from "@app/shared/app-runtime/access"
+import { groupField, isMemberRule, isPartyRule, memberLink, partyLink, resolveAccess, type MemberLink } from "@app/shared/app-runtime/access"
 import type { AccessRule, DataCollection, DataModel, DerivedField } from "@app/shared/app-runtime/data-model-types"
 import { hasAccounts } from "../../app-project/auth-layer"
 import { effectiveFields, PG_TYPE, type EffectiveField } from "../postgres-data/data"
@@ -125,6 +125,33 @@ function memberLinks(model: DataModel): MemberLink[] {
   })
 }
 
+/**
+ * Party rules ask "did the caller create the record this one points at?" through a function for the same reason:
+ * the parent's own policy may read this table back. One per parent collection.
+ */
+const ownsFunction = (parent: string, prefix: string) => limit(`app_owns_${directTableName(parent, prefix)}`)
+
+function ownsFunctionSql(parent: string, prefix: string): string[] {
+  const name = ownsFunction(parent, prefix)
+  return [
+    `create or replace function public."${name}"(r text) returns boolean language sql stable security definer set search_path = '' as $$ select exists(select 1 from ${table(parent, prefix)} p where p.id = r and p.owner_id = (select auth.uid())) $$;`,
+    `grant execute on function public."${name}"(text) to authenticated;`,
+  ]
+}
+
+/** The parent collection of every party rule that resolves. */
+const partyParents = (model: DataModel) =>
+  new Set(
+    model.collections.flatMap((c) => {
+      const access = resolveAccess(c.access)
+      return ACTIONS.flatMap((action) => {
+        const rule = access[action]
+        const link = isPartyRule(rule) ? partyLink(rule, action, c.name, model.collections) : null
+        return link && !("problem" in link) ? [link.parent] : []
+      })
+    })
+  )
+
 /** One policy per action, naming its roles. "none" gets no policy, which under RLS means nobody. */
 function policySql(t: string, c: DataCollection, model: DataModel, prefix: string) {
   const access = resolveAccess(c.access)
@@ -147,8 +174,13 @@ function policySql(t: string, c: DataCollection, model: DataModel, prefix: strin
 
 const OWNER_CONDITION = "(select auth.uid()) = owner_id"
 
-/** A rule as a row condition. A members-only rule that doesn't resolve is owner-only, as the data model treats it. */
+/** A rule as a row condition. A members-only or party rule that doesn't resolve is owner-only, as the data model treats it. */
 function ruleCondition(rule: Exclude<AccessRule, "none">, action: (typeof ACTIONS)[number], c: DataCollection, model: DataModel, prefix: string): string {
+  if (isPartyRule(rule)) {
+    const link = partyLink(rule, action, c.name, model.collections)
+    const column = "problem" in link ? undefined : effectiveFields(c.fields).find((f) => f.name === link.field)?.column
+    return "problem" in link || !column ? OWNER_CONDITION : `(public."${ownsFunction(link.parent, prefix)}"("${column}") or ${OWNER_CONDITION})`
+  }
   if (!isMemberRule(rule)) return rule === "owner" ? OWNER_CONDITION : "true"
   const link = memberLink(rule, action, c.name, model.collections)
   if ("problem" in link) return OWNER_CONDITION
@@ -196,7 +228,7 @@ export function schemaSql(model: DataModel, prefix = ""): string {
   const derived = collections.flatMap((c) => Object.entries(c.derived ?? {}).flatMap(([name, d]) => derivedSql(c, name, d, model, prefix)))
   // Policies come after the membership functions they call, which need every table to exist.
   const links = new Map(memberLinks(model).map((link) => [memberFunction(link, model, prefix).name, link]))
-  const members = [...links.values()].flatMap((link) => memberFunctionSql(link, model, prefix))
+  const members = [...[...links.values()].flatMap((link) => memberFunctionSql(link, model, prefix)), ...[...partyParents(model)].flatMap((p) => ownsFunctionSql(p, prefix))]
   const policies = collections.map((c) => policySql(table(c.name, prefix), c, model, prefix).join("\n"))
   const schedules = scheduleSql(model, prefix)
   return [TOUCH, ...collections.map((c) => tableSql(c, model, prefix)), ...relations, ...members, ...policies, ...derived, ...pushSql(model, prefix, schedules.sends), ...schedules.sql, ...paymentSql(model, prefix), "notify pgrst, 'reload schema';"].join("\n\n") + "\n"

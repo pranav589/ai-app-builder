@@ -90,11 +90,11 @@ export async function handleAgentAction(
 
   const status = (project.status ?? "draft") as AgentPhase
 
-  // A project still marked as planning or building with no run going was cut off (the server restarted or died). Say so
-  // and offer Retry rather than starting a build nobody asked for, and spending credits on it; Retry sends `resume`,
-  // which does start the work, for this project only.
+  // A project still marked as planning or building with no run going was cut off (the server restarted or died), and so
+  // was an edit whose message never got an answer. Say so and offer Retry rather than starting work nobody asked for,
+  // and spending credits on it; Retry sends `resume`, which does start the work, for this project only.
   if (action === "rejoin") {
-    const cutOff = status === "planning" || status === "generating"
+    const cutOff = status === "planning" || status === "generating" || (status !== "draft" && (await getLastMessageSender(projectId)) === "user")
     const events: AgentEvent[] = cutOff ? [{ type: "error", message: DEAD_MESSAGE, retryable: true, free: true }, { type: "done" }] : [{ type: "phase", phase: status }, { type: "done" }]
     return { type: "stream", response: eventStreamResponse(events) }
   }

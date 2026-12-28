@@ -6,6 +6,7 @@
 import { PLATFORM_MODULES, importsOf, isAllowedImport, notAvailableMessage, resolveProjectImport } from "@app/shared/app-project/project"
 import { isAppOwned } from "@app/shared/verify/ownership"
 import type { Diagnostic, GateResult, Workspace } from "@app/shared/verify/types"
+import { clientColumnDiagnostics } from "./client-columns"
 import { dataBoundaryDiagnostics, dataLayerOf } from "./data-boundary"
 import { layoutDiagnostics } from "./layout"
 import { loadingStateDiagnostics } from "./loading-state"
@@ -117,7 +118,8 @@ export const literalColors = (body: string) =>
  */
 export function policyGate(ws: Workspace, changed?: string[], _key?: string, base?: Workspace): GateResult {
   const t0 = performance.now()
-  const diagnostics: Diagnostic[] = []
+  // Every file, not only the changed ones (see client-columns.ts).
+  const diagnostics: Diagnostic[] = clientColumnDiagnostics(ws)
   const scope = changed ? new Set(changed) : null
   const layer = dataLayerOf(ws)
   const scheduled = schedulesReminders(ws)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { ACCESS_PRESETS, groupField, isOpenAccess, memberLink, parseAccessSetting, resolveAccess } from "../access"
+import { ACCESS_PRESETS, describeRule, groupField, isOpenAccess, memberLink, parseAccessSetting, partyLink, resolveAccess } from "../access"
 import { normalizeDataModel } from "../data-model"
 
 describe("resolveAccess", () => {
@@ -92,5 +92,27 @@ describe("members-only rules", () => {
     expect(groupField(m.collections[2], m.collections)).toBe("group")
     expect(groupField(m.collections[0], m.collections)).toBeUndefined()
     expect(memberLink(MEMBER, "read", "groups", m.collections)).toEqual({ memberships: "memberships", group: "group", field: "id" })
+  })
+})
+
+describe("party rules", () => {
+  const all = [
+    { name: "books", fields: [{ name: "title", type: "string" as const }] },
+    { name: "loans", fields: [{ name: "book", type: "relation" as const, to: "books" }, { name: "note", type: "string" as const }] },
+  ]
+
+  it("parses { party } with a field name, and nothing looser", () => {
+    expect(parseAccessSetting({ read: { party: "book" }, create: "signedIn", update: { party: "book" }, delete: "owner" })).toMatchObject({ read: { party: "book" } })
+    expect(parseAccessSetting({ read: { party: "book.owner" }, create: "signedIn", update: "owner", delete: "owner" })).toBeUndefined()
+  })
+
+  it("resolves to the parent a relation points at, and refuses create or a field that isn't a relation", () => {
+    expect(partyLink({ party: "book" }, "update", "loans", all)).toEqual({ parent: "books", field: "book" })
+    expect(partyLink({ party: "note" }, "read", "loans", all)).toHaveProperty("problem")
+    expect(partyLink({ party: "book" }, "create", "loans", all)).toHaveProperty("problem")
+  })
+
+  it("reads as words in the access table", () => {
+    expect(describeRule({ party: "book" })).toBe("creator or book's owner")
   })
 })

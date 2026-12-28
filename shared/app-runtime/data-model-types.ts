@@ -115,8 +115,15 @@ export type PaymentRule = {
  */
 export type MemberRule = { member: string }
 
-/** Who may do something with a record: anyone, any signed-in end user, only the record's creator, a group's members, or nobody. */
-export type AccessRule = "public" | "signedIn" | "owner" | "none" | MemberRule
+/**
+ * The two people a record is between: "<relation field>", e.g. "book" on a borrow request. Its creator, or whoever
+ * created the record that field points at (the book's owner), so both sides of a request, booking or order see and
+ * answer it. Not for "create": who may start one is a plain rule.
+ */
+export type PartyRule = { party: string }
+
+/** Who may do something with a record: anyone, any signed-in end user, only the record's creator, a group's members, both parties, or nobody. */
+export type AccessRule = "public" | "signedIn" | "owner" | "none" | MemberRule | PartyRule
 
 export type CollectionAccess = { read: AccessRule; create: AccessRule; update: AccessRule; delete: AccessRule }
 
