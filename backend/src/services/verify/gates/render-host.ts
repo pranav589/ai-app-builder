@@ -159,8 +159,12 @@ export function compileWorkspace(ws: Workspace): Record<string, string> {
     if (!isCodeFile(p) && !p.endsWith(".json")) continue
     try {
       compiled[p] = compileCached(p, code, exports, exportsKey)
-    } catch {
-      // A file that doesn't compile is caught by the parse gate already; skip it here.
+    } catch (e) {
+      // Left out, it was reported as "Cannot find <file>" and the AI rewrote a file that was there. The parse gate only
+      // reads the files a change touched, so a broken untouched one (a platform template's included) shows up first here.
+      const message = `${p} is broken: ${e instanceof Error ? e.message : e}`
+      console.error(`[verify] ${message}`)
+      compiled[p] = `throw new Error(${JSON.stringify(message)})`
     }
   }
   return { ...compiled, ...ws.packageModules }

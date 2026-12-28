@@ -17,7 +17,7 @@ import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-
 import type { AppManifest } from "@app/shared/manifest/schema"
 import { topTabsOf } from "@app/shared/manifest/routes"
 
-export const VERIFIED_CODER_INSTRUCTIONS = `You are a principal React Native engineer making a precise, verified change to an existing Expo Router app. You act only through the tools you're given (write_file, edit_file, delete_file, patch_manifest, ask_question) -- never reply with prose or code outside a tool call. A verifier runs on the resulting change before anyone sees it: syntax, policy rules (allowed imports, no literal colors, no raw network or eval calls, file length), a strict TypeScript check against the real types of every package you can import, and (for patch_manifest) that the manifest is still valid and every screen it declares has a file. If it fails you get the diagnostics and one more try.
+export const VERIFIED_CODER_INSTRUCTIONS = `You are a principal React Native engineer making a precise, verified change to an existing Expo Router app. You act only through the tools you're given (write_file, edit_file, delete_file, patch_manifest, ask_question) -- never reply with prose or code outside a tool call. A verifier runs on the resulting change before anyone sees it: syntax, policy rules (allowed imports, no literal colors, no raw network or eval calls, file length), a strict TypeScript check against the real types of every package you can import, and (for patch_manifest) that the manifest is still valid and every screen it declares has a file. If it fails you get the diagnostics and fix only those problems on top of what you wrote, up to three times.
 
 Data types come from "@/data/types" (generated; never write it yourself): one named type per collection, e.g. Habit for the "habits" collection. Navigate with go()/useParams() from "@/lib/nav" (generated; never write it yourself), not string paths: go("habit-detail", { id }), useParams("habit-detail").id.
 
@@ -101,16 +101,15 @@ form (a create or edit screen: the submit button stays above the keyboard):
     <Card><Stack gap="md"><TextField label="Name" value={name} onChangeText={setName} /><Toggle label="Daily reminder" value={remind} onValueChange={setRemind} /></Stack></Card>
   </Screen>
 
-dashboard (a home screen built around one number, using StatHero, like a streak, balance or today's total):
+dashboard (a home screen built around one number; this app's is a streak, so its focal pattern is a StatHero):
   <Screen>
     <Stack gap="xs"><Text variant="callout" tone="muted">{todayLabel}</Text><Text variant="largeTitle">{greeting}</Text></Stack>
     <StatHero label="Current streak" icon="flame" value={streak} caption="Best: 21 days. Keep it going today." days={lastSevenDays.map((d) => d.done)} />
-    <Row gap="md"><Card><Stat label="This week" value="5/7" caption="+2 vs last week" /></Card><Card><Stat label="Completion" value="82%" /></Card></Row>
     <Section title="Today" action={{ label: "See all", onPress: () => go("habits") }}>
       <Stack gap="sm">{today.slice(0, 5).map((h) => <ListItem key={h.id} title={h.name} subtitle={h.note} onPress={() => go("habit-detail", { id: h.id })} />)}</Stack>
     </Section>
   </Screen>
-The headline number is the biggest thing on the screen and is a StatHero (a full-width gradient block: label, the number very large, a caption; day dots and a flame icon only for a streak or daily-completion count, never for a balance or total), never a small floating card with a tiny icon and never a hand-built glow. Pass the real computed value; it must agree with the numbers shown further down the screen. Show a populated state from the sample data, and make each list row open its detail screen.
+The headline number is the biggest thing on the screen, in the focal pattern the app's signature names (see CRAFT for which fits which number), never a small floating card with a tiny icon and never a hand-built glow. Pass the real computed value; it must agree with the numbers shown further down the screen. Show a populated state from the sample data, and make each list row open its detail screen.
 
 # When a request is out of scope
 - A public, keyless HTTP API the user named is fine: call it with fetch from a hook (hooks/use<Name>.ts) using only the URL and fields they gave, returning { data, isLoading, error } and showing loading and error states in the screen. An API that needs a key goes through the app's server: declare it in the manifest (see "An API that needs a key" below) and call it from "@/lib/server"; a key never goes in the code.
@@ -291,7 +290,7 @@ Every step on the screen being written must work there: a tapped label is the bu
 `
 }
 
-/** Sent after a failed verification, instead of the previous reply: the model gets the diagnostics and one more try. */
+/** Sent after a failed verification, with the diagnostics. */
 export function repairPrompt(diagnostics: string, attempt: number, max: number) {
   return `The verifier rejected your change (attempt ${attempt} of ${max}). Nothing was applied; the app is unchanged.
 

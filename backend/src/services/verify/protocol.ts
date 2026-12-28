@@ -21,6 +21,9 @@ const stripFence = (s: string) => {
 
 const cleanPath = (p: string) => p.trim().replace(/^\.?\//, "")
 
+/** The coder answers with tools, so it is told about those and not the tags above, which it is never taught. */
+export const NO_CHANGE = "The reply made no tool call, so nothing changed. Make the change by calling write_file, edit_file, delete_file or patch_manifest (or ask_question); anything written outside a tool call is ignored."
+
 export function parseReply(raw: string): ParsedReply {
   const problems: string[] = []
   const files: FileChange[] = []
@@ -52,7 +55,7 @@ export function parseReply(raw: string): ParsedReply {
   const opened = (raw.match(/<file\s+path=/g) ?? []).length
   const closed = (raw.match(/<\/file>/g) ?? []).length
   if (opened > closed) problems.push(`A <file> block wasn't closed (the output may have been cut off). Opened ${opened}, closed ${closed}.`)
-  if (!question && !files.length && !manifestPatch.length && !problems.length) problems.push("The reply had no <file>, <edit>, <delete> or <question> block.")
+  if (!question && !files.length && !manifestPatch.length && !problems.length) problems.push(NO_CHANGE)
 
   return { changeSet: { intent, manifestPatch, files }, question, problems }
 }
