@@ -66,3 +66,27 @@ describe("user flows look at the screen in front", () => {
     expect((await play([{ open: "home" }, { tap: "Open" }, { see: "The detail" }, { tap: "Save" }, { see: "Detail saved" }])).problem).toBeUndefined()
   }, 60000)
 })
+
+describe("typing on a screen with a tab bar", () => {
+  const CHAT = `import { useState } from "react"
+import { Button, Screen, Text, TextField } from "@/kit"
+export default function Home() {
+  const [text, setText] = useState("")
+  const [sent, setSent] = useState("")
+  return (
+    <Screen footer={<><TextField label="Message" value={text} onChangeText={setText} /><Button label="Send" onPress={() => { setSent("Sent: " + text) }} /></>}>
+      <Text>{sent}</Text>
+    </Screen>
+  )
+}
+`
+
+  it("keeps the footer's button above the keyboard", async (ctx) => {
+    if (!available) return ctx.skip()
+    const tabbed: AppManifest = { ...manifest, screens: { home: { title: "Home", presentation: "tab", icon: "home-outline" }, detail: { title: "Detail", presentation: "tab", icon: "person-outline" } }, navigation: { tabs: ["home", "detail"], initial: "home" } }
+    const { "app/home.tsx": _home, ...rest } = baseWorkspace(CHAT).files
+    const ws: Workspace = { files: { ...rest, ...compileManifest(tabbed), "app/(tabs)/home.tsx": CHAT, "app/(tabs)/detail.tsx": DETAIL } }
+    const [r] = (await runFlows(ws, [{ name: "f", steps: [{ open: "home" }, { type: "hi", into: "Message" }, { tap: "Send" }, { see: "Sent: hi" }] }], { home: "/home", detail: "/detail" }))!
+    expect(r.problem).toBeUndefined()
+  }, 60000)
+})

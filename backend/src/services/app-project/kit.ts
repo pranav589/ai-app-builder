@@ -117,7 +117,7 @@ function toneColor(tone: Tone | undefined, c: Theme["colors"]) {
 type FrameOptions = Pick<ScreenProps, "fab" | "dock" | "header" | "footer"> & { padded: boolean; fullBleed?: boolean }
 
 // Lifts the screen by how far the keyboard covers it. Driven by the keyboard events, not by reanimated's keyboard hook: on Android it rewrites the activity's window insets and resets them whenever a screen unmounts, which doubled the native tab bar after a tab change.
-// iOS never resizes the window, so the lift is the keyboard's height above what already clears the bottom edge (the tab bar). Android may resize the window (the tab bar then rides above the keyboard), so there the lift is measured: how far the screen's bottom edge still sits below the keyboard's top. Lifting by the height there double-counts and squeezes the screen to a sliver.
+// iOS never resizes the window, so the lift is the keyboard's height less how far the screen already ends above the bottom edge (floor). Not less the safe-area inset too: the footer gives that up while the keyboard is open, and taking it off twice left the footer under the keyboard. Android may resize the window (the tab bar then rides above the keyboard), so there the lift is measured: how far the screen's bottom edge still sits below the keyboard's top. Lifting by the height there double-counts and squeezes the screen to a sliver.
 function KeyboardLift({ floor, navInset, onOpen, children }: { floor: number; navInset: number; onOpen: (open: boolean) => void; children: React.ReactNode }) {
   const lift = useSharedValue(0)
   const windowTop = useWindowTop()
@@ -184,7 +184,6 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
 
   // Android reports the keyboard above the navigation bar, iOS from the screen's edge.
   const navInset = insets.bottom
-  const keyboardFloor = Platform.OS === "android" ? Math.max(0, below - navInset) : Math.max(below, navInset)
 
   const wrap = (body: React.ReactNode) => {
     const frame = (
@@ -224,7 +223,7 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
         <ScreenTopContext.Provider value={pad.top}>
           {/* Measured on a view the keyboard never resizes: measured on the lifted one, the clearance flips while the keyboard opens and the footer jumps. Android draws edge-to-edge and does not resize the window for the keyboard, so every native platform lifts the screen itself. */}
           <View ref={rootRef} onLayout={measureBelow} style={{ flex: 1 }}>
-            {Platform.OS === "web" ? frame : <KeyboardLift floor={keyboardFloor} navInset={navInset} onOpen={setKeyboardOpen}>{frame}</KeyboardLift>}
+            {Platform.OS === "web" ? frame : <KeyboardLift floor={below} navInset={navInset} onOpen={setKeyboardOpen}>{frame}</KeyboardLift>}
           </View>
         </ScreenTopContext.Provider>
       </ScreenMarginContext.Provider>

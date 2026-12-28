@@ -60,7 +60,7 @@ export const APP_PROMPTS: AppPrompt[] = [
     expects: { minCollections: 3, minScreens: 4, relations: true, sharedData: true },
     features: [
       { name: "post a listing", goal: "Post a new listing titled \"Quokka armchair\" with any price, category and description, then find it among the listings or your own listings.", proof: "Quokka armchair" },
-      { name: "message the seller", goal: "Open a listing, message its seller with \"Is the zebra lamp free?\", and see that message in the conversation.", proof: "Is the zebra lamp free?" },
+      { name: "message the seller", goal: "Open any listing, message its seller with the words \"Quokka asks if it is free\", and see that message in the conversation.", proof: "Quokka asks if it is free" },
       { name: "filter by category", goal: "Pick a category filter and see that only listings of that category are shown (the list changes)." },
     ],
   },
