@@ -20,6 +20,7 @@
     "tendril-app": "node --env-file=.env --import tsx scripts/tendril-app.ts",
     "probe-project": "node --env-file=.env --import tsx scripts/probe-project.ts",
     "eval:apps": "node --env-file=.env --import tsx scripts/eval-apps.ts",
+    "eval:bugs": "node --env-file=.env --import tsx scripts/eval-bugs.ts",
     "eval:responsive": "node --env-file=.env --import tsx scripts/eval-responsive.ts",
     "seed:templates": "node --env-file=.env --import tsx scripts/seed-templates.ts",
     "upload:animations": "node --env-file=.env --import tsx scripts/upload-animations.ts"
