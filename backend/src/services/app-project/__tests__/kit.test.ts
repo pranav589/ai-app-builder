@@ -41,7 +41,9 @@ describe("KIT_SOURCE", () => {
 
   it("reads measureInWindow the way Android reports it: from below the status bar", () => {
     expect(TOKENS_SOURCE).toMatch(/Platform\.OS === "android" \? top : 0/)
-    expect(KIT_SOURCE).toMatch(/Dimensions\.get\("screen"\)\.height - windowTop - navInset - open\.height/)
+    expect(KIT_SOURCE).toMatch(/Dimensions\.get\("screen"\)\.height - windowTop - navBar - open\.height/)
+    // Inside a tab the safe area already holds the open keyboard, which must not be taken off twice.
+    expect(KIT_SOURCE).toContain("const navBar = navInset >= open.height ? navInset - open.height : navInset")
     expect(MEDIA_SOURCE).toMatch(/const y = measured \+ windowTop/)
   })
 
