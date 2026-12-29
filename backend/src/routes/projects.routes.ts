@@ -37,6 +37,7 @@ projectsRouter.delete("/:projectId", requireUser, requireTrustedOrigin, projects
 projectsRouter.post("/:projectId/duplicate", requireUser, requireTrustedOrigin, projectsController.duplicate)
 projectsRouter.patch("/:projectId/visibility", requireUser, requireTrustedOriginJson, projectsController.setVisibility)
 projectsRouter.put("/:projectId/design", requireUser, requireTrustedOriginJson, projectsController.setDesignDoc)
+projectsRouter.get("/:projectId/preview", requireUser, projectsController.getPreview)
 projectsRouter.get("/:projectId/workspace", requireUser, projectsController.getWorkspace)
 projectsRouter.get("/:projectId/export/zip", requireUser, exportController.exportZip)
 

@@ -9,7 +9,7 @@ vi.mock("../../services/publish/publish.service", async (orig) => ({ ...(await o
 // No OAuth credentials, so a connect stops at once and redirects straight back: where to is what these tests check.
 vi.mock("../../services/github/config", async (orig) => ({ ...(await orig<typeof import("../../services/github/config")>()), isConnectConfigured: () => false }))
 vi.mock("../../services/app-backend/supabase/config", async (orig) => ({ ...(await orig<typeof import("../../services/app-backend/supabase/config")>()), isConnectConfigured: () => false }))
-vi.mock("@/db/projects", async (orig) => ({ ...(await orig<typeof import("@/db/projects")>()), getProjectForUser: async () => null }))
+vi.mock("@/db/projects", async (orig) => ({ ...(await orig<typeof import("@/db/projects")>()), getProjectStatusForUser: async () => null }))
 vi.mock("../../services/app-backend/connections", async (orig) => ({ ...(await orig<typeof import("../../services/app-backend/connections")>()), forgetConnection: m.forgetSupabase }))
 
 const { app } = await import("../../index")

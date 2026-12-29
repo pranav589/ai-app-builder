@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import request from "supertest"
 
 const m = vi.hoisted(() => ({
-  getProjectForUser: vi.fn(),
+  getProjectStatusForUser: vi.fn(),
   getStoreSettings: vi.fn(),
   updateStoreSettings: vi.fn(),
   saveStoreImage: vi.fn(),
@@ -12,7 +12,7 @@ vi.mock("../../services/current-user", async (orig) => ({
   ...(await orig<typeof import("../../services/current-user")>()),
   getCurrentUser: vi.fn().mockResolvedValue({ id: "u1", email: "a@b.c" }),
 }))
-vi.mock("@/db/projects", async (orig) => ({ ...(await orig<typeof import("@/db/projects")>()), getProjectForUser: m.getProjectForUser }))
+vi.mock("@/db/projects", async (orig) => ({ ...(await orig<typeof import("@/db/projects")>()), getProjectStatusForUser: m.getProjectStatusForUser }))
 vi.mock("../../services/store/store-settings.service", async (orig) => ({
   ...(await orig<typeof import("../../services/store/store-settings.service")>()),
   getStoreSettings: m.getStoreSettings,
@@ -25,7 +25,7 @@ const auth = { Authorization: "Bearer token" }
 
 beforeEach(() => {
   for (const fn of Object.values(m)) fn.mockReset()
-  m.getProjectForUser.mockResolvedValue({ id: "p1", status: "ready", previewScreens: null })
+  m.getProjectStatusForUser.mockResolvedValue({ id: "p1", status: "ready", previewScreens: null })
   m.getStoreSettings.mockResolvedValue({ bundleId: "com.x.notes" })
 })
 
@@ -35,7 +35,7 @@ describe("store settings routes", () => {
   })
 
   it("404 for a project that isn't the caller's", async () => {
-    m.getProjectForUser.mockResolvedValueOnce(null)
+    m.getProjectStatusForUser.mockResolvedValueOnce(null)
     expect((await request(app).get("/api/projects/p1/store-settings").set(auth)).status).toBe(404)
   })
 

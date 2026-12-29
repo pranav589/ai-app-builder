@@ -45,7 +45,8 @@ import {
 } from "@/components/ui/alert-dialog"
 import { apiClient, getApiErrorMessage } from "@/lib/api-client"
 import { statusLabel } from "@app/shared/project-status"
-import { CardPreview } from "./card-preview"
+import { useProjectPreview } from "@/hooks/use-project-preview"
+import { CardPreview, CardPreviewFrame, PlaceholderPreview } from "./card-preview"
 import type { MyProject } from "./types"
 
 function downloadExport(projectId: string) {
@@ -262,6 +263,12 @@ function ProjectActions({ project }: { project: MyProject }) {
   )
 }
 
+/** Rendered only inside CardPreviewFrame, so a project's app doc is fetched when its card is first seen. */
+function ProjectPreview({ project }: { project: MyProject }) {
+  const { data } = useProjectPreview(project)
+  return data ? <CardPreview projectId={project.id} name={project.name} previewScreens={data.previewScreens} /> : <PlaceholderPreview />
+}
+
 export function ProjectCard({ project }: { project: MyProject }) {
   return (
     <Card className="lift relative h-full gap-0 overflow-hidden rounded-(--r-lg) border-0 bg-secondary p-0 ring-0">
@@ -282,7 +289,9 @@ export function ProjectCard({ project }: { project: MyProject }) {
           </p>
         </CardContent>
         <div className="mt-auto">
-          <CardPreview projectId={project.id} name={project.name} previewScreens={project.previewScreens} />
+          <CardPreviewFrame>
+            <ProjectPreview project={project} />
+          </CardPreviewFrame>
         </div>
       </Link>
     </Card>

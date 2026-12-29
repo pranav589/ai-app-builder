@@ -37,7 +37,7 @@ function useInView<T extends HTMLElement>() {
   return { ref, inView }
 }
 
-function PlaceholderPreview() {
+export function PlaceholderPreview() {
   return (
     <div className="space-y-3 p-5">
       <div className="flex items-center gap-2.5">
@@ -56,9 +56,20 @@ function PlaceholderPreview() {
   )
 }
 
+/** The lit panel and app window of a card. Its children mount only while the card is in view (and unmount when it scrolls away). */
+export function CardPreviewFrame({ children }: { children: React.ReactNode }) {
+  const { ref, inView } = useInView<HTMLDivElement>()
+  return (
+    <div ref={ref} className="relative flex h-72 items-end justify-center overflow-hidden" style={{ background: "var(--lit)" }}>
+      <div className="zoom h-60 w-64 overflow-hidden rounded-t-[26px] bg-[#f1f1ef] text-[#1c1c1c] shadow-[0_-10px_40px_-10px_rgba(0,0,0,0.35)]">
+        {inView ? children : <PlaceholderPreview />}
+      </div>
+    </div>
+  )
+}
+
 /**
- * A live mini render of a project's first screen, mounted only while the card
- * is in view (and unmounted when it scrolls away). Always reflects the latest generated screens
+ * A live mini render of a project's first screen, for inside a CardPreviewFrame. Always reflects the latest generated screens
  * (no captured/stale screenshot) by reusing the same sandboxed runtime the
  * workspace preview and canvas use.
  */
@@ -71,35 +82,27 @@ export function CardPreview({
   name: string
   previewScreens: unknown
 }) {
-  const { ref, inView } = useInView<HTMLDivElement>()
   const doc = React.useMemo(() => readAppDoc(previewScreens), [previewScreens])
   const screen = doc.screens.find((s) => s.state === "ready") ?? doc.screens[0] ?? null
   const files = React.useMemo(() => projectFilesFromDoc(doc), [doc])
   const theme = activeThemeOf(doc.themes)
 
+  if (!screen) return <PlaceholderPreview />
   return (
-    <div ref={ref} className="relative flex h-72 items-end justify-center overflow-hidden" style={{ background: "var(--lit)" }}>
-      <div className="zoom h-60 w-64 overflow-hidden rounded-t-[26px] bg-[#f1f1ef] text-[#1c1c1c] shadow-[0_-10px_40px_-10px_rgba(0,0,0,0.35)]">
-      {inView && screen ? (
-        <AppRuntimeProvider
-          appId={projectId}
-          theme={theme}
-          themes={doc.themes?.themes ?? (theme ? [theme] : [])}
-          dataModel={doc.data ?? null}
-          backendConfig={{ provider: "local" }}
-          files={files}
-          planned={plannedRoutesFromScreens(doc.screens)}
-          active={inView}
-        >
-          {/* ScreenView scales the whole 390x844 device to fit its parent. A full-height box makes it fill the width, and the crop shows just the top of the app. */}
-          <div className="aspect-[390/844] w-full">
-            <ScreenView id={screen.id} name={screen.name} state={screen.state} code={screen.code} error={screen.error} appName={name} />
-          </div>
-        </AppRuntimeProvider>
-      ) : (
-        <PlaceholderPreview />
-      )}
+    <AppRuntimeProvider
+      appId={projectId}
+      theme={theme}
+      themes={doc.themes?.themes ?? (theme ? [theme] : [])}
+      dataModel={doc.data ?? null}
+      backendConfig={{ provider: "local" }}
+      files={files}
+      planned={plannedRoutesFromScreens(doc.screens)}
+      active
+    >
+      {/* ScreenView scales the whole 390x844 device to fit its parent. A full-height box makes it fill the width, and the crop shows just the top of the app. */}
+      <div className="aspect-[390/844] w-full">
+        <ScreenView id={screen.id} name={screen.name} state={screen.state} code={screen.code} error={screen.error} appName={name} />
       </div>
-    </div>
+    </AppRuntimeProvider>
   )
 }

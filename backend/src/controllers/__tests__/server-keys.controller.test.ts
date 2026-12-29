@@ -12,7 +12,7 @@ const m = vi.hoisted(() => ({
 }))
 
 vi.mock("../../services/current-user", async (orig) => ({ ...(await orig<typeof import("../../services/current-user")>()), getCurrentUser: m.getCurrentUser }))
-vi.mock("@/db/projects", async (orig) => ({ ...(await orig<typeof import("@/db/projects")>()), getProjectForUser: async () => ({ id: "p1" }) }))
+vi.mock("@/db/projects", async (orig) => ({ ...(await orig<typeof import("@/db/projects")>()), getProjectStatusForUser: async () => ({ id: "p1" }) }))
 vi.mock("@/db", async (orig) => ({
   ...(await orig<typeof import("@/db")>()),
   db: { select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ doc: m.doc }] }) }) }) },
