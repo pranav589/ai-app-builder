@@ -204,6 +204,13 @@
       "when": 1798365309469,
       "tag": "0028_known_sersi",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798550353535,
+      "tag": "0029_fuzzy_tag",
+      "breakpoints": true
     }
   ]
 }

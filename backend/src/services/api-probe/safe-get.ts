@@ -6,6 +6,7 @@ import dns from "node:dns/promises"
 import http from "node:http"
 import https from "node:https"
 import net from "node:net"
+import { traceSpan } from "../tracing/context"
 
 const TIMEOUT_MS = 8000
 const MAX_BYTES = 64 * 1024
@@ -102,7 +103,13 @@ export async function safeGet(rawUrl: string): Promise<SafeResponse> {
   for (let hop = 0; ; hop++) {
     if (url.protocol !== "https:" && url.protocol !== "http:") throw new ProbeError("Only http and https URLs can be fetched.")
     if (url.username || url.password) throw new ProbeError("URLs with a login in them can't be fetched.")
-    const res = await once(url)
+    // Without the query: that is where API keys go.
+    const target = url
+    const res = await traceSpan("step", `GET ${target.host}${target.pathname}`, async (span) => {
+      const answer = await once(target)
+      span.set({ output: { status: answer.status, bytes: answer.body.length } })
+      return answer
+    })
     const location = res.headers.location
     if (res.status >= 300 && res.status < 400 && location) {
       if (hop >= MAX_REDIRECTS) throw new ProbeError("Too many redirects.")

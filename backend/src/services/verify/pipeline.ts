@@ -10,6 +10,8 @@ import { responsiveGate } from "./gates/responsive"
 import { restorePackages } from "../packages/packages.service"
 import { createLimiter } from "../limiter"
 import { inBackground } from "../usage/context"
+import { traceSpan } from "../tracing/context"
+import { traceGate } from "../tracing/gate"
 import { gateConcurrency } from "./gates/concurrency"
 
 export type Verdict = {
@@ -48,10 +50,12 @@ const STEPS: Gate[][] = [[parseGate], [policyGate, typecheckGate], [renderGate],
  */
 export async function verifyWorkspace(ws: Workspace, changed?: string[], key?: string, base?: Workspace, extraGates: Gate[] = []): Promise<Verdict> {
   // The type check reads the packages' files from the server's cache, so they must be there before any gate runs.
-  await restorePackages(ws.packages)
+  if (Object.keys(ws.packages ?? {}).length) await traceSpan("step", "restore packages", () => restorePackages(ws.packages), { packages: ws.packages })
   const results: GateResult[] = []
   for (const step of [...STEPS, ...extraGates.map((g) => [g])]) {
-    const ran = await Promise.all(step.map((gate) => gate(ws, changed, key, base)))
+    const ran = await Promise.all(
+      step.map((gate) => traceGate(gate.name.replace(/Gate$/, "") || "check", changed, () => gate(ws, changed, key, base)))
+    )
     results.push(...ran)
     const failed = ran.find((r) => !r.ok)
     if (failed) return { ok: false, ws, changed: changed ?? [], results, failedAt: failed.gate }
@@ -75,8 +79,17 @@ export function takeVerifyLoad() {
 // No lock here: the heavy gates (tsc, render, responsive) each bound their own concurrency (gates/concurrency.ts), so
 // one change can be type-checked while another renders. A single lock around all of them serialized every user's checks.
 export function verifyChange(base: Workspace, cs: ChangeSet, key?: string, extraGates?: Gate[]): Promise<Verdict> {
-  const check = () => verifyNow(base, cs, key, extraGates)
-  return inBackground() ? buildChecks(check) : check()
+  return traceSpan("step", "verify", (span) => {
+    const asked = Date.now()
+    const check = async () => {
+      span.set({ queueMs: Date.now() - asked })
+      const verdict = await verifyNow(base, cs, key, extraGates)
+      span.set({ output: { ok: verdict.ok, failedAt: verdict.failedAt, changed: verdict.changed } })
+      if (!verdict.ok) span.set({ status: "error", error: `Failed at ${verdict.failedAt}` })
+      return verdict
+    }
+    return inBackground() ? buildChecks(check) : check()
+  })
 }
 
 /**
@@ -90,7 +103,11 @@ async function verifyNow(base: Workspace, cs: ChangeSet, key?: string, extraGate
   const t0 = performance.now()
   verifying++
   try {
-    const applied = applyChangeSet(base, cs)
+    const applied = await traceSpan("step", "apply change", async (span) => {
+      const result = applyChangeSet(base, cs)
+      if (!result.ws) span.set({ status: "error", error: "The change doesn't apply.", output: result.diagnostics })
+      return result
+    })
     if (!applied.ws) {
       const gate = applied.diagnostics[0]?.gate ?? "policy"
       return { ok: false, changed: applied.changed, failedAt: gate, results: [{ gate, ok: false, ms: performance.now() - t0, diagnostics: applied.diagnostics }] }

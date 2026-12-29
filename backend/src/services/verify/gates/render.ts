@@ -23,6 +23,7 @@ import { BACKEND_ROOT } from "./backend-root"
 import { gateConcurrency } from "./concurrency"
 import { idleRelease } from "../../idle-release"
 import type { OutlineReply, RenderJob, RenderReply } from "./render-worker"
+import { noteSpan, traceSpan } from "../../tracing/context"
 
 // A check mounts every screen several times; this only has to catch a screen stuck in a loop.
 const CHECK_TIMEOUT_MS = 90_000
@@ -143,9 +144,15 @@ const queued = (job: Job) => {
   const idle = slots.find((s) => s.queued === 0)
   const slot = idle ?? (slots.length < gateConcurrency() ? slots[slots.push(newSlot()) - 1] : slots.reduce((a, b) => (b.queued < a.queued ? b : a)))
   slot.queued++
-  const next = slot.lock.then(() => run(slot, job)).finally(() => {
-    if (--slot.queued === 0) slot.idle.touch()
-  })
+  const asked = Date.now()
+  const next = slot.lock
+    .then(() => {
+      noteSpan({ queueMs: Date.now() - asked })
+      return run(slot, job)
+    })
+    .finally(() => {
+      if (--slot.queued === 0) slot.idle.touch()
+    })
   slot.lock = next.catch(() => {})
   return next
 }
@@ -164,8 +171,12 @@ export async function renderGate(ws: Workspace, changed?: string[]): Promise<Gat
 
 /** The text, spacing and source line of what a screen shows (see outlineInWindow). Empty when it can't be read: the editor works without it. */
 export async function describeScreenLayout(ws: Workspace, screenPath: string): Promise<string> {
-  const reply = await queued({ outline: { ws: await withPackageModules(ws), screenPath } })
-  return typeof reply === "object" && "outline" in reply ? reply.outline : ""
+  return traceSpan("step", "read layout", async (span) => {
+    const reply = await queued({ outline: { ws: await withPackageModules(ws), screenPath } })
+    const outline = typeof reply === "object" && "outline" in reply ? reply.outline : ""
+    span.set({ input: screenPath, output: outline })
+    return outline
+  })
 }
 
 /** Starts the worker and loads its window ahead of the first build. Never throws: a failure just means the first check is slow. */

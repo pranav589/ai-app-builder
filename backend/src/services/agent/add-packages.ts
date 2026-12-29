@@ -10,6 +10,7 @@ import { commitSnapshot } from "@/lib/versions/store"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { id, loadProject, saveMessage } from "./history"
 import type { LiveRun } from "./registry"
+import { traceSpan } from "../tracing/context"
 
 const list = (names: string[]) => names.join(", ")
 
@@ -29,50 +30,59 @@ function reportText(added: AddedPackage[], failed: string[]): string {
   return lines.join("\n")
 }
 
+const install = (request: string) =>
+  traceSpan("step", `install ${request}`, async (span) => {
+    const result = await addPackage(request)
+    span.set({ output: result, ...("error" in result && { status: "error", error: result.error }) })
+    return result
+  })
+
 /** True when the app document changed, so a caller holding it loaded must read it again. */
 export async function addRequestedPackages(run: LiveRun, projectId: string, requested: string[] | undefined): Promise<boolean> {
-  // A bare name the app already has is skipped: the message check and the router often both list the same package.
-  const has = readAppDoc((await loadProject(projectId)).previewScreens).packages ?? {}
-  const seen = tried.get(run) ?? new Set<string>()
-  tried.set(run, seen)
-  // A built-in one (expo-notifications for "remind me") needs nothing: saying so would only puzzle the person.
-  const builtIn = (r: string) => {
-    const parsed = parsePackageRequest(r)
-    return !("error" in parsed) && isBuiltIn(parsed.name)
-  }
-  const wanted = [...new Set(requested ?? [])].filter((r) => !(r in has) && !seen.has(r) && !builtIn(r))
-  for (const r of wanted) seen.add(r)
-  if (!wanted.length) return false
-  run.emit({ type: "status", text: `Adding ${list(wanted)}` })
-  const added: AddedPackage[] = []
-  const failed: string[] = []
-  for (const request of wanted) {
-    const result = await addPackage(request)
-    if ("error" in result) {
-      failed.push(result.error)
-      continue
+  return traceSpan("step", "add packages", async () => {
+    // A bare name the app already has is skipped: the message check and the router often both list the same package.
+    const has = readAppDoc((await loadProject(projectId)).previewScreens).packages ?? {}
+    const seen = tried.get(run) ?? new Set<string>()
+    tried.set(run, seen)
+    // A built-in one (expo-notifications for "remind me") needs nothing: saying so would only puzzle the person.
+    const builtIn = (r: string) => {
+      const parsed = parsePackageRequest(r)
+      return !("error" in parsed) && isBuiltIn(parsed.name)
     }
-    added.push(result.added)
-    // What its bundle leaves to the app (react-native-svg under a QR code library) goes in the app too.
-    for (const need of result.added.requires ?? []) {
-      if (has[need]) continue
-      const dependency = await addPackage(need)
-      if ("added" in dependency) added.push(dependency.added)
-      else failed.push(dependency.error)
+    const wanted = [...new Set(requested ?? [])].filter((r) => !(r in has) && !seen.has(r) && !builtIn(r))
+    for (const r of wanted) seen.add(r)
+    if (!wanted.length) return false
+    run.emit({ type: "status", text: `Adding ${list(wanted)}` })
+    const added: AddedPackage[] = []
+    const failed: string[] = []
+    for (const request of wanted) {
+      const result = await install(request)
+      if ("error" in result) {
+        failed.push(result.error)
+        continue
+      }
+      added.push(result.added)
+      // What its bundle leaves to the app (react-native-svg under a QR code library) goes in the app too.
+      for (const need of result.added.requires ?? []) {
+        if (has[need]) continue
+        const dependency = await install(need)
+        if ("added" in dependency) added.push(dependency.added)
+        else failed.push(dependency.error)
+      }
     }
-  }
-  // A native package no Tendril app has yet is queued, so a later Tendril app can carry it.
-  await Promise.all(added.filter((a) => a.runtime === "store").map((a) => queueNativePackage(a.name, a.version)))
-  if (added.length) {
-    const project = await loadProject(projectId)
-    const doc = readAppDoc(project.previewScreens)
-    const packages = { ...doc.packages, ...Object.fromEntries(added.map((a) => [a.name, a.version])) }
-    await commitSnapshot(projectId, { ...doc, packages }, { author: project.userId, intent: `Added ${list(added.map((a) => a.name))}` })
-  }
-  const text = reportText(added, failed)
-  if (!text) return added.length > 0
-  const messageId = id("msg")
-  run.emit({ type: "message_start", id: messageId })
-  run.emit({ type: "message_done", message: await saveMessage(projectId, { id: messageId, sender: "assistant", kind: "standard", text }) })
-  return added.length > 0
+    // A native package no Tendril app has yet is queued, so a later Tendril app can carry it.
+    await Promise.all(added.filter((a) => a.runtime === "store").map((a) => queueNativePackage(a.name, a.version)))
+    if (added.length) {
+      const project = await loadProject(projectId)
+      const doc = readAppDoc(project.previewScreens)
+      const packages = { ...doc.packages, ...Object.fromEntries(added.map((a) => [a.name, a.version])) }
+      await commitSnapshot(projectId, { ...doc, packages }, { author: project.userId, intent: `Added ${list(added.map((a) => a.name))}` })
+    }
+    const text = reportText(added, failed)
+    if (!text) return added.length > 0
+    const messageId = id("msg")
+    run.emit({ type: "message_start", id: messageId })
+    run.emit({ type: "message_done", message: await saveMessage(projectId, { id: messageId, sender: "assistant", kind: "standard", text }) })
+    return added.length > 0
+  }, { requested: requested ?? [] })
 }

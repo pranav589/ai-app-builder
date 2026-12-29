@@ -61,6 +61,8 @@ export interface GateResult {
   ok: boolean
   ms: number
   diagnostics: Diagnostic[]
+  /** What the check did part by part (each screen it mounted), for the admin's traces. */
+  steps?: { name: string; startedAt: number; ms: number; problems: number }[]
 }
 
 export type RunState =

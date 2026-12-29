@@ -3,6 +3,8 @@ import { Agent, run as runAgent } from "@openai/agents"
 import { isAppOwned } from "@app/shared/verify/ownership"
 import type { Workspace } from "@app/shared/verify/types"
 import { getFastModel } from "@/lib/agent/config"
+import { rawUsageOf, recordModelCall } from "../usage/record"
+import { traceAgent } from "../tracing/context"
 import { diffWorkspaces } from "@/lib/versions/diff"
 
 // A fix sometimes rewrites more than it was asked to and drops something people use: a list that showed "mine and the
@@ -43,7 +45,9 @@ export async function reviewLosses(request: string, removed: string): Promise<st
   if (!removed) return null
   try {
     reviewer ??= new Agent({ name: "Loss reviewer", model: getFastModel(), instructions: INSTRUCTIONS })
-    const out = await runAgent(reviewer, `Request: ${request}\n\nChanges:\n${removed}`)
+    const started = Date.now()
+    const out = await traceAgent(reviewer.name, () => runAgent(reviewer!, `Request: ${request}\n\nChanges:\n${removed}`))
+    recordModelCall(reviewer, rawUsageOf(out), Date.now() - started)
     const text = typeof out.finalOutput === "string" ? out.finalOutput.trim() : ""
     return /^LOST:/i.test(text) ? text.replace(/^LOST:\s*/i, "") : null
   } catch {

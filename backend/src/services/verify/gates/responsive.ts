@@ -26,6 +26,7 @@ import { MEASURE_SCRIPT } from "./responsive-measure"
 import { createLimiter } from "../../limiter"
 import { idleRelease } from "../../idle-release"
 import { gateConcurrency } from "./concurrency"
+import { noteSpan, traceSpan, traceSync } from "../../tracing/context"
 
 // Narrowest first, so a problem is reported at the smallest phone it shows on. There is no plain iPhone 16: the
 // large-text one is the same phone with the same insets and bigger text, so it finds everything the plain one would,
@@ -87,7 +88,7 @@ export function getBrowser(): Promise<Browser | null> {
   if (Date.now() < retryAfter) return Promise.resolve(null)
   browserIdle.touch()
   if (browserPromise) return browserPromise
-  const p: Promise<Browser | null> = launch().then((b) => {
+  const p: Promise<Browser | null> = traceSpan("browser", "launch Chromium", launch).then((b) => {
     if (!b) {
       if (browserPromise === p) browserPromise = null
       retryAfter = Date.now() + 60_000
@@ -127,9 +128,14 @@ export type Phone = {
 
 /** The preview bundle running the workspace's app in a fresh Chromium context sized like `profile`, ready for a route. Close `context` when done. */
 /** asSeen: also load the icon font, the app's fonts and the app's photos (from the platform's own image CDN only), so a screenshot looks like the phone. */
-export async function openPhone(browser: Browser, ws: Workspace, profile: DeviceProfile, largeText: boolean, asSeen = false): Promise<Phone> {
+export function openPhone(browser: Browser, ws: Workspace, profile: DeviceProfile, largeText: boolean, asSeen = false): Promise<Phone> {
+  return traceSpan("browser", "open app in Chromium", () => openPage(browser, ws, profile, largeText, asSeen), { device: profile.id, width: profile.width, height: profile.height, largeText })
+}
+
+async function openPage(browser: Browser, ws: Workspace, profile: DeviceProfile, largeText: boolean, asSeen: boolean): Promise<Phone> {
   runtimeJs ??= readFileSync(RUNTIME_JS_PATH, "utf8")
-  const modules = compileWorkspace(await withPackageModules(ws))
+  const withModules = await withPackageModules(ws)
+  const modules = traceSync("compile app", () => compileWorkspace(withModules))
   const theme = activeTheme(ws)
   const seed = makeSnapshot(ws)
   const model = gateModel(ws)
@@ -180,9 +186,11 @@ export async function openPhone(browser: Browser, ws: Workspace, profile: Device
     await page.addInitScript(
       `window.__PREVIEW_CFG__ = ${JSON.stringify(cfg)}; window.addEventListener("message", (e) => { const m = e.data; if (m && m.__app === ${JSON.stringify(BRIDGE_TAG)} && (m.kind === "rpc" || m.kind === "ready" || m.kind === "route")) window.__toHost(m) })`
     )
-    await page.goto(PAGE_URL)
-    await page.addScriptTag({ content: runtimeJs })
-    await Promise.race([readyP, new Promise((_, reject) => setTimeout(() => reject(new Error("The preview bundle never reported ready.")), READY_TIMEOUT_MS))])
+    await traceSpan("browser", "load preview bundle", async () => {
+      await page.goto(PAGE_URL)
+      await page.addScriptTag({ content: runtimeJs })
+      await Promise.race([readyP, new Promise((_, reject) => setTimeout(() => reject(new Error("The preview bundle never reported ready.")), READY_TIMEOUT_MS))])
+    })
 
     await post(page, { kind: "modules", modules, planned: [] })
     await post(page, { kind: "theme", theme, themes: [theme] })
@@ -222,33 +230,42 @@ async function audit(browser: Browser, ws: Workspace, changed: string[] | undefi
   if (!screens.length) return { issues, skipped: false }
 
   // One page for every phone size; a size that fails closes it and the next opens a fresh one.
-  let phone: Phone | undefined
+  const open: { phone?: Phone } = {}
   try {
     for (const { profile, largeText } of PROFILES) {
       if (Date.now() > deadline) return { issues, skipped: true }
-      try {
-        if (phone) await phone.switchDevice(profile, largeText)
-        else phone = await openPhone(browser, ws, profile, largeText)
+      const name = `${profile.width}pt-wide ${profile.platform === "ios" ? "iPhone" : "Android phone"}${largeText ? " at a large text size" : ""}`
+      const measure = async (phone: Phone, screen: string) => {
         const { page, seed } = phone
-        const name = `${profile.width}pt-wide ${profile.platform === "ios" ? "iPhone" : "Android phone"}${largeText ? " at a large text size" : ""}`
-        for (const screen of screens) {
-          if (Date.now() > deadline) return { issues, skipped: true }
-          const code = ws.files[screen] ?? ""
-          const id = readsParams(code) ? sampleIds(seed.collections, code)[0] : undefined
-          // The first mount compiles and evaluates the whole app; a screen that renders nothing is the render gate's to report.
-          await phone.reset(pathnameOf(screen) + (id ? `?id=${encodeURIComponent(id)}` : ""))
-          await page.waitForTimeout(SETTLE_MS)
-          const found = (await page.evaluate(`(${MEASURE_SCRIPT})(${JSON.stringify({ width: profile.width, height: profile.height, top: profile.insets.top, bottom: profile.insets.bottom })})`)) as { issues: Omit<Issue, "profile" | "largeText" | "screen">[] }
-          for (const i of found.issues) issues.push({ ...i, profile: name, largeText, screen })
-        }
+        const code = ws.files[screen] ?? ""
+        const id = readsParams(code) ? sampleIds(seed.collections, code)[0] : undefined
+        // The first mount compiles and evaluates the whole app; a screen that renders nothing is the render gate's to report.
+        await phone.reset(pathnameOf(screen) + (id ? `?id=${encodeURIComponent(id)}` : ""))
+        await page.waitForTimeout(SETTLE_MS)
+        const found = (await page.evaluate(`(${MEASURE_SCRIPT})(${JSON.stringify({ width: profile.width, height: profile.height, top: profile.insets.top, bottom: profile.insets.bottom })})`)) as { issues: Omit<Issue, "profile" | "largeText" | "screen">[] }
+        for (const i of found.issues) issues.push({ ...i, profile: name, largeText, screen })
+        return found.issues
+      }
+      try {
+        const late = await traceSpan("browser", `check on ${name}`, async () => {
+          if (open.phone) await open.phone.switchDevice(profile, largeText)
+          else open.phone = await openPhone(browser, ws, profile, largeText)
+          const phone = open.phone
+          for (const screen of screens) {
+            if (Date.now() > deadline) return true
+            await traceSpan("browser", `measure ${screen}`, async (span) => span.set({ output: await measure(phone, screen) }))
+          }
+          return false
+        })
+        if (late) return { issues, skipped: true }
       } catch {
         // A phone that can't be audited (the bundle failed to load, the page crashed) is skipped; the render gate reports broken screens.
-        await phone?.context.close().catch(() => {})
-        phone = undefined
+        await open.phone?.context.close().catch(() => {})
+        open.phone = undefined
       }
     }
   } finally {
-    await phone?.context.close().catch(() => {})
+    await open.phone?.context.close().catch(() => {})
   }
   return { issues, skipped: false }
 }
@@ -295,7 +312,11 @@ export async function measureResponsive(ws: Workspace): Promise<{ issues: Issue[
 export const phoneSlot = createLimiter(gateConcurrency())
 
 export function responsiveGate(ws: Workspace, changed?: string[], _key?: string, base?: Workspace): Promise<GateResult> {
-  return phoneSlot(() => check(ws, changed, base))
+  const asked = Date.now()
+  return phoneSlot(() => {
+    noteSpan({ queueMs: Date.now() - asked })
+    return check(ws, changed, base)
+  })
 }
 
 async function check(ws: Workspace, changed: string[] | undefined, base: Workspace | undefined): Promise<GateResult> {
@@ -309,12 +330,13 @@ async function check(ws: Workspace, changed: string[] | undefined, base: Workspa
 
   const deadline = Date.now() + BUDGET_MS
   const now = await audit(browser, ws, changed, deadline)
+  if (now.skipped) noteSpan({ attrs: { stoppedEarly: `ran past its ${BUDGET_MS} ms budget` } })
   let found = now.issues
   if (found.length && base) {
     const key = layoutKey(base)
     let before = baseCache.get(key)
     if (!before) {
-      before = new Set((await audit(browser, base, changed, deadline + BUDGET_MS)).issues.map(signature))
+      before = new Set((await traceSpan("step", "measure the version before", () => audit(browser, base, changed, deadline + BUDGET_MS))).issues.map(signature))
       baseCache.set(key, before)
       if (baseCache.size > BASE_CACHE_SIZE) baseCache.delete(baseCache.keys().next().value as string)
     }

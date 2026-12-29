@@ -1,6 +1,8 @@
 import { Agent, run as runAgent } from "@openai/agents"
 
 import { getFastModel } from "@/lib/agent/config"
+import { rawUsageOf, recordModelCall } from "../usage/record"
+import { traceAgent } from "../tracing/context"
 
 const INSTRUCTIONS = `You check what an app-editing assistant told a non-technical person against what it actually changed.
 You get the request, the assistant's reply, and evidence: the layout lines that changed and the lines added to files.
@@ -16,7 +18,9 @@ let checker: Agent | null = null
 export async function groundReply(request: string, reply: string, evidence: string): Promise<string> {
   try {
     checker ??= new Agent({ name: "Reply checker", model: getFastModel(), instructions: INSTRUCTIONS })
-    const out = await runAgent(checker, `Request: ${request}\n\nAssistant's reply: ${reply}\n\nEvidence:\n${evidence}`)
+    const started = Date.now()
+    const out = await traceAgent(checker.name, () => runAgent(checker!, `Request: ${request}\n\nAssistant's reply: ${reply}\n\nEvidence:\n${evidence}`))
+    recordModelCall(checker, rawUsageOf(out), Date.now() - started)
     const text = typeof out.finalOutput === "string" ? out.finalOutput.trim() : ""
     return text || reply
   } catch {

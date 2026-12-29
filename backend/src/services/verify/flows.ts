@@ -14,6 +14,7 @@ import type { FlowStep, UserFlow } from "@app/shared/agent/types"
 import type { Workspace } from "@app/shared/verify/types"
 import { getBrowser, openPhone, phoneSlot, type Phone } from "./gates/responsive"
 import { pathnameOf } from "./gates/render-host"
+import { traceSpan } from "../tracing/context"
 
 export type FlowResult = {
   flow: string
@@ -191,11 +192,15 @@ async function runFlow(phone: Phone, flow: UserFlow, routes: Record<string, stri
   const crashes: string[] = []
   phone.page.on("pageerror", (e) => crashes.push(e.message))
   const saved = savedTextsToFind(flow)
-  const before = saved.length ? await countOnScreens(phone, saved, routes) : []
+  const before = saved.length ? await traceSpan("browser", "look for the saved text before", () => countOnScreens(phone, saved, routes)) : []
   // A flow that doesn't say where it starts starts where the app opens.
   if (!("open" in (flow.steps[0] ?? {}))) await phone.reset("/")
   for (const [i, step] of flow.steps.entries()) {
-    const problem = await runStep(phone, step, routes)
+    const problem = await traceSpan("browser", describeStep(step), async (span) => {
+      const failed = await runStep(phone, step, routes)
+      if (failed) span.set({ status: "error", error: failed })
+      return failed
+    })
     if (problem || crashes.length) {
       const why = crashes.length ? `The app crashed: ${crashes[0]}` : problem!
       return { flow: flow.name, ok: false, failedStep: i + 1, problem: `Step ${i + 1} (${describeStep(step)}): ${why}`, screen: await outline(phone), screens: screensVisited(phone, routes) }
@@ -204,7 +209,7 @@ async function runFlow(phone: Phone, flow: UserFlow, routes: Record<string, stri
   if (!saved.length) return { flow: flow.name, ok: true }
   const visited = screensVisited(phone, routes)
   const screen = await outline(phone)
-  const after = await countOnScreens(phone, saved, routes)
+  const after = await traceSpan("browser", "look for the saved text after", () => countOnScreens(phone, saved, routes))
   if (after.some((n, i) => n > before[i])) return { flow: flow.name, ok: true }
   return {
     flow: flow.name,
@@ -241,25 +246,35 @@ export const routesOf = (screens: { id: string; path?: string }[]): Record<strin
  * Null when there is no browser: like the responsive gate, a missing browser never fails a build.
  */
 export async function runFlows(ws: Workspace, flows: UserFlow[], routes: Record<string, string>): Promise<FlowResult[] | null> {
-  const browser = await getBrowser()
-  if (!browser) return null
-  const deadline = Date.now() + BUDGET_MS
-  const results: FlowResult[] = []
-  for (const flow of flows) {
-    if (Date.now() > deadline) break
-    results.push(
-      await phoneSlot(async () => {
-        let phone: Phone | undefined
-        try {
-          phone = await openPhone(browser, ws, PROFILE, false)
-          return await runFlow(phone, flow, routes)
-        } catch (e) {
-          return { flow: flow.name, ok: false, problem: `The app didn't start: ${e instanceof Error ? e.message : String(e)}` }
-        } finally {
-          await phone?.context.close().catch(() => {})
-        }
-      })
-    )
-  }
-  return results
+  return traceSpan("step", "play flows", async (span) => {
+    span.set({ input: flows.map((f) => f.name) })
+    const browser = await getBrowser()
+    if (!browser) return null
+    const deadline = Date.now() + BUDGET_MS
+    const results: FlowResult[] = []
+    for (const flow of flows) {
+      if (Date.now() > deadline) break
+      results.push(
+        await traceSpan("browser", `flow: ${flow.name}`, (flowSpan) => {
+          const asked = Date.now()
+          return phoneSlot(async () => {
+            flowSpan.set({ queueMs: Date.now() - asked })
+            let phone: Phone | undefined
+            let result: FlowResult
+            try {
+              phone = await openPhone(browser, ws, PROFILE, false)
+              result = await runFlow(phone, flow, routes)
+            } catch (e) {
+              result = { flow: flow.name, ok: false, problem: `The app didn't start: ${e instanceof Error ? e.message : String(e)}` }
+            } finally {
+              await phone?.context.close().catch(() => {})
+            }
+            flowSpan.set({ output: result, ...(!result.ok && { status: "error", error: result.problem }) })
+            return result
+          })
+        })
+      )
+    }
+    return results
+  })
 }

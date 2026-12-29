@@ -1088,6 +1088,18 @@ Curated native packages (camera, video, maps) are different: they are in the tem
 
 ---
 
+## 16a. Agent traces (admin)
+
+**What it does:** `/admin/traces` lists each project (a session) with its turns, tokens, cost and failed turns, and a table of model calls by agent and model. Opening a project shows its turns, the chosen turn as a tree with a timeline, and for the chosen step what it does, its numbers and exactly what it sent and received. Only emails in `ADMIN_EMAILS` can read it.
+
+**Files:**
+- Recording: `backend/src/services/tracing/` (`context.ts` turns and spans, `gate.ts` checks, `fetch.ts` model calls, `queue.ts`, `store.ts` writing and pruning, `parse.ts`, `mask.ts`).
+- Where spans start: `agent/execute.ts` (runs and steps), `agent/agent.service.ts` (repair, canvas edit), `agent/generation.ts` (screens, foundation, flows, prebuild), `agent/design-pick.ts`, `agent/backend-conversion.ts`, `verify/run.ts` (attempts and repair rounds), `verify/pipeline.ts` (checks), `verify/gates/responsive.ts`, `verify/flows.ts` and `verify/visual-review.ts` (Chromium), `agent/history.ts` and `versions/store.ts` (database), `image-jobs/worker.ts` (photos).
+- Reading: `tracing/read.ts`, `controllers/admin-traces.controller.ts`, `routes/admin-traces.routes.ts`, `shared/trace-types.ts`.
+- UI: `frontend/app/admin/traces/`, `frontend/components/admin/traces/`, `frontend/hooks/use-traces.ts`.
+
+A new model call needs `traceAgent(name, ...)` around it to be listed under its agent's name. Any other new step that takes time needs `traceSpan(kind, name, ...)`, and a line in `components/admin/traces/descriptions.ts` saying what it does.
+
 ## 16b. Credits
 
 **What it does**: every new user gets 30 free credits, and building and editing spends them. One credit is about one rupee of what the user pays, and credits are bought in packs through Razorpay.

@@ -14,6 +14,7 @@ import { planInProse, toolCallsToFixedPlan, toolCallsToPlannerReply } from "./to
 import type { LiveRun } from "./registry"
 import { API_ASKED_NUDGE, NEW_SCREEN_NUDGE } from "./router"
 import type { AgentPhase, AppPlan } from "@app/shared/agent/types"
+import { traceSpan } from "../tracing/context"
 
 /** Edit distance with adjacent swaps (Damerau-Levenshtein, optimal string alignment). */
 function editDistance(a: string, b: string) {
@@ -92,7 +93,7 @@ export function onlyAddsScreens(prev: AppPlan, next: AppPlan) {
 export async function runPlanning(run: LiveRun, projectId: string, opts: { first: boolean; nudge?: string; apiSamples?: string }) {
   const { planner, planFixer } = getAgents()
   const picked = designPicked(projectId)
-  await picked
+  if (picked) await traceSpan("step", "wait for the design pick", () => picked)
   const project = await loadProject(projectId)
   // The page loaded before the pick was stored.
   if (picked) run.emit({ type: "design", designDoc: project.designDoc })

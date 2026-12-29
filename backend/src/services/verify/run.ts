@@ -11,6 +11,7 @@ import { parseReply } from "./protocol"
 import { describeToolCalls, toolCallsToChangeSet, type ToolCallLog } from "./tools"
 import { logTiming } from "../timing"
 import { currentUsageContext, withUsageContext } from "../usage/context"
+import { traceSpan } from "../tracing/context"
 
 export const MAX_REPAIRS = 3
 /** Attempts the usual model gets before a stronger one takes over: most drafts pass by their second, and one that hasn't tends to fail the same way again. */
@@ -94,92 +95,98 @@ export async function runChange(base: Workspace, userPrompt: string | string[], 
   emit("received")
 
   for (let n = 1; n <= maxRepairs + 1; n++) {
-    emit(n === 1 ? "writing" : "repairing", n === 1 ? undefined : `round ${n - 1} of ${maxRepairs}`)
-    // Every call after the first only fixes our own failed draft, so it is recorded but not billed to the user.
-    const call = () => model(turns, opts.onDelta, { strong: opts.strong || n > USUAL_ATTEMPTS })
-    const out = await (n === 1 ? call() : withUsageContext({ repair: true }, call))
-    turns.push({ role: "assistant", content: out.toolCalls?.length ? describeToolCalls(out.toolCalls) : out.text })
-    const parsed = out.toolCalls?.length ? { ...toolCallsToChangeSet(out.toolCalls, ""), problems: [] as string[] } : parseReply(out.text)
+    const outcome = await traceSpan("step", n === 1 ? "attempt 1" : `repair round ${n - 1}`, async (span): Promise<RunResult | null> => {
+      emit(n === 1 ? "writing" : "repairing", n === 1 ? undefined : `round ${n - 1} of ${maxRepairs}`)
+      // Every call after the first only fixes our own failed draft, so it is recorded but not billed to the user.
+      const call = () => model(turns, opts.onDelta, { strong: opts.strong || n > USUAL_ATTEMPTS })
+      const out = await (n === 1 ? call() : withUsageContext({ repair: true }, call))
+      turns.push({ role: "assistant", content: out.toolCalls?.length ? describeToolCalls(out.toolCalls) : out.text })
+      const parsed = out.toolCalls?.length ? { ...toolCallsToChangeSet(out.toolCalls, ""), problems: [] as string[] } : parseReply(out.text)
 
-    if (parsed.question && !parsed.changeSet.files.length) {
-      attempts.push({ n, modelMs: out.modelMs, gatesMs: 0, ok: false, files: [], tokens: out.tokens })
-      emit("needs_user", parsed.question)
-      return { state: "needs_user", reason: "question", message: parsed.question, attempts }
-    }
+      if (parsed.question && !parsed.changeSet.files.length) {
+        attempts.push({ n, modelMs: out.modelMs, gatesMs: 0, ok: false, files: [], tokens: out.tokens })
+        emit("needs_user", parsed.question)
+        return { state: "needs_user", reason: "question", message: parsed.question, attempts }
+      }
 
-    emit("verifying")
-    const g0 = performance.now()
-    let verdict: Verdict
-    if (parsed.problems.length) {
-      verdict = {
-        ok: false,
-        changed: [],
-        failedAt: "parse",
-        results: [{ gate: "parse", ok: false, ms: 0, diagnostics: parsed.problems.map((message) => ({ gate: "parse" as const, code: "protocol", severity: "error" as const, message })) }],
-      }
-    } else if (opts.debugFail && n <= opts.debugFail.n) {
-      verdict = {
-        ok: false,
-        changed: [],
-        failedAt: opts.debugFail.gate,
-        results: [
-          {
-            gate: opts.debugFail.gate,
-            ok: false,
-            ms: 0,
-            diagnostics: [{ gate: opts.debugFail.gate, code: "debug_fail", severity: "error", message: `Synthetic failure from VERIFY_DEBUG_FAIL (attempt ${n}).` }],
-          },
-        ],
-      }
-    } else {
-      const cs: ChangeSet = draft ? onDraft(draft, parsed.changeSet) : parsed.changeSet
-      // A change that passes every gate without the file it was asked for would commit as nothing.
-      const missing = (opts.requiredFiles ?? []).filter((path) => !cs.files.some((f) => f.path === path && f.op === "write") && base.files[path] === undefined)
-      if (missing.length) {
-        // The repair is told its change is kept as a draft, so what it did write carries over.
-        const applied = applyChangeSet(base, cs).ws
-        if (applied) draft = { cs, ws: applied }
+      emit("verifying")
+      const g0 = performance.now()
+      let verdict: Verdict
+      if (parsed.problems.length) {
         verdict = {
           ok: false,
           changed: [],
           failedAt: "parse",
-          results: [{ gate: "parse", ok: false, ms: 0, diagnostics: missing.map((path) => ({ gate: "parse" as const, code: "missing_file", severity: "error" as const, file: path, message: `The change doesn't write ${path}. Call write_file for it with the complete file, alongside the files you already wrote.` })) }],
+          results: [{ gate: "parse", ok: false, ms: 0, diagnostics: parsed.problems.map((message) => ({ gate: "parse" as const, code: "protocol", severity: "error" as const, message })) }],
+        }
+      } else if (opts.debugFail && n <= opts.debugFail.n) {
+        verdict = {
+          ok: false,
+          changed: [],
+          failedAt: opts.debugFail.gate,
+          results: [
+            {
+              gate: opts.debugFail.gate,
+              ok: false,
+              ms: 0,
+              diagnostics: [{ gate: opts.debugFail.gate, code: "debug_fail", severity: "error", message: `Synthetic failure from VERIFY_DEBUG_FAIL (attempt ${n}).` }],
+            },
+          ],
         }
       } else {
-        verdict = await verifyChange(base, cs, opts.projectKey, opts.extraGates)
-        if (verdict.ws) draft = { cs, ws: verdict.ws }
+        const cs: ChangeSet = draft ? onDraft(draft, parsed.changeSet) : parsed.changeSet
+        // A change that passes every gate without the file it was asked for would commit as nothing.
+        const missing = (opts.requiredFiles ?? []).filter((path) => !cs.files.some((f) => f.path === path && f.op === "write") && base.files[path] === undefined)
+        if (missing.length) {
+          // The repair is told its change is kept as a draft, so what it did write carries over.
+          const applied = applyChangeSet(base, cs).ws
+          if (applied) draft = { cs, ws: applied }
+          verdict = {
+            ok: false,
+            changed: [],
+            failedAt: "parse",
+            results: [{ gate: "parse", ok: false, ms: 0, diagnostics: missing.map((path) => ({ gate: "parse" as const, code: "missing_file", severity: "error" as const, file: path, message: `The change doesn't write ${path}. Call write_file for it with the complete file, alongside the files you already wrote.` })) }],
+          }
+        } else {
+          verdict = await verifyChange(base, cs, opts.projectKey, opts.extraGates)
+          if (verdict.ws) draft = { cs, ws: verdict.ws }
+        }
       }
-    }
-    const diagnostics = verdict.ok ? undefined : formatDiagnostics(verdict)
-    const gatesMs = performance.now() - g0
-    logTiming(
-      opts.projectKey ?? "verify",
-      `attempt ${n}`,
-      out.modelMs + gatesMs,
-      `model=${out.modelMs}ms gates=${Math.round(gatesMs)}ms [${verdict.results.map((r) => `${r.gate}=${Math.round(r.ms)}ms${r.ok ? "" : "!"}`).join(" ")}] ${verdict.ok ? "ok" : `failed_at=${verdict.failedAt}`}`
-    )
-    // The only record of why a build failed: the person just sees that it did.
-    if (diagnostics) {
-      const { screenId } = currentUsageContext()
-      console.warn(`[verify ${opts.projectKey ?? "-"}]${screenId ? ` screen ${screenId}` : ""} attempt ${n} failed at ${verdict.failedAt}:\n${diagnostics}`)
-    }
-    attempts.push({
-      n,
-      modelMs: out.modelMs,
-      gatesMs,
-      ok: verdict.ok,
-      failedAt: verdict.failedAt,
-      diagnostics,
-      files: parsed.changeSet.files.map((f) => `${f.op} ${f.path}`),
-      tokens: out.tokens,
-    })
+      const diagnostics = verdict.ok ? undefined : formatDiagnostics(verdict)
+      const gatesMs = performance.now() - g0
+      logTiming(
+        opts.projectKey ?? "verify",
+        `attempt ${n}`,
+        out.modelMs + gatesMs,
+        `model=${out.modelMs}ms gates=${Math.round(gatesMs)}ms [${verdict.results.map((r) => `${r.gate}=${Math.round(r.ms)}ms${r.ok ? "" : "!"}`).join(" ")}] ${verdict.ok ? "ok" : `failed_at=${verdict.failedAt}`}`
+      )
+      // The only record of why a build failed: the person just sees that it did.
+      if (diagnostics) {
+        const { screenId } = currentUsageContext()
+        console.warn(`[verify ${opts.projectKey ?? "-"}]${screenId ? ` screen ${screenId}` : ""} attempt ${n} failed at ${verdict.failedAt}:\n${diagnostics}`)
+      }
+      attempts.push({
+        n,
+        modelMs: out.modelMs,
+        gatesMs,
+        ok: verdict.ok,
+        failedAt: verdict.failedAt,
+        diagnostics,
+        files: parsed.changeSet.files.map((f) => `${f.op} ${f.path}`),
+        tokens: out.tokens,
+      })
 
-    if (verdict.ok) {
-      emit("committed")
-      return { state: "committed", ws: verdict.ws!, changed: verdict.changed, intent: draft?.cs.intent || parsed.changeSet.intent, declined: !!(draft?.cs.declined ?? parsed.changeSet.declined), attempts, changeSet: draft?.cs ?? parsed.changeSet }
-    }
-    emit("verifying", `failed at ${verdict.failedAt}: ${diagnostics}`)
-    if (n <= maxRepairs) turns.push({ role: "user", content: repairPrompt(diagnostics!, n, maxRepairs + 1) })
+      span.set({ output: { ok: verdict.ok, failedAt: verdict.failedAt, files: parsed.changeSet.files.map((f) => `${f.op} ${f.path}`), diagnostics } })
+      if (verdict.ok) {
+        emit("committed")
+        return { state: "committed", ws: verdict.ws!, changed: verdict.changed, intent: draft?.cs.intent || parsed.changeSet.intent, declined: !!(draft?.cs.declined ?? parsed.changeSet.declined), attempts, changeSet: draft?.cs ?? parsed.changeSet }
+      }
+      span.set({ status: "error", error: `Failed at ${verdict.failedAt}` })
+      emit("verifying", `failed at ${verdict.failedAt}: ${diagnostics}`)
+      if (n <= maxRepairs) turns.push({ role: "user", content: repairPrompt(diagnostics!, n, maxRepairs + 1) })
+      return null
+    })
+    if (outcome) return outcome
   }
 
   const message = "The change still failed verification after the repair budget. The app is unchanged."

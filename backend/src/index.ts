@@ -32,6 +32,8 @@ import { startReportSweeper } from "./services/publish/report-sweeper"
 import { startSpendAlert } from "./services/ops/spend-alert"
 import { startMemoryWatch } from "./services/ops/memory-watch"
 import { startImageWorker } from "./services/image-jobs"
+import { adminTracesRouter } from "./routes/admin-traces.routes"
+import { startTracing, stopTracing } from "./services/tracing"
 import { warmRenderGate } from "./services/verify/gates/render"
 import { failHeldRuns } from "@/lib/agent/run-store"
 import { startRunDispatcher } from "@/lib/agent/dispatcher"
@@ -101,6 +103,7 @@ app.use("/api/imagekit", imagekitRouter)
 app.use("/api/public", publicRouter)
 app.use("/api/packages", packagesRouter)
 app.use("/api/native-releases", nativeReleasesRouter)
+app.use("/api/admin/traces", adminTracesRouter)
 app.use("/api/credits", creditsRouter)
 app.use("/api/app-ai", appAiRouter)
 app.use("/api/store-credentials", storeCredentialsRouter)
@@ -118,6 +121,8 @@ if (process.env.NODE_ENV !== "test") {
     // Picks up publish results whose webhook never arrived (services/publish/report-sweeper.ts).
     startReportSweeper()
     startSpendAlert()
+    // Records what the builder agent does, for the admin's traces (services/tracing).
+    startTracing()
     startMemoryWatch()
     // Generates the seed photos builds queued (services/image-jobs); resumes whatever a restart interrupted.
     startImageWorker()
@@ -135,6 +140,7 @@ if (process.env.NODE_ENV !== "test") {
       failHeldRuns()
         .then((n) => n && console.warn(`ended ${n} running agent run(s) for the shutdown; their owners can retry`))
         .catch((e) => console.error("ending agent runs for the shutdown failed", e))
+        .then(stopTracing)
         .finally(() => process.exit(0))
     })
   }

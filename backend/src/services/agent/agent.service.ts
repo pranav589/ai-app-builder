@@ -27,6 +27,7 @@ import { claimRepairAttempt } from "./repair-cap"
 import { AgentConfigError } from "./config"
 import type { ElementEdit } from "@app/shared/preview/protocol"
 import { logTiming } from "../timing"
+import { traceTurn } from "../tracing/context"
 import { withUsageContext } from "../usage/context"
 import { updatePhones } from "../device/device.service"
 import { syncBackendSchema } from "@/lib/app-backend/backend.service"
@@ -208,7 +209,7 @@ export async function handleCanvasEdits(
   const release = holdRun(lock.id)
   let ok = false
   try {
-    const result = await orchestratorCanvasEdits(projectId, edits, signal)
+    const result = await traceTurn(projectId, { name: "canvas edit", turnId: lock.id, input: edits }, () => orchestratorCanvasEdits(projectId, edits, signal))
     ok = true
     if ("error" in result) return { status: 422, body: result }
     return { status: 200, body: result }
@@ -232,7 +233,7 @@ export async function handleThemeSwitch(userId: string, projectId: string, theme
   const targetTheme = doc.themes?.themes.find((t) => t.id === themeId)
   if (!targetTheme) return { status: 404, body: { error: "That theme doesn't exist." } }
 
-  await dbUpdateTheme(projectId, userId, themeId, targetTheme.colors.primary)
+  await traceTurn(projectId, { name: "theme switch", input: targetTheme.name }, () => dbUpdateTheme(projectId, userId, themeId, targetTheme.colors.primary))
   updatePhones(projectId)
   return { status: 200, body: { ok: true, themeId } }
 }
@@ -264,7 +265,11 @@ const repairFailure = (e: unknown) => ({
 
 async function repairUnderLock(projectId: string, path: string, message: string) {
   return withRepairLock(projectId, (runId) =>
-    withUsageContext({ runId, projectId, step: "repair" }, () => repairFile(silentRun(projectId, runId), projectId, path, message))
+    traceTurn(projectId, { name: "repair", turnId: runId, input: `${path}\n${message}` }, async (turn) => {
+      const result = await withUsageContext({ runId, projectId, step: "repair" }, () => repairFile(silentRun(projectId, runId), projectId, path, message))
+      turn.set({ output: result })
+      return result
+    })
   )
 }
 
