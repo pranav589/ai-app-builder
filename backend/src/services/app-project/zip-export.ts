@@ -53,7 +53,7 @@ export async function buildExportFileMap(projectId: string, projectName: string,
   if (notifications.appJson) exported["app.json"] = notifications.appJson
   const binaries = { ...store.binaries, ...notifications.binaries }
   if (!extra) return { files: exported, binaries }
-  const tsconfig = excludeFromTsconfig(exported["tsconfig.json"])
+  const tsconfig = excludeFromTsconfig(exported["tsconfig.json"], Object.keys(extra.files))
   return { files: { ...exported, ...extra.files, ...(tsconfig ? { "tsconfig.json": tsconfig } : {}) }, binaries }
 }
 
@@ -63,11 +63,12 @@ function backendExport({ provider }: WithBackend, { backend, data }: AppDoc) {
   return provider?.proxy?.selfHost() ?? null
 }
 
-/** The app's tsconfig globs every .ts file; backend code (server/, supabase/) isn't part of the app's type-check. */
-export function excludeFromTsconfig(tsconfig: string | undefined): string | undefined {
+/** The app's tsconfig globs every .ts file; the backend's own folders (server/, a provider's supabase/) aren't part of the app's type-check. */
+export function excludeFromTsconfig(tsconfig: string | undefined, backendFiles: string[]): string | undefined {
   if (!tsconfig) return tsconfig
+  const folders = [...new Set(backendFiles.flatMap((p) => (p.includes("/") ? [p.split("/")[0]] : [])))].sort()
   try {
-    return JSON.stringify({ ...JSON.parse(tsconfig), exclude: ["server", "supabase", "node_modules"] }, null, 2) + "\n"
+    return JSON.stringify({ ...JSON.parse(tsconfig), exclude: [...folders, "node_modules"] }, null, 2) + "\n"
   } catch {
     return tsconfig
   }

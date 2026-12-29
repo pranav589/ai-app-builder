@@ -33,6 +33,8 @@ const data = normalizeDataModel(
         fields: [
           { name: "author", type: "relation", to: "profiles" },
           { name: "text", type: "text" },
+          // A create leaves a photo out (it comes later), so the local store's new record must still type-check.
+          { name: "photo", type: "image" },
         ],
         derived: { likeCount: { count: "likes.post" }, liked: { exists: "likes.post", by: "owner" } },
         access: "shared",
@@ -179,7 +181,7 @@ describe("dataLayerFiles", () => {
     const files = dataLayerFiles(data, "local", "p1")
     expect(files["stores/useLikesStore.ts"]).toContain('ownerId: "local-user"')
     expect(files["hooks/usePosts.ts"]).toContain('liked: likesRows.some((x) => x.post === r.id && x.ownerId === "local-user")')
-    expect(files["hooks/useLikes.ts"]).toContain('items.find((x) => x.post === post && x.ownerId === "local-user")')
+    expect(files["hooks/useLikes.ts"]).toContain('items.find((x) => x.post === postId && x.ownerId === "local-user")')
   })
 
   it("writes the same hooks whatever order the stored model's derived keys come back in (jsonb reorders them)", () => {
@@ -380,6 +382,9 @@ describe("messages after a write", () => {
       expect(out["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, mode, "p1")["hooks/usePosts.ts"])
       expect(out["hooks/useLikes.ts"]).toBeUndefined()
     }
+    // Version 5 changed only the local store: an untouched version 4 app takes it with its next edit.
+    const v4 = dataLayerFiles(data, "local", "p1", 4)
+    expect(upgradedHooks(v4, data, "local", "p1")["stores/usePostsStore.ts"]).toBe(dataLayerFiles(data, "local", "p1")["stores/usePostsStore.ts"])
     const older = dataLayerFiles(data, "local", "p1", 1)
     expect(swapDataLayer(older, data, "local", restClient, "p1")["hooks/usePosts.ts"]).toBe(dataLayerFiles(data, restClient, "p1")["hooks/usePosts.ts"])
     // Repairing a connection starts from the client the hooks already use.
@@ -420,5 +425,39 @@ describe("describeExistingDataLayer", () => {
     const text = describeExistingDataLayer({ "hooks/usePosts.ts": "x" }, data)
     expect(text).toContain("usePosts")
     expect(text).not.toContain("useLikes")
+  })
+})
+
+describe("names an app's data can have", () => {
+  const PLAIN = (name: string) => ({ name, label: name, fields: [{ name: "title", type: "string" }], seed: [] })
+  // A booking app's `class` relation wrote `toggle: (class: string)`, which no engine parses.
+  const JUNCTIONS = ["class", "new", "default", "hit", "items", "mine"]
+  // Words the hooks and stores use themselves as types.
+  const COLLECTIONS = ["classes", "states", "pages", "records", "errors", "promises", "effects"]
+  const tricky = normalizeDataModel(
+    {
+      collections: [
+        ...COLLECTIONS.map(PLAIN),
+        ...JUNCTIONS.map((field) => ({ name: `${field}_marks`, label: field, fields: [{ name: field, type: "relation", to: "classes" }], unique: [[field, "ownerId"]], seed: [] })),
+      ],
+      settings: {},
+      user: { name: "Sam", email: "s@x.y" },
+    },
+    "h"
+  )
+  for (const [name, mode] of [["local", "local"], ["rest", restClient], ["supabase", supabaseClient("")]] as const) {
+    it(`${name}: reserved and clashing names still give hooks that type-check`, async () => {
+      const ws: Workspace = { files: { ...workspace(mode).files, ...platformFiles(plan, { themes: fallbackThemes(plan), activeId: "original", hash: "t" }, tricky), ...dataLayerFiles(tricky, mode, "p1") } }
+      const written = Object.keys(dataLayerFiles(tricky, mode, "p1"))
+      expect(ws.files["hooks/useClassMarks.ts"]).toContain("toggle: (classId: string)")
+      const tc = await typecheckGate(ws, written)
+      expect(tc.diagnostics.filter((d) => d.severity === "error").map((d) => `${d.file}: ${d.message}`)).toEqual([])
+    })
+  }
+
+  it("repairs an app's untouched hook that was written with the broken parameter", () => {
+    const broken = dataLayerFiles(tricky, "local", "p1", 5)
+    expect(broken["hooks/useClassMarks.ts"]).toContain("toggle: (class: string)")
+    expect(upgradedHooks(broken, tricky, "local", "p1")["hooks/useClassMarks.ts"]).toContain("toggle: (classId: string)")
   })
 })

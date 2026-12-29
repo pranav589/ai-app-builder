@@ -14,14 +14,25 @@ describe("creditsForCost", () => {
   })
 })
 
+const tx = vi.hoisted(() => ({ owed: 0, ledger: [] as unknown[] }))
+const fakeTx = vi.hoisted(() => ({
+  update: () => ({
+    set: () => ({
+      where: () => Object.assign(Promise.resolve(), { returning: async () => [{ owed: tx.owed }] }),
+    }),
+  }),
+  insert: () => ({ values: async (v: unknown) => tx.ledger.push(v) }),
+}))
+
 describe("creditShortfall", () => {
   const select = vi.hoisted(() => vi.fn())
   vi.mock("@/db", () => ({
+    appAiAccess: { owed: "owed", spentToday: "spent_today", day: "day", projectId: "project_id" },
     creditLedger: {},
     llmUsage: {},
     projects: {},
     users: { credits: "credits", id: "id" },
-    db: { select: () => ({ from: () => ({ where: () => ({ limit: select }) }) }) },
+    db: { select: () => ({ from: () => ({ where: () => ({ limit: select }) }) }), transaction: (fn: (t: unknown) => unknown) => fn(fakeTx) },
   }))
 
   it("lets a run start when the balance covers its task", async () => {
@@ -49,5 +60,18 @@ describe("creditShortfall", () => {
     select.mockResolvedValueOnce([{ credits: -4 }]).mockResolvedValueOnce([])
     expect(await creditShortfall("u", "plan")).toEqual({ needed: 3, balance: -4 })
     expect(await creditShortfall("u", "plan")).toEqual({ needed: 3, balance: 0 })
+  })
+})
+
+describe("chargeAppAi", () => {
+  it("collects fractions of a credit and charges whole ones once they add up", async () => {
+    const { chargeAppAi } = await import("../credits.service")
+    tx.ledger = []
+    tx.owed = 0.4
+    expect(await chargeAppAi("p1", "u1", 0.1, "2026-12-27")).toBe(0)
+    expect(tx.ledger).toEqual([])
+    tx.owed = 2.3
+    expect(await chargeAppAi("p1", "u1", 0.1, "2026-12-27")).toBe(2)
+    expect(tx.ledger).toEqual([{ userId: "u1", amount: -2, kind: "app_ai", projectId: "p1" }])
   })
 })

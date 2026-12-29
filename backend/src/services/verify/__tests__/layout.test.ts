@@ -41,6 +41,10 @@ describe("layout gate", () => {
     expect(codes(screen(`<Screen>{items.filter((i) => i.done).map((i) => <Text key={i.id}>{i.name}</Text>)}</Screen>`))).toContain("layout_map")
   })
 
+  it("accepts rows to choose from, which belong to the form around them", () => {
+    expect(codes(screen(`<Screen>{items.map((i) => <Chip key={i.id} label={i.name} selected={i.id === picked} onPress={() => pick(i.id)} />)}</Screen>`))).not.toContain("layout_map")
+  })
+
   it("does not flag a map that isn't a list of records", () => {
     expect(codes(screen(`<Screen>{["a", "b"].map((c) => <Text key={c}>{c}</Text>)}</Screen>`))).toEqual([])
     expect(codes(screen(`<Screen><Text>{items.map((i) => i.name).join(", ")}</Text></Screen>`))).toEqual([])

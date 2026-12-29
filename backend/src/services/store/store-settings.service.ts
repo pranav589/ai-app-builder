@@ -1,7 +1,9 @@
 import { eq } from "drizzle-orm"
 import { db, projects, projectStoreSettings, type ProjectStoreSettingsRow } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
+import { backendFeatures } from "@app/shared/app-backend/providers"
 import { describeNotifyRule } from "@app/shared/app-runtime/notify-rule"
+import { describeScheduleRule } from "@app/shared/app-runtime/schedule-rule"
 import type { StoreSettingsUpdate, StoreSettingsView } from "@app/shared/api-types"
 import {
   appJsonPlugins,
@@ -51,8 +53,11 @@ async function projectSource(projectId: string) {
   if (!project) throw new StoreSettingsError("Project not found.", 404)
   const doc = readAppDoc(project.previewScreens)
   const collections = doc.data?.collections ?? []
-  const pushRules = collections.flatMap((c) => (c.notify ?? []).map((rule) => describeNotifyRule(rule, c.name)))
-  return { files: workspaceFromDoc(doc).files, collections, pushRules, pushDirect: doc.backend.provider === "supabase" && Boolean(doc.backend.direct) }
+  const pushRules = collections.flatMap((c) => [
+    ...(c.notify ?? []).map((rule) => describeNotifyRule(rule, c.name)),
+    ...(c.schedule ?? []).flatMap((rule) => (rule.notify ? [describeScheduleRule(rule, c.name)] : [])),
+  ])
+  return { files: workspaceFromDoc(doc).files, collections, pushRules, pushSent: backendFeatures(doc.backend).push }
 }
 
 const projectAppJson = async (projectId: string) => (await projectSource(projectId)).files["app.json"] ?? ""
@@ -66,7 +71,7 @@ const appNameOf = (appJson: string) => {
 }
 
 export async function getStoreSettings(projectId: string, userId: string): Promise<StoreSettingsView> {
-  const { files, collections, pushRules, pushDirect } = await projectSource(projectId)
+  const { files, collections, pushRules, pushSent } = await projectSource(projectId)
   const appJson = files["app.json"] ?? ""
   const [row, identity, locked] = await Promise.all([getRow(projectId), ensureAppIdentity(projectId, userId, appJson), isIdentityLocked(projectId)])
   const plugins = appJsonPlugins(appJson)
@@ -97,7 +102,7 @@ export async function getStoreSettings(projectId: string, userId: string): Promi
       permissionText,
       files,
       collections,
-      push: push ? { firebase: Boolean(firebase && !firebase.problem), direct: pushDirect } : undefined,
+      push: push ? { firebase: Boolean(firebase && !firebase.problem), sent: pushSent } : undefined,
     }),
   }
 }

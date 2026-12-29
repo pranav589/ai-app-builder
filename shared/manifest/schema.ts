@@ -14,13 +14,20 @@ import { z } from "zod"
 
 import { ICONS } from "@app/shared/app-project/icons"
 import { ALLOWED_PACKAGES } from "@app/shared/app-project/project"
-import { isMemberRule, memberLink } from "@app/shared/app-runtime/access"
+import { isPartyRule, ruleProblem } from "@app/shared/app-runtime/access"
 import { FIELD_TYPES } from "@app/shared/app-runtime/data-model"
-import { MAX_NOTIFY, notifyRuleProblems } from "@app/shared/app-runtime/notify-rule"
+import { MAX_NOTIFY, notifyRuleProblems, type PushMessage } from "@app/shared/app-runtime/notify-rule"
+import { paymentRuleProblems } from "@app/shared/app-runtime/payment-rule"
+import { MAX_SCHEDULE, scheduleRuleProblems } from "@app/shared/app-runtime/schedule-rule"
 import { reminderRuleProblems } from "@app/shared/app-runtime/reminder-rule"
+import { serverProblems, serverSchema } from "./server"
 import type { Diagnostic, JsonPatchOp } from "@app/shared/verify/types"
 
 const SCREEN_ID = /^[a-z][a-z0-9-]*$/
+const MAX_TABS = 5
+const MAX_DRAWER = 8
+// The folders the main destinations live in (routes.ts mainFolder): a group of the same name would share them.
+const RESERVED_GROUPS = new Set(["tabs", "drawer"])
 const ICON_NAMES = new Set(ICONS.map((i) => i.ion))
 
 const screenId = z.string().regex(SCREEN_ID, "must be kebab-case, starting with a lowercase letter")
@@ -36,6 +43,14 @@ export const manifestScreenSchema = z
     icon: z.string().optional(),
     /** Which collection this screen is about (its `id` param, if any, is that collection's record id). Render-gate sample data and prompts use this instead of guessing by name. */
     collection: z.string().optional(),
+    /** A "stack" screen pushed inside these main destinations' own stacks, so the tab bar (or drawer) stays put under it: inside whichever one it was opened from. */
+    within: z.array(screenId).min(1).optional(),
+    /** A "stack" screen shown as one of this main destination's top tabs (swipeable, under the top tab bar), after the destination's own screen. */
+    top: screenId.optional(),
+    /** A main destination with top tabs: its own screen's label among them, when not its title (a "Bookings" tab opening on "Upcoming"). */
+    topLabel: z.string().min(1).max(24).optional(),
+    /** A "stack" screen in this route group, with a stack of its own: a sign-in or onboarding flow kept apart from the app. */
+    group: screenId.optional(),
   })
   .strict()
 
@@ -52,7 +67,7 @@ export const manifestFieldSchema = z
 
 const derivedField = z.union([z.object({ count: z.string() }).strict(), z.object({ exists: z.string(), by: z.literal("owner") }).strict()])
 
-const accessRule = z.union([z.enum(["public", "signedIn", "owner", "none"]), z.object({ member: z.string().max(80) }).strict()])
+const accessRule = z.union([z.enum(["public", "signedIn", "owner", "none"]), z.object({ member: z.string().max(80) }).strict(), z.object({ party: z.string().max(40) }).strict()])
 const accessSetting = z.union([
   z.enum(["open", "shared", "private"]),
   z.object({ read: accessRule, create: accessRule, update: accessRule, delete: accessRule }).strict(),
@@ -73,18 +88,44 @@ const reminderRule = z
   })
   .strict()
 
+const pushMessage = {
+  to: z.array(z.string().max(130)).min(1).max(2),
+  title: z.string().min(1).max(80),
+  body: z.string().max(160).optional(),
+  opens: screenId.optional(),
+  openId: fieldName.optional(),
+}
+
 const notifyRule = z
   .object({
     on: z.enum(["create", "update"]),
-    to: z.array(z.string().max(130)).min(1).max(2),
     when: z
       .object({ field: fieldName.optional(), becomes: z.union([z.string().max(60), z.number(), z.boolean()]).optional(), mutual: z.literal(true).optional() })
       .strict()
       .optional(),
-    title: z.string().min(1).max(80),
-    body: z.string().max(160).optional(),
-    opens: screenId.optional(),
-    openId: fieldName.optional(),
+    ...pushMessage,
+  })
+  .strict()
+
+const plainValues = z.record(fieldName, z.union([z.string().max(60), z.number(), z.boolean()]))
+
+const scheduleRule = z
+  .object({
+    at: z.object({ field: fieldName, minutes: z.number().int().optional() }).strict(),
+    match: plainValues.optional(),
+    notify: z.object(pushMessage).strict().optional(),
+    set: plainValues.optional(),
+    delete: z.literal(true).optional(),
+  })
+  .strict()
+
+const paymentRule = z
+  .object({
+    label: z.string().min(1).max(60),
+    price: z.string().max(80).optional(),
+    quantity: fieldName.optional(),
+    items: z.object({ collection: z.string().max(40), price: z.string().max(80), quantity: fieldName.optional() }).strict().optional(),
+    paid: fieldName,
   })
   .strict()
 
@@ -98,22 +139,28 @@ export const manifestCollectionSchema = z
     derived: z.record(z.string(), derivedField).optional(),
     reminder: reminderRule.optional(),
     notify: z.array(notifyRule).max(MAX_NOTIFY).optional(),
+    schedule: z.array(scheduleRule).max(MAX_SCHEDULE).optional(),
+    payment: paymentRule.optional(),
   })
   .strict()
 
 export const manifestSchema = z
   .object({
-    schemaVersion: z.literal(1),
+    // 2 added drawer, within and group; a version 1 manifest is a valid version 2 one without them.
+    schemaVersion: z.union([z.literal(1), z.literal(2)]),
     app: z.object({ name: z.string().min(1).max(60), slug: z.string().regex(/^[a-z0-9-]+$/) }).strict(),
     screens: z.record(screenId, manifestScreenSchema),
     navigation: z
       .object({
-        tabs: z.array(screenId).max(5),
+        /** The main destinations: tabs, or a drawer's items when `drawer` is set. */
+        tabs: z.array(screenId).max(MAX_DRAWER),
         initial: screenId,
+        drawer: z.boolean().optional(),
       })
       .strict(),
     collections: z.record(z.string(), manifestCollectionSchema).default({}),
     allowedPackages: z.array(z.string()).default([...ALLOWED_PACKAGES]),
+    server: serverSchema.optional(),
   })
   .strict()
 
@@ -153,7 +200,11 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
     if (s.collection && !m.collections[s.collection]) out.push(issue(`/screens/${id}/collection`, "unknown_collection", `Screen "${id}" refers to collection "${s.collection}", which does not exist. Collections: ${collectionNames.join(", ") || "none"}.`))
   }
   if (!m.screens[m.navigation.initial]) out.push(issue("/navigation/initial", "unknown_screen", `Initial screen "${m.navigation.initial}" does not exist.`))
-  if (m.navigation.tabs.length === 1) out.push(issue("/navigation/tabs", "tab_count", "Use 0 or 2-5 tabs, not 1."))
+  const max = m.navigation.drawer ? MAX_DRAWER : MAX_TABS
+  const count = m.navigation.tabs.length
+  if (count === 1 || count > max || (m.navigation.drawer && count < 2))
+    out.push(issue("/navigation/tabs", "tab_count", m.navigation.drawer ? `A drawer needs 2-${MAX_DRAWER} items.` : `Use 0 or 2-${MAX_TABS} tabs, not ${count}.`))
+  out.push(...nestingIssues(m))
 
   for (const [name, c] of Object.entries(m.collections)) {
     if (c.reminder) {
@@ -171,44 +222,94 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
       }
     })
   }
-  out.push(...relationIssues(m), ...notifyIssues(m), ...memberIssues(m))
+  out.push(...relationIssues(m), ...notifyIssues(m), ...scheduleIssues(m), ...paymentIssues(m), ...memberIssues(m))
+  if (m.server) out.push(...serverProblems(m.server).map((p) => issue(p.path, "server_secret", p.message)))
   return { manifest: out.length ? undefined : m, diagnostics: out }
+}
+
+/** A main destination's own screen and up to this many more as top tabs: past that the labels no longer fit a phone. */
+export const MAX_TOP_TABS = 4
+
+/** `within`, `top` and `group` place "stack" screens (routes.ts); each must name something that can hold them. */
+function nestingIssues(m: AppManifest): Diagnostic[] {
+  const out: Diagnostic[] = []
+  for (const [id, s] of Object.entries(m.screens)) {
+    if ((s.within || s.top || s.group) && s.presentation !== "stack") out.push(issue(`/screens/${id}`, "nesting_presentation", `Only "stack" screens can have "within", "top" or "group"; "${id}" is a ${s.presentation} screen.`))
+    if ([s.within, s.top, s.group].filter(Boolean).length > 1) out.push(issue(`/screens/${id}`, "nesting_both", `Screen "${id}" has more than one of "within", "top" and "group"; give it one.`))
+    if (s.top && !m.navigation.tabs.includes(s.top))
+      out.push(issue(`/screens/${id}/top`, "top_target", `"top" must name a main destination (navigation.tabs: ${m.navigation.tabs.join(", ") || "none"}); "${s.top}" is not one.`))
+    for (const host of new Set(s.within ?? []))
+      if (!m.navigation.tabs.includes(host))
+        out.push(issue(`/screens/${id}/within`, "within_target", `"within" must name main destinations (navigation.tabs: ${m.navigation.tabs.join(", ") || "none"}); "${host}" is not one.`))
+    if (s.group && RESERVED_GROUPS.has(s.group)) out.push(issue(`/screens/${id}/group`, "group_name", `Group "${s.group}" is the folder the app's main navigation uses; pick another name, like "auth" or "onboarding".`))
+  }
+  for (const tab of m.navigation.tabs) {
+    const tops = Object.keys(m.screens).filter((id) => m.screens[id].top === tab)
+    if (tops.length > MAX_TOP_TABS) out.push(issue(`/screens/${tops[MAX_TOP_TABS]}/top`, "top_count", `"${tab}" has ${tops.length} top tabs besides its own screen; at most ${MAX_TOP_TABS} fit.`))
+  }
+  return out
 }
 
 const collectionShapes = (m: AppManifest) =>
   Object.entries(m.collections).map(([name, c]) => ({ name, access: c.access, fields: Object.entries(c.fields).map(([f, d]) => ({ name: f, ...d })) }))
 
-/** Members-only rules must name a membership collection and a group every record can be traced to. */
+/** Members-only rules must name a membership collection and a group every record can be traced to; party rules, a relation to the other party's record. */
 function memberIssues(m: AppManifest): Diagnostic[] {
   const all = collectionShapes(m)
   return all.flatMap((c) =>
     (["read", "create", "update", "delete"] as const).flatMap((action) => {
       const rule = typeof c.access === "object" ? c.access[action] : undefined
-      if (!rule || !isMemberRule(rule)) return []
-      const link = memberLink(rule, action, c.name, all)
-      return "problem" in link ? [issue(`/collections/${c.name}/access/${action}`, "member_rule", link.problem)] : []
+      const problem = rule && ruleProblem(rule, action, c.name, all)
+      return rule && problem ? [issue(`/collections/${c.name}/access/${action}`, isPartyRule(rule) ? "party_rule" : "member_rule", problem)] : []
     })
   )
 }
 
+const issueCollections = (m: AppManifest) => Object.entries(m.collections).map(([name, c]) => ({ name, access: c.access, fields: Object.entries(c.fields).map(([f, d]) => ({ name: f, ...d })) }))
+type IssueCollection = ReturnType<typeof issueCollections>[number]
+
+/** A push's tap must open a screen that exists and takes the id it is given. */
+function tapIssues(message: PushMessage, c: IssueCollection, m: AppManifest, at: string): Diagnostic[] {
+  if (!message.opens) return []
+  const screen = m.screens[message.opens]
+  const params = Object.entries(screen?.params ?? {})
+  const about = message.openId && message.openId !== "id" ? c.fields.find((f) => f.name === message.openId)?.to : c.name
+  if (!screen) return [issue(at, "notify_screen", `"opens" names the screen "${message.opens}", which does not exist. Screens: ${Object.keys(m.screens).join(", ") || "none"}.`)]
+  if (params.length && (params.length > 1 || params[0][0] !== "id" || params[0][1] !== "string")) return [issue(at, "notify_screen", `"opens" must name a screen that takes no params or only a string "id"; "${message.opens}" takes more.`)]
+  if (params.length && screen.collection && about && screen.collection !== about)
+    return [issue(at, "notify_screen", `"${message.opens}" shows a "${screen.collection}" record, but it would be given the id of a "${about}" one. Set "openId" to the relation field that points at "${screen.collection}".`)]
+  return []
+}
+
 /** Notify rules: recipients, conditions and texts must resolve, and a tap must open a screen with the id it expects. */
 function notifyIssues(m: AppManifest): Diagnostic[] {
-  const all = Object.entries(m.collections).map(([name, c]) => ({ name, access: c.access, fields: Object.entries(c.fields).map(([f, d]) => ({ name: f, ...d })) }))
+  const all = issueCollections(m)
   return all.flatMap((c) =>
     (m.collections[c.name].notify ?? []).flatMap((rule, i) => {
       const at = `/collections/${c.name}/notify/${i}`
-      const out = notifyRuleProblems(rule, c, all).map((problem) => issue(at, "notify_rule", problem))
-      if (!rule.opens) return out
-      const screen = m.screens[rule.opens]
-      const params = Object.entries(screen?.params ?? {})
-      const about = rule.openId && rule.openId !== "id" ? c.fields.find((f) => f.name === rule.openId)?.to : c.name
-      if (!screen) out.push(issue(at, "notify_screen", `"opens" names the screen "${rule.opens}", which does not exist. Screens: ${Object.keys(m.screens).join(", ") || "none"}.`))
-      else if (params.length && (params.length > 1 || params[0][0] !== "id" || params[0][1] !== "string")) out.push(issue(at, "notify_screen", `"opens" must name a screen that takes no params or only a string "id"; "${rule.opens}" takes more.`))
-      else if (params.length && screen.collection && about && screen.collection !== about)
-        out.push(issue(at, "notify_screen", `"${rule.opens}" shows a "${screen.collection}" record, but it would be given the id of a "${about}" one. Set "openId" to the relation field that points at "${screen.collection}".`))
-      return out
+      return [...notifyRuleProblems(rule, c, all).map((problem) => issue(at, "notify_rule", problem)), ...tapIssues(rule, c, m, at)]
     })
   )
+}
+
+/** Schedule rules: the moment, values and any push must resolve. */
+function scheduleIssues(m: AppManifest): Diagnostic[] {
+  const all = issueCollections(m)
+  return all.flatMap((c) =>
+    (m.collections[c.name].schedule ?? []).flatMap((rule, i) => {
+      const at = `/collections/${c.name}/schedule/${i}`
+      return [...scheduleRuleProblems(rule, c, all).map((problem) => issue(at, "schedule_rule", problem)), ...(rule.notify ? tapIssues(rule.notify, c, m, `${at}/notify`) : [])]
+    })
+  )
+}
+
+/** Payment rules: the paid field, the price path and the lines must resolve, and the price must be out of the payer's reach. */
+function paymentIssues(m: AppManifest): Diagnostic[] {
+  const all = issueCollections(m)
+  return all.flatMap((c) => {
+    const rule = m.collections[c.name].payment
+    return rule ? paymentRuleProblems(rule, c, all).map((problem) => issue(`/collections/${c.name}/payment`, "payment_rule", problem)) : []
+  })
 }
 
 /** Relations, unique sets and derived fields: every reference must resolve, with messages the AI can act on. */

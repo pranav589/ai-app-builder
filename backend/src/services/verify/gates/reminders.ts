@@ -12,11 +12,26 @@ const OFFERS = [/\buseNotificationPermission\s*\(/, /<Toggle\b[^<]*?\blabel=\{?[
 
 const offersReminders = (code: string) => OFFERS.some((re) => re.test(code))
 
+// useReminders("daily", [{ ... }]): a list written out in the call is there from the moment the screen opens, and the
+// module only asks for permission when a reminder appears afterwards (so sample records never prompt at launch). Such a
+// reminder never asks, so it never fires.
+const ALWAYS_ON = /\buseReminders\s*\(\s*[^,()]+,\s*\[\s*\{/
+
 /** Whether anything schedules, including the root layout, which does it for collections with a reminder rule. An app may also still call expo-notifications itself. */
 export const schedulesReminders = (ws: Workspace) =>
   Object.entries(ws.files).some(([path, code]) => path !== NOTIFICATIONS_PATH && (SCHEDULES.test(code) || code.includes("scheduleNotificationAsync(")))
 
 export function reminderDiagnostics(file: string, code: string, scheduled: boolean, before?: string): Diagnostic[] {
+  if (ALWAYS_ON.test(code) && !(before !== undefined && ALWAYS_ON.test(before)))
+    return [
+      {
+        gate: "policy",
+        code: "reminder_always_on",
+        severity: "error",
+        file,
+        message: `This reminder is on from the moment the screen opens, so the phone is never asked for permission and it never fires. Give it a Toggle (and a TimeField if the time can change) saved in a stored setting that starts off, and pass the list only while it is on: useReminders("daily", settings.reminderOn ? [{ id: "daily", title: "...", when: { daily: settings.reminderTime } }] : []). Turning it on asks for permission.`,
+      },
+    ]
   if (scheduled || !isUiFile(file) || !offersReminders(code) || (before !== undefined && offersReminders(before))) return []
   return [
     {

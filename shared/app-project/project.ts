@@ -25,6 +25,8 @@ export const ALLOWED_PACKAGES = [
   "react-native",
   "expo-router",
   "expo-router/native-tabs",
+  "expo-router/drawer",
+  "expo-router/js-top-tabs",
   "expo-status-bar",
   "expo-symbols",
   "expo-glass-effect",
@@ -292,6 +294,16 @@ export function resolveProjectImport(from: string, spec: string, files: ProjectF
   if (base === null) return null
   for (const ext of EXTS) if (base + ext in files) return base + ext
   return null
+}
+
+/** The code files that import any of `paths` directly. A path the change deleted still counts as imported, so its importers are found too. */
+export function importersOf(paths: string[], files: ProjectFiles): string[] {
+  const targets = new Set(paths)
+  const lookup: ProjectFiles = { ...files }
+  for (const p of paths) lookup[p] ??= ""
+  return Object.keys(files).filter(
+    (f) => !targets.has(f) && isCodeFile(f) && importsOf(files[f]).some((spec) => targets.has(resolveProjectImport(f, spec, lookup) ?? ""))
+  )
 }
 
 /**

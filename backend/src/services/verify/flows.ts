@@ -6,7 +6,7 @@
 // Steps find things the way a person does, by a label or visible text, so a flow written before the screens (by the
 // planner) still applies to whatever code the coder wrote, as long as the labels it was told to use are there.
 
-import type { Page } from "playwright-core"
+import type { Locator, Page } from "playwright-core"
 
 import { DEVICES } from "@app/shared/preview/devices"
 import { describeStep, savedTextsToFind } from "@app/shared/agent/flows"
@@ -38,20 +38,53 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const exactly = (s: string) => new RegExp(`^\\s*${escape(s.trim())}\\s*$`, "i")
 const containing = (s: string) => new RegExp(escape(s.trim()), "i")
 
-/** The visible texts and labels on the page, deduplicated, for a failure report. */
+const COVERED = "data-pv-covered"
+/**
+ * Marks the screens lying under another one. The stack keeps them mounted and, to the browser, visible, so without
+ * this a flow could "see" a text the person has left behind, or tap a button they can't reach. Only screens are
+ * compared with each other: what is behind an alert, a sheet inside the screen or the keyboard still counts.
+ */
+const MARK_COVERED_SCRIPT = `(() => {
+  const bodies = [...document.querySelectorAll('[data-testid="pv-screen-body"]')]
+  const top = new Set()
+  for (const y of [0.45, 0.6, 0.75]) {
+    const hit = document.elementsFromPoint(innerWidth / 2, innerHeight * y).map((el) => el.closest('[data-testid="pv-screen-body"]')).find(Boolean)
+    if (hit) top.add(hit)
+  }
+  for (const b of bodies) b.toggleAttribute("${COVERED}", top.size > 0 && !top.has(b))
+})()`
+
+/** What `find` matches on the screen in front, not on the ones under it. */
+async function inFront(page: Page, find: Locator): Promise<Locator> {
+  await page.evaluate(MARK_COVERED_SCRIPT).catch(() => {})
+  return find.and(page.locator(`:not([${COVERED}] *)`)).filter({ visible: true })
+}
+
+/** The first match on the screen in front, once there is one: a screen sliding in takes a moment to be on top. */
+async function waitInFront(page: Page, find: () => Locator): Promise<Locator | null> {
+  for (const until = Date.now() + STEP_TIMEOUT_MS; ; await page.waitForTimeout(150)) {
+    const found = await inFront(page, find())
+    if (await found.count()) return found.first()
+    if (Date.now() > until) return null
+  }
+}
+
+/** The texts and labels on the screen in front, deduplicated, for a failure report. */
 const OUTLINE_SCRIPT = `(() => {
   const out = []
   const seen = new Set()
   // Icon-font glyphs (private use area) and single characters (the preview's on-screen keyboard keys) say nothing.
   const add = (s) => { s = (s || "").replace(/[\\uE000-\\uF8FF]/g, "").replace(/\\s+/g, " ").trim(); if (s.length > 1 && s.length < 80 && !seen.has(s)) { seen.add(s); out.push(s) } }
+  const behind = (el) => !!el.closest('[${COVERED}], [data-testid="pv-keyboard"]')
   for (const el of document.querySelectorAll("[aria-label], input, textarea")) {
+    if (behind(el)) continue
     const r = el.getBoundingClientRect()
     if (r.width && r.height) add(el.getAttribute("aria-label") || el.getAttribute("placeholder"))
   }
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   while (walk.nextNode()) {
     const p = walk.currentNode.parentElement
-    if (!p) continue
+    if (!p || behind(p)) continue
     const r = p.getBoundingClientRect()
     if (r.width && r.height && getComputedStyle(p).visibility !== "hidden") add(walk.currentNode.textContent)
   }
@@ -59,6 +92,7 @@ const OUTLINE_SCRIPT = `(() => {
 })()`
 
 async function outline(phone: Phone): Promise<string> {
+  await phone.page.evaluate(MARK_COVERED_SCRIPT).catch(() => {})
   const items = (await phone.page.evaluate(OUTLINE_SCRIPT).catch(() => [])) as string[]
   const open = phone.dialog.open
   const dialog = open ? `An alert is open: ${[...open.text, ...open.buttons.map((b) => `[${b.text}]`)].join(" ")}. Behind it: ` : ""
@@ -86,8 +120,11 @@ function answerDialog(phone: Phone, label: string): boolean {
   return false
 }
 
+/** Whether a text is on the screen in front of the person. */
+export const showsText = async (phone: Phone, text: string) => (await (await inFront(phone.page, phone.page.getByText(containing(text)))).count()) > 0
+
 /** Runs one step; returns a problem, or null when it worked. */
-async function runStep(phone: Phone, step: FlowStep, routes: Record<string, string>): Promise<string | null> {
+export async function runStep(phone: Phone, step: FlowStep, routes: Record<string, string>): Promise<string | null> {
   const { page } = phone
   if ("open" in step) {
     const route = routes[step.open]
@@ -101,9 +138,11 @@ async function runStep(phone: Phone, step: FlowStep, routes: Record<string, stri
       return null
     }
     // A heading often repeats a button's words ("Join group" over a Join group button), and a person taps the button.
-    const buttons = page.getByRole("button", { name: exactly(step.tap) }).filter({ visible: true })
-    const target = (await buttons.count()) ? buttons.first() : page.getByLabel(exactly(step.tap)).or(page.getByText(exactly(step.tap))).filter({ visible: true }).first()
+    const anything = await waitInFront(page, () => page.getByLabel(exactly(step.tap)).or(page.getByText(exactly(step.tap))).or(page.getByRole("button", { name: exactly(step.tap) })))
+    const buttons = await inFront(page, page.getByRole("button", { name: exactly(step.tap) }))
+    const target = (await buttons.count()) ? buttons.first() : anything
     try {
+      if (!target) throw new Error("not on the screen in front")
       await target.click({ timeout: STEP_TIMEOUT_MS })
     } catch {
       return `Nothing on the screen is labelled "${step.tap}", so it can't be tapped.`
@@ -112,8 +151,9 @@ async function runStep(phone: Phone, step: FlowStep, routes: Record<string, stri
     return null
   }
   if ("type" in step) {
-    const field = page.getByLabel(exactly(step.into)).or(page.getByPlaceholder(containing(step.into))).filter({ visible: true }).first()
+    const field = await waitInFront(page, () => page.getByLabel(exactly(step.into)).or(page.getByPlaceholder(containing(step.into))))
     try {
+      if (!field) throw new Error("not on the screen in front")
       await field.fill(step.type, { timeout: STEP_TIMEOUT_MS })
     } catch {
       return `There is no text field labelled "${step.into}" on the screen.`
@@ -123,14 +163,9 @@ async function runStep(phone: Phone, step: FlowStep, routes: Record<string, stri
   }
   if ("see" in step) {
     if (dialogShows(phone, step.see)) return null
-    try {
-      await page.getByText(containing(step.see)).filter({ visible: true }).first().waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS })
-      return null
-    } catch {
-      return `"${step.see}" never appeared on the screen.`
-    }
+    return (await waitInFront(page, () => page.getByText(containing(step.see)))) ? null : `"${step.see}" never appeared on the screen.`
   }
-  const gone = async () => !dialogShows(phone, step.notSee) && (await page.getByText(containing(step.notSee)).filter({ visible: true }).count()) === 0
+  const gone = async () => !dialogShows(phone, step.notSee) && (await (await inFront(page, page.getByText(containing(step.notSee)))).count()) === 0
   for (const until = Date.now() + STEP_TIMEOUT_MS; Date.now() < until; await page.waitForTimeout(150)) if (await gone()) return null
   return `"${step.notSee}" is still on the screen.`
 }
@@ -192,7 +227,7 @@ async function countOnScreens(phone: Phone, texts: string[], routes: Record<stri
   const counts: number[] = []
   for (const route of [...new Set(Object.values(routes).filter((r) => !r.includes("[")))].sort()) {
     await phone.reset(route)
-    for (const text of texts) counts.push(await phone.page.getByText(containing(text)).filter({ visible: true }).count())
+    for (const text of texts) counts.push(await (await inFront(phone.page, phone.page.getByText(containing(text)))).count())
   }
   return counts
 }

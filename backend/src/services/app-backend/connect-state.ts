@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 
 import { safeEqual, sign, verifySigned } from "@/lib/crypto/secret-box"
 import type { BackendProviderId, BackendService } from "@app/shared/app-backend/providers"
+import type { ConnectOrigin } from "../frontend-url"
 
 // The signed cookie that pins a provider's account-link redirect to the user,
 // app, provider and services it started with. The provider only ever sees
@@ -10,12 +11,12 @@ import type { BackendProviderId, BackendService } from "@app/shared/app-backend/
 export const STATE_COOKIE = "backend_connect"
 const STATE_TTL_MS = 10 * 60 * 1000
 
-export type ConnectState = { n: string; u: string; p: string; v: BackendProviderId; s: BackendService[]; e: number }
+export type ConnectState = { n: string; u: string; p: string; o?: ConnectOrigin; v: BackendProviderId; s: BackendService[]; e: number }
 
 /** The nonce to hand the provider, and the cookie to set. */
-export function beginConnectState(userId: string, projectId: string, provider: BackendProviderId, services: BackendService[]) {
+export function beginConnectState(userId: string, projectId: string, provider: BackendProviderId, services: BackendService[], origin?: ConnectOrigin) {
   const nonce = randomBytes(24).toString("base64url")
-  const payload: ConnectState = { n: nonce, u: userId, p: projectId, v: provider, s: services, e: Date.now() + STATE_TTL_MS }
+  const payload: ConnectState = { n: nonce, u: userId, p: projectId, o: origin, v: provider, s: services, e: Date.now() + STATE_TTL_MS }
   const cookie = sign(Buffer.from(JSON.stringify(payload)).toString("base64url"))
   return { nonce, cookie, maxAge: STATE_TTL_MS / 1000 }
 }

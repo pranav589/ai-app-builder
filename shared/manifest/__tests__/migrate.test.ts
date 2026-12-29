@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { addedScreensToPatch, ensureManifest, fromLegacy, syncManifest } from "@app/shared/manifest/migrate"
+import { addedScreensToPatch, ensureManifest, fromLegacy, syncManifest, upgradeManifest } from "@app/shared/manifest/migrate"
+import { compileManifest } from "@app/shared/manifest/compile"
+import { screenFile } from "@app/shared/manifest/routes"
 import { applyPatch, validateManifest } from "@app/shared/manifest/schema"
 import type { AppPlan } from "@app/shared/agent/types"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
@@ -264,5 +266,76 @@ describe("syncManifest", () => {
     const m = syncManifest(unbuiltDoc, detailFirstPlan)
     expect(m.screens["habit-detail"].params).toEqual({ id: "string" })
     expect(m.navigation.initial).toBe("shop")
+  })
+})
+
+describe("version 2", () => {
+  const v1 = { ...fromLegacy(plan, doc), schemaVersion: 1 as const }
+
+  it("upgrades a version 1 manifest by its number alone: same files, same compiled output", () => {
+    const v2 = upgradeManifest(v1)
+    expect(v2.schemaVersion).toBe(2)
+    expect({ ...v2, schemaVersion: 1 }).toEqual(v1)
+    expect(compileManifest(v2)).toEqual(compileManifest(v1))
+    expect(Object.keys(v2.screens).map((id) => screenFile(v2, id))).toEqual(["app/(tabs)/home.tsx", "app/(tabs)/profile.tsx", "app/habit-detail.tsx", "app/add-habit.tsx"])
+    expect(ensureManifest({ ...doc, manifest: v1 }, null)?.schemaVersion).toBe(2)
+  })
+
+  it("takes where screens sit and the drawer from the plan on every rebuild", () => {
+    const nestedPlan: AppPlan = { ...plan, drawer: true, screens: plan.screens.map((s) => (s.id === "habit-detail" ? { ...s, within: ["home"] } : s)) }
+    const nested = syncManifest(doc, nestedPlan)
+    expect(nested.navigation.drawer).toBe(true)
+    expect(nested.screens["habit-detail"].within).toEqual(["home"])
+    expect(validateManifest(nested).diagnostics).toEqual([])
+    expect(screenFile(nested, "habit-detail")).toBe("app/(drawer)/(home)/habit-detail.tsx")
+    // A later plan without them puts everything back.
+    const flat = syncManifest({ ...doc, manifest: nested }, plan)
+    expect(flat.navigation.drawer).toBeUndefined()
+    expect(flat.screens["habit-detail"].within).toBeUndefined()
+    expect(screenFile(flat, "habit-detail")).toBe("app/habit-detail.tsx")
+  })
+
+  it("gives a later step the params the plan says it is handed, typed for go() and useParams", () => {
+    const carrying: AppPlan = { ...plan, screens: [...plan.screens, { ...plan.screens[0], id: "confirm-habit", name: "Confirm habit", presentation: "modal", navigatesTo: [], carries: ["habit", "startsAt"] }] }
+    const manifest = syncManifest(doc, carrying)
+    expect(manifest.screens["confirm-habit"].params).toEqual({ habit: "string", startsAt: "string" })
+    expect(validateManifest(manifest).diagnostics).toEqual([])
+    expect(compileManifest(manifest)["lib/nav.ts"]).toContain('"confirm-habit": { "habit": string; "startsAt": string }')
+  })
+
+  it("takes top tabs and the main destination's top label from the plan", () => {
+    const toppedPlan: AppPlan = { ...plan, screens: plan.screens.map((s) => (s.id === "habit-detail" ? { ...s, top: "home" } : s.id === "home" ? { ...s, topLabel: "Today" } : s)) }
+    const topped = syncManifest(doc, toppedPlan)
+    expect(topped.screens.home.topLabel).toBe("Today")
+    expect(validateManifest(topped).diagnostics).toEqual([])
+    expect(screenFile(topped, "habit-detail")).toBe("app/(tabs)/(home)/(top)/habit-detail.tsx")
+    const flat = syncManifest({ ...doc, manifest: topped }, plan)
+    expect(flat.screens.home.topLabel).toBeUndefined()
+    expect(screenFile(flat, "habit-detail")).toBe("app/habit-detail.tsx")
+  })
+})
+
+describe("syncManifest server", () => {
+  const api = (label: string) => ({ label, baseUrl: "https://api.weather.test", key: "WEATHER_KEY", auth: { in: "query" as const, name: "appid" }, endpoints: { now: { path: "/now", method: "GET" as const, params: [], sample: {} } } })
+  const server = { secrets: { WEATHER_KEY: { label: "Weather key" } }, apis: { weather: api("Weather") } }
+
+  it("brings the plan's APIs into the manifest, valid", () => {
+    const m = syncManifest(doc, { ...plan, server })
+    expect(m.server).toEqual(server)
+    expect(validateManifest(m).diagnostics).toEqual([])
+  })
+
+  it("keeps an API an edit changed, and adds the plan's new ones", () => {
+    const edited = { ...syncManifest(doc, plan), server: { ...server, apis: { weather: api("Edited") } } }
+    const m = syncManifest({ ...doc, manifest: edited }, { ...plan, server: { ...server, apis: { weather: api("Weather"), forecast: api("Forecast") } } })
+    expect(m.server?.apis.weather.label).toBe("Edited")
+    expect(m.server?.apis.forecast.label).toBe("Forecast")
+  })
+
+  it("brings the plan's AI only into an app connected to a backend, where it runs", () => {
+    const ai = { tasks: { tip: { label: "Tip", instructions: "Give one tip.", input: { spends: "text" as const }, sample: { tip: "Eat out less." } } }, chats: {} }
+    const planned = { ...plan, server: { ...server, ai } }
+    expect(syncManifest(doc, planned).server?.ai).toBeUndefined()
+    expect(syncManifest({ ...doc, backend: { provider: "supabase", projectRef: "r" } }, planned).server?.ai).toEqual(ai)
   })
 })

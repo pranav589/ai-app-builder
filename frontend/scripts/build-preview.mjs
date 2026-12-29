@@ -47,6 +47,18 @@ const tsconfig = existsSync(join(root, "tsconfig.json"))
   ? join(root, "tsconfig.json")
   : join(root, "..", "tsconfig.json")
 
+// The preview frame is a sandboxed srcdoc page: writing browser history throws there, and the
+// frame has no Back button of its own. expo-router keeps its navigation state either way.
+const memoryHistory = {
+  name: "memory-history",
+  setup(b) {
+    b.onLoad({ filter: /expo-router[\\/]build[\\/]global-state[\\/]browserHistoryAdapter\.js$/ }, () => ({
+      contents: "exports.createBrowserHistoryAdapter = () => ({ apply() {}, listen() { return () => {} } })",
+      loader: "js",
+    }))
+  },
+}
+
 const options = {
   entryPoints: [join(root, "preview-runtime/index.tsx")],
   outfile: join(out, "runtime.js"),
@@ -65,13 +77,18 @@ const options = {
   // Animated throws "global is not defined" the moment it actually runs -- in the
   // real preview iframe and in the render gate's jsdom alike, since both load this
   // same built file.
-  define: { "process.env.NODE_ENV": '"production"', __DEV__: "false", global: "globalThis" },
+  // expo-router reads other process.env flags too: they're all unset. No global process is defined, as the render
+  // gate's isolation tests check that page code finds none.
+  define: { "process.env.NODE_ENV": '"production"', "process.env": '{"NODE_ENV":"production","EXPO_OS":"web"}', __DEV__: "false", global: "globalThis" },
   // Reanimated and gesture-handler import "react-native" and ship *.web.js
   // variants (gesture-handler's DOM event handling lives only there); without
   // these they'd resolve to native code that can't run in a browser.
-  alias: { "react-native": "react-native-web" },
+  // expo-router's headers, tab bars and sheets read the safe area: in the preview it's the drawn phone's (shims/ui.tsx).
+  alias: { "react-native": "react-native-web", "react-native-safe-area-context": join(root, "preview-runtime/shims/ui.tsx") },
   resolveExtensions: [".web.tsx", ".web.ts", ".web.js", ".tsx", ".ts", ".jsx", ".js", ".json"],
-  loader: { ".json": "json" },
+  // expo-router's build ships JSX in .js files, and a few images (its sitemap and error screens).
+  loader: { ".json": "json", ".js": "jsx", ".png": "dataurl", ".ttf": "dataurl" },
+  plugins: [memoryHistory],
   logLevel: "info",
 }
 

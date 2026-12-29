@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { parseReply } from "@/lib/verify/protocol"
+import { NO_CHANGE, parseReply } from "@/lib/verify/protocol"
 
 describe("parseReply", () => {
   it("parses intent, an edit and a file", () => {
@@ -46,7 +46,7 @@ export const Card = () => null
 
   it("flags a reply with nothing recognizable", () => {
     const r = parseReply("just some prose, no tags")
-    expect(r.problems).toEqual(["The reply had no <file>, <edit>, <delete> or <question> block."])
+    expect(r.problems).toEqual([NO_CHANGE])
   })
 
   it("parses a manifest_patch array", () => {

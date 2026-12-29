@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { eq } from "drizzle-orm"
 import { db, projectGithubLinks, projects } from "@/db"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
-import { screenPath } from "@app/shared/app-project/project"
+import { screenFile } from "@app/shared/manifest/routes"
 import { isAppOwned } from "@app/shared/verify/ownership"
 import type { FileMap } from "@app/shared/verify/types"
 import { platformKitUpdates } from "../app-project/platform-kits"
@@ -86,8 +86,8 @@ export async function importFromGithub(userId: string, body: { repo?: unknown; b
     if (bytes.includes(0)) throw refuse(422, "import_rejected", `${path} is a binary file, which Tendril can't import as app code.`)
     appFiles[path] = text(bytes)
   }
-  const missing = Object.entries(meta.manifest.screens)
-    .map(([id, s]) => screenPath({ id, presentation: s.presentation }))
+  const missing = Object.keys(meta.manifest.screens)
+    .map((id) => screenFile(meta.manifest, id))
     .filter((path) => appFiles[path] === undefined)
   if (missing.length) throw refuse(422, "import_rejected", `The app's manifest lists screens whose files are missing from the repository: ${missing.slice(0, 5).join(", ")}.`)
 

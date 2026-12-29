@@ -11,7 +11,7 @@ import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { AppPlan, PlanScreen } from "@app/shared/agent/types"
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import { withFittedNotify } from "./push"
-import { matchCollection, screenRecord } from "./screen-record"
+import { matchCollection, screenApiItem, screenRecord } from "./screen-record"
 import { applyPatch } from "./schema"
 import type { JsonPatchOp } from "@app/shared/verify/types"
 import type { AppManifest } from "./schema"
@@ -23,7 +23,7 @@ const slug = (s: string) =>
     .replace(/^-|-$/g, "")
     .slice(0, 60) || "app"
 
-/** The planner's icon when it is in the vocabulary; otherwise the fuzzy name match templateShell() used, for plans made before the planner chose icons. */
+/** The planner's icon when it is in the vocabulary; otherwise a fuzzy match on the screen's name, for plans made before the planner chose icons. */
 function guessIcon(s: Pick<PlanScreen, "id" | "name" | "icon">): string {
   const planned = ICONS.find((i) => i.ion === s.icon)
   if (planned) return planned.ion
@@ -47,6 +47,8 @@ function collectionsFrom(data: DataModel, screens: AppManifest["screens"]): AppM
       ...(c.derived ? { derived: c.derived } : {}),
       ...(c.reminder ? { reminder: c.reminder } : {}),
       ...(c.notify ? { notify: c.notify } : {}),
+      ...(c.schedule ? { schedule: c.schedule } : {}),
+      ...(c.payment ? { payment: c.payment } : {}),
     }
   }
   return collections
@@ -85,7 +87,7 @@ export function fromLegacy(plan: AppPlan, doc: AppDoc): AppManifest {
   const initial = tabs[0] ?? builtPlanScreens[0]?.id ?? "home"
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     app: { name: plan.appName, slug: slug(plan.appName) },
     screens,
     navigation: { tabs, initial },
@@ -94,9 +96,12 @@ export function fromLegacy(plan: AppPlan, doc: AppDoc): AppManifest {
   }
 }
 
+/** Version 2 only added optional navigation (drawer, within, group), so a version 1 manifest upgrades by its number alone, placing every file where it was. */
+export const upgradeManifest = (m: AppManifest): AppManifest => (m.schemaVersion === 2 ? m : { ...m, schemaVersion: 2 })
+
 /** The project's manifest, migrating lazily (and only in memory; the caller commits it like any other change) the first time something touches a project that doesn't have one yet. */
 export function ensureManifest(doc: AppDoc, plan: AppPlan | null): AppManifest | undefined {
-  if (doc.manifest) return withDataCollections(doc.manifest, doc.data)
+  if (doc.manifest) return withDataCollections(upgradeManifest(doc.manifest), doc.data)
   return plan ? fromLegacy(plan, doc) : undefined
 }
 
@@ -113,18 +118,19 @@ function patchForAddedScreens(manifest: AppManifest, referencePlan: AppPlan, add
   // The collections the screens are written against: the new data model when a rebuild made one.
   const collections = data?.collections ?? Object.entries(manifest.collections).map(([name, c]) => ({ name, label: c.label, fields: Object.entries(c.fields).map(([f, d]) => ({ name: f, ...d })) }))
   for (const s of added) {
-    const takesId = s.presentation !== "tab" && (s.presentation === "modal" || referencePlan.screens.some((o) => o.navigatesTo.includes(s.id)))
+    const takesId = !s.carries && s.presentation !== "tab" && (s.presentation === "modal" || referencePlan.screens.some((o) => o.navigatesTo.includes(s.id)))
     // The same record routeContracts tells the screens about, so later edits read what the screens were written for.
     // Only a screen about a record takes its id: the rest are told "no params", and an id they were never written to
     // read made every go() to them (sign-in, checkout, history) fail the type check.
     const record = takesId ? screenRecord(s, collections) : undefined
+    const apiItem = takesId && !record && screenApiItem(s, referencePlan.server ?? manifest.server)
     ops.push({
       op: "add",
       path: `/screens/${s.id}`,
       value: {
         title: s.name,
         presentation: s.presentation,
-        ...(record ? { params: { id: "string" as const } } : {}),
+        ...(record || apiItem ? { params: { id: "string" as const } } : {}),
         ...(s.presentation === "tab" ? { icon: guessIcon(s) } : {}),
         ...(record ? { collection: record.collection } : {}),
       },
@@ -148,7 +154,7 @@ function pruneRemovedScreens(manifest: AppManifest, plan: AppPlan): AppManifest 
   const screens = Object.fromEntries(keptIds.map((id) => [id, manifest.screens[id]]))
   const tabs = manifest.navigation.tabs.filter((id) => screens[id])
   const initial = screens[manifest.navigation.initial] ? manifest.navigation.initial : (tabs[0] ?? keptIds[0] ?? manifest.navigation.initial)
-  return { ...manifest, screens, navigation: { tabs, initial } }
+  return { ...manifest, screens, navigation: { ...manifest.navigation, tabs, initial } }
 }
 
 /**
@@ -177,7 +183,37 @@ export function syncManifest(doc: AppDoc, plan: AppPlan): AppManifest {
   const next = added.length ? applyPatch(pruned, patchForAddedScreens(pruned, plan, added, doc.data)).doc ?? pruned : pruned
   // A rebuild may have made a new data model (a plan change that adds comments): the manifest follows it.
   const collections = doc.data ? collectionsFrom(doc.data, next.screens) : next.collections
-  return fixDanglingInitial(JSON.stringify(collections) === JSON.stringify(next.collections) ? next : { ...next, collections })
+  return withPlanServer(fixDanglingInitial(withPlanPlacement(JSON.stringify(collections) === JSON.stringify(next.collections) ? next : { ...next, collections }, plan)), plan, doc.backend.provider !== "local")
+}
+
+/**
+ * The plan's APIs and AI join the manifest's; one an edit already changed keeps the edit's version. The plan's AI joins
+ * only an app connected to a backend: the AI runs on it, so an app without one never gets AI.
+ */
+function withPlanServer(manifest: AppManifest, plan: AppPlan, connected: boolean): AppManifest {
+  if (!plan.server) return manifest
+  const current = manifest.server
+  const planAi = connected ? plan.server.ai : undefined
+  const ai = planAi || current?.ai ? { tasks: { ...planAi?.tasks, ...current?.ai?.tasks }, chats: { ...planAi?.chats, ...current?.ai?.chats } } : undefined
+  const server = { secrets: { ...plan.server.secrets, ...current?.secrets }, apis: { ...plan.server.apis, ...current?.apis }, ...(ai ? { ai } : {}) }
+  return JSON.stringify(server) === JSON.stringify(current) ? manifest : { ...manifest, server }
+}
+
+/** Where screens sit, what a step is handed and whether the tabs are a drawer are the plan's to decide (edits are told to leave them), so every rebuild takes them from it. */
+function withPlanPlacement(manifest: AppManifest, plan: AppPlan): AppManifest {
+  const planned = new Map(plan.screens.map((s) => [s.id, s]))
+  const screens = Object.fromEntries(
+    Object.entries(manifest.screens).map(([id, screen]) => {
+      const { within: _within, group: _group, top: _top, topLabel: _topLabel, ...rest } = screen
+      const p = planned.get(id)
+      const placement = { within: p?.within, group: p?.group, top: p?.top, topLabel: p?.topLabel }
+      const params = p?.carries && { ...rest.params, ...Object.fromEntries(p.carries.map((name) => [name, "string" as const])) }
+      return [id, { ...rest, ...(params ? { params } : {}), ...Object.fromEntries(Object.entries(placement).filter(([, v]) => v !== undefined)) }]
+    })
+  )
+  const { drawer: _drawer, ...navigation } = manifest.navigation
+  const next = { ...manifest, screens, navigation: plan.drawer ? { ...navigation, drawer: true } : navigation }
+  return JSON.stringify(next) === JSON.stringify(manifest) ? manifest : next
 }
 
 /**

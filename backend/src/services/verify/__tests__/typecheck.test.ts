@@ -86,6 +86,20 @@ export default function Home() {
     expect(r.ok).toBe(true)
   })
 
+  it("flags an untouched screen that imports a helper the change deleted", async () => {
+    const code = `import { Text } from "react-native"
+import { posterUrl } from "@/components/poster"
+
+export default function Home() {
+  return <Text>{posterUrl("/a.jpg")}</Text>
+}
+`
+    // The helper is gone and only its path is in the change: the screen importing it must still be checked.
+    const r = await typecheckGate(baseWorkspace(code), ["components/poster.ts"], PROJECT_KEY)
+    expect(r.ok).toBe(false)
+    expect(r.diagnostics.some((d) => d.code === "TS2307" && d.file?.endsWith("app/home.tsx"))).toBe(true)
+  })
+
   it("flags a wrong prop on a React Native component", async () => {
     const code = `import { View } from "react-native"
 

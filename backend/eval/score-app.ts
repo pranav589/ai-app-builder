@@ -1,7 +1,7 @@
 // Free, deterministic checks on a generated app (no model calls), shared by a live run and by --replay of a saved
 // one, so gate or scoring changes never cost credits.
 
-import type { AppPlan } from "@app/shared/agent/types"
+import type { AgentEvent, AppPlan } from "@app/shared/agent/types"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import { isMemberRule, isOpenAccess, resolveAccess } from "@app/shared/app-runtime/access"
 import { layoutViolations } from "@/lib/verify/gates/layout"
@@ -9,6 +9,7 @@ import { literalColors, stripComments } from "@/lib/verify/gates/policy"
 import { isGatewayError } from "@/lib/verify/retry"
 import type { FlowResult } from "@/lib/verify/flows"
 import type { AppExpectations } from "./apps"
+import type { FeatureResult } from "./feature-tester"
 
 export type AppScore = {
   screensPlanned: number
@@ -20,6 +21,16 @@ export type AppScore = {
   design: DesignScore
   /** The plan's user flows played on the finished app; absent when the plan has none or no browser could play them. */
   flows?: { passed: number; total: number }
+  /** What the prompt asked for, tried by the feature tester; absent when nothing could try it. */
+  features?: { passed: number; total: number }
+}
+
+type AttemptEvent = Extract<AgentEvent, { type: "attempt" }>
+
+/** The attempts made while the screens were being built: the ones after "ready" repair user flows, and counting them put first tries above 100%. */
+export function buildAttempts(events: AgentEvent[]): AttemptEvent[] {
+  const ready = events.findIndex((e) => e.type === "phase" && e.phase === "ready")
+  return (ready < 0 ? events : events.slice(0, ready)).filter((e) => e.type === "attempt")
 }
 
 /** How premium the built screens are, from their code alone. Reported, not an expectation: it tracks design changes over time. */
@@ -82,6 +93,8 @@ export function scoreApp(plan: AppPlan | null, doc: AppDoc, expects: AppExpectat
   }
   if (expects.membersOnly && !collections.some((c) => isMemberRule(resolveAccess(c.access).read)))
     misses.push("no members-only collection (read limited to a group's members)")
+  if (expects.tabStack && !Object.values(doc.manifest?.screens ?? {}).some((s) => s.within))
+    misses.push("no screen opens inside its tab (manifest \"within\")")
   const design = scoreDesign(plan, doc)
   if (design.layoutViolations.length) misses.push(`layout: ${design.layoutViolations.join(", ")}`)
   return { screensPlanned, screensReady, gatewayLost, misses, design }
@@ -95,5 +108,16 @@ export function withFlows(score: AppScore, results: FlowResult[] | null): AppSco
     ...score,
     flows: { passed: results.length - failed.length, total: results.length },
     misses: [...score.misses, ...failed.map((r) => `flow "${r.flow}" fails: ${r.problem ?? "no reason given"}`)],
+  }
+}
+
+/** Folds in what the feature tester found. A feature of the prompt that doesn't work is a miss, whatever the plan's own flows say. */
+export function withFeatures(score: AppScore, results: FeatureResult[] | null): AppScore {
+  if (!results?.length) return score
+  const failed = results.filter((r) => !r.ok)
+  return {
+    ...score,
+    features: { passed: results.length - failed.length, total: results.length },
+    misses: [...score.misses, ...failed.map((r) => `feature "${r.feature}" doesn't work: ${r.reason}`)],
   }
 }

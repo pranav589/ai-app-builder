@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { BACKEND_CALLS_PATH, NO_BACKEND_FEATURES, providerInfo } from "@app/shared/app-backend/providers"
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import { applyChangeSet, docFromWorkspace, workspaceFromDoc } from "@/lib/verify/workspace"
 import { policyGate } from "@/lib/verify/gates/policy"
@@ -20,6 +21,15 @@ describe("workspaceFromDoc", () => {
 
   it("leaves the file alone when it doesn't have the picked theme", () => {
     expect(active(doc("gone"))).toBe("day")
+  })
+
+  it("gives a direct app its provider's backend-calls module and features; others get neither", () => {
+    const direct = workspaceFromDoc({ v: 2, screens: [], backend: { provider: "supabase", projectRef: "r", direct: true }, files: {} })
+    expect(direct.files[BACKEND_CALLS_PATH]).toContain("export async function callFunction")
+    expect(direct.features).toEqual(providerInfo("supabase").features)
+    const proxied = workspaceFromDoc({ v: 2, screens: [], backend: { provider: "supabase", projectRef: "r" }, files: {} })
+    expect(proxied.files[BACKEND_CALLS_PATH]).toBeUndefined()
+    expect(proxied.features).toEqual(NO_BACKEND_FEATURES)
   })
 })
 
@@ -152,6 +162,19 @@ describe("applyChangeSet with a manifest patch", () => {
     expect(r.changed).toContain("lib/nav.ts")
   })
 
+  it("gives a collection added to a connected app its client's hook, over one the model wrote; a local app keeps the model's", () => {
+    const add = cs({
+      manifestPatch: [{ op: "add", path: "/collections/picks", value: { label: "Picks", fields: { title: { type: "string" } }, seed: [] } }],
+      files: [{ path: "hooks/usePicks.ts", op: "write", content: "export function usePicks() { return { items: [] } }\n" }],
+    })
+    const connected = applyChangeSet({ ...base, backend: { provider: "supabase", projectRef: "r", direct: true } }, add)
+    expect(connected.diagnostics).toEqual([])
+    expect(connected.ws?.files["hooks/usePicks.ts"]).toContain("supabase")
+    expect(connected.changed).toContain("hooks/usePicks.ts")
+    const local = applyChangeSet({ ...base, backend: { provider: "local" } }, add)
+    expect(local.ws?.files["hooks/usePicks.ts"]).toBe("export function usePicks() { return { items: [] } }\n")
+  })
+
   it("rejects a manifest patch that adds a screen without its file", () => {
     const r = applyChangeSet(base, cs({ manifestPatch: [{ op: "add", path: "/screens/settings", value: { title: "Settings", presentation: "stack" } }] }))
     expect(r.ws).toBeUndefined()
@@ -185,6 +208,87 @@ describe("applyChangeSet with a manifest patch", () => {
       })
     )
     for (const p of ["app/_layout.tsx", "app/(tabs)/_layout.tsx", "app/index.tsx", "lib/nav.ts", "data/types.ts"]) expect(r.ws?.files[p]).toBeTruthy()
+  })
+
+  it("writes lib/server.ts while the app declares APIs, and removes it once it drops them", () => {
+    const server = {
+      secrets: { WEATHER_KEY: { label: "Weather key" } },
+      apis: { weather: { label: "Weather", baseUrl: "https://api.weather.test", key: "WEATHER_KEY", auth: { in: "query", name: "appid" }, endpoints: { current: { path: "/now", sample: { temp: 30 } } } } },
+    }
+    const added = applyChangeSet(base, cs({ manifestPatch: [{ op: "add", path: "/server", value: server }] }))
+    expect(added.diagnostics).toEqual([])
+    expect(added.ws?.files["lib/server.ts"]).toContain("export type WeatherCurrent")
+    const dropped = applyChangeSet(added.ws!, cs({ manifestPatch: [{ op: "remove", path: "/server/apis/weather" }] }))
+    expect(dropped.diagnostics).toEqual([])
+    expect(dropped.ws?.files).not.toHaveProperty(["lib/server.ts"])
+    expect(dropped.changed).toContain("lib/server.ts")
+  })
+
+  describe("AI", () => {
+    const tip = { label: "Spending tip", instructions: "Point out where the spending could drop.", input: { spends: "text" }, sample: { tip: "Eat out less." } }
+    const addAi = cs({ manifestPatch: [{ op: "add", path: "/server", value: { secrets: {}, apis: {}, ai: { tasks: { tip } } } }] })
+    const connected: Workspace = { ...base, backend: { provider: "supabase", projectRef: "r" } }
+
+    it("refuses a new AI task in an app without a backend, where it can't run", () => {
+      const r = applyChangeSet(base, addAi)
+      expect(r.ws).toBeUndefined()
+      expect(r.diagnostics.map((d) => d.code)).toEqual(["ai_needs_backend"])
+    })
+
+    it("adds it once the app is connected, and lets a disconnected app still change the AI it has", () => {
+      const added = applyChangeSet(connected, addAi)
+      expect(added.diagnostics).toEqual([])
+      const reworded = applyChangeSet({ ...added.ws!, backend: { provider: "local" } }, cs({ manifestPatch: [{ op: "replace", path: "/server/ai/tasks/tip/label", value: "Tip" }] }))
+      expect(reworded.diagnostics).toEqual([])
+    })
+  })
+})
+
+describe("applyChangeSet moving screens", () => {
+  const withDetail: AppManifest = { ...manifest, screens: { ...manifest.screens, detail: { title: "Detail", presentation: "stack" } } }
+  const base: Workspace = { manifest: withDetail, files: { "app/(tabs)/home.tsx": "home", "app/(tabs)/profile.tsx": "profile", "app/detail.tsx": "detail" } }
+  const within = cs({ manifestPatch: [{ op: "add", path: "/screens/detail/within", value: ["home"] }] })
+
+  it("moves the files of a screen pushed within a tab, and of the tab, into the tab's own stack", () => {
+    const r = applyChangeSet(base, within)
+    expect(r.diagnostics).toEqual([])
+    expect(r.ws?.files).toMatchObject({ "app/(tabs)/(home)/detail.tsx": "detail", "app/(tabs)/(home)/home.tsx": "home", "app/(tabs)/profile.tsx": "profile" })
+    expect(r.ws?.files["app/(tabs)/(home)/_layout.tsx"]).toContain('anchor: "home"')
+    expect(r.ws?.files).not.toHaveProperty(["app/detail.tsx"])
+    expect(r.ws?.files).not.toHaveProperty(["app/(tabs)/home.tsx"])
+  })
+
+  it("removes the tab's stack layout once nothing is pushed within it, and moves the files back", () => {
+    const nested = applyChangeSet(base, within).ws!
+    const r = applyChangeSet(nested, cs({ manifestPatch: [{ op: "remove", path: "/screens/detail/within" }] }))
+    expect(r.diagnostics).toEqual([])
+    expect(Object.keys(r.ws!.files).filter((p) => p.includes("(home)"))).toEqual([])
+    expect(r.ws?.files).toMatchObject({ "app/detail.tsx": "detail", "app/(tabs)/home.tsx": "home" })
+  })
+
+  it("adds the launch-link redirect while a screen is in several tabs' stacks, and drops it after", () => {
+    const shared = applyChangeSet(base, cs({ manifestPatch: [{ op: "add", path: "/screens/detail/within", value: ["home", "profile"] }] })).ws!
+    expect(shared.files["app/+native-intent.tsx"]).toContain('"detail":"(tabs)/(home)"')
+    const one = applyChangeSet(shared, cs({ manifestPatch: [{ op: "replace", path: "/screens/detail/within", value: ["home"] }] }))
+    expect(one.diagnostics).toEqual([])
+    expect(one.ws?.files).not.toHaveProperty(["app/+native-intent.tsx"])
+    expect(one.changed).toContain("app/+native-intent.tsx")
+  })
+
+  it("lets the screens follow their files into the doc", () => {
+    const doc: AppDoc = {
+      v: 2,
+      backend: { provider: "local" },
+      manifest: withDetail,
+      screens: [
+        { id: "home", name: "Home", state: "ready", path: "app/(tabs)/home.tsx", code: "home" },
+        { id: "profile", name: "Profile", state: "ready", path: "app/(tabs)/profile.tsx", code: "profile" },
+        { id: "detail", name: "Detail", state: "ready", path: "app/detail.tsx", code: "detail" },
+      ],
+    }
+    const next = docFromWorkspace(doc, applyChangeSet(workspaceFromDoc(doc), within).ws!)
+    expect(next.screens.map((s) => s.path)).toEqual(["app/(tabs)/(home)/home.tsx", "app/(tabs)/profile.tsx", "app/(tabs)/(home)/detail.tsx"])
+    expect(Object.keys(next.files ?? {})).not.toContain("app/(tabs)/(home)/home.tsx")
   })
 })
 

@@ -5,6 +5,7 @@
 
 import type { ChangeSet, FileChange, GateName, RunState, Workspace } from "@app/shared/verify/types"
 import { formatDiagnostics, verifyChange, type Gate, type Verdict } from "./pipeline"
+import { applyChangeSet } from "./workspace"
 import { repairPrompt } from "./prompts"
 import { parseReply } from "./protocol"
 import { describeToolCalls, toolCallsToChangeSet, type ToolCallLog } from "./tools"
@@ -12,6 +13,8 @@ import { logTiming } from "../timing"
 import { currentUsageContext, withUsageContext } from "../usage/context"
 
 export const MAX_REPAIRS = 3
+/** Attempts the usual model gets before a stronger one takes over: most drafts pass by their second, and one that hasn't tends to fail the same way again. */
+const USUAL_ATTEMPTS = 2
 
 /** A user turn in parts is sent as separate blocks: the first one is cached on its own (agent/messages-api.ts), so a long head every call of a build shares is read from the cache. */
 export type Turn = { role: "user"; content: string | string[] } | { role: "assistant"; content: string }
@@ -25,8 +28,8 @@ export type ModelReply = {
   tokens?: { prompt?: number; completion?: number }
 }
 
-/** `onDelta`, when given, is called with each streamed chunk of the model's reply as it arrives. */
-export type ModelAdapter = (turns: Turn[], onDelta?: (delta: string) => void) => Promise<ModelReply>
+/** `onDelta`, when given, is called with each streamed chunk of the model's reply as it arrives. `strong` asks for the stronger model, if one is set up. */
+export type ModelAdapter = (turns: Turn[], onDelta?: (delta: string) => void, opts?: { strong?: boolean }) => Promise<ModelReply>
 
 export type Attempt = {
   n: number
@@ -40,11 +43,13 @@ export type Attempt = {
 }
 
 export type RunResult =
-  | { state: "committed"; ws: Workspace; changed: string[]; intent: string; declined: boolean; attempts: Attempt[] }
+  | { state: "committed"; ws: Workspace; changed: string[]; intent: string; declined: boolean; attempts: Attempt[]; /** All of it as one change to the workspace the run started from. */ changeSet: ChangeSet }
   | { state: "needs_user"; reason: "question" | "exhausted"; message: string; attempts: Attempt[] }
 
 export type RunOpts = {
   maxRepairs?: number
+  /** Start with the stronger model: the usual one already had its go at this elsewhere (a second round of flow repair). */
+  strong?: boolean
   onState?: (s: RunState, info?: string) => void
   /** VERIFY_DEBUG_FAIL: makes `gate` fail the first `n` attempts with a synthetic diagnostic. */
   debugFail?: { gate: GateName; n: number }
@@ -54,6 +59,8 @@ export type RunOpts = {
   onDelta?: (delta: string) => void
   /** Extra gates beyond the normal pipeline (parse/policy/tsc/render) -- the backend-conversion step adds uiFreezeGate, verified-edit and screen generation never do. */
   extraGates?: Gate[]
+  /** Files the change must leave written (a new screen's own file): a change without one goes back for a repair. */
+  requiredFiles?: string[]
 }
 
 /**
@@ -89,7 +96,8 @@ export async function runChange(base: Workspace, userPrompt: string | string[], 
   for (let n = 1; n <= maxRepairs + 1; n++) {
     emit(n === 1 ? "writing" : "repairing", n === 1 ? undefined : `round ${n - 1} of ${maxRepairs}`)
     // Every call after the first only fixes our own failed draft, so it is recorded but not billed to the user.
-    const out = await (n === 1 ? model(turns, opts.onDelta) : withUsageContext({ repair: true }, () => model(turns, opts.onDelta)))
+    const call = () => model(turns, opts.onDelta, { strong: opts.strong || n > USUAL_ATTEMPTS })
+    const out = await (n === 1 ? call() : withUsageContext({ repair: true }, call))
     turns.push({ role: "assistant", content: out.toolCalls?.length ? describeToolCalls(out.toolCalls) : out.text })
     const parsed = out.toolCalls?.length ? { ...toolCallsToChangeSet(out.toolCalls, ""), problems: [] as string[] } : parseReply(out.text)
 
@@ -125,8 +133,22 @@ export async function runChange(base: Workspace, userPrompt: string | string[], 
       }
     } else {
       const cs: ChangeSet = draft ? onDraft(draft, parsed.changeSet) : parsed.changeSet
-      verdict = await verifyChange(base, cs, opts.projectKey, opts.extraGates)
-      if (verdict.ws) draft = { cs, ws: verdict.ws }
+      // A change that passes every gate without the file it was asked for would commit as nothing.
+      const missing = (opts.requiredFiles ?? []).filter((path) => !cs.files.some((f) => f.path === path && f.op === "write") && base.files[path] === undefined)
+      if (missing.length) {
+        // The repair is told its change is kept as a draft, so what it did write carries over.
+        const applied = applyChangeSet(base, cs).ws
+        if (applied) draft = { cs, ws: applied }
+        verdict = {
+          ok: false,
+          changed: [],
+          failedAt: "parse",
+          results: [{ gate: "parse", ok: false, ms: 0, diagnostics: missing.map((path) => ({ gate: "parse" as const, code: "missing_file", severity: "error" as const, file: path, message: `The change doesn't write ${path}. Call write_file for it with the complete file, alongside the files you already wrote.` })) }],
+        }
+      } else {
+        verdict = await verifyChange(base, cs, opts.projectKey, opts.extraGates)
+        if (verdict.ws) draft = { cs, ws: verdict.ws }
+      }
     }
     const diagnostics = verdict.ok ? undefined : formatDiagnostics(verdict)
     const gatesMs = performance.now() - g0
@@ -154,7 +176,7 @@ export async function runChange(base: Workspace, userPrompt: string | string[], 
 
     if (verdict.ok) {
       emit("committed")
-      return { state: "committed", ws: verdict.ws!, changed: verdict.changed, intent: draft?.cs.intent || parsed.changeSet.intent, declined: !!(draft?.cs.declined ?? parsed.changeSet.declined), attempts }
+      return { state: "committed", ws: verdict.ws!, changed: verdict.changed, intent: draft?.cs.intent || parsed.changeSet.intent, declined: !!(draft?.cs.declined ?? parsed.changeSet.declined), attempts, changeSet: draft?.cs ?? parsed.changeSet }
     }
     emit("verifying", `failed at ${verdict.failedAt}: ${diagnostics}`)
     if (n <= maxRepairs) turns.push({ role: "user", content: repairPrompt(diagnostics!, n, maxRepairs + 1) })

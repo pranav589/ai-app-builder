@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
 
-import type { AppPlan } from "@app/shared/agent/types"
+import type { AgentEvent, AppPlan } from "@app/shared/agent/types"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { DataCollection } from "@app/shared/app-runtime/data-model"
-import { scoreApp, withFlows } from "../score-app"
+import { buildAttempts, scoreApp, withFeatures, withFlows } from "../score-app"
 
 const plan = { screens: [{ id: "a" }, { id: "b" }], design: {} } as AppPlan
 const col = (name: string, extra: Partial<DataCollection> = {}): DataCollection => ({ name, label: name, fields: [], seed: [], ...extra })
@@ -97,5 +97,23 @@ describe("withFlows", () => {
   it("leaves the score alone when no flows were played", () => {
     expect(withFlows(score(), null)).toEqual(score())
     expect(withFlows(score(), []).flows).toBeUndefined()
+  })
+})
+
+describe("buildAttempts", () => {
+  it("leaves out the attempts that repair user flows once the app is ready", () => {
+    const attempt = (n: number, ok: boolean): AgentEvent => ({ type: "attempt", n, ok, modelMs: 0, gatesMs: 0 })
+    const events: AgentEvent[] = [attempt(1, false), attempt(2, true), { type: "phase", phase: "ready" }, attempt(1, true)]
+    expect(buildAttempts(events)).toHaveLength(2)
+    expect(buildAttempts(events.slice(0, 2))).toHaveLength(2)
+  })
+})
+
+describe("withFeatures", () => {
+  it("makes a feature that doesn't work a miss, and leaves an untried app alone", () => {
+    const score = scoreApp(plan, doc([col("posts")]), { minCollections: 1, minScreens: 1 })
+    const result = (ok: boolean) => ({ feature: "add", ok, reason: "nothing happened", steps: [], costInr: 0 })
+    expect(withFeatures(score, null)).toBe(score)
+    expect(withFeatures(score, [result(true), result(false)])).toMatchObject({ features: { passed: 1, total: 2 }, misses: ['feature "add" doesn\'t work: nothing happened'] })
   })
 })

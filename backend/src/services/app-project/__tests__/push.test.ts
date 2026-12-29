@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
+import { BACKEND_CALLS_MODULE, NO_BACKEND_FEATURES, providerInfo, type BackendFeatures } from "@app/shared/app-backend/providers"
 import { NOTIFICATIONS_PATH, PUSH_MODULE, PUSH_PATH } from "@app/shared/app-project/notifications"
 import { compileForPreview } from "@app/shared/app-project/project"
 import { needsTendrilApp, pruneProject } from "@app/shared/app-project/prune"
@@ -175,16 +176,29 @@ describe("an app with notify rules", () => {
     ...Object.fromEntries(plan.screens.map((s) => [`app/${s.id}.tsx`, "export default function S() {\n  return null\n}\n"])),
   }
   const manifest = syncManifest({ v: 2, screens: [], backend: { provider: "local" }, data }, plan)
-  const app = (queryClientModule: string | undefined) => ({ ...base, ...compileManifest(manifest, { files: base, queryClientModule }) })
+  const app = (queryClientModule: string | undefined, features?: BackendFeatures) => ({ ...base, ...compileManifest(manifest, { files: base, queryClientModule, features }) })
 
   it("registers the phone from its root layout, which type-checks, and needs the Tendril app", async () => {
-    const files = app(client.queryClientModule)
+    const files = app(client.queryClientModule, providerInfo("supabase").features)
+    expect(files["app/_layout.tsx"]).toContain(`from "${BACKEND_CALLS_MODULE}"`)
     expect(files["app/_layout.tsx"]).toContain('"photo-detail": (id) => go("photo-detail", { id })')
     expect(files["app/_layout.tsx"]).toContain('"feed": () => go("feed")')
     expect((await typecheckGate({ files }, undefined, "push-layout-test")).diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect(needsTendrilApp(files)).toBe(true)
     expect(Object.keys(pruneProject(files))).toEqual(expect.arrayContaining([NOTIFICATIONS_PATH, PUSH_PATH]))
   }, 30_000)
+
+  it("registers the phone for scheduled pushes alone", () => {
+    const { notify: _notify, ...likes } = manifest.collections.likes
+    const schedule = [{ at: { field: "createdAt", minutes: 60 }, notify: { to: ["photo.ownerId"], title: "Your photo was liked", opens: "photo-detail", openId: "photo" } }]
+    const scheduled = { ...manifest, collections: { ...manifest.collections, likes: { ...likes, schedule } } }
+    const files = compileManifest(scheduled, { files: base, queryClientModule: client.queryClientModule, features: providerInfo("supabase").features })
+    expect(files["app/_layout.tsx"]).toContain('"photo-detail": (id) => go("photo-detail", { id })')
+  })
+
+  it("has none of it while its backend doesn't send pushes", () => {
+    expect(app(client.queryClientModule, NO_BACKEND_FEATURES)["app/_layout.tsx"]).not.toContain(PUSH_MODULE)
+  })
 
   it("has none of it until it is connected", () => {
     const files = app(undefined)

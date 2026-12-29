@@ -48,6 +48,9 @@ const OPTIONAL_PACKAGES: Record<string, { version?: string; plugin?: string; nee
   "expo-video": { version: "~58.0.14", plugin: "expo-video" },
   // Expo Go ships the map view; a store build on Android also needs a Google Maps key in app.json.
   "react-native-maps": { version: "1.29.11" },
+  // Top tabs (expo-router/js-top-tabs) swipe with these; usedPackageRoots infers them from that import.
+  "react-native-tab-view": { version: "4.3.6" },
+  "react-native-pager-view": { version: EXPO_GO_PACKAGES["react-native-pager-view"] },
   "expo-clipboard": { version: "~58.0.4" },
   "expo-sharing": { version: "~58.0.23" },
   // A font package is required only by the app's generated fonts module (fonts/index.ts), so only the chosen pairing's survive.
@@ -150,6 +153,8 @@ export function usedPackageRoots(files: ProjectFiles): Set<string> {
       // expo-router/native-tabs itself, so usage has to be inferred here or
       // every tabbed app ships broken on Android once pruned.
       if (spec === "expo-router/native-tabs") out.add("expo-symbols")
+      // The same for the top tabs, which load react-native-tab-view (and it the native pager) by a require of their own.
+      if (spec === "expo-router/js-top-tabs") for (const name of ["react-native-tab-view", "react-native-pager-view"]) out.add(name)
     }
   }
   return out

@@ -56,7 +56,7 @@ function buildAgents(mode: ToolCallingMode) {
     name: "Planner",
     instructions: PLANNER_INSTRUCTIONS,
     model,
-    modelSettings: { maxTokens: 6000, reasoning, providerData },
+    modelSettings: { maxTokens: 6000, reasoning: { effort: reasoningEffort("planner") }, providerData: reasoningProviderData("planner") },
     ...withTools({ tools: [proposePlanTool, requestEditTool, approveBuildTool], toolUseBehavior: stopAfterToolCalls }),
   })
   const shell = new Agent({

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { AppPlan } from "@app/shared/agent/types"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
+import { syncManifest } from "@app/shared/manifest/migrate"
 import type { LiveRun } from "../registry"
 
 const runWithTools = vi.fn()
@@ -26,6 +27,25 @@ const doc = (patch: Partial<AppDoc> = {}) => ({ v: 2, screens: [], backend: { pr
 const answer = (args: object) => ({ toolCalls: [{ name: "set_foundation", args }] })
 const habits = { data: { collections: [{ name: "habits", label: "Habits", fields: [{ name: "name", type: "string" }], seed: [{ name: "Read" }, { name: "Walk" }] }], settings: {}, user: { name: "A", email: "a@example.com" } } }
 
+describe("a build that adds a screen or feature", () => {
+  it("never changes who can use the records the app already has", async () => {
+    const access = { read: "owner", create: "signedIn", update: "owner", delete: "owner" }
+    const withAccess = (rule: unknown, ...more: object[]) => answer({ data: { ...habits.data, collections: [{ ...habits.data.collections[0], access: rule }, ...more] } })
+    const signIn: AppPlan = { ...plan, screens: [...plan.screens, { ...plan.screens[0], id: "sign-in", name: "Sign in" }] }
+    runWithTools.mockReset().mockResolvedValue(withAccess(access))
+    const built = await buildData(run, signIn, doc(), null)
+    expect(built.data.collections[0].access).toEqual(access)
+
+    runWithTools.mockResolvedValue(withAccess("public", { ...habits.data.collections[0], name: "notes", label: "Notes", access: "shared" }))
+    const bigger: AppPlan = { ...signIn, screens: [...signIn.screens, { ...plan.screens[0], id: "notes", name: "Notes" }] }
+    const next = await buildData(run, bigger, doc({ data: built.data }), null)
+    expect(next.data.collections.map((c) => c.name)).toEqual(["habits", "notes"])
+    const manifest = syncManifest(doc({ data: next.data }), bigger)
+    expect(next.data.collections[0].access).toEqual(access)
+    expect(manifest.collections.habits.access).toEqual(access)
+  })
+})
+
 describe("a failed foundation call", () => {
   beforeEach(() => runWithTools.mockReset())
 
@@ -41,6 +61,16 @@ describe("a failed foundation call", () => {
     runWithTools.mockReset()
     await buildData(run, plan, doc({ data: retried.data }), null)
     expect(runWithTools).not.toHaveBeenCalled()
+  })
+
+  it("asks again when the data model isn't one, and never keeps an empty model from it", async () => {
+    const broken = answer({ data: '{"collections":[{"name":"habits"' })
+    runWithTools.mockResolvedValueOnce(broken).mockResolvedValue(answer(habits))
+    expect((await buildData(run, plan, doc(), null)).data.collections.map((c) => c.name)).toEqual(["habits"])
+
+    runWithTools.mockReset().mockResolvedValue(broken)
+    const failed = await buildData(run, plan, doc(), null)
+    expect(failed.data).toMatchObject({ collections: [], hash: "" })
   })
 
   it("leaves themes the next build makes again", async () => {

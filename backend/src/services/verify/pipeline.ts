@@ -1,4 +1,4 @@
-// Fast tier: cheapest gate first, stop at the first failure.
+// Fast tier: cheapest gates first, stop at the first step that fails.
 
 import type { ChangeSet, GateName, GateResult, Workspace } from "@app/shared/verify/types"
 import { applyChangeSet } from "./workspace"
@@ -23,7 +23,11 @@ export type Verdict = {
 
 export type Gate = (ws: Workspace, changed?: string[], key?: string, base?: Workspace) => GateResult | Promise<GateResult>
 
-const GATES: Gate[] = [parseGate, policyGate, typecheckGate, renderGate, responsiveGate]
+/**
+ * Gates in one step all run, so a repair sees every problem they find: when policy stopped the run by itself, fixing it
+ * only uncovered the type errors, and each round trip is one of three. The later steps need code that is right so far.
+ */
+const STEPS: Gate[][] = [[parseGate], [policyGate, typecheckGate], [renderGate], [responsiveGate]]
 
 /**
  * `changed` scopes the gates to the files this attempt actually touched, so
@@ -46,10 +50,11 @@ export async function verifyWorkspace(ws: Workspace, changed?: string[], key?: s
   // The type check reads the packages' files from the server's cache, so they must be there before any gate runs.
   await restorePackages(ws.packages)
   const results: GateResult[] = []
-  for (const gate of [...GATES, ...extraGates]) {
-    const r = await gate(ws, changed, key, base)
-    results.push(r)
-    if (!r.ok) return { ok: false, ws, changed: changed ?? [], results, failedAt: r.gate }
+  for (const step of [...STEPS, ...extraGates.map((g) => [g])]) {
+    const ran = await Promise.all(step.map((gate) => gate(ws, changed, key, base)))
+    results.push(...ran)
+    const failed = ran.find((r) => !r.ok)
+    if (failed) return { ok: false, ws, changed: changed ?? [], results, failedAt: failed.gate }
   }
   return { ok: true, ws, changed: changed ?? [], results }
 }
@@ -98,7 +103,7 @@ async function verifyNow(base: Workspace, cs: ChangeSet, key?: string, extraGate
 }
 
 /** Blocking diagnostics as text, for the repair prompt and for logs. */
-export function formatDiagnostics(v: Verdict, limit = 12): string {
+export function formatDiagnostics(v: Verdict, limit = 20): string {
   const lines: string[] = []
   for (const r of v.results) {
     for (const d of r.diagnostics) {

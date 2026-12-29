@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { compileManifest, homeScreenId } from "@app/shared/manifest/compile"
+import { transform } from "sucrase"
+import { compileManifest, homeScreenId, NATIVE_INTENT_PATH } from "@app/shared/manifest/compile"
 import type { AppManifest } from "@app/shared/manifest/schema"
+import { screenFile } from "@app/shared/manifest/routes"
 
 const manifest: AppManifest = {
   schemaVersion: 1,
@@ -195,5 +197,127 @@ describe("compileManifest messages", () => {
     expect(layout).toContain('import { Toaster } from "@/toast"')
     expect(layout).toContain("<Toaster />")
     expect(compileManifest(manifest)["app/_layout.tsx"]).not.toContain("Toaster")
+  })
+})
+
+describe("compileManifest nested navigation", () => {
+  const nested: AppManifest = {
+    ...manifest,
+    schemaVersion: 2,
+    screens: {
+      ...manifest.screens,
+      "habit-detail": { ...manifest.screens["habit-detail"], within: ["home"] },
+      "sign-in": { title: "Sign in", presentation: "stack", group: "auth" },
+    },
+  }
+  const out = compileManifest(nested)
+
+  it("gives a tab with screens pushed within it a stack of its own that opens on the tab", () => {
+    const code = out["app/(tabs)/(home)/_layout.tsx"]
+    expect(code).toContain('anchor: "home"')
+    expect(code).toContain("<Stack ")
+    expect(out["app/(tabs)/_layout.tsx"]).toContain('name="(home)"')
+    expect(out["app/(tabs)/_layout.tsx"]).toContain('name="profile"')
+    expect(out).not.toHaveProperty(["app/(tabs)/(profile)/_layout.tsx"])
+  })
+
+  it("puts a screen several tabs open in an array group, so each tab's stack has it", () => {
+    const shared: AppManifest = { ...nested, screens: { ...nested.screens, "habit-detail": { ...nested.screens["habit-detail"], within: ["profile", "home"] } } }
+    expect(screenFile(shared, "habit-detail")).toBe("app/(tabs)/(home,profile)/habit-detail.tsx")
+    expect(screenFile(shared, "profile")).toBe("app/(tabs)/(profile)/profile.tsx")
+    const both = compileManifest(shared)
+    expect(both["app/(tabs)/(profile)/_layout.tsx"]).toContain('anchor: "profile"')
+    expect(both["app/(tabs)/_layout.tsx"]).toContain('name="(profile)"')
+  })
+
+  it("gives each group a stack layout", () => {
+    expect(out["app/(auth)/_layout.tsx"]).toContain("<Stack ")
+    expect(out["app/(auth)/_layout.tsx"]).not.toContain("anchor")
+  })
+
+  it("keeps every screen's address /<id>, so typed navigation doesn't change", () => {
+    expect(out["lib/nav.ts"]).toContain('"habit-detail": "/habit-detail",')
+    expect(out["lib/nav.ts"]).toContain('"sign-in": "/sign-in",')
+  })
+
+  it("draws the main destinations as a drawer when asked, with their icons and titles", () => {
+    const drawer = compileManifest({ ...nested, navigation: { ...nested.navigation, drawer: true } })
+    expect(drawer).not.toHaveProperty(["app/(tabs)/_layout.tsx"])
+    const code = drawer["app/(drawer)/_layout.tsx"]
+    expect(code).toContain('import { Drawer } from "expo-router/drawer"')
+    expect(code).toContain('name="(home)"')
+    expect(code).toContain('title: "Profile"')
+    expect(code).toContain('<Ionicons name="person-outline"')
+    // Android keeps a header title's first measured width, so the app's font waits until it has loaded.
+    expect(code).toContain('...font("heading", "600")')
+    expect(code).toContain("useFontsReady()")
+    expect(drawer["app/(drawer)/(home)/_layout.tsx"]).toContain('anchor: "home"')
+  })
+
+  describe("launch links", () => {
+    const shared: AppManifest = { ...nested, screens: { ...nested.screens, "habit-detail": { ...nested.screens["habit-detail"], within: ["home", "profile"] } } }
+    const redirect = (m: AppManifest) => {
+      const code = compileManifest(m)[NATIVE_INTENT_PATH]
+      const js = transform(code, { transforms: ["typescript", "imports"] }).code
+      const mod: { exports: { redirectSystemPath?: (a: { path: string }) => string } } = { exports: {} }
+      new Function("module", "exports", js)(mod, mod.exports)
+      return mod.exports.redirectSystemPath!
+    }
+
+    it("only exists while a screen sits in several destinations' stacks", () => {
+      expect(out).not.toHaveProperty([NATIVE_INTENT_PATH])
+      expect(compileManifest(shared)).toHaveProperty([NATIVE_INTENT_PATH])
+    })
+
+    it("opens a shared screen in the first destination's copy, from any kind of link, keeping its query", () => {
+      const go = redirect(shared)
+      expect(go({ path: "habit-tracker://habit-detail?id=h1" })).toBe("habit-tracker://(tabs)/(home)/habit-detail?id=h1")
+      expect(go({ path: "exp://192.168.2.2:4001/api/device/p/manifest/--/habit-detail?id=h1" })).toBe("exp://192.168.2.2:4001/api/device/p/manifest/--/(tabs)/(home)/habit-detail?id=h1")
+      expect(go({ path: "/habit-detail" })).toBe("/(tabs)/(home)/habit-detail")
+      expect(redirect({ ...shared, navigation: { ...shared.navigation, drawer: true } })({ path: "/habit-detail" })).toBe("/(drawer)/(home)/habit-detail")
+    })
+
+    it("leaves every other link alone, a path in the query included", () => {
+      const go = redirect(shared)
+      for (const path of ["/profile", "habit-tracker://sign-in?next=/habit-detail", "/habit-details", "/"]) expect(go({ path })).toBe(path)
+    })
+  })
+
+  describe("top tabs", () => {
+    const topped: AppManifest = {
+      ...nested,
+      screens: { ...nested.screens, home: { ...nested.screens.home, topLabel: "Today" }, archive: { title: "Archive", presentation: "stack", top: "home" } },
+    }
+    const top = compileManifest(topped)
+
+    it("puts a main destination and its top tabs in (top), inside its own stack, which opens on them", () => {
+      expect(screenFile(topped, "home")).toBe("app/(tabs)/(home)/(top)/home.tsx")
+      expect(screenFile(topped, "archive")).toBe("app/(tabs)/(home)/(top)/archive.tsx")
+      expect(screenFile(topped, "habit-detail")).toBe("app/(tabs)/(home)/habit-detail.tsx")
+      expect(top["app/(tabs)/(home)/_layout.tsx"]).toContain('anchor: "(top)"')
+      expect(top["app/(tabs)/_layout.tsx"]).toContain('name="(home)"')
+    })
+
+    it("lists the destination's own screen first, under its top label, and the rest under their titles", () => {
+      const code = top["app/(tabs)/(home)/(top)/_layout.tsx"]
+      expect(code).toContain('import TopTabs from "expo-router/js-top-tabs"')
+      expect(code.indexOf('name="home" options={{ title: "Today" }}')).toBeGreaterThan(-1)
+      expect(code.indexOf('name="home"')).toBeLessThan(code.indexOf('name="archive" options={{ title: "Archive" }}'))
+    })
+
+    it("names the section above the strip, clear of the status bar, unless the drawer's header already does", () => {
+      const code = top["app/(tabs)/(home)/(top)/_layout.tsx"]
+      expect(code).toContain('<Text variant="largeTitle" numberOfLines={1}>{"Home"}</Text>')
+      expect(code).toContain("insets.top")
+      const underDrawer = compileManifest({ ...topped, navigation: { ...topped.navigation, drawer: true } })["app/(drawer)/(home)/(top)/_layout.tsx"]
+      expect(underDrawer).not.toContain("largeTitle")
+      expect(underDrawer).not.toContain("insets.top")
+    })
+
+    it("gives a destination a stack of its own for top tabs alone", () => {
+      const only = compileManifest({ ...topped, screens: { ...topped.screens, "habit-detail": manifest.screens["habit-detail"] } })
+      expect(only["app/(tabs)/(home)/_layout.tsx"]).toContain('anchor: "(top)"')
+      expect(only).not.toHaveProperty(["app/(tabs)/(profile)/_layout.tsx"])
+    })
   })
 })

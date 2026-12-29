@@ -304,7 +304,7 @@ one endpoint. **Response is a Server-Sent Events stream**, not a single JSON bod
 
 **Credits**: a run only starts if the balance covers a minimum for its task (3 for a plan, chat message, edit or backend setup; 15 to build after approval), otherwise `402 { "error": "Not enough credits: ...", "outOfCredits": true, "needed": 15, "balance": 4 }`. Runs already going in the user's other projects have not been charged yet, so their minimums are added to `needed` (two builds at once need 30). The charge comes after a run that succeeds: the gateway cost of its model calls (`llm_usage`) times `CREDIT_MARGIN` (default 4), rounded up, one credit per rupee. Calls that only repair our own failed draft (`llm_usage.is_repair`) are not billed. Work that failed is not billed either: a screen that didn't build (its `llm_usage.screen_id` is left out), and the whole run when no screen of a build succeeded, an edit never passed the checks or changed nothing, a backend conversion didn't verify, or the run itself failed. Also the balance may end slightly below zero because the cost isn't known up front. New users start with 30 credits.
 
-**Timezone**: every action may carry `timeZone`, the creator's IANA timezone from their browser (`"Asia/Kolkata"`). The run passes it to the sample-data prompt, so sample dates and times are written with the creator's offset and the app's database stores the moment they meant. An unknown or missing value means UTC.
+**Timezone**: every action may carry `timeZone`, the creator's IANA timezone from their browser (`"Asia/Kolkata"`). The run reads the sample data's times as the creator's clock time in it and stores them in UTC, so the app's database holds the moment they meant. An unknown or missing value means UTC.
 
 **Sample request — chat message**
 ```json
@@ -334,7 +334,7 @@ is the `AgentEvent` union in `shared/agent/types.ts`:
 | `plan_progress` | `screens: string[]` | Screen names the planner has proposed so far |
 | `build_start` | `message`, `screens` | A build began; the chat shows a build card with these pending screens |
 | `foundation` | `themes`, `data` | The theme package and data model the screens are built on |
-| `files` | `files: Record<path, code>` | Non-screen project files (layouts, components, config), whole set |
+| `files` | `files: Record<path, code>` | Non-screen project files (layouts, components, config), whole set. Sent before the `screen_done` of the same change, so a screen never arrives before a helper it imports |
 | `screen_start` / `screen_delta` / `screen_done` | `id`, `index`, `total`; `id` + `delta`; `screen` (`GeneratedScreen`) | One screen streams in; a retry that rewrites the file resets the live draft |
 | `build_progress` | `messageId`, `build` | Per-screen states (`pending`, `generating`, `ready`, `error`) |
 | `snapshot` | `status`, `message?`, `screen?` | Catch-up state sent first when a client joins a live run |
@@ -589,6 +589,54 @@ storage, so the open workspace can show it without a reload. Both are omitted if
 
 ---
 
+### `GET /api/projects/[projectId]/server-keys`
+**Auth**: owner. The keys the app's server side declares (manifest `server.secrets`) and whether each is set in its backend's secret store (on Supabase, its project's Edge Function secrets). Values are never returned.
+
+**Response 200**:
+```json
+{ "backend": "ready", "provider": "Supabase", "keys": [{ "name": "OPENWEATHER_KEY", "label": "OpenWeather API key", "help": null, "url": "https://home.openweathermap.org/api_keys", "set": false }] }
+```
+`backend` is `"none"` (and `provider` null) until the app has a ready backend it talks to directly, on a provider that keeps keys; every key is then `set: false` and no provider is asked. `provider` is the backend's name. **Error 409**: the provider account must be connected again. **Error 502**: the provider refused.
+
+### `PUT /api/projects/[projectId]/server-keys/[name]`
+**Auth**: owner; trusted origin, JSON. **Request**: `{ "value": "<the key>" }` (trimmed, at most 4000 characters). Sets it in the app's backend's secret store; Tendril stores nothing. **Response 200**: the `GET` view, without the value. **Error 400**: empty or too long. **Error 404**: the app doesn't declare that name. **Error 409**: no ready backend that keeps keys, or the provider account must be connected again.
+
+### `DELETE /api/projects/[projectId]/server-keys/[name]`
+**Auth**: owner; trusted origin. Removes the key from the backend's secret store. **Response 200**: the `GET` view. Errors as for `PUT`.
+
+### `GET /api/projects/[projectId]/ai`
+**Auth**: owner. The AI behind the app's `server.ai`, read from which AI keys are set in its backend's secret store. Keys are never returned.
+
+**Response 200**:
+```json
+{ "declared": true, "backend": "ready", "provider": "Supabase", "source": "tendril", "baseUrlSet": false, "modelSet": false, "dailyCap": 20, "spentToday": 1.4, "tendrilAvailable": true }
+```
+`source` is `"tendril"` (Tendril AI, paid with the owner's credits), `"own"` (the creator's own OpenAI-compatible provider) or null (not set up: the app shows sample answers). `baseUrlSet`/`modelSet` say whether the own provider's `AI_BASE_URL`/`AI_MODEL` are set. `spentToday` is credits used this UTC day, to one decimal. `tendrilAvailable` is false when this server has no public https `PUBLIC_API_URL` for app servers to reach. **Error 409**: the provider account must be connected again.
+
+### `PUT /api/projects/[projectId]/ai`
+**Auth**: owner; trusted origin, JSON. **Request**: `{ "source": "tendril", "dailyCap": 20 }` (1-500 credits a day) or `{ "source": "own", "apiKey"?: "<key>", "baseUrl"?: "https://…", "model"?: "gpt-4o-mini" }`.
+- `"tendril"` issues a new token into the backend (`TENDRIL_AI_TOKEN`, `TENDRIL_AI_URL`) and keeps only its hash. When the app already has one, only the cap changes.
+- `"own"` sets `AI_API_KEY`, plus `AI_BASE_URL` and `AI_MODEL` when given. Any of the three left out keeps what is already set; `DELETE` clears them.
+
+Either choice clears the other's keys; `"own"` also revokes the Tendril token. **Response 200**: the `GET` view. **Error 400**: invalid settings, a missing key, or a base URL that isn't a public https address. **Error 409**: no ready backend that keeps keys, Tendril AI not available from this server, or the provider account must be connected again.
+
+### `DELETE /api/projects/[projectId]/ai`
+**Auth**: owner; trusted origin. Clears every AI key that is set and revokes the Tendril token. **Response 200**: the `GET` view.
+
+### `POST /api/app-ai/[projectId]`
+**Auth**: `Authorization: Bearer <the app's Tendril AI token>`. Called by the app's own `app-ai` Edge Function, not by browsers. Runs one call on the platform's fast model and charges the project's owner its cost times the credit margin; fractions of a credit build up and are charged as whole credits (ledger kind `app_ai`).
+
+**Request**: `{ "messages": [{ "role": "system", "content": "…" }, { "role": "user", "content": "…" | [{ "type": "text", "text": "…" }, { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,…" } }] }], "json": true, "maxTokens": 1500 }`. At most 21 messages, 2 photos (data URLs or https) and 1500 tokens.
+
+**Response 200**: `{ "text": "…" }`.
+
+**Errors** (`{ "error": code, "message" }`, the message fit to show in the app):
+- **400** `input`: invalid request.
+- **401** `token`: missing or wrong token.
+- **402** `no_credits`: the owner has no credits.
+- **429** `ai_cap`: the app reached its daily cap.
+- **502** `upstream`: the model didn't answer; nothing is charged.
+
 ### `POST /api/projects/[projectId]/backend/data`
 Generic data-access endpoint the *builder's own preview* calls at runtime (op-based RPC).
 Requires the creator's session (same-origin JSON). Built apps (APK, Expo Go, web deploy,
@@ -799,9 +847,9 @@ hand (no Express there) in `self-host-files.ts` `SERVER_INDEX`.
 Start linking the creator's account on `provider` (`supabase`), an OAuth-like flow.
 **Always a redirect**, not JSON.
 
-- **Request**: query params `projectId` (required), `services` (comma list), `reconnect` ("1")
-- **Response**: `303` redirect to the provider's authorize URL, or back to the
-  workspace with `?provider=...&backend=connected` / `?provider=...&backend=error&reason=...`.
+- **Request**: query params `projectId` (optional; when given it must be the caller's project, else `404`), `services` (comma list), `reconnect` ("1"), `from` (optional, `integrations`)
+- **Response**: `303` redirect to the provider's authorize URL, or back with `?provider=...&backend=connected` / `?provider=...&backend=error&reason=...`:
+  to `/workspace/{projectId}` when a project is named, else to `/integrations` with `from=integrations`, else to `/`.
   Unknown `provider`: `404`.
 
 ### `GET /api/backend-providers/:provider/callback`
@@ -810,8 +858,8 @@ OAuth callback, the URL registered with the provider. **Always a redirect.**
 - **Request**: query params `code`, `state`, or `error`
 - **Response**: `303` redirect to `/` (not signed in), `/?backend=expired` (state cookie
   missing/expired/for another provider), or
-  `/workspace/{projectId}?provider=...&backend=connected&services=...` /
-  `?provider=...&backend=error&reason=denied|failed|expired|not_configured`
+  `/workspace/{projectId}?provider=...&backend=connected&services=...` (or `/integrations?...` / `/?...` when the flow
+  started without a project, following `from`) / `?provider=...&backend=error&reason=denied|failed|expired|not_configured`
 
 ---
 
@@ -970,14 +1018,14 @@ Download the full project as a standalone, runnable Expo project in a `.zip` arc
 Initiate GitHub OAuth flow with `repo` scope. Sets signed `gh_connect` state cookie and redirects to GitHub.
 
 - **Auth**: required
-- **Query**: `?projectId=<projectId>&reconnect=1`. `projectId` is optional: with one, the flow returns to that project's workspace; without (connecting from the home page, to import), it returns to `/`.
-- **Response 303**: Redirects to `https://github.com/login/oauth/authorize?...`. Without `reconnect=1`, an account that is already connected with every required scope skips GitHub and redirects straight back with `?github=connected` (to `/workspace/<projectId>` or `/`). If the server has no GitHub OAuth app configured it redirects to `?github=error&reason=not_configured`.
+- **Query**: `?projectId=<projectId>&reconnect=1&from=integrations`. `projectId` is optional: with one (it must be the caller's project, else `404`), the flow returns to that project's workspace; without, it returns to `/integrations` when `from=integrations` (the Integrations page) and to `/` otherwise (the home page's import).
+- **Response 303**: Redirects to `https://github.com/login/oauth/authorize?...`. Without `reconnect=1`, an account that is already connected with every required scope skips GitHub and redirects straight back with `?github=connected` (to `/workspace/<projectId>`, `/integrations` or `/`). If the server has no GitHub OAuth app configured it redirects to `?github=error&reason=not_configured`.
 
 ### `GET /api/github/callback`
 GitHub OAuth callback handler. Verifies state against `gh_connect` cookie, exchanges code for token, fetches user profile, and stores encrypted token in `github_connections`.
 
 - **Query**: `?code=<code>&state=<state>` (or `?error=access_denied&state=...`)
-- **Response 303**: Redirects to `/workspace/<projectId>?github=connected`, or `?github=error&reason=denied|expired|not_configured|failed` (`denied` = the user cancelled, `expired` = a stale code, `not_configured` = bad client credentials). Redirects to `/` when the caller isn't signed in and to `/?github=expired` when the state cookie is missing, expired or for another user.
+- **Response 303**: Redirects to `/workspace/<projectId>?github=connected` (`/integrations` or `/` when the flow started without a project), or `?github=error&reason=denied|expired|not_configured|failed` (`denied` = the user cancelled, `expired` = a stale code, `not_configured` = bad client credentials). Redirects to `/` when the caller isn't signed in and to `/?github=expired` when the state cookie is missing, expired or for another user.
 
 ### `GET /api/github/status`
 Check whether GitHub export is configured on the server and whether the current user has connected their account.
@@ -1192,6 +1240,31 @@ Sets the new password and signs the person in. Origin + JSON guard. The `reset_v
 
 ---
 
+## Integrations
+
+The account-level connections the Integrations page (`/integrations`) shows. Connecting still goes through each service's own route (`/api/github/connect`, `/api/backend-providers/:provider/connect`, `POST /api/expo/connect`).
+
+### `GET /api/integrations`
+**Auth**: required. Each live integration's state and the caller's projects that use it.
+
+**Response 200**:
+```json
+{
+  "accounts": {
+    "github":   { "configured": true, "connected": true,  "account": "octocat", "projects": [{ "id": "p1", "name": "Snapshelf", "detail": "octocat/snapshelf" }] },
+    "expo":     { "configured": true, "connected": true,  "account": "octo",    "projects": [{ "id": "p2", "name": "Ladle", "detail": "3 app builds" }] },
+    "supabase": { "configured": true, "connected": false, "account": null,      "projects": [{ "id": "p3", "name": "Huddle", "detail": "huddle-db" }] }
+  },
+  "pushApps": [{ "id": "p4", "name": "Snapline", "ready": false, "detail": "Needs Firebase for Android" }]
+}
+```
+`accounts` has `github`, `expo` and one entry per backend provider (`BACKEND_PROVIDERS`; today `supabase`). `configured` is false when the server has no OAuth app for it. A backend project's `detail` is its name at the provider, or "Setting up" / "Setup failed". `pushApps` lists the caller's apps that send push notifications (a collection with a `notify` rule); `ready` means a google-services.json is uploaded. Firebase is set up per app, so it has no account entry.
+
+### `DELETE /api/integrations/:integrationId`
+**Auth**: required; trusted origin. Forgets the account link for `github`, `expo` or a backend provider id (`supabase`). Projects keep what was already made with it (repos, builds, databases). **Response 200**: `{ "ok": true }`. Any other id: `404`.
+
+---
+
 ## Credits
 
 ### `GET /api/credits/ledger`
@@ -1209,7 +1282,7 @@ Sets the new password and signs the person in. Origin + JSON guard. The `reset_v
   "nextCursor": null
 }
 ```
-`kind` is `signup`, `topup` (bonus credits are included in the amount), `usage` or `images` (AI photos: one entry for a build's seed photos once they have all rendered, with its `projectId`, or one image made in the editor, with `projectId: null`); `amount` is signed (negative spends). `projectName` is `null` for entries without a project and for a project that has since been deleted. `nextCursor` is `null` on the last page. **Error 401** when signed out.
+`kind` is `signup`, `topup` (bonus credits are included in the amount), `usage` or `images` (AI photos: one entry for a build's seed photos once they have all rendered, with its `projectId`, or one image made in the editor, with `projectId: null`) or `app_ai` (whole credits of a generated app's Tendril AI use, with its `projectId`); `amount` is signed (negative spends). `projectName` is `null` for entries without a project and for a project that has since been deleted. `nextCursor` is `null` on the last page. **Error 401** when signed out.
 
 ### `POST /api/credits/orders`
 **Auth**: required; origin + JSON guard. Creates a Razorpay order for a credit pack (`CREDIT_PACKS` in `shared/credits.ts`: `p50` ₹50 → 50 credits, `p100` ₹100 → 110, `p500` ₹500 → 600) and records it in `payment_orders`. The amount is fixed here, never taken from the browser.

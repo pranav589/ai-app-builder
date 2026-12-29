@@ -48,6 +48,7 @@ const planInputSchema = z.object({
     })
     .optional(),
   navigation: z.string().optional(),
+  drawer: z.boolean().optional(),
   screens: z
     .array(
       z.object({
@@ -59,6 +60,11 @@ const planInputSchema = z.object({
         presentation: z.enum(["tab", "stack", "modal"]).optional(),
         icon: z.string().optional(),
         layout: z.enum(LAYOUT_ARCHETYPE_IDS).optional(),
+        within: z.array(z.string()).optional(),
+        group: z.string().optional(),
+        top: z.string().optional(),
+        topLabel: z.string().optional(),
+        carries: z.array(z.string()).optional(),
       })
     )
     .min(1),
@@ -83,6 +89,8 @@ const planInputSchema = z.object({
     )
     .optional()
     .describe("2-4 things a person does with the app, step by step, played in the preview after the build to prove the core features work."),
+  // A JSON string: the SDK can't turn a free-form object nested in the plan into a tool schema. normalizePlan decodes it.
+  server: z.string().optional().describe(`Only when the app calls an API that needs a key or has AI features: the "server" object ({ "secrets", "apis", "ai" }, see "APIs that need a key" and "AI features") as a JSON string.`),
 })
 
 /** Reused by both the planner (propose a plan) and the planFixer (submit a corrected plan). */

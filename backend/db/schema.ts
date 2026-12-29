@@ -146,7 +146,7 @@ export const llmUsage = pgTable(
   (t) => [index("llm_usage_project_created").on(t.projectId, t.createdAt), index("llm_usage_run").on(t.runId)]
 );
 
-// Every change to users.credits: signup grant, top-up, or the charge for one agent run (services/credits).
+// Every change to users.credits: signup grant, top-up, the charge for one agent run, AI photos, or the AI a generated app used (services/credits).
 // No foreign keys: billing history outlives a deleted user. Managed by drizzle (migration 0011 also adds the one-charge-per-run partial unique index).
 export const creditLedger = pgTable(
   "credit_ledger",
@@ -155,7 +155,7 @@ export const creditLedger = pgTable(
     userId: text("user_id").notNull(),
     /** Signed: positive adds credits, negative spends them. */
     amount: integer("amount").notNull(),
-    kind: text("kind").$type<"signup" | "topup" | "usage" | "images">().notNull(),
+    kind: text("kind").$type<"signup" | "topup" | "usage" | "images" | "app_ai">().notNull(),
     runId: text("run_id"),
     projectId: text("project_id"),
     costInr: doublePrecision("cost_inr"),
@@ -269,6 +269,8 @@ export const appBackends = pgTable("app_backends", {
   appKey: text("app_key"),
   /** Data model hash the database tables were last synced to. */
   schemaHash: text("schema_hash"),
+  /** Hash of the server side last deployed for the manifest's `server` section (Edge Functions and their SQL); null before any. */
+  serverHash: text("server_hash"),
   error: text("error"),
   connectedAt: timestamp("connected_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -276,6 +278,27 @@ export const appBackends = pgTable("app_backends", {
 });
 
 export type AppBackendRow = typeof appBackends.$inferSelect;
+
+/**
+ * Tendril's AI for a generated app (manifest `server.ai`): the app's server side calls /api/app-ai/:projectId with a
+ * token and the project's owner pays in credits. One row per app that chose Tendril's AI; deleting it revokes the token.
+ */
+export const appAiAccess = pgTable("app_ai_access", {
+  projectId: text("project_id")
+    .primaryKey()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  /** sha256 of the token the app's server sends. The token itself is only in the app backend's secret store. */
+  tokenHash: text("token_hash").notNull(),
+  /** Credits the app may spend in a UTC day. */
+  dailyCap: integer("daily_cap").notNull(),
+  /** The UTC day (YYYY-MM-DD) `spentToday` counts. */
+  day: text("day").notNull().default(""),
+  spentToday: doublePrecision("spent_today").notNull().default(0),
+  /** Credits used but not charged yet: a call costs a fraction of a credit, and the ledger takes whole ones. */
+  owed: doublePrecision("owed").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
 
 // ---------------------------------------------------------------- image library
 // Curated image library for seed images, pre-populated in ImageKit with category/

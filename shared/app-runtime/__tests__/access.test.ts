@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 
-import { ACCESS_PRESETS, groupField, isOpenAccess, memberLink, parseAccessSetting, resolveAccess } from "../access"
+import { ACCESS_PRESETS, answerableRequests, describeAccess, describeRule, groupField, isOpenAccess, memberLink, openedAccess, parseAccessSetting, partyLink, resolveAccess } from "../access"
 import { normalizeDataModel } from "../data-model"
+import type { AccessSetting } from "../data-model-types"
 
 describe("resolveAccess", () => {
   it("treats a collection with no setting as open, so apps built before access rules behave as they did", () => {
@@ -92,5 +93,73 @@ describe("members-only rules", () => {
     expect(groupField(m.collections[2], m.collections)).toBe("group")
     expect(groupField(m.collections[0], m.collections)).toBeUndefined()
     expect(memberLink(MEMBER, "read", "groups", m.collections)).toEqual({ memberships: "memberships", group: "group", field: "id" })
+  })
+})
+
+describe("answerableRequests", () => {
+  const books = { name: "books", fields: [{ name: "title", type: "string" as const }], access: "shared" as const }
+  const status = { name: "status", type: "enum" as const, options: ["pending", "accepted", "declined"] }
+  const requests = { name: "requests", fields: [{ name: "book", type: "relation" as const, to: "books" }, status], access: "shared" as const }
+  const fixed = (all: Parameters<typeof answerableRequests>[0]) => answerableRequests(all).at(-1)!.access
+
+  it("lets the owner of what a request is about answer it", () => {
+    expect(fixed([books, requests])).toEqual({ read: "public", create: "signedIn", update: { party: "book" }, delete: "owner" })
+    expect(fixed([books, { ...requests, access: "private" }])).toEqual({ read: { party: "book" }, create: "signedIn", update: { party: "book" }, delete: "owner" })
+  })
+
+  it("changes nothing when there is nobody to answer, or no telling who", () => {
+    const booking = { ...requests, fields: [requests.fields[0], { ...status, options: ["upcoming", "cancelled"] }] }
+    expect(fixed([books, booking])).toBe("shared")
+    expect(fixed([{ ...books, access: undefined }, requests])).toBe("shared")
+    expect(fixed([books, { ...requests, fields: [...requests.fields, { name: "swap", type: "relation", to: "books" }] }])).toBe("shared")
+    expect(fixed([books, { ...requests, access: undefined }])).toBeUndefined()
+  })
+})
+
+describe("openedAccess", () => {
+  const requests = (access?: AccessSetting) => [{ name: "requests", label: "Requests", fields: [], access }]
+  const owner = { read: "owner", create: "signedIn", update: "owner", delete: "owner" } as const
+
+  it("says in plain words who gains what", () => {
+    expect(openedAccess(requests(owner), requests({ ...owner, update: { party: "book" } }))).toEqual([
+      "Who can change requests: now only the person who added them. After this, the person who added them, and the owner of the book.",
+    ])
+    expect(openedAccess(requests("private"), requests("shared"))).toHaveLength(1)
+    expect(openedAccess(requests({ ...owner, read: { member: "m.group" } }), requests({ ...owner, read: { party: "book" } }))).toHaveLength(1)
+  })
+
+  it("is empty when nobody gains anything: the same rules, tighter ones, a new or removed collection", () => {
+    expect(openedAccess(requests("shared"), requests(ACCESS_PRESETS.shared))).toEqual([])
+    expect(openedAccess(requests(undefined), requests("private"))).toEqual([])
+    expect(openedAccess(requests({ ...owner, create: "owner" }), requests(owner))).toEqual([])
+    expect(openedAccess([], requests("open"))).toEqual([])
+    expect(openedAccess(requests("private"), [])).toEqual([])
+  })
+
+  it("describes the rules for the AI only when an app has some", () => {
+    expect(describeAccess(requests())).toBe("")
+    expect(describeAccess(requests(owner))).toBe('- "requests": read: owner, create: signedIn, update: owner, delete: owner')
+  })
+})
+
+describe("party rules", () => {
+  const all = [
+    { name: "books", fields: [{ name: "title", type: "string" as const }] },
+    { name: "loans", fields: [{ name: "book", type: "relation" as const, to: "books" }, { name: "note", type: "string" as const }] },
+  ]
+
+  it("parses { party } with a field name, and nothing looser", () => {
+    expect(parseAccessSetting({ read: { party: "book" }, create: "signedIn", update: { party: "book" }, delete: "owner" })).toMatchObject({ read: { party: "book" } })
+    expect(parseAccessSetting({ read: { party: "book.owner" }, create: "signedIn", update: "owner", delete: "owner" })).toBeUndefined()
+  })
+
+  it("resolves to the parent a relation points at, and refuses create or a field that isn't a relation", () => {
+    expect(partyLink({ party: "book" }, "update", "loans", all)).toEqual({ parent: "books", field: "book" })
+    expect(partyLink({ party: "note" }, "read", "loans", all)).toHaveProperty("problem")
+    expect(partyLink({ party: "book" }, "create", "loans", all)).toHaveProperty("problem")
+  })
+
+  it("reads as words in the access table", () => {
+    expect(describeRule({ party: "book" })).toBe("creator or book's owner")
   })
 })

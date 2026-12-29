@@ -2,10 +2,12 @@
 // publishable key, with the session kept in AsyncStorage. Row level security (../schema-sql.ts) is what protects
 // the data, so nothing here is secret.
 
+import { BACKEND_PROVIDERS } from "@app/shared/app-backend/providers"
 import { BUCKET } from "../schema-sql"
 
-export const SUPABASE_PATH = "lib/supabase.ts"
-export const SUPABASE_CONFIG_PATH = "lib/supabase-config.ts"
+export const [SUPABASE_PATH, SUPABASE_CONFIG_PATH] = BACKEND_PROVIDERS.supabase.clientPaths
+/** The client module of an app that talks to its Supabase project directly. */
+export const SUPABASE_MODULE = "@/lib/supabase"
 
 export const configSource = (url: string, key: string) => `// The Supabase project this app uses. Both values are public by design: row level security decides what each
 // visitor may read and write. Override them with a .env file to point the app at another project.
@@ -112,5 +114,27 @@ export async function withUploads<T extends Record<string, unknown>>(row: T): Pr
   const out: Record<string, unknown> = { ...row }
   for (const [key, value] of Object.entries(out)) if (typeof value === "string" && LOCAL_FILE.test(value)) out[key] = await upload(value)
   return out as T
+}
+`
+
+/** lib/backend-calls.ts (shared/app-backend/providers.ts) on Supabase: functions are Edge Functions, procedures are RPCs. */
+export const CALLS_SOURCE = `// Platform module: how the app's compiled code reaches its server side on Supabase. Import it, never rewrite it.
+import { check, supabase } from "./supabase"
+
+/** Calls one of the app's server functions. A refusal comes back as the function's own { code, message }. */
+export async function callFunction(name: string, body: unknown): Promise<{ data?: unknown; error?: { code?: string; message: string } }> {
+  const { data, error } = await supabase.functions.invoke(name, { body })
+  if (!error) return { data }
+  const response = (error as { context?: unknown }).context
+  if (response instanceof Response) {
+    const answer = (await response.json().catch(() => null)) as { error?: string; message?: string } | null
+    if (answer?.message) return { error: { code: answer.error, message: answer.message } }
+  }
+  return { error: { message: "Couldn't reach the server. Check your connection and try again." } }
+}
+
+/** Runs one of the app's database procedures; throws a message fit to show. */
+export async function callProcedure(name: string, args: Record<string, unknown>): Promise<unknown> {
+  return check(await supabase.rpc(name, args))
 }
 `

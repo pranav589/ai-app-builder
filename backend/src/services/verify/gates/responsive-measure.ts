@@ -17,7 +17,16 @@ export const MEASURE_SCRIPT = `({ width, height, top, bottom }) => {
   const issues = []
   const eidOf = (el) => { const e = el.closest("[data-eid]"); return e ? e.getAttribute("data-eid") : null }
   const labelOf = (el) => (el.getAttribute("aria-label") || el.textContent || el.tagName).replace(/\\s+/g, " ").trim().slice(0, 40)
-  const visible = (el, cs, r) => r.width > 0 && r.height > 0 && cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0"
+  // A swipeable pager (top tabs) keeps its other pages laid out beside the one showing, hidden from assistive tech: a hidden
+  // box wholly off screen isn't seen. One that reaches onto the screen (a decorative icon past the edge) is, so it is still measured.
+  const onHiddenPage = (el) => {
+    for (let p = el.closest('[aria-hidden="true"]'); p; p = p.parentElement && p.parentElement.closest('[aria-hidden="true"]')) {
+      const pr = p.getBoundingClientRect()
+      if (pr.right <= SLACK || pr.left >= width - SLACK) return true
+    }
+    return false
+  }
+  const visible = (el, cs, r) => r.width > 0 && r.height > 0 && cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0" && !onHiddenPage(el)
   const inHScroller = (el) => {
     for (let p = el.parentElement; p && p !== body; p = p.parentElement) {
       const o = getComputedStyle(p).overflowX
@@ -80,9 +89,12 @@ export const MEASURE_SCRIPT = `({ width, height, top, bottom }) => {
       const pr = p.getBoundingClientRect()
       const clipX = pc.overflowX !== "visible" && !scrollsX
       const clipY = pc.overflowY !== "visible" && !scrollsY
-      const cut = Math.max(clipY ? Math.max(r.bottom - pr.bottom, pr.top - r.top) : 0, clipX ? Math.max(r.right - pr.right, pr.left - r.left) : 0)
+      const cutY = clipY ? Math.max(r.bottom - pr.bottom, pr.top - r.top) : 0
+      const cutX = clipX ? Math.max(r.right - pr.right, pr.left - r.left) : 0
+      const cut = Math.max(cutX, cutY)
       if (cut > SLACK) {
-        issues.push({ code: "clipped", text: labelOf(el), eid: eidOf(el), amount: Math.round(cut) })
+        // Which side it's cut on decides the fix: a height can't help text that a fixed width cuts.
+        issues.push({ code: "clipped", text: labelOf(el), eid: eidOf(el), amount: Math.round(cut), axis: cutX > cutY ? "x" : "y" })
         break
       }
     }

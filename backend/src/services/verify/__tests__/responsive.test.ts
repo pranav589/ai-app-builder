@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeAll, describe, expect, it } from "vitest"
 import { DEVICES } from "@app/shared/preview/devices"
-import { getBrowser, openPhone, responsiveGate, type Phone } from "@/lib/verify/gates/responsive"
+import { getBrowser, isMinor, openPhone, responsiveGate, type Phone } from "@/lib/verify/gates/responsive"
 import { baseWorkspace } from "../../app-project/__tests__/test-workspace"
 
 // These drive a real Chromium (CHROMIUM_PATH, Playwright's own, or an installed Chrome) and are skipped without one.
@@ -53,10 +53,30 @@ describe("responsive gate", () => {
     expect((await codes(wide.replace("Plan", "Plans"), wide)).ok).toBe(true)
   }, 60000)
 
+  it("doesn't measure a pager's other pages, laid out off screen and hidden, but still a small hidden box that overflows", async (ctx) => {
+    if (!available) return ctx.skip()
+    const pages = `<View style={{ height: 40 }}>
+        <View aria-hidden style={{ position: "absolute", left: -400, width: 360 }}><View style={{ width: 360 }}><Text>Other page</Text></View></View>
+        <Text>Shown page</Text>
+      </View>`
+    expect((await codes(screen(pages))).ok).toBe(true)
+    const icon = `<View style={{ flexDirection: "row" }}><View style={{ width: 300 }} /><View aria-hidden style={{ width: 100, height: 20, backgroundColor: "#ddd" }} /></View>`
+    expect((await codes(screen(icon))).codes).toContain("responsive_overflow")
+  }, 60000)
+
   it("flags text cut off by a box with a fixed height and hidden overflow", async (ctx) => {
     if (!available) return ctx.skip()
     const r = await codes(screen(`<View style={{ height: 10, overflow: "hidden" }}><Text variant="heading">Cut off heading</Text></View>`))
     expect(r.codes).toContain("responsive_clipped")
+    expect(r.messages.join(" ")).toContain("minHeight")
+  }, 60000)
+
+  it("says a box is too narrow, not too short, when text is cut off on the side", async (ctx) => {
+    // Found live: a fixed-width time column cut "12:30 PM" at large text, and height advice failed four repairs.
+    if (!available) return ctx.skip()
+    const r = await codes(screen(`<View style={{ width: 30, overflow: "hidden", flexDirection: "row" }}><Text style={{ flexShrink: 0 }}>Wednesday</Text></View>`))
+    expect(r.codes).toContain("responsive_clipped")
+    expect(r.messages.join(" ")).toContain("too narrow")
   }, 60000)
 
   it("flags text hidden behind a card pulled up over it, but not a card placed below it", async (ctx) => {
@@ -122,6 +142,34 @@ export default function Home() {
     return phone.page.evaluate(`[document.body.innerText.match(/probe [^\\n]*/)?.[0], getComputedStyle([...document.querySelectorAll("div")].find((d) => d.textContent === "Sized text")).fontSize]`)
   }
 
+  it("shrinks a Hero with no photo and nothing on it to its back button's row, and keeps a titled one tall", async (ctx) => {
+    if (!available) return ctx.skip()
+    const hero = (props: string) => `import { Screen, Hero, Text } from "@/kit"
+
+export default function Home() {
+  return (
+    <Screen>
+      <Hero ${props} onBack={() => {}} />
+      <Text>Below the hero</Text>
+    </Screen>
+  )
+}
+`
+    const browser = (await getBrowser())!
+    const below = async (code: string) => {
+      const phone = await openPhone(browser, baseWorkspace(code), DEVICES.find((d) => d.platform === "ios")!, false)
+      try {
+        await phone.reset("/home")
+        await phone.page.waitForTimeout(150)
+        return Number(await phone.page.evaluate(`[...document.querySelectorAll("div")].find((d) => d.textContent === "Below the hero").getBoundingClientRect().top`))
+      } finally {
+        await phone.context.close()
+      }
+    }
+    expect(await below(hero(""))).toBeLessThan(150)
+    expect(await below(hero(`title="Morning Hatha"`))).toBeGreaterThan(220)
+  }, 60000)
+
   it("draws each phone exactly as a fresh page opened at that size does", async (ctx) => {
     if (!available) return ctx.skip()
     const browser = (await getBrowser())!
@@ -146,4 +194,13 @@ export default function Home() {
       await switched.context.close()
     }
   }, 60000)
+})
+
+describe("isMinor", () => {
+  it("lets through only a few points cut at the large text size", () => {
+    expect(isMinor({ code: "clipped", amount: 5, largeText: true })).toBe(true)
+    expect(isMinor({ code: "clipped", amount: 5, largeText: false })).toBe(false)
+    expect(isMinor({ code: "clipped", amount: 12, largeText: true })).toBe(false)
+    expect(isMinor({ code: "overflow", amount: 5, largeText: true })).toBe(false)
+  })
 })

@@ -49,6 +49,14 @@ function toggleField(c: DataCollection): string | null {
   return (c.unique ?? []).some((set) => set.length === 2 && set.includes(f.name) && set.includes("ownerId")) ? f.name : null
 }
 
+/** From version 6 the parameter is never the bare field name: a field called `class` made the whole hook invalid JavaScript. */
+function toggleShape(c: DataCollection, version: HookVersion): HookShape["toggle"] {
+  const field = toggleField(c)
+  if (!field) return null
+  const param = version >= 6 ? `${ident(field)}Id` : field
+  return { field, param, entry: param === field ? field : `${field}: ${param}` }
+}
+
 /** Collections whose records embed or count this one, so a change here has to refetch them too. */
 const dependents = (c: DataCollection, data: DataModel) =>
   data.collections.filter(
@@ -67,7 +75,7 @@ function hookShape(c: DataCollection, data: DataModel, version: HookVersion): Ho
     input: n.input,
     patch: n.patch,
     expand: expandFields(c, data).map((f) => f.name),
-    toggle: toggleField(c),
+    toggle: toggleShape(c, version),
     refetch: [c.name, ...dependents(c, data).map((d) => d.name)],
     messages: version >= 2 ? messages(c) : null,
     returnsCreated: version >= 3,
@@ -87,12 +95,17 @@ function messages(c: DataCollection): NonNullable<HookShape["messages"]> {
 // carry none, so "liked by me" and toggle mean the same as they do once connected.
 const mine = (x: string) => `${x}.ownerId === ${JSON.stringify(LOCAL_OWNER)}`
 
-function storeSource(c: DataCollection, appSlug: string, returning: boolean): string {
+function storeSource(c: DataCollection, appSlug: string, version: HookVersion): string {
   const n = names(c)
   const created = `{ ...values, id: \`\${Date.now().toString(36)}\${Math.random().toString(36).slice(2, 8)}\`, ownerId: ${JSON.stringify(LOCAL_OWNER)}, createdAt: new Date().toISOString() }`
-  const add = returning
+  // A create leaves its photos out (data/types.ts: they come later, from the seed images or an upload), so until then
+  // the new record is short of what its type says, as it is on a server.
+  const item = version >= 5 ? `const item = ${created} as ${n.type}` : `const item: ${n.type} = ${created}`
+  // A "states" collection's own records are `State`.
+  const state = version >= 6 && n.type === "State" ? "StoreState" : "State"
+  const add = version >= 3
     ? `add: (values) => {
-        const item: ${n.type} = ${created}
+        ${item}
         set((s) => ({ items: [item, ...s.items] }))
         return item
       },`
@@ -104,14 +117,14 @@ import { createJSONStorage, persist } from "zustand/middleware"
 import seed from "@/data/seed.json"
 import type { ${n.type}, ${n.input}, ${n.patch} } from "@/data/types"
 
-type State = {
+type ${state} = {
   items: ${n.type}[]
-  add: (values: ${n.input}) => ${returning ? n.type : "void"}
+  add: (values: ${n.input}) => ${version >= 3 ? n.type : "void"}
   update: (id: string, patch: ${n.patch}) => void
   remove: (id: string) => void
 }
 
-export const ${n.store} = create<State>()(
+export const ${n.store} = create<${state}>()(
   persist(
     (set) => ({
       items: seed.collections${/^[A-Za-z_]\w*$/.test(c.name) ? `.${c.name}` : `[${JSON.stringify(c.name)}]`} as unknown as ${n.type}[],
@@ -152,7 +165,7 @@ function localHook(c: DataCollection, data: DataModel, version: HookVersion): st
   }
   for (const f of expandFields(c, data)) props.push(`${f.name}_: ${rowsOf(f.to!)}.find((x) => x.id === r.${f.name}) ?? null`)
 
-  const toggle = toggleField(c)
+  const toggle = toggleShape(c, version)
   // Like a backend's foreign keys, from version 4: a record can't point at one that doesn't exist (a typed invite code, a deleted post).
   const links = version >= 4 ? c.fields.filter((f) => f.type === "relation" && f.to && data.collections.some((x) => x.name === f.to)) : []
   const parents = [...new Set(links.map((f) => f.to!))].map((name) => data.collections.find((x) => x.name === name)!)
@@ -218,10 +231,10 @@ ${said.created ? `    toast.success(${JSON.stringify(said.created)})\n` : ""}   
     ${write("remove", said.removed)}${
       toggle
         ? `
-    toggle: (${toggle}: string) => {
-      const hit = items.find((x) => x.${toggle} === ${toggle} && ${mine("x")})
+    toggle: (${toggle.param}: string) => {
+      const hit = items.find((x) => x.${toggle.field} === ${toggle.param} && ${mine("x")})
       if (hit) remove(hit.id)
-      else create({ ${toggle} })
+      else create({ ${toggle.entry} })
     },`
         : ""
     }
@@ -248,18 +261,19 @@ const units = (data: DataModel) => [
 /**
  * Each change to what the hooks offer screens is a new version, and the earlier ones are kept so an app's untouched
  * hooks are still recognised (upgradedHooks, swapDataLayer). 1: before apps showed messages. 2: messages after every
- * write. 3: create() resolves to the new record. 4: locally, create() fails (undefined) when it points at a record that doesn't exist.
+ * write. 3: create() resolves to the new record. 4: locally, create() fails (undefined) when it points at a record that doesn't exist. 5: the local store's create
+ * type-checks for a collection with photos (the hook is as in 4). 6: toggle's parameter is named `<field>Id`, and a "states" collection's store type-checks.
  */
-export type HookVersion = 1 | 2 | 3 | 4
-const HOOK_VERSION: HookVersion = 4
-const EARLIER_VERSIONS: HookVersion[] = [1, 2, 3]
+export type HookVersion = 1 | 2 | 3 | 4 | 5 | 6
+const HOOK_VERSION: HookVersion = 6
+const EARLIER_VERSIONS: HookVersion[] = [1, 2, 3, 4, 5]
 
 /** The hook files (and, locally, the stores behind them) for every collection. `appSlug` namespaces the stored data per app, like the stored session. */
 export function dataLayerFiles(data: DataModel, mode: DataLayerMode, appSlug: string, version: HookVersion = HOOK_VERSION): FileMap {
   const out: FileMap = {}
   for (const c of data.collections) {
     out[hookPath(c)] = mode === "local" ? localHook(c, data, version) : mode.collectionHook(hookShape(c, data, version))
-    if (mode === "local") out[storePath(c)] = storeSource(c, appSlug, version >= 3)
+    if (mode === "local") out[storePath(c)] = storeSource(c, appSlug, version)
   }
   if (withAuth(data)) {
     out[AUTH_HOOK] = mode === "local" ? localAuthHook() : mode.authHook()
@@ -272,6 +286,11 @@ export function dataLayerFiles(data: DataModel, mode: DataLayerMode, appSlug: st
 export function missingDataLayer(existing: FileMap, data: DataModel, mode: DataLayerMode, appSlug: string, freshApp: boolean): FileMap {
   if (!freshApp && !Object.keys(existing).some((p) => p.startsWith("hooks/"))) return {}
   return Object.fromEntries(Object.entries(dataLayerFiles(data, mode, appSlug)).filter(([p]) => !(p in existing)))
+}
+
+/** The connected client's hook for each named collection: what an edit that adds a collection to a connected app gets. */
+export function connectedHooks(data: DataModel, names: string[], client: AppClient): FileMap {
+  return Object.fromEntries(data.collections.filter((c) => names.includes(c.name)).map((c) => [hookPath(c), client.collectionHook(hookShape(c, data, HOOK_VERSION))]))
 }
 
 /** The platform's own version, in `mode`, of each given hook and (locally) the store behind it: what converting a hook the AI edited starts from, so it keeps the app's real stores and ownership rules. */
@@ -331,9 +350,9 @@ export function upgradedHooks(existing: FileMap, data: DataModel, mode: DataLaye
   for (const c of data.collections) {
     const hook = hookPath(c)
     const store = storePath(c)
-    const was = earlier.find((v) => existing[hook] !== undefined && existing[hook] === v[hook])
-    if (!was) continue
-    if (mode === "local" && existing[store] !== was[store]) continue
+    // Two versions can share a hook and differ in its store, so each is compared whole.
+    const untouched = earlier.some((v) => existing[hook] !== undefined && existing[hook] === v[hook] && (mode !== "local" || existing[store] === v[store]))
+    if (!untouched) continue
     out[hook] = now[hook]
     if (mode === "local") out[store] = now[store]
   }

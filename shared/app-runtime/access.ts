@@ -2,7 +2,7 @@
 // dispatcher (backend/src/services/app-backend/app-ops.ts, copied into self-host exports) and the
 // manifest validator share one definition.
 
-import type { AccessRule, AccessSetting, CollectionAccess, DataCollection, MemberRule } from "./data-model-types"
+import type { AccessRule, AccessSetting, CollectionAccess, DataCollection, MemberRule, PartyRule } from "./data-model-types"
 
 const OPEN: CollectionAccess = { read: "public", create: "public", update: "public", delete: "public" }
 
@@ -41,11 +41,13 @@ export function parseAccessSetting(raw: unknown): AccessSetting | undefined {
 
 function parseRule(raw: unknown): AccessRule | undefined {
   if (typeof raw === "string") return RULES.includes(raw) ? (raw as AccessRule) : undefined
-  const member = raw && typeof raw === "object" ? (raw as Record<string, unknown>).member : undefined
-  return typeof member === "string" && /^[A-Za-z][\w-]*\.[A-Za-z]\w*$/.test(member) ? { member } : undefined
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {}
+  if (typeof r.member === "string" && /^[A-Za-z][\w-]*\.[A-Za-z]\w*$/.test(r.member)) return { member: r.member }
+  return typeof r.party === "string" && /^[A-Za-z]\w*$/.test(r.party) ? { party: r.party } : undefined
 }
 
-export const isMemberRule = (rule: AccessRule): rule is MemberRule => typeof rule === "object"
+export const isMemberRule = (rule: AccessRule): rule is MemberRule => typeof rule === "object" && "member" in rule
+export const isPartyRule = (rule: AccessRule): rule is PartyRule => typeof rule === "object" && "party" in rule
 
 type Shape = Pick<DataCollection, "name" | "fields" | "access">
 
@@ -68,19 +70,86 @@ export function memberLink(rule: MemberRule, action: keyof CollectionAccess, col
   return { memberships: mName, group, field: links[0].name }
 }
 
-/** A rule as words, for the Publish dialog's access table. */
-export const describeRule = (rule: AccessRule) => (isMemberRule(rule) ? `members (${rule.member})` : rule)
+/** How a party rule is checked: the caller created the `parent` record this record's `field` points at. */
+export type PartyLink = { parent: string; field: string }
 
-/** An AI-written member rule that doesn't resolve becomes "owner": the closest rule that still works and exposes nothing. */
-export function settleMemberRules<T extends Shape>(all: T[]): T[] {
+/** The link a party rule on `collection` resolves to, or why it can't, in words the AI can act on. */
+export function partyLink(rule: PartyRule, action: keyof CollectionAccess, collection: string, all: Shape[]): PartyLink | { problem: string } {
+  if (action === "create") return { problem: `"party" can't decide who creates a record (nobody is its other party yet); use "signedIn".` }
+  const parent = all.find((c) => c.name === collection)?.fields.find((f) => f.name === rule.party && f.type === "relation")?.to
+  if (!parent || !all.some((c) => c.name === parent)) return { problem: `"party" is "${rule.party}"; it must name a relation field of "${collection}", the record whose owner is the other party.` }
+  return { parent, field: rule.party }
+}
+
+/** A rule as words, for the Publish dialog's access table. */
+export const describeRule = (rule: AccessRule) => (isMemberRule(rule) ? `members (${rule.member})` : isPartyRule(rule) ? `creator or ${rule.party}'s owner` : rule)
+
+const ACTIONS = ["read", "create", "update", "delete"] as const
+
+/** Every collection's rules, one line each, for the AI; empty when none has any. */
+export function describeAccess(collections: Shape[]): string {
+  if (!collections.some((c) => c.access)) return ""
+  return collections.map((c) => `- "${c.name}": ${ACTIONS.map((a) => `${a}: ${describeRule(resolveAccess(c.access)[a])}`).join(", ")}`).join("\n")
+}
+
+/** How many people a rule lets in, fewest first. Members and parties are different people, so moving between them counts as opening up. */
+const reachOf = (rule: AccessRule): number => (typeof rule === "object" ? 2 : { none: 0, owner: 1, signedIn: 3, public: 4 }[rule])
+const sameRule = (a: AccessRule, b: AccessRule) => describeRule(a) === describeRule(b)
+
+const VERBS = { read: "see", create: "add", update: "change", delete: "delete" } as const
+
+function peopleOf(rule: AccessRule): string {
+  if (isPartyRule(rule)) return `the person who added them, and the owner of the ${rule.party}`
+  if (isMemberRule(rule)) return "members of the group"
+  return { none: "nobody", owner: "only the person who added them", signedIn: "everyone who is signed in", public: "anyone, even without signing in" }[rule]
+}
+
+/** What a change of rules newly allows, one line each in words for the app's creator; empty when nobody gains anything. A new collection has no records to protect yet. */
+export function openedAccess(before: (Shape & { label: string })[], after: Shape[]): string[] {
+  return before.flatMap((c) => {
+    const next = after.find((x) => x.name === c.name)
+    if (!next) return []
+    // Whoever creates a record owns it, so "owner" on create already means everyone who is signed in.
+    const rules = (s: Shape) => { const r = resolveAccess(s.access); return r.create === "owner" ? { ...r, create: "signedIn" as const } : r }
+    const [was, now] = [rules(c), rules(next)]
+    return ACTIONS.filter((a) => !sameRule(was[a], now[a]) && reachOf(now[a]) >= reachOf(was[a])).map(
+      (a) => `Who can ${VERBS[a]} ${c.label.toLowerCase()}: now ${peopleOf(was[a])}. After this, ${peopleOf(now[a])}.`
+    )
+  })
+}
+
+/** Why an object rule (members, party) doesn't resolve, if it doesn't. */
+export function ruleProblem(rule: AccessRule, action: keyof CollectionAccess, collection: string, all: Shape[]): string | undefined {
+  const link = isMemberRule(rule) ? memberLink(rule, action, collection, all) : isPartyRule(rule) ? partyLink(rule, action, collection, all) : null
+  return link && "problem" in link ? link.problem : undefined
+}
+
+/** An AI-written members or party rule that doesn't resolve becomes "owner": the closest rule that still works and exposes nothing. */
+export function settleRules<T extends Shape>(all: T[]): T[] {
   return all.map((c) => {
     if (!c.access || typeof c.access === "string") return c
     const access = { ...c.access }
-    for (const k of ["read", "create", "update", "delete"] as const) {
-      const rule = access[k]
-      if (isMemberRule(rule) && "problem" in memberLink(rule, k, c.name, all)) access[k] = "owner"
-    }
+    for (const k of ["read", "create", "update", "delete"] as const) if (ruleProblem(access[k], k, c.name, all)) access[k] = "owner"
     return { ...c, access }
+  })
+}
+
+const ANSWERED = /accept|approv|declin|reject/i
+
+/**
+ * A request someone else has to answer (its status has accepted, declined...) that only its sender may change: the
+ * database then refuses the answer without an error, and "Accept" does nothing. The AI is told to write { party } for
+ * these and doesn't always, so the owner of what the request is about is let in here. Only when that is one record,
+ * belonging to a person, so nobody else gains anything.
+ */
+export function answerableRequests<T extends Shape>(all: T[]): T[] {
+  return all.map((c) => {
+    const access = resolveAccess(c.access)
+    if (!c.access || access.update !== "owner" || !c.fields.some((f) => f.options?.some((o) => ANSWERED.test(o)))) return c
+    const about = c.fields.filter((f) => f.type === "relation" && f.to !== c.name && all.some((p) => p.name === f.to && p.access && resolveAccess(p.access).update === "owner"))
+    if (about.length !== 1) return c
+    const party = { party: about[0].name }
+    return { ...c, access: { ...access, read: access.read === "owner" ? party : access.read, update: party } }
   })
 }
 

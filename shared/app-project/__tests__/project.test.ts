@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { autoImport, checkFile, fixLibImports, fixSeedAccess, isAllowedImport, screenPath } from "@app/shared/app-project/project"
+import { autoImport, checkFile, fixLibImports, fixSeedAccess, importersOf, isAllowedImport, screenPath } from "@app/shared/app-project/project"
 
 describe("screenPath", () => {
   it("puts tab screens in the (tabs) group", () => {
@@ -198,3 +198,18 @@ describe("isAllowedImport", () => {
   })
 })
 
+
+describe("importersOf", () => {
+  const files = {
+    "app/search.tsx": `import { posterUrl } from "@/components/poster"`,
+    "app/detail.tsx": `import { x } from "../components/other"`,
+    "components/other.ts": `export const x = 1`,
+    "app/plain.tsx": `import { View } from "react-native"`,
+  }
+  it("finds the files importing a changed file, by alias or relative path", () => {
+    expect(importersOf(["components/other.ts"], files)).toEqual(["app/detail.tsx"])
+  })
+  it("finds the importers of a deleted file", () => {
+    expect(importersOf(["components/poster.ts"], files)).toEqual(["app/search.tsx"])
+  })
+})

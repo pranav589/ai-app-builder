@@ -1,4 +1,5 @@
 import { PGlite } from "@electric-sql/pglite"
+import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import type { AccessSetting, DataCollection, DataModel } from "@app/shared/app-runtime/data-model-types"
 import { beforeAll, describe, expect, it } from "vitest"
 import { schemaSql, storageSql } from "../schema-sql"
@@ -17,6 +18,7 @@ const collection = (name: string, access: AccessSetting | undefined, extra: Part
 })
 
 const MEMBER = { member: "memberships.group" }
+const PARTY = { party: "book" }
 
 const model = (collections: DataCollection[]): DataModel => ({ collections, settings: {}, user: { name: "A", email: "a@example.com" }, hash: "h" })
 
@@ -30,6 +32,8 @@ const APP = model([
   collection("groups", { read: MEMBER, create: "signedIn", update: "owner", delete: "owner" }),
   collection("memberships", { read: MEMBER, create: "signedIn", update: "none", delete: "owner" }, { fields: [{ name: "group", type: "relation", to: "groups", onDelete: "cascade" }], unique: [["group", "ownerId"]] }),
   collection("messages", { read: MEMBER, create: MEMBER, update: "owner", delete: "owner" }, { fields: [{ name: "text", type: "string" }, { name: "group", type: "relation", to: "groups", onDelete: "cascade" }] }),
+  collection("books", "shared"),
+  collection("loans", { read: PARTY, create: "signedIn", update: PARTY, delete: "owner" }, { fields: [{ name: "status", type: "string" }, { name: "book", type: "relation", to: "books", onDelete: "cascade" }] }),
 ])
 
 let db: PGlite
@@ -175,6 +179,28 @@ describe("members-only records", () => {
   })
 })
 
+describe("records between two parties", () => {
+  let alices = ""
+  beforeAll(async () => {
+    ;[{ id: alices }] = await as<{ id: string }>(ALICE, "insert into books (title) values ('Dune') returning id")
+    await as(BOB, `insert into loans (status, book) values ('pending', '${alices}')`)
+    await as(ALICE, `insert into loans (status, book) values ('own copy', '${alices}')`)
+  })
+
+  it("shows a request to whoever made it and to the owner of the record it is about, and to nobody else", async () => {
+    expect(await as(ALICE, "select status from loans order by created_at")).toEqual([{ status: "pending" }, { status: "own copy" }])
+    expect(await as(BOB, "select status from loans")).toEqual([{ status: "pending" }])
+    expect(await as(null, "select status from loans")).toHaveLength(0)
+  })
+
+  it("lets the owner of the record answer it, but only the creator delete it", async () => {
+    expect(await as(ALICE, "update loans set status = 'accepted' where status = 'pending' returning id")).toHaveLength(1)
+    expect(await as(BOB, "update loans set status = 'mine' where status = 'own copy' returning id")).toHaveLength(0)
+    expect(await as(ALICE, "delete from loans where status = 'accepted' returning id")).toHaveLength(0)
+    expect(await as(BOB, "delete from loans where status = 'accepted' returning id")).toHaveLength(1)
+  })
+})
+
 describe("uploads", () => {
   const put = (user: string | null, name: string) => as(user, `insert into storage.objects (bucket_id, name) values ('app-files', '${name}')`)
 
@@ -202,4 +228,31 @@ describe("running it again", () => {
     expect(await as(ALICE, "select id from app_c_notes")).toEqual([{ id: "r1" }])
     expect(await as(BOB, "select id from app_c_notes")).toEqual([])
   }, 60_000)
+})
+
+describe("a request the planner gave the wrong rule", () => {
+  const swaps = (access: string) =>
+    normalizeDataModel(
+      {
+        collections: [
+          { name: `tools_${access}`, access: "shared", fields: [{ name: "title", type: "string" }] },
+          { name: `swaps_${access}`, access, fields: [{ name: "status", type: "enum", options: ["pending", "accepted", "declined"] }, { name: "tool", type: "relation", to: `tools_${access}` }] },
+        ],
+      },
+      "h",
+    )
+
+  it.each(["shared", "private"])("can be accepted by the owner of the record it is about (%s)", async (access) => {
+    const carol = "33333333-3333-4333-8333-333333333333"
+    await db.exec(`insert into auth.users values ('${carol}', '{}') on conflict do nothing`)
+    await db.exec(schemaSql(swaps(access)))
+    const [{ id }] = await as<{ id: string }>(ALICE, `insert into tools_${access} (title) values ('Drill') returning id`)
+    await as(BOB, `insert into swaps_${access} (status, tool) values ('pending', '${id}')`)
+    const accept = `update swaps_${access} set status = 'accepted' returning status`
+    expect(await as(carol, accept)).toEqual([])
+    expect(await as(ALICE, accept)).toEqual([{ status: "accepted" }])
+    const read = `select status from swaps_${access}`
+    expect(await as(BOB, read)).toEqual([{ status: "accepted" }])
+    expect(await as(carol, read)).toHaveLength(access === "shared" ? 1 : 0)
+  })
 })

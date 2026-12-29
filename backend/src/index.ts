@@ -11,6 +11,7 @@ import { projectsRouter } from "./routes/projects.routes"
 import { backendProvidersRouter } from "./routes/backend-providers.routes"
 import { githubRouter } from "./routes/github.routes"
 import { expoRouter } from "./routes/expo.routes"
+import { integrationsRouter } from "./routes/integrations.routes"
 import { publishRouter } from "./routes/publish.routes"
 import { appRuntimeRouter } from "./routes/app-runtime.routes"
 import { appFilesRouter } from "./routes/app-files.routes"
@@ -23,6 +24,7 @@ import { nativeReleasesRouter } from "./routes/native-releases.routes"
 import { refreshReleased } from "./services/native-releases/releases"
 import { startReleaseScheduler } from "./services/native-releases/dispatch"
 import { creditsRouter } from "./routes/credits.routes"
+import { appAiRouter } from "./routes/app-ai.routes"
 import { paymentsWebhookRouter } from "./routes/payments.routes"
 import { storeCredentialsRouter } from "./routes/store-credentials.routes"
 import { warmPool } from "@/db"
@@ -92,6 +94,7 @@ app.use("/api/projects", projectsRouter)
 app.use("/api/backend-providers", backendProvidersRouter)
 app.use("/api/github", githubRouter)
 app.use("/api/expo", expoRouter)
+app.use("/api/integrations", integrationsRouter)
 app.use("/api/app-files", appFilesRouter)
 app.use("/api/device", deviceRouter)
 app.use("/api/imagekit", imagekitRouter)
@@ -99,6 +102,7 @@ app.use("/api/public", publicRouter)
 app.use("/api/packages", packagesRouter)
 app.use("/api/native-releases", nativeReleasesRouter)
 app.use("/api/credits", creditsRouter)
+app.use("/api/app-ai", appAiRouter)
 app.use("/api/store-credentials", storeCredentialsRouter)
 
 // Error handling

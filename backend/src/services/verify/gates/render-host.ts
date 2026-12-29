@@ -9,7 +9,7 @@ import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import { restToOp } from "@app/shared/app-runtime/rest-ops"
 import type { AppTheme } from "@app/shared/app-runtime/theme"
 import type { Workspace } from "@app/shared/verify/types"
-import { changesEveryScreen } from "@app/shared/verify/ownership"
+import { changesEveryScreen, isCompilerOwned } from "@app/shared/verify/ownership"
 import { runAppOp } from "../../app-backend/app-ops"
 import { memoryServices } from "../../app-backend/memory"
 
@@ -159,8 +159,12 @@ export function compileWorkspace(ws: Workspace): Record<string, string> {
     if (!isCodeFile(p) && !p.endsWith(".json")) continue
     try {
       compiled[p] = compileCached(p, code, exports, exportsKey)
-    } catch {
-      // A file that doesn't compile is caught by the parse gate already; skip it here.
+    } catch (e) {
+      // Left out, it was reported as "Cannot find <file>" and the AI rewrote a file that was there. The parse gate only
+      // reads the files a change touched, so a broken untouched one (a platform template's included) shows up first here.
+      const message = `${p} is broken: ${e instanceof Error ? e.message : e}`
+      console.error(`[verify] ${message}`)
+      compiled[p] = `throw new Error(${JSON.stringify(message)})`
     }
   }
   return { ...compiled, ...ws.packageModules }
@@ -169,7 +173,7 @@ export function compileWorkspace(ws: Workspace): Record<string, string> {
 // ---------------------------------------------------------------- routes to check
 
 const SCREEN_PATH = /^app\/.+\.(tsx|ts|jsx|js)$/
-const isLayoutOrEntry = (p: string) => /_layout\.(tsx|ts|jsx|js)$/.test(p) || p === "app/index.tsx"
+const isLayoutOrEntry = (p: string) => /_layout\.(tsx|ts|jsx|js)$/.test(p) || isCompilerOwned(p)
 
 export function pathnameOf(screenPath: string): string {
   const segs = screenPath

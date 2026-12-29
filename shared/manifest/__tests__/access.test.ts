@@ -39,7 +39,7 @@ describe("members-only access", () => {
       messages: { label: "Messages", fields: { text: { type: "text" }, group: { type: "relation", to: "groups" } }, seed: [], access: { read: MEMBER, create: MEMBER, update: "owner", delete: "owner" }, ...over.messages },
     },
   })
-  const problems = (raw: unknown) => validateManifest(raw).diagnostics.filter((d) => d.code === "member_rule").map((d) => `${d.path}: ${d.message}`)
+  const problems = (raw: unknown) => validateManifest(raw).diagnostics.filter((d) => d.code === "member_rule").map((d) => d.message)
 
   it("accepts rules on the group and on records that belong to it", () => {
     expect(validateManifest(app()).diagnostics).toEqual([])

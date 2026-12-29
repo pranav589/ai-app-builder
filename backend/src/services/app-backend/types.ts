@@ -1,6 +1,7 @@
+import type { BackendRow } from "./app-backend"
 import type { LiveRun } from "@/lib/agent/registry"
 import type { BackendProviderId, BackendService } from "@app/shared/app-backend/providers"
-import type { BackendLayout } from "@app/shared/app-runtime/app-doc"
+import type { AppDoc, BackendLayout } from "@app/shared/app-runtime/app-doc"
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import type { FileMap } from "@app/shared/verify/types"
 import type { AppEnv, AppServices } from "./contract"
@@ -50,6 +51,31 @@ export interface BackendProvider {
 
   /** Changes exactly when syncSchema has something new to apply. */
   schemaHash(model: DataModel, layout: BackendLayout): string
+
+  /** The app's server side, for a provider whose BACKEND_PROVIDERS features include serverApis. Only direct apps have one. */
+  server?: {
+    /** Deploys what the manifest's `server` section and the data model's payment rules declare (and removes what they dropped). */
+    sync(projectId: string, row: BackendRow, doc: AppDoc): Promise<void>
+    /** Where an app's server function `name` is called from outside the app (a payment provider's webhook). */
+    functionUrl(row: BackendRow, name: string): string
+    /**
+     * The app's keys, in the provider's own secret store: a value goes straight there and is never stored, logged or
+     * read back. `userId` is the creator, whose linked account does the calls. Failures are AppBackendErrors fit to show.
+     */
+    keys: {
+      /** Which of `names` are set. */
+      setNames(userId: string, row: BackendRow, names: string[]): Promise<string[]>
+      /** Sets each key in `values`, by name. */
+      set(userId: string, row: BackendRow, values: Record<string, string>): Promise<void>
+      clear(userId: string, row: BackendRow, names: string[]): Promise<void>
+    }
+  }
+
+  /** Push sending, for a provider whose BACKEND_PROVIDERS features include push: the app's own backend sends on its "notify" rules. */
+  push?: {
+    /** The push tokens of the app account with `email` on phones running the build of `easProjectId`. An AppBackendError (409) says what to do while push isn't set up. */
+    tokensFor(projectId: string, row: BackendRow, easProjectId: string, email: string): Promise<string[]>
+  }
 
   /** What a built app is configured with, for this provider's AppClient: only values that are public by design. */
   publicConfig(env: AppEnv): Record<string, string>

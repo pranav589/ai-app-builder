@@ -7,6 +7,7 @@ import type { BackendProviderId } from "@app/shared/app-backend/providers"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
 import type { ElementRef } from "@app/shared/preview/protocol"
+import type { ServerConfig } from "@app/shared/manifest/server"
 import type { GateName, RunState } from "@app/shared/verify/types"
 
 export type PlanScreen = {
@@ -22,6 +23,16 @@ export type PlanScreen = {
   icon?: string
   /** Layout archetype the screen follows; absent on plans made before art direction existed. */
   layout?: LayoutArchetype
+  /** Stack screens only: the tabs (or drawer items) whose own stacks it opens in, so the tab bar stays under it; one opened from several tabs opens in whichever it was opened from. */
+  within?: string[]
+  /** Stack screens only: a route group with its own stack, e.g. "auth" for a sign-in flow. */
+  group?: string
+  /** Stack screens only: the tab it becomes a top tab of, beside that tab's own screen (Upcoming | Past). */
+  top?: string
+  /** Tab screens with top tabs only: the short label of its own top tab (the tab's title stays the bar's). */
+  topLabel?: string
+  /** A later step of a flow (pick a time, confirm): the names of what the steps before it chose, passed to it as params instead of a record's id. */
+  carries?: string[]
 }
 
 export type DesignDirection = {
@@ -48,11 +59,15 @@ export type AppPlan = {
   coreFeatures: string[]
   design: DesignDirection
   navigation: string
+  /** The tab screens are a side drawer's items instead of a bottom tab bar. */
+  drawer?: boolean
   screens: PlanScreen[]
   /** npm packages beyond the built-in ones that the app needs, as "name" or "name@version" (installed before the build). */
   packages?: string[]
   /** What a person does with the app, step by step, played in the preview after a build to prove the features work. */
   flows?: UserFlow[]
+  /** APIs that need a key, called through the app's own server (the manifest's `server` section). */
+  server?: ServerConfig
 }
 
 /**

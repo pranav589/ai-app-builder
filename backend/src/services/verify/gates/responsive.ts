@@ -47,7 +47,7 @@ const SETTLE_MS = 150
 const MOUNT_TIMEOUT_MS = 3000
 const BASE_CACHE_SIZE = 30
 
-export type Issue = { code: "overflow" | "clipped" | "under_bar" | "overlap" | "broken_word" | "under_fab"; text: string; other?: string | null; eid: string | null; amount: number; profile: string; screen: string }
+export type Issue = { code: "overflow" | "clipped" | "under_bar" | "overlap" | "broken_word" | "under_fab"; text: string; other?: string | null; eid: string | null; amount: number; axis?: "x" | "y"; profile: string; largeText: boolean; screen: string }
 
 /** Off in tests (they must not depend on a browser) and wherever RESPONSIVE_GATE=off. */
 export const responsiveEnabled = () => process.env.RESPONSIVE_GATE !== "off" && !(process.env.NODE_ENV === "test" && process.env.RESPONSIVE_GATE !== "on")
@@ -238,8 +238,8 @@ async function audit(browser: Browser, ws: Workspace, changed: string[] | undefi
           // The first mount compiles and evaluates the whole app; a screen that renders nothing is the render gate's to report.
           await phone.reset(pathnameOf(screen) + (id ? `?id=${encodeURIComponent(id)}` : ""))
           await page.waitForTimeout(SETTLE_MS)
-          const found = (await page.evaluate(`(${MEASURE_SCRIPT})(${JSON.stringify({ width: profile.width, height: profile.height, top: profile.insets.top, bottom: profile.insets.bottom })})`)) as { issues: Omit<Issue, "profile" | "screen">[] }
-          for (const i of found.issues) issues.push({ ...i, profile: name, screen })
+          const found = (await page.evaluate(`(${MEASURE_SCRIPT})(${JSON.stringify({ width: profile.width, height: profile.height, top: profile.insets.top, bottom: profile.insets.bottom })})`)) as { issues: Omit<Issue, "profile" | "largeText" | "screen">[] }
+          for (const i of found.issues) issues.push({ ...i, profile: name, largeText, screen })
         }
       } catch {
         // A phone that can't be audited (the bundle failed to load, the page crashed) is skipped; the render gate reports broken screens.
@@ -255,6 +255,13 @@ async function audit(browser: Browser, ws: Workspace, changed: string[] | undefi
 
 // ---------------------------------------------------------------- the gate
 
+/**
+ * A few points shaved off a text, and only at the large text size: worth saying, not worth losing the screen. "12:30 PM"
+ * cut by 5pt once used up all four attempts.
+ */
+const MINOR_CLIP_PT = 6
+export const isMinor = (i: Pick<Issue, "code" | "amount" | "largeText">) => i.code === "clipped" && i.largeText && i.amount <= MINOR_CLIP_PT
+
 const signature = (i: Issue) => `${i.code}|${i.screen}|${i.text}`
 
 /** The files a layout depends on: a change anywhere else (data, assets) cannot move it. */
@@ -268,6 +275,8 @@ const baseCache = new Map<string, Set<string>>()
 const describe = (i: Issue): string => {
   const what = `"${i.text}"`
   if (i.code === "overflow") return `On a ${i.profile}, ${what} runs ${i.amount}pt past the edge of the screen. Size it from useLayout() or let it shrink (flex: 1, flexShrink: 1, numberOfLines) instead of a fixed width.`
+  if (i.code === "clipped" && i.axis === "x")
+    return `On a ${i.profile}, ${what} is cut off on the side by ${i.amount}pt: its box is too narrow for the text. Don't give the box a fixed width (use minWidth, or let it grow), or put the text on its own line; numberOfLines={1} only adds an ellipsis.`
   if (i.code === "clipped") return `On a ${i.profile}, ${what} is cut off by ${i.amount}pt: its box is too small for the text. Give the box room (minHeight and padding, not a fixed height) or limit the text with numberOfLines.`
   if (i.code === "overlap") return `On a ${i.profile}, ${what} is ${i.amount}% hidden behind "${i.other ?? "another box"}". Lay the two out one after the other in a column (gap or margin, not a negative margin or absolute position), and do not show the same title twice.`
   if (i.code === "under_fab") return `On a ${i.profile}, ${what} is ${i.amount}% under the floating action button, so a tap there hits the button instead. When rows carry their own control on the right (a check, a toggle, a Settle button), drop the fab and put the add action in the header as an IconButton, or move the row's control to its left side.`
@@ -315,11 +324,12 @@ async function check(ws: Workspace, changed: string[] | undefined, base: Workspa
   // One report per problem, at the narrowest phone it shows on.
   const seen = new Set<string>()
   const diagnostics: Diagnostic[] = []
-  for (const i of found) {
+  // The ones that block go first, so a text also cut off at the normal size isn't reported as the minor case.
+  for (const i of [...found.filter((x) => !isMinor(x)), ...found.filter(isMinor)]) {
     if (seen.has(signature(i))) continue
     seen.add(signature(i))
     const [file, line] = (i.eid ?? "").split(":")
-    diagnostics.push({ gate: "responsive", code: `responsive_${i.code}`, severity: "error", file: file || i.screen, line: Number(line) || undefined, message: describe(i) })
+    diagnostics.push({ gate: "responsive", code: `responsive_${i.code}`, severity: isMinor(i) ? "warning" : "error", file: file || i.screen, line: Number(line) || undefined, message: describe(i) })
   }
   if (now.skipped) diagnostics.push({ gate: "responsive", code: "responsive_skipped", severity: "warning", message: "The layout check ran out of time, so not every phone size or screen was checked." })
   return result(diagnostics)

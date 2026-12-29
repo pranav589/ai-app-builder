@@ -494,6 +494,7 @@ export function BackendControl({
   onSetupBackend,
   onDisconnected,
   onRefresh,
+  openRequest = 0,
 }: {
   projectId: string;
   backend: BackendInfo | null;
@@ -503,6 +504,8 @@ export function BackendControl({
   onDisconnected: (result: DisconnectResult) => void;
   /** Re-checks the provider links and this app's backend with the server, in case either went stale (disconnected elsewhere, revoked on the provider's side). */
   onRefresh: () => void;
+  /** Bumped by the header when the Integrations panel asks for this dialog; 0 never opens it. */
+  openRequest?: number;
 }) {
   const [open, setOpen] = React.useState(false);
   const [notice, setNotice] = React.useState<string | null>(null);
@@ -588,6 +591,12 @@ export function BackendControl({
     if (backend) setProvider(backend.provider);
     setOpen(true);
   };
+
+  const openDialogRef = React.useRef(openDialog);
+  openDialogRef.current = openDialog;
+  React.useEffect(() => {
+    if (openRequest) openDialogRef.current();
+  }, [openRequest]);
 
   const status = backend?.status;
   let trigger: React.ReactNode;

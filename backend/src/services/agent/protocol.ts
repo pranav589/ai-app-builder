@@ -4,6 +4,8 @@ import { z } from "zod"
 import { ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS } from "@app/shared/agent/design"
 import { withoutEchoes } from "@app/shared/agent/flows"
 import { FONT_PAIRING_IDS } from "@app/shared/app-project/fonts"
+import { MAX_TOP_TABS } from "@app/shared/manifest/schema"
+import { serverProblems, serverSchema, usesAi } from "@app/shared/manifest/server"
 import type { AppPlan, FlowStep, PlanScreen, UserFlow } from "@app/shared/agent/types"
 
 // The planner answers in prose and, when it proposes or revises a plan,
@@ -39,6 +41,11 @@ const screenSchema = z.object({
   presentation: z.enum(["tab", "stack", "modal"]).catch("stack"),
   icon: z.string().optional().catch(undefined),
   layout: z.enum(LAYOUT_ARCHETYPE_IDS).optional().catch(undefined),
+  within: z.union([z.string().transform((s) => [s]), z.array(z.string())]).optional().catch(undefined),
+  group: z.string().optional().catch(undefined),
+  top: z.string().optional().catch(undefined),
+  topLabel: z.string().trim().min(1).max(24).optional().catch(undefined),
+  carries: z.array(z.string()).optional().catch(undefined),
 })
 
 const text = z.string().trim().min(1).max(60)
@@ -95,9 +102,11 @@ export const planSchema = z.object({
       typography: "System sans-serif",
     }),
   navigation: z.string().catch(""),
+  drawer: z.boolean().optional().catch(undefined),
   screens: z.array(screenSchema).min(1),
   packages: z.array(z.string()).max(MAX_PACKAGES).optional().catch(undefined),
   flows: z.array(z.unknown()).optional().catch(undefined),
+  server: z.preprocess(decodedPlan, serverSchema).optional().catch(undefined),
 })
 
 /**
@@ -166,10 +175,40 @@ export function normalizePlan(raw: unknown): AppPlan | null {
     for (const key of [s.id, s.name]) if (key && !screenIdFor.has(slug(key))) screenIdFor.set(slug(key), id)
     return { id, name: s.name.trim(), purpose: s.purpose, keyElements: s.keyElements, navigatesTo: s.navigatesTo, presentation: s.presentation, icon: s.icon, layout: s.layout }
   })
-  const { flows: rawFlows, ...rest } = parsed.data
+  const { flows: rawFlows, drawer, server, ...rest } = parsed.data
   const flows = normalizeFlows(rawFlows, screenIdFor)
-  return { ...rest, appName: parsed.data.appName.trim(), screens, ...(flows ? { flows } : {}) }
+  const tabs = screens.filter((s) => s.presentation === "tab").map((s) => s.id)
+  // Only what the manifest accepts (schema.ts nestingIssues): a wrong placement is dropped, leaving the screen where it always was.
+  const idOf = (name: string) => screenIdFor.get(slug(name))
+  parsed.data.screens.slice(0, MAX_SCREENS).forEach((raw, i) => {
+    const screen = screens[i]
+    if (screen.presentation !== "stack") return
+    const top = raw.top && idOf(raw.top)
+    if (top && tabs.includes(top) && screens.filter((s) => s.top === top).length < MAX_TOP_TABS) {
+      screen.top = top
+      return
+    }
+    const named = new Set((raw.within ?? []).map(idOf))
+    // Every tab that opens it gets it in its own stack too: opening it from a tab left out would jump to another tab.
+    const opensIt = (tab: string) => screens.some((s) => s.id === tab && s.navigatesTo.some((n) => idOf(n) === screen.id))
+    const group = raw.group && slug(raw.group)
+    if (tabs.some((tab) => named.has(tab))) screen.within = tabs.filter((tab) => named.has(tab) || opensIt(tab))
+    else if (group && group !== "tabs" && group !== "drawer") screen.group = group
+  })
+  parsed.data.screens.slice(0, MAX_SCREENS).forEach((raw, i) => {
+    // Param names in the app's code, so anything else ("the service") is left out.
+    const carries = [...new Set(raw.carries)].filter((name) => /^[a-z][a-zA-Z0-9]{0,30}$/.test(name)).slice(0, MAX_CARRIED)
+    if (carries.length && screens[i].presentation !== "tab" && !screens[i].top) screens[i].carries = carries
+    if (raw.topLabel && screens.some((s) => s.top === screens[i].id)) screens[i].topLabel = raw.topLabel
+  })
+  const useDrawer = drawer === true && tabs.length >= 2 && tabs.length <= MAX_DRAWER_ITEMS
+  // A server section the manifest would reject would block every later manifest edit, so it is left out instead.
+  const apis = server && (Object.keys(server.apis).length || usesAi(server)) && !serverProblems(server).length ? { server } : {}
+  return { ...rest, ...(useDrawer ? { drawer: true } : {}), appName: parsed.data.appName.trim(), screens, ...(flows ? { flows } : {}), ...apis }
 }
+
+const MAX_DRAWER_ITEMS = 8
+const MAX_CARRIED = 6
 
 function parseJsonLoose(text: string): unknown {
   const t = text
@@ -402,7 +441,12 @@ export const componentsHash = (plan: AppPlan) => hash({ d: plan.design, c: SCREE
 export function screenBuildHash(plan: AppPlan, screen: PlanScreen) {
   const byId = new Map(plan.screens.map((s) => [s.id, s]))
   const routes = [screen.id, ...screen.navigatesTo].map((id) => [id, byId.get(id)?.presentation ?? null])
-  return hash({ s: screen, comp: componentsHash(plan), routes, c: SCREEN_CONTRACT })
+  // Where a screen sits doesn't change its code (its address is "/<id>" anywhere); under a drawer's header a main screen drops its own big title,
+  // and so does every top tab, the main destination's own included (top stays in the spec for that), while a top tab's label is the layout's alone.
+  const { within: _within, group: _group, topLabel: _topLabel, ...spec } = screen
+  const underDrawer = screen.presentation === "tab" && plan.drawer ? true : undefined
+  const hasTopTabs = plan.screens.some((s) => s.top === screen.id) ? true : undefined
+  return hash({ s: spec, comp: componentsHash(plan), routes, c: SCREEN_CONTRACT, underDrawer, hasTopTabs })
 }
 
 /** The theme package depends on the design direction only (renaming the app keeps it). */

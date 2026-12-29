@@ -107,14 +107,14 @@ describe("zip-export", () => {
 })
 
 describe("excludeFromTsconfig", () => {
-  it("keeps the app's settings and adds the server to exclude", () => {
-    const out = JSON.parse(excludeFromTsconfig('{"extends":"expo/tsconfig.base","include":["**/*.ts"]}')!)
+  it("keeps the app's settings and excludes the backend's own folders", () => {
+    const out = JSON.parse(excludeFromTsconfig('{"extends":"expo/tsconfig.base","include":["**/*.ts"]}', ["supabase/schema.sql", "supabase/functions/app-api/index.ts", "server/index.ts", "BACKEND.md"])!)
     expect(out.extends).toBe("expo/tsconfig.base")
-    expect(out.exclude).toContain("server")
+    expect(out.exclude).toEqual(["server", "supabase", "node_modules"])
   })
 
   it("passes through a missing or unreadable tsconfig", () => {
-    expect(excludeFromTsconfig(undefined)).toBeUndefined()
-    expect(excludeFromTsconfig("not json")).toBe("not json")
+    expect(excludeFromTsconfig(undefined, [])).toBeUndefined()
+    expect(excludeFromTsconfig("not json", [])).toBe("not json")
   })
 })

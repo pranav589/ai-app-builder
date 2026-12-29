@@ -107,12 +107,12 @@ ${rollback(messages, "_id")}
     toggle
       ? `
   const toggle = useMutation({
-    mutationFn: async (${toggle}: string) => {
+    mutationFn: async (${toggle.param}: string) => {
       const me = await currentUserId()
       if (!me) throw new Error("Sign in to continue.")
-      const mine = check(await supabase.from(TABLE).select("id").eq(${JSON.stringify(column(toggle))}, ${toggle}).eq("owner_id", me).limit(1)) as unknown as { id: string }[]
+      const mine = check(await supabase.from(TABLE).select("id").eq(${JSON.stringify(column(toggle.field))}, ${toggle.param}).eq("owner_id", me).limit(1)) as unknown as { id: string }[]
       if (mine[0]) check(await supabase.from(TABLE).delete().eq("id", mine[0].id))
-      else check(await supabase.from(TABLE).insert({ ${JSON.stringify(column(toggle))}: ${toggle} }))
+      else check(await supabase.from(TABLE).insert({ ${JSON.stringify(column(toggle.field))}: ${toggle.param} }))
     },${failure}
     onSettled: refetch,
   })`
@@ -130,7 +130,7 @@ ${rollback(messages, "_id")}
     refresh: () => void list.refetch(),
     create: (values: ${input}) => ${returnsCreated ? `create.mutateAsync(values).catch(() => undefined)` : "create.mutate(values)"},
     update: (id: string, patch: ${patch}) => update.mutate({ id, patch }),
-    remove: (id: string) => remove.mutate(id),${toggle ? `\n    toggle: (${toggle}: string) => toggle.mutate(${toggle}),` : ""}
+    remove: (id: string) => remove.mutate(id),${toggle ? `\n    toggle: (${toggle.param}: string) => toggle.mutate(${toggle.param}),` : ""}
   }
 }
 

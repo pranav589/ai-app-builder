@@ -233,3 +233,114 @@ describe("normalizePlan input", () => {
     expect(describeUnparsed(JSON.stringify({ appName: 1 }))).toContain("parses, but not as a plan")
   })
 })
+
+describe("normalizePlan navigation", () => {
+  const screens = [
+    { name: "Browse", presentation: "tab" },
+    { name: "Saved", presentation: "tab" },
+    { name: "Recipe", presentation: "stack", within: "Browse" },
+    { name: "Sign in", presentation: "stack", group: "Auth" },
+    { name: "Add recipe", presentation: "modal", within: "browse" },
+    { name: "Cart", presentation: "stack", within: "recipe" },
+    { name: "Welcome", presentation: "stack", group: "tabs" },
+  ]
+
+  it("keeps a placement the manifest accepts, resolved to screen ids, and drops the rest", () => {
+    const plan = normalizePlan({ appName: "Recipes", screens })!
+    const byId = Object.fromEntries(plan.screens.map((s) => [s.id, s]))
+    expect(byId.recipe.within).toEqual(["browse"])
+    expect(byId["sign-in"].group).toBe("auth")
+    expect(byId["add-recipe"].within).toBeUndefined()
+    expect(byId.cart.within).toBeUndefined()
+    expect(byId.welcome.group).toBeUndefined()
+  })
+
+  it("keeps what a later step is handed when it can name a param, and never on a tab", () => {
+    const plan = normalizePlan({ appName: "Salon", screens: [{ name: "Services", presentation: "tab", carries: ["service"] }, { name: "Confirm", presentation: "modal", carries: ["service", "startsAt", "the stylist", "service"] }] })!
+    expect(plan.screens.map((s) => s.carries)).toEqual([undefined, ["service", "startsAt"]])
+  })
+
+  it("puts a screen in the stack of every tab that opens it, in tab order, even one the planner left out", () => {
+    const plan = normalizePlan({
+      appName: "Recipes",
+      screens: [
+        { name: "Browse", presentation: "tab", navigatesTo: ["Recipe"] },
+        { name: "Saved", presentation: "tab", navigatesTo: ["recipe"] },
+        { name: "Recipe", presentation: "stack", within: ["saved"] },
+        { name: "Cook", presentation: "stack" },
+      ],
+    })!
+    expect(plan.screens.find((s) => s.id === "recipe")?.within).toEqual(["browse", "saved"])
+    expect(plan.screens.find((s) => s.id === "cook")?.within).toBeUndefined()
+  })
+
+  it("makes stack screens top tabs of the tab named, at most 4, labelling the tab's own view only when it has some", () => {
+    const plan = normalizePlan({
+      appName: "Bookings",
+      screens: [
+        { name: "Bookings", presentation: "tab", topLabel: "Upcoming" },
+        { name: "Profile", presentation: "tab", topLabel: "Me" },
+        ...["Past", "Cancelled", "Drafts", "Shared", "Archived"].map((name) => ({ name, presentation: "stack", top: "Bookings" })),
+        { name: "Detail", presentation: "stack", top: "detail", within: ["bookings"] },
+        { name: "Sheet", presentation: "modal", top: "bookings" },
+      ],
+    })!
+    const byId = new Map(plan.screens.map((s) => [s.id, s]))
+    expect(plan.screens.filter((s) => s.top === "bookings").map((s) => s.id)).toEqual(["past", "cancelled", "drafts", "shared"])
+    expect(byId.get("archived")?.top).toBeUndefined()
+    expect(byId.get("bookings")?.topLabel).toBe("Upcoming")
+    expect(byId.get("profile")?.topLabel).toBeUndefined()
+    expect(byId.get("detail")).toMatchObject({ within: ["bookings"] })
+    expect(byId.get("detail")?.top).toBeUndefined()
+    expect(byId.get("sheet")?.top).toBeUndefined()
+  })
+
+  it("uses a drawer only with 2-8 tabs", () => {
+    expect(normalizePlan({ appName: "Recipes", drawer: true, screens })?.drawer).toBe(true)
+    expect(normalizePlan({ appName: "Recipes", drawer: true, screens: [{ name: "Browse", presentation: "tab" }] })?.drawer).toBeUndefined()
+    expect(normalizePlan({ appName: "Recipes", drawer: false, screens })).not.toHaveProperty("drawer")
+  })
+})
+
+describe("screenBuildHash and navigation", () => {
+  const plan = normalizePlan({ appName: "Recipes", screens: [{ name: "Browse", presentation: "tab" }, { name: "Saved", presentation: "tab" }, { name: "Recipe", presentation: "stack" }] })!
+  const recipe = plan.screens[2]
+
+  it("doesn't rebuild a screen that only moved into a tab's stack", () => {
+    expect(screenBuildHash(plan, { ...recipe, within: ["browse"] })).toBe(screenBuildHash(plan, recipe))
+  })
+
+  it("rebuilds the main screens, and only those, when the tabs become a drawer", () => {
+    const drawer = { ...plan, drawer: true }
+    expect(screenBuildHash(drawer, plan.screens[0])).not.toBe(screenBuildHash(plan, plan.screens[0]))
+    expect(screenBuildHash(drawer, recipe)).toBe(screenBuildHash(plan, recipe))
+  })
+
+  it("rebuilds a screen that becomes a top tab, and its tab, but not for a new top label", () => {
+    const topped = { ...plan, screens: [plan.screens[0], plan.screens[1], { ...recipe, top: "browse" }] }
+    expect(screenBuildHash(topped, topped.screens[2])).not.toBe(screenBuildHash(plan, recipe))
+    expect(screenBuildHash(topped, topped.screens[0])).not.toBe(screenBuildHash(plan, plan.screens[0]))
+    expect(screenBuildHash(topped, { ...topped.screens[0], topLabel: "All" })).toBe(screenBuildHash(topped, topped.screens[0]))
+    expect(screenBuildHash(topped, plan.screens[1])).toBe(screenBuildHash(plan, plan.screens[1]))
+  })
+})
+
+describe("normalizePlan server", () => {
+  const base = { appName: "Movies", screens: [{ name: "Browse", presentation: "tab" }] }
+  const server = {
+    secrets: { TMDB_KEY: { label: "TMDB key" } },
+    apis: { movieDb: { label: "TMDB", baseUrl: "https://api.themoviedb.org/3", key: "TMDB_KEY", auth: { in: "header", name: "Authorization", prefix: "Bearer " }, endpoints: { search: { path: "/search/movie", params: ["query"], sample: { results: [] } } } } },
+  }
+
+  it("keeps a valid server section, also when it comes as a JSON string", () => {
+    expect(normalizePlan({ ...base, server })?.server?.apis.movieDb.endpoints.search.method).toBe("GET")
+    expect(normalizePlan({ ...base, server: JSON.stringify(server) })?.server?.secrets.TMDB_KEY.label).toBe("TMDB key")
+  })
+
+  it("leaves out one the manifest would reject, or one with no APIs, and keeps the rest of the plan", () => {
+    const broken = normalizePlan({ ...base, server: { ...server, secrets: {} } })
+    expect(broken?.server).toBeUndefined()
+    expect(broken?.screens).toHaveLength(1)
+    expect(normalizePlan({ ...base, server: { secrets: { TMDB_KEY: { label: "TMDB key" } } } })?.server).toBeUndefined()
+  })
+})

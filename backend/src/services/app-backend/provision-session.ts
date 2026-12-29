@@ -41,7 +41,7 @@ export async function runProvisionSession(input: {
   run: LiveRun
   projectId: string
   services: BackendService[]
-  provider: Pick<BackendProvider, "syncSchema" | "schemaHash">
+  provider: Pick<BackendProvider, "syncSchema" | "schemaHash" | "server">
   /**
    * Creates or repairs the provider's project. `say` adds a progress line to the chat;
    * `remember` records the project (and any credentials known so far) as soon as it exists, so a retry after a later failure reuses it.
@@ -110,6 +110,12 @@ export async function runProvisionSession(input: {
       error: null,
       connectedAt: previous?.connectedAt ?? new Date(),
     })
+    // The app's server functions, when it declares any (sync does nothing otherwise). The project may be a new one, so a
+    // hash recorded for an earlier project says nothing about this one. Not fatal: the next change retries it.
+    if (row && input.provider.server) {
+      say("Setting up the app's server")
+      await input.provider.server.sync(projectId, { ...row, serverHash: null }, doc).catch((e) => console.error("server functions (connect) failed", projectId, e))
+    }
     // The app now runs on this provider in the preview (and in exports).
     await setDocBackend(projectId, backend)
     layout = backend

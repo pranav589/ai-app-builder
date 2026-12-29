@@ -2,7 +2,7 @@
 
 import type { StoredMessage } from "@app/shared/agent/types"
 import type { DeviceInfo } from "@app/shared/preview/device-info"
-import type { BackendProviderStatus } from "@app/shared/app-backend/providers"
+import type { BackendProviderId, BackendProviderStatus } from "@app/shared/app-backend/providers"
 
 export interface User {
   id: string
@@ -237,8 +237,8 @@ export interface DeviceErrorEntry {
 /** One change to a user's credit balance (signup grant, top-up, or the charge for a run). `amount` is signed. */
 export interface CreditLedgerEntry {
   id: number
-  /** images: AI photos, a build's seed photos as one entry or one image made in the editor. */
-  kind: "signup" | "topup" | "usage" | "images"
+  /** images: AI photos, a build's seed photos as one entry or one image made in the editor. app_ai: the AI a generated app used through Tendril's AI. */
+  kind: "signup" | "topup" | "usage" | "images" | "app_ai"
   amount: number
   projectId: string | null
   /** null when the entry isn't tied to a project, or the project has since been deleted. */
@@ -251,6 +251,66 @@ export interface CreditLedgerPage {
   /** Pass as `?cursor=` for the next page; null on the last one. */
   nextCursor: number | null
 }
+
+/** An account connection that works today; the Integrations page lists the rest as coming soon. */
+/** An account connection: GitHub, Expo, or a backend provider (BACKEND_PROVIDERS). */
+export type LiveIntegrationId = "github" | "expo" | BackendProviderId
+
+/** A project that uses a connection, and how (its repository, its backend project, its builds). */
+export interface IntegrationProject {
+  id: string
+  name: string
+  detail: string
+}
+
+export interface IntegrationStatus {
+  /** This server has the client credentials to connect it at all. */
+  configured: boolean
+  connected: boolean
+  /** The connected account's name, where the service tells us one. */
+  account: string | null
+  projects: IntegrationProject[]
+}
+
+/** GET /api/integrations */
+export interface IntegrationsView {
+  accounts: Record<LiveIntegrationId, IntegrationStatus>
+  /** Apps that send push notifications; `detail` says whether their Firebase file is in. Set up per app, in its workspace. */
+  pushApps: (IntegrationProject & { ready: boolean })[]
+}
+
+/**
+ * GET /api/projects/:id/server-keys: the keys the app's server side declares, and which are set in its backend's
+ * secret store. Values never leave the backend. `backend` is "none" until the app has a ready backend of its own that
+ * keeps keys; `provider` is that backend's name.
+ */
+export interface ServerKeysView {
+  backend: "none" | "ready"
+  provider: string | null
+  keys: { name: string; label: string; help: string | null; url: string | null; set: boolean }[]
+}
+
+/**
+ * GET /api/projects/:id/ai: the AI behind the app's `server.ai`. `source` is which AI its server uses: Tendril's
+ * (paid with the creator's credits, at most `dailyCap` a day) or the creator's own OpenAI-compatible provider. Keys
+ * never leave the backend. `tendrilAvailable` is false when this Tendril server can't be reached by app servers.
+ */
+export interface AppAiView {
+  declared: boolean
+  backend: "none" | "ready"
+  provider: string | null
+  source: "tendril" | "own" | null
+  /** Whether the own provider's base URL and model are set (their values are never returned). */
+  baseUrlSet: boolean
+  modelSet: boolean
+  dailyCap: number | null
+  /** Credits the app's AI used today (UTC), to one decimal. */
+  spentToday: number
+  tendrilAvailable: boolean
+}
+
+/** PUT /api/projects/:id/ai. With "own", leaving `apiKey`, `baseUrl` or `model` out keeps what is already set; DELETE clears them all. */
+export type AppAiSettings = { source: "tendril"; dailyCap: number } | { source: "own"; apiKey?: string; baseUrl?: string; model?: string }
 
 /** GET /api/projects/:id/store-settings: what the store build will use, and what is still missing. */
 export interface StoreSettingsView {

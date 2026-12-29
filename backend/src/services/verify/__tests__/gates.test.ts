@@ -82,6 +82,14 @@ describe("policyGate", () => {
     expect(policyGate(ws({ "app/home.tsx": ok })).diagnostics.some((d) => d.code === "removed_api")).toBe(false)
   })
 
+  it("flags a count written before pluralize, which already includes it", () => {
+    const screen = (text: string) => `import { pluralize } from "@/format"\nexport default function Saved({ n }: { n: number }) { return ${text} }`
+    for (const bad of ["`${items.length} ${pluralize(items.length, \"recipe\")} saved`", "<Text>{n} {pluralize(n, \"recipe\")}</Text>"])
+      expect(policyGate(ws({ "app/saved.tsx": screen(bad) })).diagnostics.some((d) => d.code === "pluralize_count")).toBe(true)
+    for (const ok of ["`${pluralize(items.length, \"recipe\")} saved`", "`${total} of ${pluralize(n, \"recipe\")}`"])
+      expect(policyGate(ws({ "app/saved.tsx": screen(ok) })).diagnostics.some((d) => d.code === "pluralize_count")).toBe(false)
+  })
+
   it("flags reaching Function through a constructor chain", () => {
     for (const body of [
       'fetch.constructor("return process")()',
@@ -164,6 +172,23 @@ describe("policyGate", () => {
     })
   })
 
+  describe("reminders that are always on", () => {
+    const fixed = 'useReminders("daily", [{ id: "daily", title: "Log your spends", when: { daily: "21:00" } }])'
+    const flagged = (code: string, before?: string) =>
+      policyGate(ws({ "app/home.tsx": code }), ["app/home.tsx"], undefined, before === undefined ? undefined : ws({ "app/home.tsx": before })).diagnostics.some((d) => d.code === "reminder_always_on")
+
+    it("rejects a list written out in the call, which never asks for permission", () => {
+      expect(flagged(`export default function Home() {\n  ${fixed}\n  return null\n}`)).toBe(true)
+    })
+
+    it("accepts one behind a switch, and leaves a screen that already had it alone", () => {
+      const switched = 'useReminders("daily", on ? [{ id: "daily", title: "Log", when: { daily: time } }] : [])'
+      expect(flagged(`export default function Home() {\n  ${switched}\n  return null\n}`)).toBe(false)
+      const code = `export default function Home() {\n  ${fixed}\n  return null\n}`
+      expect(flagged(code, code)).toBe(false)
+    })
+  })
+
   describe("Reanimated dependency arrays", () => {
     const screen = (hook: string) =>
       `import Animated, { useSharedValue, useAnimatedStyle, useDerivedValue, useAnimatedReaction } from "react-native-reanimated"\nexport default function Home() {\n  const p = useSharedValue(0)\n  ${hook}\n  return null\n}`
@@ -234,5 +259,26 @@ describe("policyGate", () => {
     const tooLong = "export default function New() {\n" + "  const x = 1\n".repeat(300) + "}\n"
     const r = policyGate(ws({ "app/new.tsx": tooLong }), ["app/new.tsx"], undefined, ws({}))
     expect(r.diagnostics.some((d) => d.code === "file_too_long")).toBe(true)
+  })
+})
+
+describe("policy gate: columns the backend doesn't have", () => {
+  const manifest = {
+    schemaVersion: 1,
+    collections: { books: { label: "Books", fields: { title: { type: "string" }, ownerName: { type: "string" } }, seed: [] } },
+    screens: {},
+    navigation: { tabs: [] },
+  }
+  const hook = (select: string) => `const TABLE = "books"\nconst SELECT = "${select}"\nexport const x = 1\n`
+  const connected = (files: Record<string, string>): Workspace => ({ files, manifest, backend: { provider: "supabase", projectRef: "r", direct: true } })
+
+  it("flags a wrong column in any file, even one this change didn't touch, once the app talks to its backend directly", () => {
+    const res = policyGate(connected({ "hooks/useBooks.ts": hook("id,ownerName:owner_name"), "app/index.tsx": "export default function S() { return null }" }), ["app/index.tsx"])
+    expect(res.diagnostics.filter((d) => d.code === "unknown_column").map((d) => d.file)).toEqual(["hooks/useBooks.ts"])
+  })
+
+  it("says nothing for correct columns, or for an app whose data stays on the device", () => {
+    expect(policyGate(connected({ "hooks/useBooks.ts": hook("id,ownerName,title") })).diagnostics.filter((d) => d.code === "unknown_column")).toEqual([])
+    expect(policyGate({ files: { "hooks/useBooks.ts": hook("id,owner_name") }, manifest }).diagnostics.filter((d) => d.code === "unknown_column")).toEqual([])
   })
 })

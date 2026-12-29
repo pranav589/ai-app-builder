@@ -128,19 +128,20 @@ flowchart TD
 | `lib/api-probe/` (`safe-get.ts`, `sample.ts`) | **Public-API probe.** `urlsIn` picks the API URLs out of a message (all of them if it says "API"/"endpoint", else only ones that look like an endpoint). `probeUrls` tests each: HTTPS only, 2xx, non-empty, not an HTML page; the working ones become a trimmed real-response sample (arrays cut to 3 items, long strings shortened, max 3 KB), the others a reason that can be shown to the user. `apiSamplesFor(text, { workingOnly })` builds the coder's block (a build leaves broken URLs out, an edit keeps them so the coder asks). `safeGet` is SSRF-hardened: http(s) only, no URL logins, the host is resolved and every address must be public (loopback, private, link-local, metadata, CGNAT and IPv6 equivalents are refused), the connection goes to the address it checked, redirects are re-validated per hop (max 3), 8 s total deadline, 64 KB cap, GET with no cookies or credentials |
 | `lib/agent/api-gate.ts` | **Runs before planning** (`execute.ts`, step `api-check`). `checkRequestedApis` tests the API URLs in the latest message; if any fails it saves a chat reply (reason per URL; send a working HTTPS URL or say "use sample data") and nothing is planned, otherwise it returns the real responses for the planner. Also `isApiQuestion`, which recognises the planner's "do you have a public HTTPS API?" reply (saved with `apiQuestion` so it is asked once; `API_ASKED_NUDGE` in `router.ts` keeps later turns from repeating it). When to ask is in the planner prompt's "Live data and public APIs" section |
 | `lib/agent/protocol.ts` | The old tagged-text reply parsers (`<plan>…</plan>`). Agents act through real tool calls now (`agent/tools.ts`, `verify/tools.ts`); these stay only as a fallback for a reply that has no tool call |
-| `lib/agent/config.ts` | The three model tiers (`getModel`, `getFastModel`, `getCoderModel`: env `AI_MODEL`, `AI_MODEL_FAST`, `AI_MODEL_CODER`, each falling back to the main one), `reasoningEffort` (`AI_REASONING_EFFORT`, default `low`) and `toolCallingMode` (`AI_TOOL_CALLING=off` is a debugging kill switch). Every model call goes through `limitFetch` (`services/limiter.ts`), at most `AI_MAX_CONCURRENT_CALLS` (default 16) at once across all runs, a streamed reply holding its slot until it ends (`modelCallLoad` for the `[mem]` line). A quarter of the slots are kept for calls outside a build, and those go first (`inBackground` from `usage/context.ts`; `createLimiter`'s reserve) |
+| `lib/agent/config.ts` | The three model tiers (`getModel`, `getFastModel`, `getCoderModel`, plus the optional `getStrongModel` from `AI_MODEL_STRONG`: env `AI_MODEL`, `AI_MODEL_FAST`, `AI_MODEL_CODER`, each falling back to the main one), `reasoningEffort` (`AI_REASONING_EFFORT`, default `low`, with `_PLANNER` and `_CODER` overrides) and `toolCallingMode` (`AI_TOOL_CALLING=off` is a debugging kill switch). Every model call goes through `limitFetch` (`services/limiter.ts`), at most `AI_MAX_CONCURRENT_CALLS` (default 16) at once across all runs, a streamed reply holding its slot until it ends (`modelCallLoad` for the `[mem]` line). A quarter of the slots are kept for calls outside a build, and those go first (`inBackground` from `usage/context.ts`; `createLimiter`'s reserve) |
 | `lib/agent/agents.ts` | Defines every agent (`getAgents()`: planner, planFixer, foundation, shell, fixer, router, designPicker) and the call helpers: `runWithTools`, `streamText`, `streamTextWithTools`, with retries (§2a) |
 | `lib/agent/tools.ts`, `lib/verify/tools.ts` | The tools the agents call (`propose_plan`, `request_edit`, `approve_build`, `submit_fix`, `set_foundation`, `pick_design`, `classify`, `write_file`, `edit_file`, `delete_file`, `patch_manifest`, `ask_question`) and the functions that turn a recorded call log back into a plan, edit, foundation or `ChangeSet`. The tools are inert: they only record their arguments |
 | `lib/agent/messages-api.ts` | `messagesFetch`: the OpenAI client's `fetch`. Sends Claude chat calls to the gateway's `/messages` endpoint with prompt-cache breakpoints (including the shared head of a first message sent in parts, such as a new screen's prompt) and translates request, reply and stream both ways (`toMessagesRequest`, `toChatCompletion`, `chunkTranslator`), because only `/messages` caches. `AI_MESSAGES_API=off` turns it off |
 | `lib/agent/tool-call-stream.ts` | `ToolCallStreamAccumulator`: rebuilds a streamed reply's tool calls from the raw chunks, because the gateway resends a tool's full name on every chunk and that corrupts the SDK's own accumulator |
 | `lib/agent/planning.ts`, `generation.ts`, `verified-edit.ts`, `repair.ts`, `theme-edit.ts` | The orchestrator's parts: the planner turn (D2), the build (D3), a verified edit and a crash repair (D4), and a theme-only edit (D7) |
-| `lib/agent/time-zone.ts` | `ianaTimeZone` checks the timezone the browser sends with each action (kept in the run's input); `sampleClock` turns it into the "today is … in the creator's timezone" line at the top of the foundation prompt, so seed times are written with the creator's offset |
+| `lib/agent/time-zone.ts` | `ianaTimeZone` checks the timezone the browser sends with each action (kept in the run's input); `sampleClock` turns it into the "today is … in the creator's timezone" line at the top of the foundation prompt, where sample times are asked for as the creator's clock time; `seedsToUtc` converts the AI's freshly written sample times to UTC, the form every time is stored in |
 | `lib/agent/prebuild.ts` | The head start for a new app's build. When a planner turn leaves a new app's plan waiting for approval, `prebuildFoundation` (`generation.ts`) starts its themes, data model (and seeds) and shell in the background; the build for the same plan, design doc and packages (`foundationKey`) takes them instead of starting from nothing, and its model calls move onto the build run (`adoptPrebuildUsage`) so they are billed with it. Kept in memory for 30 minutes, the latest plan per project; work for a plan never approved is not charged |
 | `shared/agent/change-summary.ts`, `ChangeCard` in `frontend/components/workspace/chat-panel.tsx`, `hooks/use-restore-version.ts` | The "Changed / Not touched" card under each edit's reply: files and screens changed, a warning when another screen changed than the one asked about (shared components are not flagged), and "Undo this change" (`POST /api/projects/:id/messages/:messageId/undo`: restores the version before it, only while that edit is still the current version and only once; the workspace re-reads the project, no page reload). Stored on the reply message (`pipelineData.change`) |
 | `lib/agent/design-pick.ts` | `pickDesignPreset`: the one-shot design picker agent. `startDesignPick` runs it in the background from `createProject` (§1), not from a run; the first plan waits for it with `designPicked` |
-| `lib/verify/router.ts` | Fast classifier run *before* full planning — if a message is a small edit ("make the button blue"), skips straight to a targeted change instead of a full plan. Also `pendingEditOf`/`resumedInstruction`: an answer to a question an edit stopped on resumes that edit (`agent/router.ts`) |
+| `lib/verify/loss-review.ts` | After an edit that removed code: did people lose something they didn't ask to lose? If so the edit gets one retry to put it back |
+| `lib/verify/router.ts` | Fast classifier run *before* full planning — if a message is a small edit ("make the button blue"), skips straight to a targeted change instead of a full plan. Also `pendingEditOf`/`resumedInstruction`: an answer to a question an edit stopped on resumes that edit (`agent/router.ts`); `plainAnswer` reads a yes or no to a change waiting for approval (`PendingEdit.approve`) |
 | `lib/agent/recent-chat.ts` | The last few chat turns before the current message (what was said, what was answered, and for an edit the resolved instruction and files it touched). Given to the router and to the coder's edit prompt so follow-ups ("more", "it", "still the same") resolve; also supplies the last edit's files, which an "Edit with AI" follow-up adds to its targets |
-| `lib/verify/context.ts` | What an edit sees: `selectFiles` (targets plus the components, hooks and stores they import) and `describeStores` (every store in the app, one line each) |
+| `lib/verify/context.ts` | What an edit sees: `selectFiles` (targets plus the components, hooks and stores they import), `writersBehind` (the other screens and components that save the data those files show, since a wrong list is often a wrong form), `filesAskedFor` (files the model's reply asks to see: `verified-edit.ts` adds them and tries once more, free, instead of asking the person for code) and `describeStores` (every store in the app, one line each) |
 
 ### 2a. The agents at a glance
 
@@ -154,7 +155,7 @@ Several different AIs are involved, each with one narrow job. Three model sizes 
 | Design picker | Picks one of ten design presets for a new project (called at creation, not inside a run) | `pick_design` | fast |
 | Design system (foundation) | Writes the theme colors, motion level and the data model with sample records | `set_foundation` | fast |
 | App shell | Writes the shared components, hooks and stores | `write_file` | main |
-| Verified coder | Writes each screen and each edit as a change set, and every repair round after a failed check | `write_file`, `edit_file`, `delete_file`, `patch_manifest`, `ask_question` | coder |
+| Verified coder | Writes each screen and each edit as a change set, and every repair round after a failed check | `write_file`, `edit_file`, `delete_file`, `patch_manifest`, `ask_question` (a new screen gets only the first two) | coder; strong after two failed attempts, if set |
 | Code fixer | Fixes problems found in the shell files | `write_file`, `edit_file` | fast |
 | Backend conversion coder | Rewrites the app's data code when a backend is connected or disconnected | same as the verified coder | fast |
 
@@ -214,14 +215,14 @@ flowchart TD
 |---|---|
 | `shared/verify/types.ts` | Shared contracts: `Workspace`, `ChangeSet`, `Diagnostic`, `RunState` |
 | `lib/verify/coder.ts` | `coderAdapter` — calls the coder model once, **non-streaming** (tool calls come back reliably that way), with the tools `write_file`, `edit_file`, `delete_file`, `patch_manifest`, `ask_question`, to produce a `ChangeSet`. Retries on failure (longer waits for a gateway outage, `retry.ts`) and re-asks for a smaller rewrite when a reply was cut off (the gateway kills a reply still being written after about 30s; the coder's client has no SDK-level retry so this is seen at ~30s, and the second rewrite asks for less than the first, `compactNudge` in `retry.ts`). The coder prompt also asks for a short reply up front (about 4,000 tokens across all files). With an `onDelta` it reveals each written file once the whole reply has arrived |
-| `lib/verify/prompts.ts` | The coder and repair prompts |
+| `lib/verify/prompts.ts` | The coder prompts (`SCREEN_CODER_INSTRUCTIONS` for a new screen, `VERIFIED_CODER_INSTRUCTIONS` for everything else) and the repair prompt |
 | `lib/verify/protocol.ts` | Fallback parser for a tagged reply that has no tool call. The normal path is `lib/verify/tools.ts` (`toolCallsToChangeSet`) |
 | `lib/verify/workspace.ts` | `applyChangeSet` — actually applies a `ChangeSet` to an in-memory `Workspace`; converts to/from the DB's `AppDoc` shape |
-| `shared/verify/ownership.ts` | `isAppOwned` / `isPlatformOwned` — decides which files the AI is even allowed to touch. `kit/style.ts` is carved out of the locked `kit/` folder as app-owned; `changesEveryScreen` marks it so a change re-checks every screen |
+| `shared/verify/ownership.ts` | `isAppOwned` / `isPlatformOwned` — decides which files the AI is even allowed to touch. `kit/style.ts` is carved out of the locked `kit/` folder as app-owned; `changesEveryScreen` marks it so a change re-checks every screen. `isCompilerOwned` covers every `_layout.tsx` up to two route groups deep, since the compiler writes the nested ones |
 | `lib/verify/pipeline.ts` | `verifyChange` / `verifyWorkspace` — runs the gates below *in order*, cheapest first, serialized by a lock (the render gate needs exclusive use of a shared DOM). Takes an optional `extraGates` list appended after the fixed four; only the backend-conversion run passes one (`uiFreezeGate`) |
-| `lib/verify/gates/render-core.ts` (`outlineInWindow`), `render.ts` (`describeScreenLayout`), `lib/verify/context.ts` (`kitPartsBehind`) | The editor's eyes: a text outline of what a screen shows (spacing, size, owning file:line) and the kit component source behind it, put in the edit prompt; `agent/verified-edit.ts` re-checks it after the change and retries once if nothing visible changed |
+| `lib/verify/gates/render-core.ts` (`outlineInWindow`), `render.ts` (`describeScreenLayout`), `lib/verify/context.ts` (`kitPartsBehind`) | The editor's eyes: a text outline of what a screen shows (spacing, size, owning file:line) and the kit component source behind it, put in the edit prompt; `agent/verified-edit.ts` re-checks it after the change, and when a request about looks changed nothing visible, retries once and says so in the reply |
 | `lib/verify/gates/parse.ts` | Gate 1: is the code syntactically valid / in the expected file shape |
-| `lib/verify/gates/policy.ts` | Gate 2: ownership rules, allowed imports, the 300-line limit, forbidden APIs, hard-coded colors, Reanimated dependency arrays, plus the two data-layer rules in `data-boundary.ts` (`data_layer_boundary`) and `loading-state.ts` (`missing_loading_state`), a reminder control nothing schedules (`reminders.ts`, `reminder_not_scheduled`) and the screen-anatomy rules in `layout.ts` (`layout_*`), listed under §8 |
+| `lib/verify/gates/policy.ts` | Gate 2: ownership rules, allowed imports, the 300-line limit, forbidden APIs, hard-coded colors, Reanimated dependency arrays, plus the two data-layer rules in `data-boundary.ts` (`data_layer_boundary`) and `loading-state.ts` (`missing_loading_state`), a reminder control nothing schedules (`reminders.ts`, `reminder_not_scheduled`), columns the connected backend's tables don't have (`client-columns.ts`, `unknown_column`: it asks the app's `AppClient.columnProblems`, and checks every file, not just the changed ones, since a wrong column always empties its screen) and the screen-anatomy rules in `layout.ts` (`layout_*`), listed under §8 |
 | `lib/verify/gates/typecheck.ts` | Gate 3: a **real** `tsc` LanguageService check against `vendor/type-bundle` (a pinned, isolated `node_modules`) |
 | `lib/verify/gates/typecheck-core.ts`, `typecheck-worker.ts` | The check itself and the worker thread it runs in, off the API's main thread; `typecheck.ts` only posts jobs to the worker and stops a thread after 3 minutes without checks (`services/idle-release.ts`, also used by the render gate, the browser and the runtime compiler). `services/worker-thread.ts` starts a worker from its `.ts` source in development (through tsx) or its bundled `.js` in production; the runtime compiler uses it too |
 | `lib/verify/gates/render.ts` | Gate 4's entry: starts and reuses the render **worker process** (empty environment; Node permission model in production; stopped after 5 idle minutes), sends it each check, and answers a hung or dead worker with a failed check. `render-worker.ts` is that process's entry |
@@ -278,9 +279,10 @@ flowchart TD
 | File | Role |
 |---|---|
 | `shared/manifest/schema.ts` | Zod schema for `AppManifest` — screens, navigation, collections, with ownership awareness |
-| `shared/manifest/migrate.ts` | `fromLegacy` / `ensureManifest` / `syncManifest` — builds/refreshes a manifest from the older `AppPlan` + `AppDoc` shape; a rebuild's new data model replaces the manifest's collections, and `ensureManifest` repairs a manifest missing some |
-| `shared/manifest/screen-record.ts` | `screenRecord`: which record a screen is opened with (a list of a post's comments takes the post's id), shared by `routeContracts` (what screens are written against) and the manifest's screen `collection` (what edits read) |
-| `shared/manifest/compile.ts` | `compileManifest` — deterministically **generates** `app/_layout.tsx`, the tabs layout, `app/index.tsx`, `lib/nav.ts`, `data/types.ts` from the manifest. In an app with sign-in, `app/index.tsx` sends a signed-out person to sign-in and a signed-in one into the app; the workspace preview launches there (`homeScreenId` reads the home screen back for the canvas highlight). This output is never AI-written. |
+| `shared/manifest/migrate.ts` | `fromLegacy` / `ensureManifest` / `syncManifest` / `upgradeManifest` — builds/refreshes a manifest from the older `AppPlan` + `AppDoc` shape (version 2; a stored version 1 manifest is upgraded by its number alone); a rebuild's new data model replaces the manifest's collections, and `ensureManifest` repairs a manifest missing some |
+| `shared/manifest/screen-record.ts` | `screenRecord`: which record a screen is opened with (a list of a post's comments takes the post's id), shared by `routeContracts` (what screens are written against) and the manifest's screen `collection` (what edits read). Screen words and collection names are compared in the singular, from `singular` in `shared/app-runtime/data-model.ts` (the `pluralize` library: suffix rules turned "expenses" into "expens", so "expense-detail" lost its id param), which also names each collection's type in `data/types.ts`; the old suffix-rule name stays a deprecated alias there for apps that import it |
+| `shared/manifest/routes.ts` | `screenFile`: where a manifest screen's file sits (main destinations in `app/(tabs)/` or `app/(drawer)/`, a tab's own stack in `app/(tabs)/(<tab>)/`, a tab's top tabs in `app/(tabs)/(<tab>)/(top)/`, a group in `app/(<group>)/`). Every folder is a route group, so URLs stay `/<id>` |
+| `shared/manifest/compile.ts` | `compileManifest` — deterministically **generates** `app/_layout.tsx`, the tabs or drawer layout, the nested stack layouts (a tab's own stack, a group's), the top-tabs layout (`expo-router/js-top-tabs`), `app/+native-intent.tsx` while a screen sits in several tabs' stacks (a link that launches the app opens it in the first tab's copy, not the one expo-router would pick by group name), `app/index.tsx`, `lib/nav.ts`, `data/types.ts` from the manifest. In an app with sign-in, `app/index.tsx` sends a signed-out person to sign-in and a signed-in one into the app; the workspace preview launches there (`homeScreenId` reads the home screen back for the canvas highlight). This output is never AI-written. |
 | `lib/app-project/kit.ts` | `@/kit` — the typed component library the AI is steered toward: `Screen`, `ListScreen`, `SearchField`, `Stack`, `Text`, `Button`, `Card`, etc. |
 | `lib/app-project/motion.ts` | `@/motion` — the motion kit (`Reveal`, `Stagger`, `PressableScale`, `AnimatedNumber`, `Skeleton`, `ParallaxScroll`, `SwipeRow`, `Sheet`, `SegmentedTabs`, `useMotion`) and the per-project `motion/level.ts` file |
 | `lib/app-project/animation.ts` | `@/animation` — `Animation` (a named Lottie illustration with an icon fallback and a still frame for reduce-motion), `weatherAnimation` and `AnimationCredits` (the CC BY 4.0 attribution line); its source is generated from `shared/animation/catalog.ts` |
@@ -376,12 +378,18 @@ flowchart TD
 | `shared/preview/protocol.ts` | The host↔iframe `postMessage` protocol: module/theme/data pushes, element selection, edit requests, RPC |
 | `shared/preview/element-names.ts` | Human-readable naming for selected elements |
 | `preview-runtime/bridge.ts` | Frame-side message handling + small reactive stores |
-| `preview-runtime/router.tsx` | Expo-Router-like file-based router shim (the largest file in the runtime) |
+| `preview-runtime/router/root.tsx` | `RouterRoot`: mounts expo-router's `ExpoRoot` over the compiled files; the host's `reset` remounts it at a route, and a rebuilt route tree (a file added or removed) reopens where the person was |
+| `preview-runtime/router/context.tsx` | The `require.context` expo-router reads: one stable wrapper per `app/` file, plus a default root layout and `+not-found` when the app has none. Keeps its identity while the set of files is the same |
+| `preview-runtime/router/screens.tsx` | `liveRoute` (loads a route file's current code inside an `ErrorBoundary`; a screen's content carries `testID="pv-screen-body"` for the render, responsive and flow checks), the error card (`pv-error-message`), and `NotFound` ("Building X" for a planned screen) |
+| `preview-runtime/router/root-frame.tsx` | Inside expo-router, around the root layout: the drawn phone's safe area (expo-router's web build sets zero), navigation colours from the app's theme, the `route` message to the host, and the saved navigation state a rebuilt tree is reset to |
+| `preview-runtime/router/stack.tsx` | The app's `Stack` drawn by expo-router's JS stack with the shown phone's push and modal transitions (native-stack options translated: `contentStyle`, `presentation`, `animation`) |
+| `preview-runtime/router/tabs.tsx` | `Tabs` with the phone's insets, and `NativeTabs` as expo-router tabs with the iOS floating glass bar or the Material 3 bar; a trigger is what makes a route a tab, and only a trigger whose route file exists is declared (a tab still building would make expo-router warn) |
+| `preview-runtime/router/exports.ts` | What app code gets for `expo-router`, `expo-router/native-tabs`, `expo-router/drawer` and `expo-router/js-top-tabs`: expo-router with the preview's `Stack`, `Tabs`, `NativeTabs` and `SplashScreen`, the real (CSS-animated on the web) `Drawer`, and the real `TopTabs` (`react-native-tab-view`, which swipes with its PanResponder pager on the web) |
 | `preview-runtime/modules.ts` | Dynamic module resolution + a dev JSX factory that stamps every element with `data-eid="file:line:Tag"` so it can be targeted by the inspector/codemod. `zustand`, `axios` and `@tanstack/react-query` are real packages here (not stand-ins); `@/lib/api` (once connected) redirects to `shims/api.ts`, the same way `@/lib/backend` redirects to `shims/backend.ts` for a legacy app |
 | `preview-runtime/shims/api.ts` | `@/lib/api` in the preview: `api.get/post/patch/put/delete` send an `"http"` RPC to the host instead of a real HTTP call, answered the same way every other data call is (`app-runtime.tsx` `handleRpc`'s `"http"` case). `GET /auth/me` in a canvas (`static`) frame answers the data model's sample user when nobody is signed in, so protected screens render instead of redirecting to sign-in; the phone preview (`interactive`) answers `null` like the real app |
 | `preview-runtime/inspect.ts` | Hover/select/tap highlighting, optimistic local preview of an edit before it's committed |
 | `preview-runtime/shims/*.ts` | React Native / Expo API stand-ins (native, ui, theme, backend) that run inside the sandboxed iframe |
-| `scripts/build-preview.mjs` | esbuild-bundles all of `preview-runtime/` into the single `public/preview/runtime.js` every iframe loads (runs automatically before `dev`/`build`) |
+| `scripts/build-preview.mjs` | esbuild-bundles all of `preview-runtime/` into the single `public/preview/runtime.js` every iframe loads (runs automatically before `dev`/`build`). For expo-router it swaps in a no-op history adapter (the frame can't write browser history), aliases `react-native-safe-area-context` to the preview's safe-area shim, and defines `process.env` at build time. `expo-router` is a frontend dev dependency for this bundle only |
 | `components/workspace/element-editor.tsx` | The inline-edit side panel (replaced the older `element-inspector.tsx`) for editing a selected element's properties. Changes show in the screen live; `workspace-shell.tsx` queues them (one merged edit per element) and calls `POST /canvas-edit` only when Edit Mode is closed with **Done** (or before a chat/AI message, so the AI sees them) |
 | `lib/verify/codemod.ts` | `applyElementEdit` / `parseEid` — turns a tap-to-edit change into an **AST-level text/style rewrite**, with **no AI model call**, then still runs it through the standard verify gates |
 
@@ -562,13 +570,17 @@ version. After that the app talks only to the creator's project.
 | File | Role |
 |---|---|
 | `frontend/components/workspace/backend-connect.tsx` | The Connect UI, including "Move to direct Supabase" for apps connected earlier |
-| `shared/app-backend/providers.ts` | The provider catalogue both sides read |
+| `shared/app-backend/providers.ts` | The provider catalogue both sides read: each provider's `features` (`push`, `serverApis`, `ai`), reserved key prefixes and client paths; `backendFeatures(doc.backend)`, which everything else asks instead of a provider's name; and the `lib/backend-calls.ts` contract |
 | `app-backend/types.ts`, `registry.ts` | `BackendProvider` (the server side of a provider) and the list of them |
 | `app-backend/app-client.ts`, `clients.ts` | `AppClient` (the code a built app talks to its backend with) and which one an app uses |
 | `app-backend/client-config.ts` | The public values written into an app's client |
-| `app-backend/supabase/client/` | Supabase's `AppClient`: `lib/supabase.ts`, its config and the hook templates |
+| `app-backend/supabase/client/` | Supabase's `AppClient`: `lib/supabase.ts`, its config, the hook templates and `CALLS_SOURCE` (its `lib/backend-calls.ts`: Edge Functions and RPCs) |
+| `app-backend/supabase/push-tokens.ts`, `store/test-push.ts` | The test push: the provider's `push.tokensFor` reads the creator's phones from the app's database |
 | `app-backend/supabase/schema-sql.ts`, `sync.ts` | Data model -> tables, grants, policies, computed fields; applying it and seeding. Foreign keys come after every table and seeds link their relations in a second pass (`seedEmpty`), so a relation to its own collection (comment replies) or a cycle works |
 | `app-backend/supabase/push-sql.ts`, `shared/app-runtime/notify-rule.ts` | A collection's `notify` rules: checked, then compiled into triggers that send push notifications from the app's own database |
+| `app-backend/supabase/schedule-sql.ts`, `shared/app-runtime/schedule-rule.ts` | A collection's `schedule` rules (push, change fields or delete once a record's moment comes): checked, then compiled into `app_schedule_tick()`, which `pg_cron` runs every 5 minutes in the app's own database |
+| `app-backend/supabase/payment-sql.ts`, `payment-function.ts`, `shared/app-runtime/payment-rule.ts`, `shared/manifest/payments-client.ts` | A collection's `payment` rule (amount from the database through a relation): the paid field kept from clients and a paid record frozen, the provider-neutral `app-pay` Edge Function (start, check, redirect, webhook), and `lib/payments.ts` (`pay`, `usePay`) |
+| `shared/payments/providers.ts`, `app-payments/gateway.ts`, `app-payments/razorpay.ts`, `app-payments/registry.ts` | Payment providers: each one's label, currency, limits and keys, and its gateway (the server-side checkout code the payment function runs); Razorpay (Payment Links) is the first |
 | `app-project/push.ts`, `shared/manifest/push.ts` | The app's side of push: links the phone to who is signed in, asks for permission, opens the screen a tapped push names; `fitNotifyToScreens` fixes a fresh app's tap targets to the screens it has |
 | `app-backend/supabase/delete-account.ts` | The Edge Function that removes a user and their files |
 | `app-backend/supabase/export-files.ts` | The `supabase/` folder and README section an export gets |
@@ -578,13 +590,58 @@ version. After that the app talks only to the creator's project.
 | `app-backend/app-backend.ts` | The `app_backends` row and the app doc's `backend` field |
 | `agent/backend-conversion.ts` | `convertBackend(run, projectId, previousBackend)` |
 | `verify/conversion-prompts.ts`, `conversion-coder.ts`, `gates/ui-freeze.ts` | The AI rewrite and its extra gate |
-| `app-project/data-layer.ts`, `auth-layer.ts` | Writes the data hooks and the account hook, local or through an `AppClient` |
-| `shared/app-runtime/access.ts` | Access rules: presets, parsing, and members-only rules (`{ "member": "memberships.group" }`): `memberLink` resolves which membership collection and which field tie a record to its group (or says why it can't, for the manifest validator), `groupField` names the field that can't change, `settleMemberRules` makes an unresolvable rule owner-only. Enforced in `supabase/schema-sql.ts` (policies calling a `security definer` membership function) and `app-backend/app-ops.ts` (a `within` scope). Local mode doesn't apply it, as with owner rules |
+| `app-project/data-layer.ts`, `auth-layer.ts` | Writes the data hooks and the account hook, local or through an `AppClient`. Each change is a numbered version (`HookVersion`, now 5: the local store's create type-checks for a collection with photos, which a create leaves out) and an app's untouched hooks and stores move to the current one on its next edit or build (`upgradedHooks`) |
+| `shared/app-runtime/access.ts` | Access rules: presets, parsing, and members-only rules (`{ "member": "memberships.group" }`): `memberLink` resolves which membership collection and which field tie a record to its group (or says why it can't, for the manifest validator), `groupField` names the field that can't change; party rules (`{ "party": "book" }`: the creator or the owner of the record that relation points at, for requests and bookings) resolve through `partyLink`; `settleRules` makes an unresolvable members or party rule owner-only. Enforced in `supabase/schema-sql.ts` (policies calling a `security definer` membership function) and `app-backend/app-ops.ts` (a `within` scope). Local mode doesn't apply it, as with owner rules |
 
 **Apps connected earlier** still call `/api/app-runtime/...` until moved. That path is `app-project/rest-client.ts`,
 `api-client.ts`, `with-backend.ts`, `backend-remote.ts`, `routes/app-runtime.routes.ts`, `app-backend/app-ops.ts`
 (access rules), `postgres-data/`, `supabase/{auth,storage,services,self-host}.ts`, `self-host-files.ts` and
 `frontend/lib/backend/`.
+
+**Server keys (Phase 5, step 1):** the manifest's optional `server.secrets` names the keys an app's server side needs
+(`shared/manifest/server.ts`: UPPER_SNAKE_CASE, not `SUPABASE_…`, at most 8, a label, a sentence of help and an https
+link). The workspace Integrations panel's **Keys** row lists them; each is pasted in and goes straight into the app's
+Supabase project as an Edge Function secret.
+
+**APIs with a key (Phase 5, step 2):** `server.apis` declares an API (base URL, key, header or query auth, endpoints
+with a sample answer each). The planner puts it in the plan, or an edit patches it in. The compiler then writes
+`lib/server.ts` with typed `useApi`/`callApi`, and screens read the API through it. Until the key is set, or while the
+app has no Supabase backend, the calls answer with the samples. Once the app has a direct Supabase backend, the
+backend deploys a generated Edge Function (`app-api`) that adds the key, forwards only what is declared, and
+rate-limits callers. What an API answers is never a data collection. A detail screen named after an endpoint with
+one `{param}` ("movie-detail" and `movie`) gets an `id` param and loads the item from that endpoint
+(`screenRecord`'s sibling `screenApiItem`). Setting a key needs the Supabase OAuth app's
+`edge_functions_secrets_write` scope; a connection without it gets a "connect again" message.
+
+| File | Role |
+|---|---|
+| `shared/manifest/server.ts`, `manifest/schema.ts` (`server`) | The section and its checks (`server_secret` diagnostics) |
+| `backend/src/services/app-backend/server-keys.ts`, `controllers/server-keys.controller.ts` | Declared keys plus which are set, and setting or removing one, on whichever backend keeps them (`BackendProvider.server.keys`); no value is stored or returned |
+| `backend/src/services/app-backend/supabase/server-keys.ts`, `management.ts` (`listSecretNames`, `setSecrets`, `deleteSecrets`) | Supabase's keys: its project's Edge Function secrets, with the creator's linked account |
+| `frontend/components/workspace/server-keys.tsx`, `project-integrations.tsx` (`KeysRow`), `hooks/use-server-keys.ts` | The Keys row and its list |
+| `shared/manifest/server-client.ts` | `lib/server.ts` (types from samples, `useApi`, `callApi`) and `serverApisDoc`, the calls as the coder sees them |
+| `backend/src/services/app-backend/supabase/api-function.ts`, `server-functions.ts` | The `app-api` Edge Function source and limit SQL, and deploying or removing them when `server_hash` changes (also at connect) |
+| `backend/src/services/agent/prompts.ts` (`SERVER_API_DOC`), `protocol.ts` (`server` in the plan), `shared/manifest/migrate.ts` (`withPlanServer`) | How the planner and coder declare APIs, and how a plan's APIs reach the manifest |
+
+**AI in apps (Phase 5, step 3):** `server.ai` declares **tasks** (one request with a typed result: summarize, suggest,
+read a photo into fields) and **chats** (an assistant, optionally taking photos). The compiler writes `lib/ai.ts`
+(`useAITask`, `runAITask`, `useAIChat`), and screens use it. Only an app connected to a backend gets AI: the router,
+the planner (whose context says `Backend: connected.` or not, `history-to-input.ts`), `syncManifest` and the change
+gateway (`ai_needs_backend` in `verify/workspace.ts`) all hold to that. Until its AI is chosen, the calls answer with
+the samples. With a direct Supabase backend, a generated Edge Function (`app-ai`) runs the declared
+task or chat with the instructions baked in. It uses the creator's own OpenAI-compatible key, or Tendril AI paid from
+the creator's credits with a daily cap. The workspace Integrations panel's **AI** row picks which.
+
+| File | Role |
+|---|---|
+| `shared/manifest/server.ts` (`ai`, `AI_KEYS`, `usesAi`) | The section, its limits, and the AI's key names, which `secrets` may not use |
+| `shared/manifest/ai-client.ts` | `lib/ai.ts` (result types from samples, hooks, photo reading, sample fallback) and `serverAiDoc` for the coder |
+| `backend/src/services/app-backend/supabase/ai-function.ts`, `function-common.ts`, `server-functions.ts` | The `app-ai` Edge Function source (own key through `npm:openai`, or Tendril AI), the prelude it shares with `app-api`, and deploying both |
+| `backend/src/services/app-ai/tendril-ai.ts`, `controllers/app-ai.controller.ts`, `routes/app-ai.routes.ts` | `POST /api/app-ai/:projectId`: token check, daily cap, the gateway call, usage row and charge |
+| `backend/src/services/app-ai/ai-settings.ts` | The AI row's view and changes: issuing a Tendril token (only its hash is kept), or setting the creator's own key, through `BackendProvider.server.keys` |
+| `backend/src/services/credits/credits.service.ts` (`chargeAppAi`) | Fractions of a credit collect in `app_ai_access.owed`; whole credits go to the ledger as `app_ai` |
+| `frontend/components/workspace/app-ai-setup.tsx`, `project-integrations.tsx` (`AiRow`), `hooks/use-app-ai.ts` | The AI row and its form |
+| `backend/src/services/agent/prompts.ts` (`SERVER_AI_DOC`), `verify/prompts.ts` | How the planner and coder declare AI features and use `@/lib/ai` |
 
 **How to explain it to someone technical**: "Connecting a backend is a verified code change, not a flag. The app's
 hooks move from local stores to `supabase-js`, and row level security generated from the data model protects the
@@ -748,7 +805,7 @@ sequenceDiagram
 | `lib/store/store-settings.service.ts`, `lib/store/apply.ts`, `controllers/store.controller.ts` | Store settings (Store tab): read/save name, URLs, splash colour, permission texts and bundle ID; validate and store the icon (1024×1024 PNG, warns on an alpha channel) and splash; `storeExportFiles` + `applyStoreSettings` apply them to every export |
 | `shared/app-project/store-readiness.ts` | Permission catalogue (permission → config plugin option), PNG header reader, bundle-ID rules, and `checkStoreReadiness` (the list shown on the Store tab and summarised on the Mobile tab). Besides the settings it reads the project's files and collections (L2.4): accounts without a delete-account call (blocks submission), empty `onPress` handlers, user-generated content with no report/block, and permission plugins declared but unused or used but undeclared |
 | `components/workspace/store-settings-panel.tsx`, `hooks/use-store-settings.ts` | The Store tab of the publish dialog and the Mobile tab's "things to set" note |
-| `lib/store/firebase.ts`, `lib/store/test-push.ts`, `components/workspace/push-setup.tsx` | Push for a published Android app: check the uploaded google-services.json against the app's package, ship it in exports, and send a test push to the creator's phone with Firebase errors in plain words |
+| `lib/store/firebase.ts`, `lib/store/test-push.ts`, `components/workspace/push-setup.tsx` | Push for a published Android app: check the uploaded google-services.json against the app's package, ship it in exports, and send a test push to the creator's phone with Firebase errors in plain words. `PushSetup` is the push row of the workspace Integrations panel (§16c); `PushSetupNote` is the "Set up push" prompt in the chat and on Publish's Mobile tab |
 | `lib/publish/github-secrets.ts` | Libsodium `crypto_box_seal` encryption for GitHub Actions repository secrets |
 | `lib/publish/webhook-auth.ts` | `readSignedReport` (parse a workflow report, load its row, check the signature against the row's project) and Stripe-style HMAC-SHA256 signature generation and verification for publish webhooks, keyed per project: `projectWebhookSecret(projectId)` derives the key from the server's `PUBLISH_WEBHOOK_SECRET`, and `dispatch.ts` stores that derived key (never the server secret) in the builder's repo |
 | `lib/publish/expo-connect.ts` | Personal Access Token validation via Expo GraphQL API, AES-GCM encryption, and connection management |
@@ -970,7 +1027,7 @@ flowchart TD
 | `backend/scripts/seed-image-library.ts` | Offline bulk import of photos into ImageKit and `image_library` |
 | `lib/imagekit/index.ts` | ImageKit client: credentials from env, prompt-to-transformation parsing (`parsePromptToTransformations`), URL building, uploads (a simulated URL when no private key is set; `uniqueFileName: false` keeps the exact file name) |
 | `lib/imagekit/generate.ts` | `generateImage` (Cloudflare FLUX.1 schnell and the AI gateway, in an order set by `NODE_ENV`, each the other's fallback; `ImageQuotaError` only when Cloudflare's daily free allowance is used up and nothing else could render) and `generateAiImage` for the canvas editor (`generateImage` when a provider is configured, else pollinations.ai) |
-| `lib/app-project/kit-media.ts` | `Hero` (`title` is optional, so a detail screen shows its title once): an edge-to-edge one (`rounded={false}`) that is the first thing on a `Screen`/`ListScreen` lifts itself through the top padding (`ScreenTopContext`, from `kit.ts`) so the photo runs under the status bar to the top of the phone, and its back button measures where the Hero sits and drops by the status-bar inset. In a `ParallaxScroll` header (`motion.ts`) the Hero hands its back action to the button `ParallaxScroll` keeps pinned while the header scrolls away (`ParallaxHeaderContext`), and keeps its text above the sheet that climbs over the header's bottom. The kit's `Photo`, plus `MediaCard` and `Hero`, draw the theme gradient under every photo and retry a still-being-generated one (new `?r=N` each time, because the CDN caches a 404 for about half a minute) |
+| `lib/app-project/kit-media.ts` | `Hero` (`title` is optional, so a detail screen shows its title once; with no image, title, subtitle or children it shrinks to the row its back button needs instead of an empty block of color): an edge-to-edge one (`rounded={false}`) that is the first thing on a `Screen`/`ListScreen` lifts itself through the top padding (`ScreenTopContext`, from `kit.ts`) so the photo runs under the status bar to the top of the phone, and its back button measures where the Hero sits and drops by the status-bar inset. In a `ParallaxScroll` header (`motion.ts`) the Hero hands its back action to the button `ParallaxScroll` keeps pinned while the header scrolls away (`ParallaxHeaderContext`), and keeps its text above the sheet that climbs over the header's bottom. The kit's `Photo`, plus `MediaCard` and `Hero`, draw the theme gradient under every photo and retry a still-being-generated one (new `?r=N` each time, because the CDN caches a 404 for about half a minute) |
 | `backend/src/routes/imagekit.routes.ts`, `controllers/imagekit.controller.ts` | `POST /api/imagekit/generate`, `/transform`, `/upload` |
 | `components/workspace/element-editor/image-section.tsx` | The editor UI that calls those three routes and saves the result as an `imageSrc` edit |
 
@@ -987,7 +1044,8 @@ Checks see an added package through `Workspace.packages`, which `applyChangeSet`
 What each preview loads: the web preview and the render check run the bundle for `js` and a stand-in for the other two (`packages/native-stub.ts`, served by `previewModule`: rendered as a component it shows its children or nothing, called any other way it returns another stand-in, and the statics React inspects on a component stay undefined, so the model can write the real code instead of being pushed off the package; a test renders it with real React and expects no warning). The phone gets the bundle for `js`, the real module for `expo-go` and the stand-in for `store` (`withPackageFiles` writes each to `_packages/`). The `expo-go` file is a guarded loader (`guardedLoader`): it requires the real module and falls back to the stand-in if that preview app turns out not to have it (the Tendril app has only part of the catalog), so the app opens either way. The Metro resolver skips a request that comes from inside `_packages/`, so the loader reaches the real package under the same name. A store build installs every added package from `package.json`.
 (`agent/tools.ts`, `agent/protocol.ts`). `agent/add-packages.ts` runs before the build (`runGeneration`) or edit (`dispatchEdit` in `execute.ts`): it installs each one
 through `packages/packages.service.ts` `addPackage`, records the exact versions in `AppDoc.packages` as a normal versioned change, and tells the chat about any it could
-not add (or that need native code). The build then continues without a package that failed.
+not add (or that need native code). A package every app already has (`isBuiltIn`: expo-notifications, expo-haptics…) is skipped without a word, since the router
+lists what a change needs, not what is missing. The build then continues without a package that failed.
 
 **Installing** (`services/packages/`): `spec.ts` accepts only registry names and plain versions (no URL, git or file specs). `npm.ts` runs npm without a shell and with a
 reduced environment; installs use `--ignore-scripts --legacy-peer-deps`, a timeout and a 40 MB cap, into `.device/_pkgs/<name>@<version>/` (`location.ts`; `PACKAGES_ROOT`
@@ -1004,6 +1062,7 @@ into the cache, `@types` second (`packages/location.ts` `typeLookup`), and its s
 **Previewing.** The package files come from `package.json` (`addedImports(files)`), so nothing extra is streamed.
 - Web preview: `hooks/use-package-bundles.ts` fetches `GET /api/packages/bundle` per import and `app-runtime.tsx` adds them to the module map under `pkg:<spec>`
   (`preview-runtime/modules.ts` `requireModule`). The previous modules are kept while one loads, so no half-loaded crash reaches the self-repair.
+  The hook returns the same `bundles` object until a result changes (a memoized `combine`): each new module map is resent to the frames, and the app reboots on it.
 - Render and layout checks: `withPackageModules(ws)` puts the same bundles in the workspace before it goes to the sandbox, which can't read the cache.
 - Phone: each bundle is added as `_packages/<spec>.js` (`withPackageFiles`, in `device.service.ts`), and the phone runtime's loader
   serves it for the bare import (a stored export's `metroConfigForDevice` has one fixed resolver for the same). React and the platform's packages resolve to the shared install, so there is one copy of React.
@@ -1039,8 +1098,8 @@ Curated native packages (camera, video, maps) are different: they are in the tem
 - **AI photos:** a photo the AI gateway renders costs the user a flat 1 credit (`CREDITS_PER_IMAGE`, `PHOTO_CREDITS` in `shared/credits.ts` for the UI); Cloudflare's free allowance costs nothing. What it cost us is recorded beside it on the ledger (`gatewayImageCostInr` in `imagekit/generate.ts` reads the gateway's `/models` price list, since an image reply carries no cost). Each finished job records whether it was paid and what it cost (`image_jobs.paid`, `cost_inr`). On every tick the image worker (`image-jobs/worker.ts`) asks `projectsReadyToCharge()` (`image-jobs/queue.ts`) for projects with paid, uncharged photos and no pending job, and `chargeProjectPhotos` (`credits.service.ts`) sets `charged_at` on those jobs and writes one `images` ledger row in the same transaction. A build's photos are one row, a failed photo is free, and a restart neither loses nor repeats a charge. `POST /api/imagekit/generate` (the editor's Generate) needs a positive balance and charges each image. The UI says so at plan approval, in the editor, and after a build: the `credits` event's `photosPending` counts photos still rendering where the gateway renders them.
 - **Ledger:** each change (signup grant, run charge, photos) is a `credit_ledger` row. A partial unique index allows one charge per run, so a run can never bill twice. `users.credits` is the running balance.
 - **In the browser:** the workspace refreshes the signed-in user when a run ends so the header balance is current, shows "Used N credits" under the chat (with "N repair attempts were free" when the run had repairs, counted by `freeRepairCount` and sent in the `credits` event, or "No credits were used" when all of it failed), and shows the `402` message with no Retry button. An `error` event that marks a failed run (`free: true`) adds "No credits were used." under the message; the "Lost the connection" message does not, because that run may still be going. Fixing an error reported by the phone is not a run and is never charged, so the old line is cleared and it says "No credits were used". The plan card says "Failed attempts are free."
-- **Top-ups:** `POST /api/credits/orders` creates a Razorpay order for a pack (`CREDIT_PACKS`, `shared/credits.ts`) and stores it in `payment_orders`; the browser opens Razorpay Checkout and reports the result to `POST /api/credits/confirm` (signature checked), and Razorpay's `payment.captured` webhook (`POST /api/payments/webhook`, HMAC-checked on the raw body) covers a closed tab. Both call `settlePayment`, which adds a `topup` ledger row and the balance in one transaction; the unique `credit_ledger.payment_id` makes a payment credit once. The credits come from our stored order, never from the request. The "Buy credits" button is in the history dialog and under the `402` message in the chat.
-- **History:** the Credits row in the account menu (shared by the home and workspace headers) opens a dialog listing the user's `credit_ledger` rows through `GET /api/credits/ledger`, newest first, with "Show older" paging.
+- **Top-ups:** `POST /api/credits/orders` creates a Razorpay order for a pack (`CREDIT_PACKS`, `shared/credits.ts`) and stores it in `payment_orders`; the browser opens Razorpay Checkout and reports the result to `POST /api/credits/confirm` (signature checked), and Razorpay's `payment.captured` webhook (`POST /api/payments/webhook`, HMAC-checked on the raw body) covers a closed tab. Both call `settlePayment`, which adds a `topup` ledger row and the balance in one transaction; the unique `credit_ledger.payment_id` makes a payment credit once. The credits come from our stored order, never from the request. The packs are on the Credits page and behind the "Buy credits" button under the `402` message in the chat.
+- **Credits page (`/credits`):** the balance, the packs and the history (the user's `credit_ledger` rows through `GET /api/credits/ledger`, newest first, with "Show older" paging). The signed-in nav links to it, and a balance pill in the home and workspace headers (`CreditsPill`) opens it.
 - **Cost hint:** the plan card shows "Building costs about X–Y credits" next to "Approve & build". It is `estimateBuildCredits(screens)` in `shared/credits.ts`, a fixed part plus a per-screen part (2 + 2 per screen up to 4 + 6 per screen), fitted on 26 real builds and a 10-app eval on 2026-12-10, not a prediction from the user's own history. Recalibrate it if prompts or models change.
 
 **Files involved**:
@@ -1050,13 +1109,38 @@ Curated native packages (camera, video, maps) are different: they are in the tem
 | `backend/src/services/credits/credits.service.ts` | `creditShortfall`, `chargeRun`, `freeRepairCount`, `creditsForCost`, `chargeImages`, `hasCredits` |
 | `backend/src/services/credits/ledger.ts`, `controllers/credits.controller.ts`, `routes/credits.routes.ts` | `listLedger` (keyset-paged history joined to project names) and `GET /api/credits/ledger` |
 | `backend/src/services/payments/` (`razorpay.ts`, `payments.service.ts`), `controllers/payments.controller.ts`, `routes/payments.routes.ts` | Order creation, signature checks, idempotent crediting, and the webhook route |
-| `frontend/components/credits/buy-credits-dialog.tsx`, `hooks/use-buy-credits.ts` | The pack picker and the Checkout flow (script loaded on demand, then order, pay, confirm) |
+| `frontend/components/credits/buy-credits-dialog.tsx`, `hooks/use-buy-credits.ts` | `CreditPackList` (the packs, shared by the dialog and the page), `BuyCreditsButton`, and the Checkout flow (script loaded on demand, then order, pay, confirm) |
 | `shared/credits.ts`, `shared/api-types.ts` (`CreditLedgerPage`) | `estimateBuildCredits`, `CREDIT_PACKS` and the history types |
-| `frontend/components/auth/account-menu.tsx`, `credits/credit-history-dialog.tsx`, `hooks/use-credit-ledger.ts` | The account menu with its Credits row, the history dialog and its paged query |
+| `frontend/app/credits/page.tsx`, `components/credits/credits-view.tsx`, `credits-pill.tsx`, `hooks/use-credit-ledger.ts` | The Credits page (balance, top-up, history), the header balance pill, and the paged history query |
 | `backend/src/services/agent/agent.service.ts`, `execute.ts` | The check before a run starts, and the charge before `done` |
 | `frontend/app/terms`, `privacy`, `refund` (`page.tsx`), `components/home/legal-page.tsx`, `site-footer.tsx`, `lib/site.ts` | Terms, Privacy and Refund pages (static, shared frame), the footer that links them and the support address, and the one place that holds the support email, operator name and "last updated" date. The account menu's "Report a problem" is a `mailto:` to the same address |
 | `backend/db/schema.ts`, `backend/drizzle/0011_signup_credits_30.sql` | `credit_ledger` and the 30-credit default |
 | `frontend/components/auth/auth-provider.tsx` (`refreshUser`), `workspace/use-agent.ts`, `workspace/chat-panel.tsx` | The balance refresh, the credits-used line and the `402` handling |
+
+---
+
+## 16c. Integrations page
+
+**What it does**: `/integrations` shows every third-party account a creator can link, in one place. GitHub, Expo and Supabase are live; Firebase, Google Play, App Store, Stripe and Razorpay are listed as "Coming soon". A connected card shows the linked account and the projects that use it (a GitHub repo, Expo builds, a Supabase database), each linking to its workspace, and can be disconnected. Connecting from a project's workspace still works as before.
+
+**How it works:**
+- `GET /api/integrations` (`integrations.service.ts`) reads the existing tables: `github_connections` + `project_github_links`, `expo_connections` + `builds`, the Supabase provider's own connection + `app_backends`. There is no new table.
+- Connect buttons start the same flows the workspace uses, without a project and with `from=integrations`: GitHub and Supabase OAuth (`requireProjectOwnerIfNamed` lets `projectId` be absent), and the Expo token dialog. The OAuth state remembers the origin, and `connectReturnUrl` sends the person back to `/integrations` (or `/workspace/<id>` when a project started it, or `/` otherwise). The page reads the outcome from the query once and removes it from the address.
+- Disconnect (`DELETE /api/integrations/:id`) forgets only the account link; repos, builds and databases already made stay.
+- The signed-in header nav is Projects, Integrations and Credits, with the balance pill (§16b).
+- **Firebase (push)** is set up per app, because google-services.json is tied to one app's package. The Firebase card lists the apps that send notifications (`pushApps`, found in the database by a `jsonb_path_exists` over the app document's `notify` rules) and whether each has its file; each links to `/workspace/<id>?integrations=push`.
+
+**In the workspace:** an **Integrations** button in the header opens a side panel (`project-integrations.tsx`) with this app's backend, push notifications, GitHub repository and Expo account, each with its status. Backend, GitHub and Expo hand off to their existing dialogs (the panel closes first; the backend dialog opens through `BackendControl`'s `openRequest`). The push row expands in place to the Firebase steps. Because push is easy to miss, a "Set up push" note (`PushSetupNote`) opens the panel at push from two places while the app sends push without a fitting Firebase file: under the chat (dismissible, remembered per project in this browser) and on Publish's Mobile tab when Android is picked.
+
+| File | Role |
+|---|---|
+| `backend/src/services/integrations/integrations.service.ts`, `controllers/integrations.controller.ts`, `routes/integrations.routes.ts` | `getIntegrations`, `disconnectIntegration` and the two routes |
+| `backend/src/services/frontend-url.ts` (`connectReturnUrl`), `middleware/requireProjectOwner.ts` (`requireProjectOwnerIfNamed`) | Where a connect flow returns to, and the optional project check on the connect routes |
+| `frontend/app/integrations/page.tsx`, `components/integrations/` (`catalog.ts`, `integrations-view.tsx`, `integration-card.tsx`, `integration-details.tsx`) | The page: the catalog (names, categories, what each unlocks, connect URLs), the grid with filter and search, and the details panel |
+| `frontend/hooks/use-integrations.ts`, `use-my-projects.ts` | The integrations query and disconnect mutation; the user's projects (also used by the home gallery) |
+| `frontend/components/workspace/project-integrations.tsx`, `push-setup.tsx` (`PushSetupNote`), `workspace-shell.tsx` (panel state, `?integrations=push`, the dismissal) | The workspace Integrations panel and the push prompts |
+| `frontend/hooks/use-project-links.ts` | `useProjectGithubLink` and `useExpoStatus`, shared by the panel and the GitHub, Expo and Publish dialogs |
+| `shared/api-types.ts` (`IntegrationsView`) | The response type |
 
 ---
 
@@ -1147,7 +1231,9 @@ sequenceDiagram
   error; after a hard crash a run is declared dead once its heartbeat is 90s old. Either
   way the project is left marked planning or building, with no run going. When its owner
   opens it, the page sends `rejoin` (join a run that is going, or report one that was cut
-  off, but never start anything) and shows "The agent stopped responding" with a Retry
+  off, but never start anything). An edit to a built app leaves the phase "ready", so the
+  page also rejoins when the chat's last message is the user's, and the server reports such
+  an unanswered message as cut off and shows "The agent stopped responding" with a Retry
   button. Retry sends `resume`, which starts a new run for that project only; a build
   keeps every screen that finished and does just the rest. Other projects stay as they
   are until their own owners retry.
@@ -1232,7 +1318,8 @@ flowchart TD
   pass, the build summary says the app was tried and works. Failed flows go to `repairFlows` after the
   summary: up to 2 rounds of `runVerifiedEdit` aimed at the screens each failed flow went through
   (`FlowResult.screens`, from the preview's route messages), with the failing step and what was on the
-  screen, each followed by a replay of only the failed flows. Then one message: what now works, or
+  screen, each followed by a replay of only the failed flows. A round that leaves every flow failing exactly as
+  before ends the loop, as a second one would likely repeat it at the same cost. Then one message: what now works, or
   plainly what still doesn't. Repairs are never billed (`repair: true`) and get their own `waived`, so a
   fix that changes nothing doesn't waive the build. No browser means no check and no message.
   A flow that stops at its Save tap is not trusted to pass on that alone: `verify/flows.ts` counts what it typed on
@@ -1246,7 +1333,10 @@ flowchart TD
   removed that part on purpose). `repairFlows` passes `flowCheck: false`, since it replays on its own.
 - **Flows in the evals** (`scripts/eval-apps.ts` `scoreSaved`, `eval/score-app.ts` `withFlows`): every
   live or `--replay` run plays each app's flows on the saved result; a failing flow is a miss, and the
-  pass rate goes to the report and `eval/history.jsonl`.
+  pass rate goes to the report and `eval/history.jsonl`. `eval/feature-tester.ts` then tries the app's
+  hand-written goals (paid; on a saved run with `--replay <dir> --features`).
+- **Only the screen in front counts** (`verify/flows.ts`): the stack keeps earlier screens mounted underneath,
+  so a flow marks them covered (`data-pv-covered`) and neither reads their text nor taps their buttons.
 - **Design check after a first build** (`agent/design-polish.ts`, run by `runGeneration` once
   the summary is posted; it never fails or bills the build). Off unless `DESIGN_POLISH=on`:
   in the 2026-12-23 eval its fix pass made two of five apps worse. It screenshots the tab screens
@@ -1406,7 +1496,8 @@ A fixed rule list, in order:
 4. **Forbidden APIs** — `fetch(` is allowed only inside `hooks/` (public APIs are called from
    a hook of the app, so screens stay on the data-layer boundary); `XMLHttpRequest`/
    `WebSocket` and `eval(`/`new Function(` are blocked everywhere (checked with comments
-   stripped first).
+   stripped first). So is a count written before `pluralize` of the same value
+   (`pluralize_count`): `pluralize` already includes the number, and an app showed "4 4 recipes".
 5. **Reanimated dependency arrays** — `useAnimatedStyle`, `useDerivedValue`,
    `useAnimatedProps` and `useAnimatedReaction` must end with a dependency array
    (`reanimated_deps`). On device the worklets Babel plugin finds the shared values a
@@ -1430,6 +1521,8 @@ A fixed rule list, in order:
 9. **Loading state** (`loading-state.ts`, `missing_loading_state`) — a screen that
    destructures a data hook's `items`/`item` must also read that hook's `isLoading`, so only
    the area the records fill shows a skeleton while a connected app's first call is in flight.
+   One hook feeding one `ListScreen` is fixed without the model (`withListLoading`), and a further
+   hook in a file that already shows a loading state is only a warning.
    `useAuth` is not a data hook; a hook result kept whole (`tasks.isLoading`) is not judged.
 10. **Screen layout** (`layout.ts`, `layout_*`) — a TypeScript-AST check that a screen follows the
    kit's anatomy (fixed `header`, one scrolling body, fixed `footer`, floating `fab`/`dock`),
@@ -1437,7 +1530,7 @@ A fixed rule list, in order:
    `layout_list` (a hand-written vertical FlatList/SectionList: use `ListScreen`),
    `layout_scroll` (a vertical ScrollView inside a `Screen`/`ListScreen`: nested scrolls),
    `layout_map` (`items.map(...)` drawing a hook's whole collection as JSX in a screen: use
-   `ListScreen`; a `.slice(...)` preview, an `HScroll` carousel or a non-JSX map is fine),
+   `ListScreen`; a `.slice(...)` preview, an `HScroll` carousel, rows to choose from in a form (they have `selected` or `checked`) or a non-JSX map is fine),
    `layout_absolute` (an object with `position: "absolute"` and `bottom` in an `app/` file:
    use `fab`/`dock`/`footer`; a `LinearGradient`'s own style is exempt, since a photo scrim
    anchored to the bottom edge is what the rules prescribe), `layout_root` (a screen whose
@@ -1464,7 +1557,7 @@ A fixed rule list, in order:
 11. **Responsive layout** (`gates/responsive.ts`, `responsive-measure.ts`, `responsive_*`) — the
    same screens opened in Chromium at 360 and 375pt and at 393pt with large text (one page per check, switched between
    phones by the `device` host message, `Phone.switchDevice`), reporting
-   `responsive_overflow`, `responsive_clipped`, `responsive_under_bar`, `responsive_overlap` (text mostly hidden behind a box that scrolls with it, found by hit-testing the text) `responsive_broken_word` (a word split across two lines; measured with slightly widened letters because the page has no network and lays text out in a narrower system font) and `responsive_under_fab` (a control narrower than 60% of the screen, such as a row's check or Settle button, at least 40% under the kit's floating button, found through its `testID="kit-fab"`; the fix is an `IconButton` in the header or the control on the row's left) with the phone size and
+   `responsive_overflow`, `responsive_clipped` (neither looks at a pager's off-screen `aria-hidden` pages, such as the other top tabs), `responsive_under_bar`, `responsive_overlap` (text mostly hidden behind a box that scrolls with it, found by hit-testing the text) `responsive_broken_word` (a word split across two lines; measured with slightly widened letters because the page has no network and lays text out in a narrower system font) and `responsive_under_fab` (a control narrower than 60% of the screen, such as a row's check or Settle button, at least 40% under the kit's floating button, found through its `testID="kit-fab"`; the fix is an `IconButton` in the header or the control on the row's left) with the phone size and
    the measured amount, so the repair loop can say "on a 360pt-wide phone 'Brown Butter Squash
    Pasta' runs 22pt past the edge". Only a problem the edit added blocks (the base workspace is
    audited too, cached by a hash of the layout files). Shares the in-memory backend with the
@@ -1501,6 +1594,9 @@ uses the same virtual paths. Diagnostics are filtered: syntax errors always bloc
 errors only block if they're in a curated list (missing name/export, type
 mismatches, property-doesn't-exist, possibly-null, invalid JSX component) —
 everything else downgrades to a non-blocking warning.
+A check reports errors in the files the change touched and in the files that import them
+(`importersOf` in `shared/app-project/project.ts`), so deleting a helper or renaming its export fails
+the change instead of leaving an untouched screen that can't find it.
 
 ### Render gate (`lib/verify/gates/render.ts`)
 The deepest gate. One shared jsdom `Window` (created once, reused for every check)
@@ -1691,7 +1787,7 @@ the same way every time.
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "app": { "name": "Recipe Box", "slug": "recipe-box" },
   "screens": {
     "home": { "title": "Recipes", "presentation": "tab", "icon": "restaurant-outline", "collection": "recipes" },
@@ -1721,6 +1817,7 @@ the same way every time.
 A few deliberate design choices worth calling out:
 - Every object is `.strict()` — an unknown field is a validation error, not silently ignored.
 - `presentation: "stack"` screens (like `recipe-detail`) are correctly **not** listed in `navigation.tabs` — they're pushed onto the stack from another screen, not a tab destination.
+- Navigation can nest (version 2): `"within": ["home"]` on a stack screen pushes it inside the Home tab's own stack, so the tab bar stays under it (with several tabs listed, it opens in the stack of whichever tab it was opened from: an array group like `app/(tabs)/(home,saved)/<id>.tsx`, and each such tab gets a stack layout anchored on itself); `"group": "auth"` puts it in a route group with its own stack; `"drawer": true` in `navigation` shows the main destinations in a side drawer instead of a tab bar. URLs don't change: every screen stays `/<id>`.
 - `validateManifest()` checks *cross-references* too, not just shapes: every tab screen must actually be in `navigation.tabs` and vice versa, every `icon` must exist in the app's known icon set, every `collection` reference must point at a real collection. These come back as the same `Diagnostic` shape the verify gates use (gate name `"manifest"`), so a broken manifest is caught the same way a broken screen is.
 - `shared/manifest/migrate.ts`'s `fromLegacy` is what turns a looser, prose-friendly `AppPlan` (see E3 below) into this strict shape — the plan is what the AI reasons in; the manifest is what the compiler trusts.
 
@@ -1908,13 +2005,34 @@ The planner streams its reply and makes one `propose_plan` tool call (D2); the c
   "screens": [
     { "id": "home", "name": "Recipes", "purpose": "Browse all saved recipes", "keyElements": ["Recipe list", "Add button"], "navigatesTo": ["recipe-detail"], "presentation": "tab", "layout": "hero-feed" },
     { "id": "profile", "name": "Profile", "purpose": "Show the signed-in user", "keyElements": ["Avatar", "Name", "Sign out"], "navigatesTo": [], "presentation": "tab", "layout": "profile" },
-    { "id": "recipe-detail", "name": "Recipe Detail", "purpose": "Show one recipe's full info", "keyElements": ["Title", "Cook time", "Photo"], "navigatesTo": [], "presentation": "stack", "layout": "detail" }
+    { "id": "recipe-detail", "name": "Recipe Detail", "purpose": "Show one recipe's full info", "keyElements": ["Title", "Cook time", "Photo"], "navigatesTo": [], "presentation": "stack", "layout": "detail", "within": ["home"] }
   ]
 }
 ```
 This is shown to the user in the chat panel as the plan to approve — note this is
 still a loose, prose-friendly shape (free-text `design.style`, `navigation`), not
 the strict manifest yet.
+
+A later step of a flow lists what the steps before it chose in `"carries"` (`["service", "startsAt"]`
+on a confirm screen): `syncManifest` makes them the screen's params instead of a record's `id`, and
+`routeContracts` tells both screens to pass and show them, so a chosen service isn't lost on the way.
+
+The plan also decides where screens sit: `"within": ["home"]` opens Recipe Detail inside the
+Recipes tab (the tab bar stays under it; `normalizePlan` adds any other tab that opens it
+straight from its own screen, so opening it there never jumps tabs), `"group": "auth"` keeps the way in in a stack of
+its own, `"top": "bookings"` makes a stack screen a top tab beside the Bookings tab's own screen
+(Upcoming | Past; the tab's own view takes its label from `"topLabel"`, at most 4 others per tab),
+and `"drawer": true` turns the tabs into a side drawer's items. `normalizePlan`
+(`agent/protocol.ts`) drops a placement the manifest wouldn't accept, and `syncManifest`
+copies them into the manifest on every build, so they are the plan's to change (the edit
+coder is told to leave them). Moving a screen doesn't rebuild it (`screenBuildHash` leaves
+the placement out); turning tabs into a drawer rebuilds the main screens, which then leave
+their big title to the drawer's header. A screen that becomes a top tab, and the tab it sits
+beside, are rebuilt the same way: the top-tabs layout names the section above the strip
+(or the drawer's header does), so they leave out their own big title; a new top label only
+recompiles the layout. The drawer's header and item labels take the app's font only
+once `useFontsReady` says it has loaded: Android keeps a title's first measured width, so a
+title drawn first in the system font was cut off when the wider font arrived.
 
 `design.signature`, `design.imagery`, `design.elevation` and each screen's `layout`
 archetype (vocabulary in `shared/agent/design.ts`) are the app's art direction. They are
@@ -1938,7 +2056,7 @@ holds `DEFAULT_DESIGN_MD` (layout, type, imagery, rhythm, surfaces, color, motio
 their `projects.design_doc` text as the only authority on look and feel. Rules that keep an
 app correct (touch targets, states, kit usage) stay in `CRAFT_RULES`, so a custom document
 replaces the default safely. The block rides in the per-call prompts, not the cached
-instructions: `shellPrompt`/`layoutsPrompt`, `verifiedNewScreenPrompt` and `verifiedEditPrompt`
+instructions: `shellPrompt`, `verifiedNewScreenPrompt` and `verifiedEditPrompt`
 always include it; the planner (`history-to-input.ts`) and the theme/data `foundationPrompt`
 include it only for a custom document, so the plan's `design` is derived from it. The doc is
 set at project creation (`designDoc` file on `POST /api/projects`, the prompt box's Design

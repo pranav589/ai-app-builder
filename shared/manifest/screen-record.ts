@@ -1,4 +1,6 @@
 import type { PlanScreen } from "@app/shared/agent/types"
+import { singular as singularOf } from "@app/shared/app-runtime/data-model"
+import { pathParams, type ServerConfig } from "./server"
 
 // Which record a screen is opened with, decided once for the AI that writes the screens (routeContracts) and for the
 // manifest every later edit reads, so a list that opens a screen and the screen itself agree on what its id means.
@@ -6,12 +8,7 @@ import type { PlanScreen } from "@app/shared/agent/types"
 type Collection = { name: string; label?: string; fields: { name: string; type: string; to?: string }[] }
 
 const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
-const singular = (w: string) =>
-  w
-    .toLowerCase()
-    .replace(/(ies)$/, "y")
-    .replace(/(ses|xes|ches|shes)$/, (m) => m.slice(0, -2))
-    .replace(/s$/, "")
+const singular = (w: string) => singularOf(w.toLowerCase())
 
 /** The collection a screen is about, by its id and name, else by its purpose. */
 export function matchCollection<C extends Collection>(s: Pick<PlanScreen, "id" | "name" | "purpose">, collections: C[]): C | undefined {
@@ -44,3 +41,21 @@ export function screenRecord(s: Pick<PlanScreen, "id" | "name" | "purpose" | "pr
 }
 
 export const singularName = singular
+
+export type ScreenApiItem = { api: string; endpoint: string; param: string }
+
+/**
+ * An item of one of the app's APIs that a screen shows, when the screen isn't about a collection: the endpoint with a
+ * single `{param}` in its path whose name is in the screen's id or name ("movie-detail" shows endpoint "movie"). The
+ * screen is opened with that item's id, which the endpoint takes as its param.
+ */
+export function screenApiItem(s: Pick<PlanScreen, "id" | "name">, server: ServerConfig | undefined): ScreenApiItem | undefined {
+  const own = new Set([...words(s.id), ...words(s.name)].map(singular))
+  for (const [api, a] of Object.entries(server?.apis ?? {})) {
+    for (const [endpoint, e] of Object.entries(a.endpoints)) {
+      const params = pathParams(e.path)
+      if (params.length === 1 && words(endpoint.replace(/([a-z])([A-Z])/g, "$1 $2")).some((w) => own.has(singular(w)))) return { api, endpoint, param: params[0] }
+    }
+  }
+  return undefined
+}

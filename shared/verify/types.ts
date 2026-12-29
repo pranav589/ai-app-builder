@@ -1,6 +1,9 @@
 // Shared contracts for the verified-code engine. Server and browser safe: no
 // Node imports, so this can be imported from client components too.
 
+import type { BackendFeatures } from "@app/shared/app-backend/providers"
+import type { BackendConfig } from "@app/shared/app-runtime/app-doc"
+
 export type FileMap = Record<string, string>
 
 export type JsonPatchOp = { op: "add" | "replace"; path: string; value: unknown } | { op: "remove"; path: string }
@@ -8,9 +11,13 @@ export type JsonPatchOp = { op: "add" | "replace"; path: string; value: unknown 
 /** The project as the change gateway sees it. `manifest` is absent only until a project's first migration (lib/manifest/migrate.ts ensureManifest), built lazily from its AppPlan + AppDoc the first time something touches it. */
 export interface Workspace {
   manifest?: unknown
+  /** The app's backend: a collection a manifest patch adds gets the hook its connected client writes. */
+  backend?: BackendConfig
   files: FileMap
   /** The connected backend client's module, absent while data stays on the device; the compiled root layout wraps the app in its queryClient. */
   queryClientModule?: string
+  /** What the app's backend does beyond data (push, APIs that need a key); absent while it has no backend of its own. */
+  features?: BackendFeatures
   /** Extra npm packages the project may import, by exact version (AppDoc.packages). */
   packages?: Record<string, string>
   /** The pre-bundled code of the added packages the files import, by module key. Filled in by the render gates for the run, never stored. */

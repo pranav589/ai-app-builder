@@ -14,26 +14,28 @@ const plan = (name: string) => ({ appName: name, screens: [] }) as unknown as Ap
 const foundation = () => ({ themes: Promise.resolve(), data: Promise.resolve(), shell: Promise.resolve() }) as unknown as Foundation
 
 describe("prebuild", () => {
-  it("keys on the plan, the design doc and the packages", () => {
-    const k = foundationKey(plan("A"), null, {})
-    expect(foundationKey(plan("A"), null, undefined)).toBe(k)
-    expect(foundationKey(plan("B"), null, {})).not.toBe(k)
-    expect(foundationKey(plan("A"), "# design", {})).not.toBe(k)
-    expect(foundationKey(plan("A"), null, { "expo-camera": "~16.0.0" })).not.toBe(k)
+  it("keys on the plan, the design doc, the packages and the timezone", () => {
+    const k = foundationKey(plan("A"), null, {}, undefined)
+    expect(foundationKey(plan("A"), null, undefined, undefined)).toBe(k)
+    expect(foundationKey(plan("B"), null, {}, undefined)).not.toBe(k)
+    expect(foundationKey(plan("A"), "# design", {}, undefined)).not.toBe(k)
+    expect(foundationKey(plan("A"), null, { "expo-camera": "~16.0.0" }, undefined)).not.toBe(k)
+    // Seeds written for another timezone put every sample time hours off.
+    expect(foundationKey(plan("A"), null, {}, "Asia/Kolkata")).not.toBe(k)
   })
 
   it("hands a prebuild over once, and only for the same inputs", () => {
-    const key = foundationKey(plan("A"), null, {})
+    const key = foundationKey(plan("A"), null, {}, undefined)
     keepPrebuild("p1", { key, usageRunId: "prebuild-p1", foundation: foundation() })
     expect(hasPrebuild("p1", key)).toBe(true)
-    expect(takePrebuild("p1", foundationKey(plan("B"), null, {}))).toBeUndefined()
+    expect(takePrebuild("p1", foundationKey(plan("B"), null, {}, undefined))).toBeUndefined()
     expect(takePrebuild("p1", key)?.usageRunId).toBe("prebuild-p1")
     expect(takePrebuild("p1", key)).toBeUndefined()
   })
 
   it("keeps only the latest plan's prebuild per project", () => {
-    const a = foundationKey(plan("A"), null, {})
-    const b = foundationKey(plan("B"), null, {})
+    const a = foundationKey(plan("A"), null, {}, undefined)
+    const b = foundationKey(plan("B"), null, {}, undefined)
     keepPrebuild("p2", { key: a, usageRunId: "u-a", foundation: foundation() })
     keepPrebuild("p2", { key: b, usageRunId: "u-b", foundation: foundation() })
     expect(takePrebuild("p2", a)).toBeUndefined()

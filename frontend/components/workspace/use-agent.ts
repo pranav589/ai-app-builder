@@ -317,13 +317,15 @@ export function useAgent({
   )
 
   // Start working as soon as the workspace opens on a fresh project, or re-attach to a run that was going when the page
-  // was reloaded (or learn it was cut off, with a Retry button).
+  // was reloaded (or learn it was cut off, with a Retry button). An edit to a built app leaves the phase "ready", so an
+  // unanswered last message is what says one may be going.
   const started = React.useRef(false)
+  const unanswered = initialMessages.at(-1)?.sender === "user"
   React.useEffect(() => {
     if (started.current) return
     started.current = true
-    if (RUNNING.includes(initialPhase)) void send({ action: initialPhase === "draft" ? "start" : "rejoin" })
-  }, [initialPhase, send])
+    if (RUNNING.includes(initialPhase) || unanswered) void send({ action: initialPhase === "draft" ? "start" : "rejoin" })
+  }, [initialPhase, unanswered, send])
 
   const sendMessage = React.useCallback(
     (text: string, screenId?: string, element?: ElementRef) => {

@@ -46,9 +46,16 @@ export function localAuthHook(): string {
 
 ${USER_TYPE}
 
-// No backend is connected, so there is nothing to check a password against: signing in or up makes this the app's
-// one local user, who owns what it creates.
+// No backend is connected, so there is no account to check a password against: signing in or up makes this the
+// app's one local user, who owns what it creates.
 const localUser = (email: string, name?: string): AuthUser => ({ id: ${JSON.stringify(LOCAL_OWNER)}, name: name?.trim() || email.split("@")[0], email })
+
+// The connected backend refuses these, so refusing them here too makes a sign-in screen without a password field
+// fail in the preview and its checks, not only once a backend is connected.
+const checkPassword = (password: string, isNew: boolean) => {
+  if (!password) throw new Error("Enter your password.")
+  if (isNew && password.length < 8) throw new Error("Use at least 8 characters for the password.")
+}
 
 export function useAuth() {
   const user = useAuthStore((s) => s.user)
@@ -61,8 +68,14 @@ export function useAuth() {
     user,
     isLoading: false,
     error: null as Error | null,
-    signIn: (email: string, _password: string) => sign(localUser(email)),
-    signUp: (values: ${SIGN_UP}) => sign(localUser(values.email, values.name)),
+    signIn: async (email: string, password: string) => {
+      checkPassword(password, false)
+      return sign(localUser(email))
+    },
+    signUp: async (values: ${SIGN_UP}) => {
+      checkPassword(values.password, true)
+      return sign(localUser(values.email, values.name))
+    },
     signOut: async () => setUser(null),
     // Nothing is stored anywhere but this device, so deleting the account is signing out of it.
     deleteAccount: async () => setUser(null),
@@ -71,4 +84,4 @@ export function useAuth() {
 `
 }
 
-export const AUTH_DESCRIPTION = `- import { useAuth } from "@/hooks/useAuth": useAuth() -> { user: AuthUser | null ({ id, name, email }), isLoading, error, signIn(email, password), signUp({ name?, email, password }), signOut(), deleteAccount() }. Each action returns a promise that rejects with the reason (a wrong password, an email already in use): await it in a try/catch and show the message. The sign-in and sign-up screens call these, a screen for signed-in people checks user, and a record is the signed-in user's own when record.ownerId === user?.id. An app with accounts must let people delete theirs (the app stores require it): put a "Delete account" action on the profile or settings screen that asks for confirmation (Alert.alert with a destructive button), then awaits deleteAccount() and returns to the sign-in screen; it also removes everything the account owns.`
+export const AUTH_DESCRIPTION = `- import { useAuth } from "@/hooks/useAuth": useAuth() -> { user: AuthUser | null ({ id, name, email }), isLoading, error, signIn(email, password), signUp({ name?, email, password }), signOut(), deleteAccount() }. Each action returns a promise that rejects with the reason (a wrong password, an email already in use): await it in a try/catch and show the message. An account always has an email and a password (at least 8 characters), so the way in asks for both, with a password field (secureTextEntry), and offers both signing in and creating an account (signUp with the name too); never sign in with only a name or an email. The sign-in and sign-up screens call these, a screen for signed-in people checks user, and a record is the signed-in user's own when record.ownerId === user?.id. A screen about the person's own things ("My shelf", "My listings", "My requests") filters to them with that check, since a collection many people write to lists everyone's records. Other people's names and emails can't be looked up, so to show who made a record, the create() that makes it also stores user.name in the collection's name field (e.g. ownerName), and screens show that field; never a placeholder such as "Neighbour" or "Someone". An app with accounts must let people delete theirs (the app stores require it): put a "Delete account" action on the profile or settings screen that asks for confirmation (Alert.alert with a destructive button), then awaits deleteAccount() and returns to the sign-in screen; it also removes everything the account owns.`

@@ -26,6 +26,16 @@ describe("runChange", () => {
     expect(result.attempts[0].ok).toBe(true)
   })
 
+  it("sends a change back when it leaves out a required file, keeping what it did write", async () => {
+    const part = `<intent>Add a row</intent>\n<file path="components/Row.tsx">\nimport { Text } from "react-native"\nexport function Row() {\n  return <Text>Row</Text>\n}\n</file>`
+    const screen = `<intent>Add the screen</intent>\n<file path="app/search.tsx">\nimport { Row } from "@/components/Row"\nexport default function Search() {\n  return <Row />\n}\n</file>`
+    const result = await runChange(base, "add search", adapter([part, screen]), { requiredFiles: ["app/search.tsx"] })
+    expect(result.attempts.map((a) => a.failedAt)).toEqual(["parse", undefined])
+    expect(result.attempts[0].diagnostics).toContain("doesn't write app/search.tsx")
+    expect(result.state).toBe("committed")
+    if (result.state === "committed") expect(Object.keys(result.ws.files)).toEqual(expect.arrayContaining(["app/search.tsx", "components/Row.tsx"]))
+  }, 30_000)
+
   it("repairs and commits after two failed attempts", async () => {
     const result = await runChange(base, "make it nicer", adapter([badReply, badReply, okReply]))
     expect(result.state).toBe("committed")
@@ -42,6 +52,24 @@ describe("runChange", () => {
     expect(result.attempts).toHaveLength(4)
     expect(result.attempts.every((a) => !a.ok)).toBe(true)
   })
+
+  it("turns to the stronger model once two attempts have failed, or from the start when told to", async () => {
+    const asked = async (strong?: boolean) => {
+      const seen: (boolean | undefined)[] = []
+      const reply = adapter([badReply])
+      await runChange(base, "make it nicer", (turns, signal, opts) => (seen.push(opts?.strong), reply(turns, signal, opts)), { maxRepairs: 3, strong })
+      return seen.map(Boolean)
+    }
+    expect(await asked()).toEqual([false, false, true, true])
+    expect(await asked(true)).toEqual([true, true, true, true])
+  }, 30_000)
+
+  it("reports a broken rule and a type error in the same round", async () => {
+    const both = `<intent>Fix the header</intent>\n<file path="app/home.tsx">\nimport { pad } from "left-pad"\nimport { Text } from "react-native"\nexport default function Home() {\n  const n: number = "x"\n  return <Text>{n}</Text>\n}\n</file>`
+    const { attempts } = await runChange(base, "make it nicer", adapter([both]), { maxRepairs: 0 })
+    expect(attempts[0].diagnostics).toContain("left-pad")
+    expect(attempts[0].diagnostics).toContain("not assignable to type 'number'")
+  }, 30_000)
 
   it("asks the user when the model replies with only a question", async () => {
     const question = `<question>Maps aren't supported yet. Want a list of places instead?</question>`

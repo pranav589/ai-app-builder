@@ -7,6 +7,7 @@
 import { z } from "zod"
 import type { AppManifest } from "@app/shared/manifest/schema"
 import type { AppTheme, ThemeChange } from "@app/shared/app-runtime/theme"
+import type { ChangeSet } from "@app/shared/verify/types"
 
 export const ROUTES = ["question", "edit", "theme", "design_system", "add_screen", "structure", "integration", "unsupported"] as const
 export type Route = (typeof ROUTES)[number]
@@ -22,7 +23,7 @@ Routes:
 - design_system: a change to how the whole app is drawn that colors and the global corner style don't cover: the shape or size of one kind of control everywhere (pill-shaped or square buttons, taller fields, a squarer card, rounder chips), or the type scale (bigger, smaller, lighter or bolder titles and body text everywhere), or the short success and error message shown after saving or deleting (the toast: its position, shape or icon), or a general "make the whole app feel more premium/refined/bolder" when it means those. Every screen follows at once. A request about one screen or one element is "edit", never this.
 - add_screen: the user wants a new screen, tab or page added.
 - structure: a change to navigation, the data model, or several screens at once that is not a simple edit (renaming or reordering tabs, a field used across many screens, a broad redesign, push notifications about what other people do: "notify me when someone likes my photo").
-- integration: the request needs a capability this app builder can't do yet (payments, a live network integration other than calling a public HTTP API the user named; maps, camera, video, npm packages, reminders at a set time and push notifications about what other people do are supported, so never this route). Explain in "answer" what's missing, and suggest the closest smaller version if there is one.
+- integration: the request needs a capability this app builder can't do yet (a live network integration other than calling an HTTP API (public, or one that needs a key the creator sets later); maps, camera, video, npm packages, reminders at a set time, push notifications about what other people do, payments and jobs on a clock are supported, so never this route; AI features in the app are too, once a backend is connected: see the Backend line). Explain in "answer" what's missing, and suggest the closest smaller version if there is one.
 - unsupported: the request is unrelated to building this app, or too vague to act on ("make it better", "make it nicer", "surprise me"). Ask in "answer" for specifics; offer 2 or 3 concrete directions when you can think of good ones.
 
 The conversation so far may be given. Read the latest message in light of it: "more", "again", "it", "that one", "the other screens", or "it's still the same, nothing changed" refer to the previous request, so route them like that request (usually "edit", with the same targets, including component files such as components/home/MiniPlayer.tsx when the earlier edit changed them). A follow-up like that is never "too vague".
@@ -32,8 +33,8 @@ When you are not confident between "edit" and "structure", or not confident at a
 // Without this, "real accounts" or "save it to the database" reads as a live network integration the builder can't do.
 const BACKEND_LINE = {
   local:
-    "Backend: none connected yet. Data lives on the device and sign-in is local until the user connects one (the Connect Backend button); building sign-in, accounts or saved data is an ordinary edit, not an integration.",
-  connected: "Backend: connected (database, sign-in and file storage are live). Real accounts and synced data are built in, so asking for them is an ordinary edit, not an integration.",
+    "Backend: none connected yet. Data lives on the device and sign-in is local until the user connects one (the Connect Backend button); building sign-in, accounts or saved data is an ordinary edit, not an integration. AI features in the app (a smart tip, a summary, a chat assistant, reading a photo) run on the backend, so they can't be added yet: route them to integration and say in answer that AI can be added once the app is connected with the Connect Backend button, never that the person needs a key of their own.",
+  connected: "Backend: connected (database, sign-in and file storage are live). Real accounts and synced data are built in, so asking for them is an ordinary edit, not an integration, and so are AI features in the app (a smart tip, a summary, a chat assistant, reading a photo).",
 }
 
 export function routerPrompt(manifest: AppManifest, message: string, theme?: AppTheme | null, backend: "local" | "connected" = "local", history = ""): string {
@@ -73,12 +74,25 @@ export function parseRouterReply(raw: string): RouterReply | null {
 }
 
 /** An edit that stopped to ask the person something, saved on that question's message so their answer can resume it. */
-export type PendingEdit = { instruction: string; targets: string[] }
+export type PendingEdit = {
+  instruction: string
+  targets: string[]
+  /** A checked change waiting for the person's yes. It is kept whole, so a yes saves exactly what they were asked about. */
+  approve?: ChangeSet
+}
 
 export function pendingEditOf(meta: unknown): PendingEdit | null {
   const p = (meta as { pendingEdit?: unknown } | null)?.pendingEdit as Partial<PendingEdit> | undefined
   if (!p || typeof p.instruction !== "string" || !Array.isArray(p.targets) || !p.targets.every((t) => typeof t === "string")) return null
-  return { instruction: p.instruction, targets: p.targets }
+  return { instruction: p.instruction, targets: p.targets, ...(p.approve && Array.isArray(p.approve.files) && Array.isArray(p.approve.manifestPatch) ? { approve: p.approve } : {}) }
+}
+
+/** A plain yes or no to a change waiting for approval. Anything with a condition ("yes, but only members") is neither, and goes back to the edit. */
+export function plainAnswer(text: string): "yes" | "no" | null {
+  const t = text.trim().toLowerCase()
+  if (t.length > 80 || /\b(but|only|except|instead|unless|if)\b|\?/.test(t)) return null
+  if (/^(yes|yeah|yep|yup|y|ok|okay|sure|go ahead|do it|please do|haan|ha|theek hai)\b/.test(t)) return /\b(no|not|don'?t)\b/.test(t) ? null : "yes"
+  return /^(no|nope|nah|don'?t|do not|cancel|leave it|nahi)\b/.test(t) && t.split(/\s+/).length <= 5 ? "no" : null
 }
 
 // The answer alone ("(b)", "yes, do that") means nothing to an edit that never saw the question.

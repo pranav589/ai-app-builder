@@ -56,6 +56,12 @@ describe("historyToInput", () => {
     expect(system.content).toContain("See today's habits")
   })
 
+  it("tells the planner whether a backend is connected, which AI features need", () => {
+    const line = (p: Project) => (historyToInput(p, [], builtScreens, [], null)[0] as { content: string }).content
+    expect(line(project)).toContain("Backend: none connected yet.")
+    expect(line({ ...project, previewScreens: { v: 2, screens: [], backend: { provider: "supabase", projectRef: "r" } } } as unknown as Project)).toContain("Backend: connected.")
+  })
+
   it("omits the plan block entirely when no plan is passed", () => {
     const items = historyToInput(project, [], builtScreens, [], null)
     const system = items[0] as { content: string }
@@ -77,16 +83,16 @@ describe("historyToInput", () => {
     expect(system.content).not.toMatch(/<plan>|<edit\b/)
   })
 
-  it("reconstructs a past plan message as plain text, not a <plan> tag the model could imitate", () => {
-    // A real bug, found live: re-showing the model its own past turn wrapped
-    // in <plan> tags biased it right back toward writing a tag instead of
-    // calling propose_plan, even though the system instructions only
-    // described the tool call.
+  it("replays a past plan message as a note about the tool call, never the plan the model could imitate", () => {
+    // Real bugs, found live: past turns showing the plan inline (a <plan> tag, then "Proposed plan: {json}") led the
+    // model to write the next plan as prose instead of calling propose_plan.
     const history = [{ id: "m1", sender: "assistant", text: "Here's the plan.", type: "plan", plan, pipelineData: null }] as DbMessage[]
     const items = historyToInput(project, history, builtScreens, [], null)
     const assistantTurn = items[1] as { content: { text: string }[] }
     const text = assistantTurn.content.map((c) => c.text).join("")
-    expect(text).toContain(JSON.stringify(plan))
-    expect(text).not.toMatch(/<plan>/)
+    expect(text).toContain("propose_plan")
+    expect(text).toContain("Home")
+    expect(text).not.toContain(JSON.stringify(plan))
+    expect(text).not.toMatch(/<plan>|Proposed plan:/)
   })
 })

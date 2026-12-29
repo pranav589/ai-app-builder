@@ -16,6 +16,7 @@ import {
   Link2,
   Lock,
   Pencil,
+  Plug,
   Rocket,
   Settings,
   Share2,
@@ -25,11 +26,13 @@ import { cn } from "cn"
 
 import { Logo } from "@/components/logo"
 import type { BackendInfo } from "@app/shared/agent/types"
+import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import type { BackendProviderId, BackendProviderStatus } from "@app/shared/app-backend/providers"
 import { apiClient, getApiErrorMessage } from "@/lib/api-client"
 import { slug } from "@app/shared/app-project/scaffold"
 import { useVersionDiff, useVersions } from "./changes-view"
 import { BackendControl, type DisconnectResult } from "./backend-connect"
+import { ProjectIntegrations, type IntegrationsFocus } from "./project-integrations"
 import { DesignDialog } from "./design-dialog"
 import { ExpoConnectDialog } from "./expo-connect-dialog"
 import { GithubPushDialog } from "./github-push-dialog"
@@ -38,6 +41,7 @@ import { VersionsMenu } from "./versions-menu"
 import { statusLabel } from "@app/shared/project-status"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { AccountMenu } from "@/components/auth/account-menu"
+import { CreditsPill } from "@/components/credits/credits-pill"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -314,6 +318,9 @@ export function WorkspaceHeader({
   onTabChange,
   showTabs,
   built,
+  dataModel,
+  integrations,
+  onIntegrationsChange,
 }: {
   projectId: string
   name: string
@@ -334,6 +341,10 @@ export function WorkspaceHeader({
   showTabs: boolean
   /** At least one screen has been built: before that an export can't run and a build would fail. */
   built: boolean
+  dataModel: DataModel | null
+  /** The Integrations panel, opened here or by the workspace's push prompts. */
+  integrations: IntegrationsFocus | null
+  onIntegrationsChange: (focus: IntegrationsFocus | null) => void
 }) {
   const notBuiltTitle = built ? undefined : "Build the app first: approve the plan to start."
   const [designOpen, setDesignOpen] = React.useState(false)
@@ -344,6 +355,7 @@ export function WorkspaceHeader({
   const [githubOpen, setGithubOpen] = React.useState(false)
   const [expoOpen, setExpoOpen] = React.useState(false)
   const [publishOpen, setPublishOpen] = React.useState(false)
+  const [backendRequest, setBackendRequest] = React.useState(0)
   const router = useRouter()
   const [zipError, setZipError] = React.useState<string | null>(null)
 
@@ -435,7 +447,13 @@ export function WorkspaceHeader({
           onSetupBackend={onSetupBackend}
           onDisconnected={onBackendDisconnected}
           onRefresh={onRefreshBackend}
+          openRequest={backendRequest}
         />
+
+        <Button variant="outline" className="h-8 px-2.5 max-sm:w-8 max-sm:px-0" aria-label="Integrations" onClick={() => onIntegrationsChange("all")}>
+          <Plug />
+          <span className="hidden lg:inline">Integrations</span>
+        </Button>
 
         <VersionsMenu projectId={projectId} />
 
@@ -491,6 +509,7 @@ export function WorkspaceHeader({
         </Button>
 
         <span className="mx-0.5 hidden h-5 w-px bg-border sm:block" />
+        <CreditsPill className="hidden sm:inline-flex" />
         <AccountMenu compact />
       </div>
 
@@ -524,6 +543,20 @@ export function WorkspaceHeader({
         projectName={name}
         onOpenGithubDialog={() => setGithubOpen(true)}
         onOpenExpoDialog={() => setExpoOpen(true)}
+        onOpenPushSetup={() => {
+          setPublishOpen(false)
+          onIntegrationsChange("push")
+        }}
+      />
+      <ProjectIntegrations
+        projectId={projectId}
+        focus={integrations}
+        onFocusChange={onIntegrationsChange}
+        backend={backend}
+        dataModel={dataModel}
+        onOpenBackend={() => setBackendRequest((n) => n + 1)}
+        onOpenGithub={() => setGithubOpen(true)}
+        onOpenExpo={() => setExpoOpen(true)}
       />
     </header>
   )

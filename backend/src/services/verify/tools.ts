@@ -106,6 +106,9 @@ export const reportChangeTool = tool({
 /** The coder's full tool set. */
 export const CODER_TOOLS = [writeFileTool, editFileTool, deleteFileTool, patchManifestTool, reportChangeTool, askQuestionTool]
 
+/** A new screen's: the plan is approved, so there is nobody to ask and no structure to change. A question used to lose the screen. */
+export const SCREEN_TOOLS = [writeFileTool, editFileTool, reportChangeTool]
+
 /** The written files from a log's write_file calls, in call order (a later call for the same path wins). Used by the shell, which only ever writes whole files. */
 export function toolCallsToFileMap(log: ToolCallLog): Record<string, string> {
   const files: Record<string, string> = {}

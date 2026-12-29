@@ -1,9 +1,10 @@
 "use client"
 
 import * as React from "react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { AlertCircle, CheckCircle2, ExternalLink, KeyRound, LogOut } from "lucide-react"
 
+import { useExpoStatus } from "@/hooks/use-project-links"
 import { apiClient, getApiErrorMessage } from "@/lib/api-client"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -32,16 +33,7 @@ export function ExpoConnectDialog({
   const [token, setToken] = React.useState("")
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null)
 
-  const statusQuery = useQuery({
-    queryKey: ["expo-status"],
-    queryFn: async () => {
-      const res = await apiClient.get<{ connected: boolean; username?: string | null }>(
-        "/api/expo/status"
-      )
-      return res.data
-    },
-    enabled: open,
-  })
+  const statusQuery = useExpoStatus(open)
 
   React.useEffect(() => {
     if (open) {

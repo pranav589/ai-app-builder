@@ -8,13 +8,14 @@
 // no separate SDK (a platform file like @/theme already lives in the
 // workspace being checked, so it just needs the same @/* alias as everything
 // else -- as do an app's own stores/**), and diagnostics are scoped to the files this change
-// touched (`changed`), same as parse/policy: a project with pre-existing
+// touched (`changed`) and the files importing them, like parse/policy: a project with pre-existing
 // type errors in files an edit didn't touch shouldn't block that edit.
 
 import path from "node:path"
 import ts from "typescript"
 
 import type { Diagnostic, GateName, GateResult, Workspace } from "@app/shared/verify/types"
+import { importersOf } from "@app/shared/app-project/project"
 import { changesEveryScreen } from "@app/shared/verify/ownership"
 import { typeLookup } from "../../packages/location"
 import { BACKEND_ROOT } from "./backend-root"
@@ -188,8 +189,9 @@ function createService() {
     addedKey = packagesKey
     scriptNames = [...names, ...added.stubs]
 
-    // A style or kit-override change can break any screen that uses the kit, so none is left out.
-    const scope = changed && !changed.some(changesEveryScreen) ? new Set(changed.map((p) => key(`${VFS}/${p}`))) : null
+    // A style or kit-override change can break any screen that uses the kit, so none is left out. A changed or deleted
+    // file can break the files that import it (a removed helper, a renamed export), so those are checked too.
+    const scope = changed && !changed.some(changesEveryScreen) ? new Set([...changed, ...importersOf(changed, ws.files)].map((p) => key(`${VFS}/${p}`))) : null
     const diagnostics: Diagnostic[] = []
     for (const name of scriptNames) {
       if (scope && !scope.has(key(name))) continue
