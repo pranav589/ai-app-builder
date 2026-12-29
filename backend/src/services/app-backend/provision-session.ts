@@ -11,6 +11,7 @@ import { PROXIED_PREFIX } from "./postgres-data/data"
 import { backendInfo, getBackend, saveBackend, sealEnv, setDocBackend } from "./app-backend"
 import type { AppEnv } from "./contract"
 import type { BackendProvider } from "./types"
+import { traceSpan } from "../tracing/context"
 
 // Everything about setting a backend up that isn't specific to one provider:
 // the app_backends row, progress in the chat, the app's tables, pointing the
@@ -89,7 +90,7 @@ export async function runProvisionSession(input: {
   run.emit({ type: "status", text: `Connecting to ${label}` })
 
   try {
-    const result = await input.setup({ appName: project.name, previous, say, remember: (id, name, env) => save({ externalProjectId: id, externalProjectName: name, ...(env ? { envEnc: sealEnv(env) } : {}) }) })
+    const result = await traceSpan("step", `set up ${label} project`, () => input.setup({ appName: project.name, previous, say, remember: (id, name, env) => save({ externalProjectId: id, externalProjectName: name, ...(env ? { envEnc: sealEnv(env) } : {}) }) }))
 
     // Tables for the app's data model, seeded once.
     const doc = readAppDoc(project.previewScreens)
@@ -99,7 +100,8 @@ export async function runProvisionSession(input: {
     const tablePrefix = doc.backend.direct ? doc.backend.tablePrefix : proxied ? PROXIED_PREFIX : ""
     const backend = { provider: providerId, projectRef: result.externalProjectId, direct: true as const, ...(tablePrefix ? { tablePrefix } : {}) }
     say("Creating the app's tables, access rules and sample data")
-    if (doc.data) await input.provider.syncSchema(result.env, doc.data, backend)
+    const model = doc.data
+    if (model) await traceSpan("step", "create tables and rules", () => input.provider.syncSchema(result.env, model, backend))
 
     const row = await save({
       status: "ready",
@@ -114,7 +116,8 @@ export async function runProvisionSession(input: {
     // hash recorded for an earlier project says nothing about this one. Not fatal: the next change retries it.
     if (row && input.provider.server) {
       say("Setting up the app's server")
-      await input.provider.server.sync(projectId, { ...row, serverHash: null }, doc).catch((e) => console.error("server functions (connect) failed", projectId, e))
+      const server = input.provider.server
+      await traceSpan("step", "set up server functions", () => server.sync(projectId, { ...row, serverHash: null }, doc)).catch((e) => console.error("server functions (connect) failed", projectId, e))
     }
     // The app now runs on this provider in the preview (and in exports).
     await setDocBackend(projectId, backend)

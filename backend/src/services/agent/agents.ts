@@ -15,6 +15,7 @@ import type { LiveRun } from "./registry"
 import { approveBuildTool, pickDesignTool, proposePlanTool, requestEditTool, setFoundationTool, submitFixTool } from "./tools"
 import { ToolCallStreamAccumulator } from "./tool-call-stream"
 import { logTiming } from "../timing"
+import { traceAgent, traceSpan } from "../tracing/context"
 import { rawUsageOf, recordModelCall, type RawUsage } from "../usage/record"
 
 let agentsByMode: Map<ToolCallingMode, ReturnType<typeof buildAgents>> | null = null
@@ -164,7 +165,7 @@ export async function streamText(
     let usage: RawUsage | undefined
     const started = Date.now()
     try {
-      const result = await runAgent(current, input, { stream: true, maxTurns: 1 })
+      const result = await traceAgent(current.name, () => runAgent(current, input, { stream: true, maxTurns: 1 }))
       for await (const ev of result) {
         if (ev.type !== "raw_model_stream_event") continue
         if (ev.data.type === "output_text_delta") {
@@ -197,7 +198,7 @@ export async function streamText(
         continue
       }
       onRetry?.(attempt)
-      await sleep(1500 * attempt)
+      await traceSpan("step", "wait before retry", () => sleep(1500 * attempt))
     }
   }
 }
@@ -215,7 +216,7 @@ export async function runWithTools(agent: Agent, input: string | AgentInputItem[
     const context: ToolCallLog = []
     const started = Date.now()
     try {
-      const result = await runAgent(current, input, { maxTurns: 1, context })
+      const result = await traceAgent(current.name, () => runAgent(current, input, { maxTurns: 1, context }))
       const text = typeof result.finalOutput === "string" ? result.finalOutput : ""
       recordModelCall(current, rawUsageOf(result), Date.now() - started)
       const usage = result.rawResponses.at(-1)?.usage
@@ -232,7 +233,7 @@ export async function runWithTools(agent: Agent, input: string | AgentInputItem[
         continue
       }
       onRetry?.(attempt)
-      await sleep(1500 * attempt)
+      await traceSpan("step", "wait before retry", () => sleep(1500 * attempt))
     }
   }
 }
@@ -270,7 +271,7 @@ export async function streamTextWithTools(
     // A tool-calling reply makes the SDK throw (below), so the call is recorded here, not at the return.
     const record = () => recordModelCall(current, usage, Date.now() - started)
     try {
-      const result = await runAgent(current, input, { stream: true, maxTurns: 1 })
+      const result = await traceAgent(current.name, () => runAgent(current, input, { stream: true, maxTurns: 1 }))
       for await (const ev of result) {
         if (ev.type !== "raw_model_stream_event") continue
         firstTokenMs ??= Date.now() - t0
@@ -317,7 +318,7 @@ export async function streamTextWithTools(
         continue
       }
       onRetry?.(attempt)
-      await sleep(1500 * attempt)
+      await traceSpan("step", "wait before retry", () => sleep(1500 * attempt))
     }
   }
 }

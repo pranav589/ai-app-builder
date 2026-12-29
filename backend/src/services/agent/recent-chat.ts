@@ -1,6 +1,7 @@
 import { desc, eq } from "drizzle-orm"
 
 import { db, messages } from "@/db"
+import { traceSpan } from "../tracing/context"
 
 export type ChatRow = { sender: string; type: string | null; text: string; pipelineData: unknown }
 
@@ -54,11 +55,13 @@ export function formatRecentChat(rowsNewestFirst: ChatRow[]): RecentChat {
 }
 
 export async function loadRecentChat(projectId: string): Promise<RecentChat> {
-  const rows = await db
-    .select({ sender: messages.sender, type: messages.type, text: messages.text, pipelineData: messages.pipelineData })
-    .from(messages)
-    .where(eq(messages.projectId, projectId))
-    .orderBy(desc(messages.createdAt))
-    .limit(WINDOW + 1)
-  return formatRecentChat(rows)
+  return traceSpan("db", "load recent chat", async () => {
+    const rows = await db
+      .select({ sender: messages.sender, type: messages.type, text: messages.text, pipelineData: messages.pipelineData })
+      .from(messages)
+      .where(eq(messages.projectId, projectId))
+      .orderBy(desc(messages.createdAt))
+      .limit(WINDOW + 1)
+    return formatRecentChat(rows)
+  })
 }

@@ -287,9 +287,11 @@ async function check(ws: Workspace, changed: string[] | undefined, crashFirstScr
     if (r.blank) diagnostics.push({ gate: "render", code: "blank_screen", severity: "error", file: screen, message: `Screen "${screen}" ${label} rendered nothing visible. Show content, a loading state or an EmptyState.` })
   }
 
+  const steps: GateResult["steps"] = []
   for (const screen of screens.sort()) {
     const route = pathnameOf(screen)
     const before = diagnostics.length
+    const startedAt = Date.now()
 
     const onOpen = await mount(route)
     describe(screen, "on open", onOpen)
@@ -313,6 +315,7 @@ async function check(ws: Workspace, changed: string[] | undefined, crashFirstScr
         }
       }
     }
+    steps.push({ name: `mount ${screen}`, startedAt, ms: Date.now() - startedAt, problems: diagnostics.length - before })
   }
 
   // The app's React Query cache lives in the shared window and would answer the next check's queries with this one's data (a key like ["posts"] is common), so a window that made server calls is dropped.
@@ -321,7 +324,7 @@ async function check(ws: Workspace, changed: string[] | undefined, crashFirstScr
     env.win.close()
   }
   const blocking = diagnostics.filter((d) => d.severity === "error")
-  return { gate: "render", ok: blocking.length === 0, ms: performance.now() - t0, diagnostics }
+  return { gate: "render", ok: blocking.length === 0, ms: performance.now() - t0, diagnostics, steps }
 }
 
 // ---------------------------------------------------------------- layout outline

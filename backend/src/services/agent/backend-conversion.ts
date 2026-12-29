@@ -30,6 +30,7 @@ import { updatePhones } from "../device/device.service"
 import { loadProject } from "./history"
 import type { LiveRun } from "./registry"
 import { waiveRun } from "../usage/context"
+import { traceTurn } from "../tracing/context"
 
 const say = (run: LiveRun | null, text: string) => run?.emit({ type: "status", text })
 
@@ -62,7 +63,11 @@ export function pickTargets(files: Record<string, string>, from: AppClient | nul
  * `previous` is the backend the stored code was written for; the doc already
  * names the one to convert to.
  */
-export async function convertBackend(run: LiveRun | null, projectId: string, previous: BackendConfig): Promise<{ converted: boolean; message?: string; doc?: AppDoc }> {
+export function convertBackend(run: LiveRun | null, projectId: string, previous: BackendConfig): Promise<{ converted: boolean; message?: string; doc?: AppDoc }> {
+  return traceTurn(projectId, { name: "backend conversion" }, () => convert(run, projectId, previous))
+}
+
+async function convert(run: LiveRun | null, projectId: string, previous: BackendConfig): Promise<{ converted: boolean; message?: string; doc?: AppDoc }> {
   const project = await loadProject(projectId)
   const doc = readAppDoc(project.previewScreens)
   if (!doc.manifest) return { converted: false, message: "This project isn't built yet." }

@@ -4,6 +4,7 @@ import { OpenAIChatCompletionsModel, setTracingDisabled } from "@openai/agents"
 import { createLimiter, limitFetch } from "../limiter"
 import { messagesFetch } from "./messages-api"
 import { inBackground } from "../usage/context"
+import { stampQueued, traceFetch } from "../tracing/fetch"
 
 // The AI gateway (AI_BASE_URL) is OpenAI-compatible and serves /chat/completions
 // only (no Responses API), but it does pass real tool/function calls through --
@@ -35,7 +36,7 @@ function createClient(maxRetries: number) {
     throw new AgentConfigError("AI_API_KEY, AI_BASE_URL and AI_MODEL must be set")
   }
   // The gateway can sit silent for a long time before the first token, so the timeout is generous.
-  return new OpenAI({ apiKey, baseURL, timeout: 180_000, maxRetries, fetch: limitFetch(modelCalls, messagesFetch(), inBackground) })
+  return new OpenAI({ apiKey, baseURL, timeout: 180_000, maxRetries, fetch: stampQueued(limitFetch(modelCalls, traceFetch(messagesFetch()), inBackground)) })
 }
 
 /**

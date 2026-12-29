@@ -31,6 +31,7 @@ import { emitAttempts, verifyDebugFail, withCurrentPlatform } from "./verify-glu
 import { apiSamplesFor } from "../api-probe/sample"
 import { logTiming } from "../timing"
 import { markEdit, waiveRun, withUsageContext } from "../usage/context"
+import { noteSpan, traceSpan } from "../tracing/context"
 
 /**
  * The edit path: builds a Workspace from the AppDoc, runs the change
@@ -48,12 +49,19 @@ import { markEdit, waiveRun, withUsageContext } from "../usage/context"
  * brings it back as `approved`. `unattended` is a repair nobody asked for, so
  * there is nobody to ask and such a change is dropped.
  */
-export async function runVerifiedEdit(
+export function runVerifiedEdit(
   run: LiveRun,
   projectId: string,
   edit: EditRequest,
   opts: { escalate?: boolean; strong?: boolean; lookReview?: boolean; flowCheck?: boolean; unattended?: boolean; approved?: ChangeSet; chat?: RecentChat; loaded?: { project: Awaited<ReturnType<typeof loadProject>>; plan: Awaited<ReturnType<typeof latestPlan>> } } = {}
 ): Promise<{ needsPlan: boolean }> {
+  return traceSpan("step", "change app", (span) => {
+    span.set({ input: edit })
+    return changeApp(run, projectId, edit, opts)
+  })
+}
+
+async function changeApp(run: LiveRun, projectId: string, edit: EditRequest, opts: NonNullable<Parameters<typeof runVerifiedEdit>[3]>): Promise<{ needsPlan: boolean }> {
   const t0 = Date.now()
   markEdit()
   // The router already read these in this run; nothing writes them in between.
@@ -121,8 +129,8 @@ export async function runVerifiedEdit(
 
   logTiming(projectId, "edit-context", Date.now() - t0, `targets=${label} prompt_chars=${prompt.length}`)
   const tChange = Date.now()
-  const attempt = (w: typeof ws, p: string) =>
-    runChange(w, p, coderAdapter, {
+  const attempt = (w: typeof ws, p: string, why = "write the change") =>
+    traceSpan("step", why, () => runChange(w, p, coderAdapter, {
       strong: opts.strong,
       debugFail: verifyDebugFail(),
       projectKey: projectId,
@@ -130,7 +138,7 @@ export async function runVerifiedEdit(
         run.emit({ type: "run_state", state })
         run.emit({ type: "status", text: state === "repairing" ? `Fixing ${label}` : `Editing ${label}`, since: Date.now() })
       },
-    })
+    }))
   // What they agreed to is saved as it was; only if the app has moved on since is it worked out again.
   const agreed = opts.approved ? await verifyChange(ws, opts.approved, projectId) : null
   let result: RunResult =
@@ -148,7 +156,7 @@ export async function runVerifiedEdit(
   const asked = filesAskedFor(ws, [...shown, ...writersBehind(ws, shown)], unchangedReply)
   if (asked.length) {
     for (const path of asked) targetPaths.add(path)
-    result = await withUsageContext({ repair: true }, () => attempt(ws, buildPrompt(ws, layout)))
+    result = await withUsageContext({ repair: true }, () => attempt(ws, buildPrompt(ws, layout), "again with the files it asked for"))
     emitAttempts(run, result.attempts)
   }
 
@@ -165,7 +173,7 @@ export async function runVerifiedEdit(
     // An edit that isn't about looks ("save it when I tap") legitimately leaves the layout alone, so only a no-op is retried then.
     if ((looksSame && result.changed.length && asksAboutLook(edit.instruction)) || changedNothing(result)) {
       const note = `\n\nYour previous attempt left the screen looking exactly as before${result.changed.length ? "" : " (it changed nothing)"}. Look at the layout again: find the item the request means, and change what actually produces it. If the request was not about how the screen looks, make the change it does ask for.`
-      const retry = await withUsageContext({ repair: true }, () => attempt(result.state === "committed" ? result.ws : ws, buildPrompt(result.state === "committed" ? result.ws : ws, layout) + note))
+      const retry = await withUsageContext({ repair: true }, () => attempt(result.state === "committed" ? result.ws : ws, buildPrompt(result.state === "committed" ? result.ws : ws, layout) + note, "again: nothing looked different"))
       emitAttempts(run, retry.attempts)
       if (retry.state === "committed") {
         result = onTop(ws, result, retry)
@@ -177,10 +185,11 @@ export async function runVerifiedEdit(
   if (opts.lookReview && result.state === "committed" && result.changed.length && !result.declined) {
     run.emit({ type: "status", text: "Checking how it looks", since: Date.now() })
     const styled = result.ws
-    const problem = await reviewLook(edit.instruction, await screenshotScreens(styled, screensToCheck(styled, result.changed)))
+    const shots = await screenshotScreens(styled, screensToCheck(styled, result.changed))
+    const problem = await withUsageContext({ repair: true }, () => reviewLook(edit.instruction, shots))
     if (problem) {
       const note = `\n\nYour previous attempt is in the files above. Looking at the screens after it: ${problem}\nFix that and keep everything the request asked for.`
-      const retry = await withUsageContext({ repair: true }, () => attempt(styled, buildPrompt(styled, layout) + note))
+      const retry = await withUsageContext({ repair: true }, () => attempt(styled, buildPrompt(styled, layout) + note, "fix what the look review found"))
       emitAttempts(run, retry.attempts)
       if (retry.state === "committed" && retry.changed.length) result = onTop(ws, result, retry)
     }
@@ -197,7 +206,7 @@ export async function runVerifiedEdit(
       run.emit({ type: "status", text: "Putting back something the change removed", since: Date.now() })
       const note = `\n\nYour previous attempt is in the files above, and it took away something the request did not ask to lose: ${lost}\nPut back only that, in a way that fits the new version, and keep everything else the attempt did: do not go back to the old screen. This is what the attempt changed ("-" lines are how it was before):\n${removedCode(ws, result.ws)}\nIn report_change, describe the whole change the person asked for, not this correction.`
       const draft = result
-      const retry = await withUsageContext({ repair: true }, () => attempt(draft.ws, buildPrompt(draft.ws, layout) + note))
+      const retry = await withUsageContext({ repair: true }, () => attempt(draft.ws, buildPrompt(draft.ws, layout) + note, "put back what was lost"))
       emitAttempts(run, retry.attempts)
       if (retry.state === "committed" && retry.changed.length) {
         const fixed = onTop(ws, draft, retry)
@@ -280,13 +289,14 @@ export async function runVerifiedEdit(
   // A visible change is its own evidence; the second look is for replies about changes the layout can't confirm.
   const unconfirmed = looksSame || !layoutTells
   const layoutAfter = unconfirmed && layoutPath && result.intent ? await describeScreenLayout(result.ws, layoutPath) : ""
+  noteSpan({ output: { changed: result.changed, version, lost, looksSame, reply: result.intent } })
   const reply = result.intent && unconfirmed ? await withUsageContext({ repair: true }, () => groundReply(edit.instruction, result.intent, changeEvidence(ws, result.ws, result.changed, layout, layoutAfter, { before: describeAccess(data.collections), after: describeAccess(updatedDoc.data?.collections ?? []) }))) : result.intent
   const [msg] = await Promise.all([saveMessage(projectId, { sender: "assistant", kind: "standard", text: (reply || `Updated ${label}.`) + (looksSame && result.changed.length && asksAboutLook(edit.instruction) ? " I can't see any difference on the screen from this, so please check that it looks the way you wanted." : "") + (lost ? `\n\nThis change also took something away: ${lost} Tell me if you want it back.` : ""), version, meta }), setPhase(projectId, "ready")])
   run.emit({ type: "message_done", message: msg })
   run.emit({ type: "phase", phase: "ready" })
   // After the reply, so the person isn't kept waiting on a check that almost always finds nothing.
   if (opts.flowCheck !== false && result.changed.some((p) => p.startsWith("app/") || p.startsWith("components/") || p.startsWith("hooks/")))
-    await reportFlowRegressions(run, projectId, plan?.flows, { ws, routes: routesOf(doc.screens) }, { ws: result.ws, routes: routesOf(updatedDoc.screens) }).catch((e) =>
+    await traceSpan("step", "flows after the edit", () => reportFlowRegressions(run, projectId, plan?.flows, { ws, routes: routesOf(doc.screens) }, { ws: result.ws, routes: routesOf(updatedDoc.screens) })).catch((e) =>
       console.warn(`[edit ${projectId}] flow check failed`, e instanceof Error ? e.message : e)
     )
   return { needsPlan: false }

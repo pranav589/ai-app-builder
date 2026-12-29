@@ -39,7 +39,7 @@ export function usageRow(raw: RawUsage, meta: CallMeta): typeof llmUsage.$inferI
 
 /** The raw usage of a finished non-streaming run (the SDK keeps the gateway's reply as `providerData`). */
 export function rawUsageOf(result: { rawResponses: { providerData?: unknown }[] }): RawUsage | undefined {
-  return (result.rawResponses.at(-1)?.providerData as { usage?: RawUsage } | undefined)?.usage
+  return (result.rawResponses?.at(-1)?.providerData as { usage?: RawUsage } | undefined)?.usage
 }
 
 /** Claude's cache prices, as a share of the normal input price: storing a prompt for 5 minutes, and reading it back. */

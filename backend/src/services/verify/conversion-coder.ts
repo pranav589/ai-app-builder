@@ -6,6 +6,7 @@ import { CONVERSION_INSTRUCTIONS } from "./conversion-prompts"
 import { retryDelayMs } from "./retry"
 import type { ModelAdapter } from "./run"
 import { rawUsageOf, recordModelCall } from "../usage/record"
+import { traceAgent, traceSpan } from "../tracing/context"
 
 // A separate Agent from the verified coder's (coder.ts): the backend
 // conversion needs a much narrower system prompt (CONVERSION_INSTRUCTIONS),
@@ -32,7 +33,7 @@ export const conversionCoderAdapter: ModelAdapter = async (turns) => {
   for (let attempt = 1; ; attempt++) {
     const started = Date.now()
     try {
-      const result = await runAgent(agent(), toAgentInput(turns), { maxTurns: 1 })
+      const result = await traceAgent(agent().name, () => runAgent(agent(), toAgentInput(turns), { maxTurns: 1 }))
       const text = typeof result.finalOutput === "string" ? result.finalOutput : ""
       recordModelCall(agent(), rawUsageOf(result), Date.now() - started)
       const usage = result.rawResponses.at(-1)?.usage
@@ -41,7 +42,7 @@ export const conversionCoderAdapter: ModelAdapter = async (turns) => {
       const delay = retryDelayMs(attempt, e)
       if (delay === null) throw e
       console.warn(`backend conversion coder call failed (attempt ${attempt}), retrying in ${delay / 1000}s`, e instanceof Error ? e.message : e)
-      await sleep(delay)
+      await traceSpan("step", "wait before retry", () => sleep(delay))
     }
   }
 }

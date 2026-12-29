@@ -30,9 +30,12 @@ export async function creditShortfall(userId: string, task: keyof typeof MIN_TO_
   return balance >= needed ? null : { needed, balance }
 }
 
+/** Checks on a finished change: recorded as repairs so they are never billed, but they repaired nothing. */
+const REVIEWER_AGENTS = ["Loss reviewer", "Reply checker", "Look reviewer", "Design reviewer"]
+
 /** How many of a run's model calls were repairs of our own failed drafts, which the user is never charged for. */
 export async function freeRepairCount(runId: string): Promise<number> {
-  const [row] = await db.select({ n: count() }).from(llmUsage).where(and(eq(llmUsage.runId, runId), eq(llmUsage.isRepair, true)))
+  const [row] = await db.select({ n: count() }).from(llmUsage).where(and(eq(llmUsage.runId, runId), eq(llmUsage.isRepair, true), notInArray(llmUsage.agent, REVIEWER_AGENTS)))
   return row?.n ?? 0
 }
 

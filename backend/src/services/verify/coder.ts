@@ -4,6 +4,7 @@ import { getCoderModel, getStrongModel, reasoningEffort, reasoningProviderData, 
 import { SCREEN_CODER_INSTRUCTIONS, VERIFIED_CODER_INSTRUCTIONS } from "./prompts"
 import type { ModelAdapter, Turn } from "./run"
 import { logTiming } from "../timing"
+import { traceAgent, traceSpan } from "../tracing/context"
 import { rawUsageOf, recordModelCall } from "../usage/record"
 import { compactNudge, looksLikeCutoff, retryDelayMs } from "./retry"
 import { CODER_TOOLS, SCREEN_TOOLS, stopAfterToolCalls, type ToolCallLog } from "./tools"
@@ -63,7 +64,7 @@ const adapterFor = (job: CoderJob): ModelAdapter => async (turns, onDelta, opts)
     try {
       const context: ToolCallLog = []
       const input = toAgentInput(compact ? [...turns, { role: "user", content: compactNudge(compact) }] : turns)
-      const result = await runAgent(coder, input, { maxTurns: 1, context })
+      const result = await traceAgent(coder.name, () => runAgent(coder, input, { maxTurns: 1, context }))
       const text = typeof result.finalOutput === "string" ? result.finalOutput : ""
       if (onDelta) {
         for (const call of context) {
@@ -84,7 +85,7 @@ const adapterFor = (job: CoderJob): ModelAdapter => async (turns, onDelta, opts)
       const delay = retryDelayMs(failures, e)
       if (delay === null) throw e
       console.warn(`verified coder call failed (attempt ${failures}), retrying in ${delay / 1000}s`, e instanceof Error ? e.message : e)
-      await sleep(delay)
+      await traceSpan("step", "wait before retry", () => sleep(delay))
     }
   }
 }

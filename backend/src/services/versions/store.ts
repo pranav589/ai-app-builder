@@ -4,6 +4,7 @@ import { and, desc, eq, sql } from "drizzle-orm"
 import { appSnapshots, db, projects } from "@/db"
 import { projectFilesFromDoc, readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
 import { pruneProject } from "@app/shared/app-project/prune"
+import { traceSpan } from "../tracing/context"
 
 const newId = () => `snap-${Date.now()}-${randomBytes(4).toString("hex")}`
 
@@ -24,19 +25,21 @@ export type CommitOpts = {
  * existing doc) first gets that doc committed as version 1.
  */
 export async function commitSnapshot(projectId: string, doc: AppDoc, opts: CommitOpts): Promise<{ version: number; doc: AppDoc }> {
-  // Every path that persists a new version (a build, an edit, a repair, a
-  // restore) funnels through here, so this is the one place that needs to
-  // drop package.json/app.json entries for capabilities nothing in the
-  // project imports -- the code tab and every export read the same stored
-  // doc, so there's nowhere else pruning could drift out of sync from.
-  // The (possibly pruned) doc is handed back so a caller still streaming to
-  // the client can re-emit its files -- the live code tab is built from that
-  // stream, not a fresh read of this commit, so without this it would show
-  // the pre-prune files until the project is reopened.
-  if (doc.files) doc = { ...doc, files: pruneProject(doc.files, projectFilesFromDoc(doc), doc.packages) }
-  const rows = await db.execute<{ version: number }>(commitStatement(projectId, doc, opts))
-  if (!rows[0]) throw new Error("project not found")
-  return { version: rows[0].version, doc }
+  return traceSpan("db", "save version", async () => {
+    // Every path that persists a new version (a build, an edit, a repair, a
+    // restore) funnels through here, so this is the one place that needs to
+    // drop package.json/app.json entries for capabilities nothing in the
+    // project imports -- the code tab and every export read the same stored
+    // doc, so there's nowhere else pruning could drift out of sync from.
+    // The (possibly pruned) doc is handed back so a caller still streaming to
+    // the client can re-emit its files -- the live code tab is built from that
+    // stream, not a fresh read of this commit, so without this it would show
+    // the pre-prune files until the project is reopened.
+    if (doc.files) doc = { ...doc, files: pruneProject(doc.files, projectFilesFromDoc(doc), doc.packages) }
+    const rows = await db.execute<{ version: number }>(commitStatement(projectId, doc, opts))
+    if (!rows[0]) throw new Error("project not found")
+    return { version: rows[0].version, doc }
+  }, { intent: opts.intent })
 }
 
 /**
