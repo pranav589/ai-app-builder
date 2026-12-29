@@ -197,7 +197,7 @@ Every model-backed step is an `@openai/agents` `Agent` configured in `backend/sr
 
 | Agent | Tier, max tokens | Tools (what each does) | Job, and where it runs |
 |---|---|---|---|
-| **Router** | fast, 800 | `classify` (picks one route: `question`, `edit`, `theme`, `add_screen`, `structure`, `integration`, `unsupported`) | First step of a `plan` run, only when the app already has built screens. A selected screen/element or an answer to a pending edit question skips it. `edit` runs one verified edit, `theme` applies tokens with no screen rebuilt, `question`/`integration`/`unsupported` answer in chat, `add_screen`/`structure`/unsure fall through to the planner. `router.ts` |
+| **Router** | fast, 800 | `classify` (picks one route: `question`, `edit`, `theme`, `add_screen`, `structure`, `integration`, `unsupported`) | First step of a `plan` run, only when the app already has built screens. A selected screen/element or an answer to a pending edit question skips it. `edit` runs one verified edit (a change to who may see or change records is one too: the planner has nothing to add to it and costs more), `theme` applies tokens with no screen rebuilt, `question`/`integration`/`unsupported` answer in chat, `add_screen`/`structure`/unsure fall through to the planner. `router.ts` |
 | **Planner** | main, 6000 | `propose_plan` (the `AppPlan`: screens, nav, data, design direction, user flows), `request_edit` (`targets` + `instruction`, for a small change), `approve_build` | Talks with the user, streaming prose and tool calls together (via `ToolCallStreamAccumulator`). May ask once whether the person has a public API. `planning.ts` |
 | **Plan fixer** | fast, 6000 | `submit_fix` (the corrected plan) | Only when the Planner's plan fails validation. Hands a corrected `AppPlan` back to the planning flow. It gets the planner's flow rules (`FLOW_RULES`), so it keeps the plan's user flows, or writes them when they were cut off. `planning.ts` |
 | **Design picker** | fast, 300 | `pick_design` (one of ten presets) | Once, at project creation (`projects/create-project.ts`), not inside a run. Skipped when the creator uploaded a `design.md`. A failed call falls back to the default design. |
@@ -865,7 +865,8 @@ An API is tested before anything is planned or built (`services/api-probe`, `ser
 - **Gate.** `execute.ts` runs `checkRequestedApis` ahead of the planner. It looks at the API URLs in the person's latest
   message (every URL when the message says "API" or "endpoint", otherwise only ones that look like an endpoint, so
   "an app like https://airbnb.com" isn't probed) and GETs them from the backend. A URL is working when it is HTTPS and
-  answers 2xx with a non-empty, non-HTML body. If any isn't, nothing is planned: the chat gets the reason per URL and a
+  answers 2xx with a non-empty, non-HTML body. A 401 or 403 isn't a failure: the call carries no key, so the model is
+  told the API needs one and builds it as such. If any isn't working, nothing is planned: the chat gets the reason per URL and a
   choice between a working HTTPS URL and "use sample data". If all work, their trimmed real responses go to the planner
   as a system note, so the screens are planned around the fields the API returns.
 - **Asking.** When an app's core is live online data (weather, currency, Pokémon, news...) and the person gave no URL,
@@ -881,7 +882,7 @@ An API is tested before anything is planned or built (`services/api-probe`, `ser
 - **Safety.** The backend makes these requests on a user's behalf, so `safeGet` only connects to public addresses
   (resolved once and pinned, re-checked on every redirect, no URL logins, 8 s deadline, 64 KB cap).
 
-APIs that need a key aren't supported yet. The hooks are ordinary app files the AI edits when a feature needs an
+The hooks are ordinary app files the AI edits when a feature needs an
 action (pin, follow); the coder prompt tells it so, and tells it how to add the field the action sets with
 `patch_manifest` on `/collections/...` (`verify/prompts.ts`). Anything remembered about a collection's records
 (pinned, done, a custom order) is a field on that collection, not a store of record ids, so it syncs once connected.

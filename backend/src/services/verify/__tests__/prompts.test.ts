@@ -98,6 +98,20 @@ describe("the data hooks in the coder's prompts", () => {
     expect(tailB).toContain('Screen to write: "Post"')
   })
 
+  it("tells only the screen the app opens on that it has no back button", () => {
+    const stack = (title: string) => ({ title, presentation: "stack" as const })
+    const screens = { books: { title: "Books", presentation: "tab" as const }, "sign-in": stack("Sign in") }
+    const told = (m: Pick<AppManifest, "screens" | "navigation">, id: string) => {
+      const spec = { id, name: id, purpose: "p", keyElements: [], navigatesTo: [], presentation: "stack" as const }
+      return newScreen(spec, id, `app/${id}.tsx`, { manifest: { ...manifest, ...m }, data, hooks: HOOKS, components: {}, motion: "subtle" }).includes("The app opens on this screen")
+    }
+    const signInFirst = { screens, navigation: { tabs: ["books"], initial: "books" } }
+    expect([told(signInFirst, "sign-in"), told(signInFirst, "books")]).toEqual([true, false])
+    // Behind a welcome screen, sign-in is pushed and does go back.
+    const welcomeFirst = { screens: { ...screens, welcome: stack("Welcome") }, navigation: { tabs: ["books"], initial: "welcome" } }
+    expect([told(welcomeFirst, "welcome"), told(welcomeFirst, "sign-in")]).toEqual([true, false])
+  })
+
   it("keeps every screen the same width and gives pushed screens a way back", () => {
     expect(VERIFIED_CODER_INSTRUCTIONS).toContain("same content width")
     expect(VERIFIED_CODER_INSTRUCTIONS).toContain("padded={false}")

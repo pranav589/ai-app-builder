@@ -68,16 +68,31 @@ export async function completeConnect(userId: string, code: string, state: strin
   await saveConnection(userId, "supabase", { accessToken: data.access_token, refreshToken: data.refresh_token, expiresAt: expiry(data.expires_in) })
 }
 
+// Supabase replaces the refresh token on every use, so two refreshes at once would make the second look like a revoked link.
+const refreshing = new Map<string, Promise<string | null>>()
+
 /** A usable access token for the user, refreshed when about to expire; null when they haven't connected or the link was revoked. */
-export async function getAccessToken(userId: string): Promise<string | null> {
+export function getAccessToken(userId: string): Promise<string | null> {
+  const running = refreshing.get(userId)
+  if (running) return running
+  const token = readToken(userId).finally(() => refreshing.delete(userId))
+  refreshing.set(userId, token)
+  return token
+}
+
+async function readToken(userId: string): Promise<string | null> {
   const c = await getConnection(userId, "supabase")
   if (!c) return null
   if (!c.expiresAt || c.expiresAt.getTime() - Date.now() > 60_000) return c.accessToken
-  if (!c.refreshToken) return null
+  if (!c.refreshToken) {
+    await revoke(userId, "supabase")
+    return null
+  }
   const data = await requestToken({ grant_type: "refresh_token", refresh_token: c.refreshToken })
   if (!data.ok || !data.access_token) {
-    // A rejected refresh token means the person revoked the app; anything else (a 5xx) may pass.
-    if (data.status === 400 || data.status === 401) await revoke(userId, "supabase")
+    // A rejected refresh token means the person revoked the app, or connected through another OAuth app of ours. Anything
+    // else may pass: a 5xx, or our own client id or secret being wrong, which must not disconnect everyone.
+    if (data.status === 401 || failureCode(data) === "invalid_grant") await revoke(userId, "supabase")
     return null
   }
   await saveConnection(userId, "supabase", {
@@ -89,6 +104,19 @@ export async function getAccessToken(userId: string): Promise<string | null> {
   return data.access_token
 }
 
-export const hasConnection = (userId: string) => has(userId, "supabase")
+/** How long a page waits to learn whether an expired link still works. */
+const CHECK_MS = 4_000
+
+/**
+ * Whether the account link works. An expired one is refreshed to find out, since a link that died on Supabase's side
+ * still reads as active here; when Supabase can't say in time, what we have stored stands.
+ */
+export async function hasConnection(userId: string): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), CHECK_MS)))
+  const token = await Promise.race([getAccessToken(userId).catch(() => null), late])
+  clearTimeout(timer)
+  return Boolean(token) || has(userId, "supabase")
+}
 export const markRevoked = (userId: string) => revoke(userId, "supabase")
 export const forgetConnection = (userId: string) => forget(userId, "supabase")

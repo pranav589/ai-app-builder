@@ -125,8 +125,9 @@ import { check, supabase } from "./supabase"
 export async function callFunction(name: string, body: unknown): Promise<{ data?: unknown; error?: { code?: string; message: string } }> {
   const { data, error } = await supabase.functions.invoke(name, { body })
   if (!error) return { data }
-  const response = (error as { context?: unknown }).context
-  if (response instanceof Response) {
+  // Not "instanceof Response": on a phone Expo's fetch answers with a class of its own.
+  const response = (error as { context?: Partial<Response> }).context
+  if (typeof response?.json === "function") {
     const answer = (await response.json().catch(() => null)) as { error?: string; message?: string } | null
     if (answer?.message) return { error: { code: answer.error, message: answer.message } }
   }

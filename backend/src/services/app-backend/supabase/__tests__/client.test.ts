@@ -1,6 +1,6 @@
 import { transformSync } from "esbuild"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { CLIENT_SOURCE } from "../client/files"
+import { CALLS_SOURCE, CLIENT_SOURCE } from "../client/files"
 
 // The generated client module itself, run with stand-ins for the packages it imports.
 
@@ -87,5 +87,26 @@ describe("the end of a session", () => {
     expect(queryClient.setQueryData).toHaveBeenCalledWith(["auth"], null)
     const { predicate } = queryClient.resetQueries.mock.calls[0][0]
     expect([["notes"], ["auth"]].map((queryKey) => predicate({ queryKey }))).toEqual([true, false])
+  })
+})
+
+describe("callFunction", () => {
+  type Answer = { data?: unknown; error?: { code?: string; message: string } }
+  const call = (context: unknown) => {
+    const module = { exports: {} as { callFunction: (name: string, body: unknown) => Promise<Answer> } }
+    const supabase = { functions: { invoke: async () => ({ data: null, error: { context } }) } }
+    new Function("require", "module", "exports", transformSync(CALLS_SOURCE, { loader: "ts", format: "cjs" }).code)(() => ({ supabase }), module, module.exports)
+    return module.exports.callFunction("app-api", {})
+  }
+
+  it("passes on the function's own refusal, also from a fetch whose answers aren't the global Response", async () => {
+    const refusal = { error: "upstream", message: "NASA didn't answer." }
+    const expected = { error: { code: "upstream", message: "NASA didn't answer." } }
+    expect(await call(new Response(JSON.stringify(refusal), { status: 502 }))).toEqual(expected)
+    expect(await call({ status: 502, json: async () => refusal })).toEqual(expected)
+  })
+
+  it("says the server can't be reached when nothing answered", async () => {
+    expect((await call(new TypeError("Network request failed"))).error).toEqual({ message: expect.stringContaining("Couldn't reach the server") })
   })
 })

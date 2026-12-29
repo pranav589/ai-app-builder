@@ -69,7 +69,7 @@ describe("probeUrls", () => {
   })
 
   it.each([
-    ["an error status", { status: 401, contentType: "application/json", truncated: false, body: '{"error":"invalid key"}' }, "status 401"],
+    ["an error status", { status: 404, contentType: "application/json", truncated: false, body: '{"error":"no such page"}' }, "status 404"],
     ["an empty body", { status: 200, contentType: "application/json", truncated: false, body: "  " }, "empty"],
     ["a web page", { status: 200, contentType: "text/html; charset=utf-8", truncated: false, body: "<html></html>" }, "web page"],
   ])("calls %s not working, and says why", async (_label, res, why) => {
@@ -77,6 +77,14 @@ describe("probeUrls", () => {
     const [p] = await probeUrls(["https://api.example.com/x"])
     expect(p.ok).toBe(false)
     expect(p.reason).toContain(why)
+  })
+
+  it.each([401, 403])("takes a refusal (%i) as an API that wants a key, which an app can have, not as a broken one", async (status) => {
+    getMock.mockResolvedValue({ status, contentType: "application/json", truncated: false, body: '{"error":"no key"}' })
+    const [p] = await probeUrls(["https://api.example.com/x"])
+    expect(p.ok).toBe(true)
+    expect(p.block).toContain("needs a key")
+    expect(await apiSamplesFor("use https://api.example.com/x", { workingOnly: true })).toContain("needs a key")
   })
 
   it("reports a refused or failing fetch in our words, never the raw error", async () => {

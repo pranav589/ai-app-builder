@@ -397,7 +397,7 @@ function ConnectedPopover({
         render={
           <button
             type="button"
-            className="flex h-8 items-center gap-2 rounded-full border border-emerald-600/25 bg-emerald-500/10 px-3 text-xs font-medium text-emerald-700 outline-none transition-colors hover:bg-emerald-500/15 focus-visible:ring-3 focus-visible:ring-ring/50 dark:text-emerald-300 max-sm:px-2.5"
+            className="flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-emerald-600/25 bg-emerald-500/10 px-3 text-xs font-medium text-emerald-700 outline-none transition-colors hover:bg-emerald-500/15 focus-visible:ring-3 focus-visible:ring-ring/50 dark:text-emerald-300 max-sm:px-2.5"
             aria-label={`${label} backend connected`}
           />
         }

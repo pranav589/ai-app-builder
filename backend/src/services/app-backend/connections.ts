@@ -55,8 +55,7 @@ export async function getConnection(userId: string, provider: BackendProviderId)
 }
 
 export async function hasConnection(userId: string, provider: BackendProviderId) {
-  const [row] = await db.select({ status: providerConnections.status }).from(providerConnections).where(keyOf(userId, provider)).limit(1)
-  return row?.status === "active"
+  return Boolean(await getConnection(userId, provider))
 }
 
 /** The provider rejected the token: the person disconnected the app on their side. */
