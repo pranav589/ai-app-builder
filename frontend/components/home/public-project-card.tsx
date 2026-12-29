@@ -1,7 +1,7 @@
 "use client"
 
 import { Card, CardContent } from "@/components/ui/card"
-import { CardPreview } from "./card-preview"
+import { CardPreview, CardPreviewFrame } from "./card-preview"
 import type { PublicProject } from "./types"
 
 export function PublicProjectCard({ app, onPreview }: { app: PublicProject; onPreview: (slug: string) => void }) {
@@ -26,7 +26,9 @@ export function PublicProjectCard({ app, onPreview }: { app: PublicProject; onPr
         <p className="mt-2 line-clamp-2 min-h-[2.6rem] text-[15px] leading-snug text-muted-foreground">{app.tagline}</p>
       </CardContent>
       <div className="mt-auto">
-        <CardPreview projectId={app.id} name={app.name} previewScreens={app.previewScreens} />
+        <CardPreviewFrame>
+          <CardPreview projectId={app.id} name={app.name} previewScreens={app.previewScreens} />
+        </CardPreviewFrame>
       </div>
     </Card>
   )

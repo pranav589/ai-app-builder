@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import request from "supertest"
 
-const m = vi.hoisted(() => ({ getCurrentUser: vi.fn(), getProjectForUser: vi.fn(), record: vi.fn(), list: vi.fn(), clear: vi.fn() }))
+const m = vi.hoisted(() => ({ getCurrentUser: vi.fn(), getProjectStatusForUser: vi.fn(), record: vi.fn(), list: vi.fn(), clear: vi.fn() }))
 
 vi.mock("../../services/current-user", async (orig) => ({ ...(await orig<typeof import("../../services/current-user")>()), getCurrentUser: m.getCurrentUser }))
-vi.mock("@/db/projects", async (orig) => ({ ...(await orig<typeof import("@/db/projects")>()), getProjectForUser: m.getProjectForUser }))
+vi.mock("@/db/projects", async (orig) => ({ ...(await orig<typeof import("@/db/projects")>()), getProjectStatusForUser: m.getProjectStatusForUser }))
 vi.mock("../../services/device/errors", async (orig) => ({ ...(await orig<typeof import("../../services/device/errors")>()), recordDeviceError: m.record, listDeviceErrors: m.list, clearDeviceErrors: m.clear }))
 
 const { app } = await import("../../index")
@@ -12,7 +12,7 @@ const auth = { Authorization: "Bearer token" }
 
 beforeEach(() => {
   m.getCurrentUser.mockResolvedValue({ id: "u1" })
-  m.getProjectForUser.mockReset().mockResolvedValue({ id: "p1", status: null, previewScreens: null })
+  m.getProjectStatusForUser.mockReset().mockResolvedValue({ id: "p1", status: null, previewScreens: null })
   m.record.mockReset().mockResolvedValue(true)
   m.list.mockReset().mockResolvedValue([])
   m.clear.mockReset().mockResolvedValue(undefined)
@@ -49,7 +49,7 @@ describe("/api/projects/:projectId/device-errors (the owner)", () => {
 
   it("answers 401 signed out and 404 for someone else's project, without reading the list", async () => {
     expect((await request(app).get("/api/projects/p1/device-errors")).status).toBe(401)
-    m.getProjectForUser.mockResolvedValueOnce(null)
+    m.getProjectStatusForUser.mockResolvedValueOnce(null)
     expect((await request(app).get("/api/projects/p1/device-errors").set(auth)).status).toBe(404)
     expect(m.list).not.toHaveBeenCalled()
   })

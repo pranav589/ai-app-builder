@@ -62,7 +62,8 @@ Assembles everything the workspace needs in one call, for SSR loading and hydrat
 ---
 
 ### `GET /api/projects`
-List the current user's projects: the 60 most recently created, newest first.
+List the current user's projects: the 60 most recently created, newest first. The app docs are not included (each is
+~140 KB); a card fetches its own from `GET /api/projects/[projectId]/preview`.
 
 - **Auth**: required (401 if signed out)
 - **Request**: none
@@ -77,9 +78,9 @@ List the current user's projects: the 60 most recently created, newest first.
       "prompt": "Build a recipe tracker app",
       "status": "ready",
       "createdAt": "2026-11-10T12:00:00.000Z",
+      "updatedAt": "2026-11-10T12:05:00.000Z",
       "assetCount": 1,
       "themeColor": "#8b5cf6",
-      "previewScreens": { "v": 2, "screens": ["..."] },
       "isPublic": false,
       "publicSlug": null
     }
@@ -90,6 +91,19 @@ List the current user's projects: the 60 most recently created, newest first.
 **Error 503**
 ```json
 { "error": "We're having trouble reaching our servers. Please try again in a moment." }
+```
+
+---
+
+### `GET /api/projects/[projectId]/preview`
+The project's app doc, for the live preview on its home page card.
+
+- **Auth**: required; must own the project (404 otherwise)
+- **Request**: none
+
+**Response 200**
+```json
+{ "previewScreens": { "v": 2, "screens": ["..."] } }
 ```
 
 ---
