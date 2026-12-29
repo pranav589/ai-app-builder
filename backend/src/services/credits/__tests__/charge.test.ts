@@ -20,6 +20,7 @@ vi.mock("@/db", async () => {
 })
 
 const { chargeImage, chargeProjectPhotos, chargeRun } = await import("../credits.service")
+const { nothingWaived } = await import("../../usage/context")
 
 const filterSql = () => new PgDialect().sqlToQuery(costQuery.mock.calls[0][0])
 
@@ -30,13 +31,13 @@ beforeEach(() => {
 
 describe("chargeRun", () => {
   it("charges nothing for a run whose work failed", async () => {
-    expect(await chargeRun("r1", "p1", { all: true, screens: new Set() })).toBe(0)
+    expect(await chargeRun("r1", "p1", { ...nothingWaived(), all: true })).toBe(0)
     expect(costQuery).not.toHaveBeenCalled()
     expect(transaction).not.toHaveBeenCalled()
   })
 
   it("leaves a failed screen's calls out of the cost, keeping the calls that belong to no screen", async () => {
-    expect(await chargeRun("r1", "p1", { all: false, screens: new Set(["entry-list"]) })).toBe(8)
+    expect(await chargeRun("r1", "p1", { ...nothingWaived(), screens: new Set(["entry-list"]) })).toBe(8)
     const { sql, params } = filterSql()
     expect(sql).toContain('"llm_usage"."screen_id" is null')
     expect(sql).toContain('"llm_usage"."screen_id" not in')
@@ -44,8 +45,23 @@ describe("chargeRun", () => {
   })
 
   it("counts every screen when nothing failed", async () => {
-    await chargeRun("r1", "p1", { all: false, screens: new Set() })
+    await chargeRun("r1", "p1", nothingWaived())
     expect(filterSql().sql).not.toContain("screen_id")
+  })
+
+  it("doesn't bill an edit for our instructions having left the prompt cache, and still records the real cost", async () => {
+    const rows: { amount: number; costInr: number }[] = []
+    transaction.mockImplementation(async (fn: (tx: object) => Promise<unknown>) =>
+      fn({
+        insert: () => ({ values: (v: (typeof rows)[number]) => (rows.push(v), { onConflictDoNothing: () => ({ returning: async () => [{ id: 1 }] }) }) }),
+        update: () => ({ set: () => ({ where: async () => {} }) }),
+      }),
+    )
+    // The real "remove the back button" edit of 2026-12-29, which cost 4 credits.
+    costQuery.mockResolvedValue([{ cost: 0.926 }])
+    expect(await chargeRun("r1", "p1", { ...nothingWaived(), uncachedInr: 0.477, edited: true })).toBe(2)
+    expect(await chargeRun("r1", "p1", { ...nothingWaived(), uncachedInr: 0.477 })).toBe(4)
+    expect(rows).toMatchObject([{ amount: -2, costInr: 0.926 }, { amount: -4, costInr: 0.926 }])
   })
 })
 

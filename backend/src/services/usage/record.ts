@@ -2,7 +2,7 @@ import type { Agent } from "@openai/agents"
 
 import { db, llmUsage } from "@/db"
 import { modelNameOf } from "@/lib/agent/config"
-import { currentUsageContext } from "./context"
+import { addUncached, currentUsageContext } from "./context"
 
 /** The gateway's `usage` object: OpenAI's shape plus a `cost` (INR) the SDK's own Usage type drops. */
 export type RawUsage = {
@@ -42,12 +42,35 @@ export function rawUsageOf(result: { rawResponses: { providerData?: unknown }[] 
   return (result.rawResponses.at(-1)?.providerData as { usage?: RawUsage } | undefined)?.usage
 }
 
+/** Claude's cache prices, as a share of the normal input price: storing a prompt for 5 minutes, and reading it back. */
+const CACHE_WRITE = 1.25
+const CACHE_READ = 0.1
+/** Measured on our instructions (2026-12-29: the coder's 100,552 characters are 36,059 tokens); rounded so the estimate stays a little under. */
+const CHARS_PER_TOKEN = 2.8
+
+/**
+ * What a call paid on top because our fixed instructions and tools were no longer in the prompt cache (it lasts 5
+ * minutes). They are the same for everyone, so whether they were still there is luck, not something the person used.
+ */
+export function uncachedInstructionsInr(agent: Agent, raw: RawUsage): number {
+  const promptInr = raw.cost_details?.prompt_cost_inr
+  if (!promptInr || typeof agent.instructions !== "string") return 0
+  const tools = agent.tools.map((t) => (t.type === "function" ? { name: t.name, description: t.description, input_schema: t.parameters } : {}))
+  const fixed = (agent.instructions.length + JSON.stringify(tools).length) / CHARS_PER_TOKEN
+  const cached = raw.prompt_tokens_details?.cached_tokens ?? 0
+  const uncached = Math.max(0, (raw.prompt_tokens ?? 0) - cached)
+  const missed = Math.min(uncached, Math.max(0, fixed - cached))
+  const inrPerToken = promptInr / (CACHE_READ * cached + CACHE_WRITE * uncached)
+  return missed ? missed * (CACHE_WRITE - CACHE_READ) * inrPerToken : 0
+}
+
 /**
  * Stores one model call. Fire-and-forget and never throws: spend tracking must not slow
  * a build down or fail it.
  */
 export function recordModelCall(agent: Agent, raw: RawUsage | undefined, ms: number): void {
   if (!raw) return
+  addUncached(uncachedInstructionsInr(agent, raw))
   const write = db
     .insert(llmUsage)
     .values(usageRow(raw, { agent: agent.name, model: modelNameOf(agent.model), ms }))
