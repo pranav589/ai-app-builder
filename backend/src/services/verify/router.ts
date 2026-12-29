@@ -7,6 +7,7 @@
 import { z } from "zod"
 import type { AppManifest } from "@app/shared/manifest/schema"
 import type { AppTheme, ThemeChange } from "@app/shared/app-runtime/theme"
+import type { ChangeSet } from "@app/shared/verify/types"
 
 export const ROUTES = ["question", "edit", "theme", "design_system", "add_screen", "structure", "integration", "unsupported"] as const
 export type Route = (typeof ROUTES)[number]
@@ -73,12 +74,25 @@ export function parseRouterReply(raw: string): RouterReply | null {
 }
 
 /** An edit that stopped to ask the person something, saved on that question's message so their answer can resume it. */
-export type PendingEdit = { instruction: string; targets: string[] }
+export type PendingEdit = {
+  instruction: string
+  targets: string[]
+  /** A checked change waiting for the person's yes. It is kept whole, so a yes saves exactly what they were asked about. */
+  approve?: ChangeSet
+}
 
 export function pendingEditOf(meta: unknown): PendingEdit | null {
   const p = (meta as { pendingEdit?: unknown } | null)?.pendingEdit as Partial<PendingEdit> | undefined
   if (!p || typeof p.instruction !== "string" || !Array.isArray(p.targets) || !p.targets.every((t) => typeof t === "string")) return null
-  return { instruction: p.instruction, targets: p.targets }
+  return { instruction: p.instruction, targets: p.targets, ...(p.approve && Array.isArray(p.approve.files) && Array.isArray(p.approve.manifestPatch) ? { approve: p.approve } : {}) }
+}
+
+/** A plain yes or no to a change waiting for approval. Anything with a condition ("yes, but only members") is neither, and goes back to the edit. */
+export function plainAnswer(text: string): "yes" | "no" | null {
+  const t = text.trim().toLowerCase()
+  if (t.length > 80 || /\b(but|only|except|instead|unless|if)\b|\?/.test(t)) return null
+  if (/^(yes|yeah|yep|yup|y|ok|okay|sure|go ahead|do it|please do|haan|ha|theek hai)\b/.test(t)) return /\b(no|not|don'?t)\b/.test(t) ? null : "yes"
+  return /^(no|nope|nah|don'?t|do not|cancel|leave it|nahi)\b/.test(t) && t.split(/\s+/).length <= 5 ? "no" : null
 }
 
 // The answer alone ("(b)", "yes, do that") means nothing to an edit that never saw the question.

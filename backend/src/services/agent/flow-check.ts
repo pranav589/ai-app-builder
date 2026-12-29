@@ -57,7 +57,7 @@ export async function repairFlows(run: LiveRun, projectId: string, failed: FlowR
     if (!targets.length) break
     run.emit({ type: "status", text: `Fixing ${still.map((r) => r.flow).join(", ")}`, since: Date.now() })
     // Fixing our own draft is never billed, and a fix that changes nothing must not waive the build it follows.
-    await withUsageContext({ step: "flow-repair", repair: true, waived: nothingWaived() }, () => runVerifiedEdit(run, projectId, { targets, instruction: repairInstruction(still, flows) }, { flowCheck: false, strong: round > 0 }))
+    await withUsageContext({ step: "flow-repair", repair: true, waived: nothingWaived() }, () => runVerifiedEdit(run, projectId, { targets, instruction: repairInstruction(still, flows) }, { flowCheck: false, unattended: true, strong: round > 0 }))
     const again = await playFlows(projectId, still.map((r) => r.flow))
     if (!again) return
     const before = still

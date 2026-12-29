@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { asksAboutLook, describeStores, changeEvidence, kitPartsBehind, sameLayout, selectFiles } from "@/lib/verify/context"
+import { asksAboutLook, describeStores, changeEvidence, filesAskedFor, kitPartsBehind, sameLayout, selectFiles, writersBehind } from "@/lib/verify/context"
 import { dataLayerFiles } from "@/lib/app-project/data-layer"
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import type { Workspace } from "@app/shared/verify/types"
@@ -54,6 +54,40 @@ describe("selectFiles", () => {
   })
 })
 
+describe("writersBehind", () => {
+  const list = `import { useExpenses } from "@/hooks/useExpenses"\nexport default function List() { const { items } = useExpenses(); return null }\n`
+  const layered: Workspace = {
+    files: {
+      "app/expenses.tsx": list,
+      "app/summary.tsx": list,
+      "app/quick-add.tsx": `import { useExpenses } from "@/hooks/useExpenses"\nconst expenses = useExpenses()\nexpenses.create({})\n`,
+      "app/roommates.tsx": `import { useRoommates } from "@/hooks/useRoommates"\nconst { create } = useRoommates()\n`,
+      "components/ExpenseForm.tsx": `import { useExpenses } from "@/hooks/useExpenses"\nconst {\n  items,\n  create,\n} = useExpenses()\n`,
+      "hooks/useExpenses.ts": "export const useExpenses = () => ({})\n",
+    },
+  }
+
+  it("finds the files that save what a screen shows, not ones that only read it or save something else", () => {
+    expect(writersBehind(layered, selectFiles(layered, ["app/expenses.tsx"])).map((f) => f.path)).toEqual(["app/quick-add.tsx", "components/ExpenseForm.tsx"])
+  })
+
+  it("leaves out a file the edit already has", () => {
+    expect(writersBehind(layered, selectFiles(layered, ["app/expenses.tsx", "app/quick-add.tsx"])).map((f) => f.path)).toEqual(["components/ExpenseForm.tsx"])
+  })
+})
+
+describe("filesAskedFor", () => {
+  const shown = [{ path: "app/home.tsx" }]
+
+  it("finds an app file the reply names that it wasn't given", () => {
+    expect(filesAskedFor(ws, shown, "app/home.tsx is fine. Could you share app/profile.tsx?")).toEqual(["app/profile.tsx"])
+  })
+
+  it("ignores platform files, files that don't exist and ordinary questions", () => {
+    expect(filesAskedFor(ws, shown, "I need theme/index.tsx and app/settings.tsx. Which colour do you want?")).toEqual([])
+  })
+})
+
 describe("describeStores", () => {
   const data = normalizeDataModel({ collections: [{ name: "posts", label: "Posts", fields: [{ name: "text", type: "text" }], seed: [] }], settings: {}, user: { name: "", email: "" } }, "h")
 
@@ -92,10 +126,17 @@ describe("sameLayout and changeEvidence", () => {
   it("lists the layout lines that differ and the lines each file gained", () => {
     const before = { files: { "app/home.tsx": "a\nb" } }
     const after = { files: { "app/home.tsx": "a\n// note\nb\ngap: 12" } }
-    const out = changeEvidence(before, after, ["app/home.tsx"], '"A" left 16 (app/home.tsx:4)\n"B" left 16 (app/home.tsx:6)', '"A" left 16 (app/home.tsx:5)\n"B" left 24 (app/home.tsx:7)')
+    const out = changeEvidence(before, after, ["app/home.tsx"], '"A" left 16 (app/home.tsx:4)\n"B" left 16 (app/home.tsx:6)', '"A" left 16 (app/home.tsx:5)\n"B" left 24 (app/home.tsx:7)', { before: "x", after: "x" })
     expect(out).toContain('"B" left 24')
     expect(out).not.toContain('"A" left 16')
     expect(out).toContain("+ gap: 12")
+    expect(out).not.toContain("Who may do what")
+  })
+
+  it("shows a change of access rules, which no file or layout line does", () => {
+    const ws = { files: {} }
+    const out = changeEvidence(ws, ws, [], "", "", { before: "update: owner", after: "update: creator or book's owner" })
+    expect(out).toMatch(/Who may do what[\s\S]*update: owner[\s\S]*creator or book's owner/)
   })
 })
 

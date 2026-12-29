@@ -224,8 +224,9 @@ const hooksBlock = (hooks?: string) =>
 
 /** npm packages added to this app: the TECH rules list only the built-in ones, so the model is told these are allowed too. */
 
-export function verifiedEditPrompt(instruction: string, files: { path: string; code: string }[], ctx: { manifest: AppManifest; components: string; data: DataModel; hooks?: string; stores?: string; designDoc?: string | null; history?: string; apiSamples?: string; layout?: string; kitParts?: string; packages?: Record<string, string> }) {
+export function verifiedEditPrompt(instruction: string, files: { path: string; code: string }[], ctx: { manifest: AppManifest; components: string; data: DataModel; hooks?: string; stores?: string; designDoc?: string | null; history?: string; apiSamples?: string; layout?: string; kitParts?: string; packages?: Record<string, string>; writers?: { path: string; code: string }[]; access?: string }) {
   const { manifest } = ctx
+  const block = (f: { path: string; code: string }) => `<current path="${f.path}">\n${f.code.trimEnd()}\n</current>`
   const screens = Object.entries(manifest.screens)
     .map(([id, s]) => `- ${id} (${s.presentation}${s.params ? `, params: ${JSON.stringify(s.params)}` : ""}${s.collection ? `, about "${s.collection}"` : ""}): ${s.title}`)
     .join("\n")
@@ -246,12 +247,18 @@ ${screens || "(none yet)"}
 Shared components available: ${ctx.components || "none"}
 Data collections:
 ${describeDataModel(ctx.data)}
-${hooksBlock(ctx.hooks)}${storesBlock(ctx.stores)}${packagesBlock(ctx.packages)}
+${ctx.access ? `Who may do what with each collection's records now ("owner" is whoever created the record). The database enforces this whatever the screens do: a refused read returns nothing, and a refused change changes nothing.
+${ctx.access}
+When a request says something isn't saved, goes back to how it was, or never shows up for another person, compare it with these rules before changing any code: if a rule refuses it, only patch_manifest on that collection's access can fix it. Let in no more people than the request needs.
+` : ""}${hooksBlock(ctx.hooks)}${storesBlock(ctx.stores)}${packagesBlock(ctx.packages)}
 ${designDocBlock(ctx.designDoc)}
 ${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(manifest.server)}${serverAiDoc(manifest.server)}${layoutBlock(ctx.layout, ctx.kitParts)}${styleBlock(files)}
 Current files to change:
-${files.map((f) => `<current path="${f.path}">\n${f.code.trimEnd()}\n</current>`).join("\n\n")}
-
+${files.map(block).join("\n\n")}
+${ctx.writers?.length ? `
+Other files that save the data shown above. If the request reports something wrong or missing, the cause may be here: check that each value is saved correctly before changing how it is shown, and fix it where it goes wrong. Otherwise leave these files alone.
+${ctx.writers.map(block).join("\n\n")}
+` : ""}
 Return the change now.`
 }
 

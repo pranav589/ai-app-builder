@@ -44,6 +44,31 @@ export function selectFiles(ws: Workspace, targetPaths: string[]): { path: strin
   return [...picked].sort().map((path) => ({ path, code: ws.files[path] }))
 }
 
+const WRITES = /\b(create|update|remove)\b/
+
+/** Whether code takes a write function from a hook, as `const { create } = useX()` or `x.create(...)` on `const x = useX()`. */
+function writesThrough(code: string, hook: string): boolean {
+  if ([...code.matchAll(new RegExp(`\\{([^{}]*)\\}\\s*=\\s*${hook}\\(`, "g"))].some((m) => WRITES.test(m[1]))) return true
+  return [...code.matchAll(new RegExp(`(\\w+)\\s*=\\s*${hook}\\(`, "g"))].some((m) => new RegExp(`\\b${m[1]}\\.(create|update|remove)\\b`).test(code))
+}
+
+/**
+ * The other screens and components that save the data these files show. What looks wrong in a list is often saved wrong
+ * by a form the list never imports, and a model that can't see the form changes the list instead.
+ */
+export function writersBehind(ws: Workspace, files: { path: string; code: string }[]): { path: string; code: string }[] {
+  const shown = new Set(files.map((f) => f.path))
+  const hooks = new Set(files.flatMap((f) => importsOf(f.code)).filter((spec) => spec.startsWith("@/hooks/")))
+  return Object.entries(ws.files)
+    .filter(([p, code]) => /^(app|components)\//.test(p) && isAppOwned(p) && !shown.has(p) && importsOf(code).some((spec) => hooks.has(spec) && writesThrough(code, spec.split("/").pop()!)))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([path, code]) => ({ path, code }))
+}
+
+/** App files a reply names that weren't in its prompt: the model is asking to see them, and only we can show them. */
+export const filesAskedFor = (ws: Workspace, shown: { path: string }[], reply: string): string[] =>
+  Object.keys(ws.files).filter((p) => isAppOwned(p) && reply.includes(p) && !shown.some((f) => f.path === p))
+
 /**
  * One line per store in the app: its path, exported store and state fields. An edit only gets the stores its target
  * files import, so without this a hook that should read another collection's store (or a hook importing the wrong
@@ -95,7 +120,7 @@ export const sameLayout = (a: string, b: string) => withoutLineNumbers(a) === wi
 const MAX_EVIDENCE_LINES = 40
 
 /** What a change did, in lines a model can compare with a claim: the layout lines that are new or different, and the lines each changed file gained. */
-export function changeEvidence(before: Workspace, after: Workspace, changed: string[], layoutBefore: string, layoutAfter: string): string {
+export function changeEvidence(before: Workspace, after: Workspace, changed: string[], layoutBefore: string, layoutAfter: string, rules: { before: string; after: string }): string {
   const old = new Set(withoutLineNumbers(layoutBefore).split("\n"))
   const layout = layoutAfter.split("\n").filter((l) => !old.has(withoutLineNumbers(l)))
   const files = changed.map((path) => {
@@ -103,7 +128,7 @@ export function changeEvidence(before: Workspace, after: Workspace, changed: str
     const added = (after.files[path] ?? "").split("\n").filter((l) => l.trim() && !was.has(l.trim()))
     return `${path}${after.files[path] === undefined ? " (deleted)" : ""}:\n${added.slice(0, MAX_EVIDENCE_LINES).map((l) => `+ ${l.trim()}`).join("\n")}`
   })
-  return `Layout lines that are new or different:\n${layout.slice(0, MAX_EVIDENCE_LINES).join("\n") || "(none)"}\n\nLines added to files:\n${files.join("\n\n")}`
+  return `Layout lines that are new or different:\n${layout.slice(0, MAX_EVIDENCE_LINES).join("\n") || "(none)"}\n\nLines added to files:\n${files.join("\n\n") || "(none)"}${rules.before === rules.after ? "" : `\n\nWho may do what with the records was changed, which takes effect at once and shows in no file or layout. Before:\n${rules.before || "everyone may do everything"}\nNow:\n${rules.after || "everyone may do everything"}`}`
 }
 
 const LOOK_WORDS = /\b(bigger|larger|smaller|size|font|bold|thin|text|title|heading|label|color|colour|dark|light|bright|margin|padding|spacing|space|gap|align\w*|center\w*|middle|left|right|edge|wide|narrow|tall|short|height|width|image|picture|photo|icon|button|look\w*|cramped|crowded|squished|close|far|stand out|prominent|visible|overlap\w*|cut off|hidden)\b/i

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { parseRouterReply, pendingEditOf, resumedInstruction, ROUTER_INSTRUCTIONS, routerPrompt } from "@/lib/verify/router"
+import { parseRouterReply, pendingEditOf, plainAnswer, resumedInstruction, ROUTER_INSTRUCTIONS, routerPrompt } from "@/lib/verify/router"
 import type { AppManifest } from "@app/shared/manifest/schema"
 
 const manifest: AppManifest = {
@@ -81,6 +81,18 @@ describe("resuming an edit that asked a question", () => {
     expect(pendingEditOf({ version: 3 })).toBeNull()
     expect(pendingEditOf(null)).toBeNull()
     expect(pendingEditOf({ pendingEdit: { instruction: "x", targets: [1] } })).toBeNull()
+  })
+
+  it("keeps a change that waits for a yes, and drops one it can't read", () => {
+    const approve = { intent: "x", manifestPatch: [], files: [] }
+    expect(pendingEditOf({ pendingEdit: { ...pending, approve } })).toEqual({ ...pending, approve })
+    expect(pendingEditOf({ pendingEdit: { ...pending, approve: { files: "x" } } })).toEqual(pending)
+  })
+
+  it("takes only a plain yes as a yes: a condition or a question goes back to the edit", () => {
+    for (const t of ["yes", "Yes please, just fix the problem I described.", "ok go ahead", "haan kar do"]) expect(plainAnswer(t)).toBe("yes")
+    for (const t of ["no", "No thanks", "don't do that"]) expect(plainAnswer(t)).toBe("no")
+    for (const t of ["yes but only for members", "ok?", "no, let only the owner accept", "yes, not for books though", "make the title bigger", "yesterday it worked", "okra recipes"]) expect(plainAnswer(t)).toBeNull()
   })
 
   it("gives the edit the original request, the question and the answer, since the answer alone means nothing", () => {

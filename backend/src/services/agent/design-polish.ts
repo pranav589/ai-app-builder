@@ -40,5 +40,5 @@ export async function polishDesign(run: LiveRun, projectId: string) {
 
   const name = (id: string) => plan.screens.find((s) => s.id === id)?.name ?? id
   const instruction = `A design review of the finished screens found visible problems. Fix only these, keep everything else exactly as it is, and use the kit's components and the theme's tokens:\n${problems.map((p) => `- ${name(p.id)}: ${p.problem}`).join("\n")}`
-  await withUsageContext({ repair: true }, () => runVerifiedEdit(run, projectId, { targets: problems.map((p) => p.id), instruction }))
+  await withUsageContext({ repair: true }, () => runVerifiedEdit(run, projectId, { targets: problems.map((p) => p.id), instruction }, { unattended: true }))
 }
