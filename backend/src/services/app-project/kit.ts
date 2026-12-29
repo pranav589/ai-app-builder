@@ -128,7 +128,9 @@ function KeyboardLift({ floor, navInset, onOpen, children }: { floor: number; na
   const settle = React.useCallback(() => {
     const open = keyboard.current
     if (!open) return
-    ref.current?.measureInWindow((_x, y, _w, h) => lift.set(withTiming(Math.max(0, y + h - (Dimensions.get("screen").height - windowTop - navInset - open.height)), { duration: 120 })))
+    // Inside a tab the safe area grows by the keyboard while it is open: counting that too would lift the footer a whole keyboard too high.
+    const navBar = navInset >= open.height ? navInset - open.height : navInset
+    ref.current?.measureInWindow((_x, y, _w, h) => lift.set(withTiming(Math.max(0, y + h - (Dimensions.get("screen").height - windowTop - navBar - open.height)), { duration: 120 })))
   }, [lift, navInset, windowTop])
   React.useEffect(() => {
     const move = (to: number, duration: number) => lift.set(withTiming(to, { duration }))

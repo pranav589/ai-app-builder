@@ -248,8 +248,9 @@ Key properties of this flow:
 - **The phone runs every project on one shared runtime: no Metro, no export per project.**
   `npm run device:runtime` builds one Expo development bundle per platform (`services/device/runtime/build.ts`):
   React Native, Expo, every shared-install package, React Refresh and a small module loader
-  (`runtime/entry.ts`). Its version is a hash of its source files, so the phone downloads it once per version. It has
-  to be rebuilt on the server after `device:deps` changes; until it exists the QR dialog says the phone preview isn't
+  (`runtime/entry.ts`). Its version is a hash of its source files, which says when it has to be rebuilt; phones know
+  it by a hash of the built bundles (`readyRuntime`), so they download each build once and never run an old bundle with
+  a newer build's files. It has to be rebuilt on the server after `device:deps` changes; until it exists the QR dialog says the phone preview isn't
   set up (`reason: "no_runtime"`).
   - **The manifest points at it** (`buildRuntimeDeviceManifest`, launch asset `runtime-<version>-<platform>`), and on
     start it fetches the project's code from `GET /api/device/:id/modules`. Each file is compiled on its own on the
