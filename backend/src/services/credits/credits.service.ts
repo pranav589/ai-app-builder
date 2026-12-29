@@ -38,7 +38,8 @@ export async function freeRepairCount(runId: string): Promise<number> {
 
 /**
  * Charges the user for a finished run: its model calls' cost times the margin, leaving out repairs and whatever the
- * run `waived` because it failed. Safe to call twice for one run
+ * run `waived` because it failed. An edit also doesn't pay for our own instructions having left the prompt cache, so its
+ * price doesn't depend on how long ago the last one was; the ledger still records what the run cost us. Safe to call twice for one run
  * (the ledger allows one charge per run). Returns the credits taken, 0 when there was nothing to charge.
  */
 export async function chargeRun(runId: string, projectId: string, waived?: Waived): Promise<number> {
@@ -50,7 +51,7 @@ export async function chargeRun(runId: string, projectId: string, waived?: Waive
     db.select({ userId: projects.userId }).from(projects).where(eq(projects.id, projectId)).limit(1),
   ])
   const userId = project?.userId
-  const amount = creditsForCost(cost)
+  const amount = creditsForCost(waived?.edited ? cost - waived.uncachedInr : cost)
   if (!userId || !amount) return 0
 
   return db.transaction(async (tx) => {

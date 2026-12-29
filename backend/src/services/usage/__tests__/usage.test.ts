@@ -4,7 +4,7 @@ const insert = vi.hoisted(() => vi.fn())
 vi.mock("@/db", () => ({ db: { insert }, llmUsage: {} }))
 
 import { currentUsageContext, withUsageContext } from "../context"
-import { rawUsageOf, recordModelCall, usageRow } from "../record"
+import { rawUsageOf, recordModelCall, uncachedInstructionsInr, usageRow } from "../record"
 
 describe("usage context", () => {
   it("layers a step over the run and gives parallel callers their own screen", async () => {
@@ -49,7 +49,7 @@ describe("usageRow", () => {
 
 describe("recordModelCall", () => {
   it("does nothing without usage, and never throws when the insert fails", async () => {
-    const agent = { name: "A", model: "m" } as never
+    const agent = { name: "A", model: "m", instructions: "x", tools: [] } as never
     recordModelCall(agent, undefined, 1)
     expect(insert).not.toHaveBeenCalled()
 
@@ -66,5 +66,25 @@ describe("rawUsageOf", () => {
   it("reads the usage off the last raw response", () => {
     expect(rawUsageOf({ rawResponses: [{ providerData: { usage: { cost: 1 } } }] })?.cost).toBe(1)
     expect(rawUsageOf({ rawResponses: [] })).toBeUndefined()
+  })
+})
+
+describe("uncachedInstructionsInr", () => {
+  // As long as the coder's real instructions, with the usage of two real edits.
+  const coder = { instructions: "x".repeat(100_550), tools: [] } as never
+  const call = (prompt: number, cached: number, inr: number) => uncachedInstructionsInr(coder, { prompt_tokens: prompt, prompt_tokens_details: { cached_tokens: cached }, cost_details: { prompt_cost_inr: inr } })
+
+  it("is the difference between storing the instructions and reading them back, when none were cached", () => {
+    expect(call(60_309, 0, 0.814)).toBeCloseTo(0.446, 2)
+  })
+
+  it("is nothing when they were cached, when the price is unknown, or for the app's own part of the prompt", () => {
+    expect(call(64_410, 36_059, 0.422)).toBe(0)
+    expect(call(69_481, 67_182, 0.104)).toBe(0)
+    expect(uncachedInstructionsInr(coder, { prompt_tokens: 60_309 })).toBe(0)
+  })
+
+  it("never gives back more than the prompt cost", () => {
+    expect(call(1_000, 0, 0.0135)).toBeLessThan(0.0135)
   })
 })
