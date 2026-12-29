@@ -11,7 +11,7 @@ const MAX_DEPTH = 6
 
 export type Probe = {
   url: string
-  /** A 2xx answer with data in it. */
+  /** A 2xx answer with data in it, or an API that only wants its key. */
   ok: boolean
   /** Why it isn't working, in words that can be shown to the user. */
   reason?: string
@@ -48,11 +48,19 @@ const failed = (url: string, reason: string): Probe => ({
   block: `<api url="${attr(url)}">\nNot working: ${reason}\n</api>`,
 })
 
+/** Tested without a key, so a refusal says the API wants one, not that it is broken: the app calls it through its server. */
+const needsKey = (url: string, status: number): Probe => ({
+  url,
+  ok: true,
+  block: `<api url="${attr(url)}" status="${status}">\nIt refused a call without a key, so it is an API that needs a key: build it as one. Its real answer wasn't seen, so use the fields its public documentation gives; if you don't know them, ask the person for a sample answer.\n</api>`,
+})
+
 async function probe(url: string): Promise<Probe> {
   if (!url.startsWith("https://")) return failed(url, "It isn't an HTTPS URL, and only HTTPS APIs are supported.")
   try {
     const res = await safeGet(url)
-    if (res.status < 200 || res.status >= 300) return failed(url, `It answered with status ${res.status}, so it may need a key or a different URL.`)
+    if (res.status === 401 || res.status === 403) return needsKey(url, res.status)
+    if (res.status < 200 || res.status >= 300) return failed(url, `It answered with status ${res.status}, so it may need a different URL.`)
     if (!res.body.trim()) return failed(url, "It answered with an empty response.")
     if (/html/i.test(res.contentType)) return failed(url, "It returns a web page, not data. An API URL usually returns JSON.")
     let text = res.body
