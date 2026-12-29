@@ -9,7 +9,7 @@ import { ensureManifest } from "@app/shared/manifest/migrate"
 import { appClientFor } from "@/lib/app-backend/clients"
 import { describeExistingDataLayer, missingAuthLayer, upgradedHooks } from "@/lib/app-project/data-layer"
 import { coderAdapter } from "@/lib/verify/coder"
-import { asksAboutLook, changeEvidence, describeStores, filesAskedFor, kitPartsBehind, sameLayout, selectFiles, writersBehind } from "@/lib/verify/context"
+import { asksAboutLook, changeEvidence, describeStores, filesAskedFor, kitPartsBehind, recordsHidden, sameLayout, selectFiles, writersBehind } from "@/lib/verify/context"
 import { removedCode, reviewLosses } from "@/lib/verify/loss-review"
 import { groundReply } from "@/lib/verify/reply-check"
 import { reviewLook, screenshotScreens } from "@/lib/verify/visual-review"
@@ -154,10 +154,13 @@ export async function runVerifiedEdit(
   // Check: a change that leaves the screen looking exactly as before is usually a miss (the wrong item, or edits that
   // don't reach what was asked about), so the model sees that and gets one more go. Retries are not billed to the person.
   let looksSame = false
+  // What they agreed to is final: another run could go further than their yes.
+  const settled = !!agreed?.ok
+  const layoutTells = !!layout && !!layoutPath && !recordsHidden(ws, layoutPath, layout)
   // A change that touched nothing but explained why (the request can't be done) is the answer, not a miss.
-  if (result.state === "committed" && layoutPath && layout && !result.declined) {
+  if (result.state === "committed" && !settled && layoutPath && layout && !result.declined) {
     const sameAsBefore = async (w: typeof ws) => sameLayout(await describeScreenLayout(w, layoutPath), layout)
-    looksSame = await sameAsBefore(result.ws)
+    looksSame = layoutTells && (await sameAsBefore(result.ws))
     // An edit that isn't about looks ("save it when I tap") legitimately leaves the layout alone, so only a no-op is retried then.
     if ((looksSame && result.changed.length && asksAboutLook(edit.instruction)) || changedNothing(result)) {
       const note = `\n\nYour previous attempt left the screen looking exactly as before${result.changed.length ? "" : " (it changed nothing)"}. Look at the layout again: find the item the request means, and change what actually produces it. If the request was not about how the screen looks, make the change it does ask for.`
@@ -165,7 +168,7 @@ export async function runVerifiedEdit(
       emitAttempts(run, retry.attempts)
       if (retry.state === "committed") {
         result = onTop(ws, result, retry)
-        looksSame = await sameAsBefore(result.ws)
+        looksSame = layoutTells && (await sameAsBefore(result.ws))
       }
     }
   }
@@ -182,22 +185,26 @@ export async function runVerifiedEdit(
     }
   }
   // A fix can take away something nobody asked to lose, which no gate sees. It gets one go at putting that back; what is
-  // still missing after it is said in the reply. A change they already agreed to was reviewed before they were asked.
+  // still missing after it is said in the reply. A change they agreed to was reviewed before they were asked.
   let lost: string | null = null
-  if (result.state === "committed" && result.changed.length && result.changeSet !== opts.approved) {
+  if (result.state === "committed" && result.changed.length && !settled) {
     const review = (w: typeof ws) => withUsageContext({ repair: true }, () => reviewLosses(edit.instruction, removedCode(ws, w)))
     const tReview = Date.now()
     lost = await review(result.ws)
-    logTiming(projectId, "edit-loss-review", Date.now() - tReview, lost ? "lost something" : "ok")
+    logTiming(projectId, "edit-loss-review", Date.now() - tReview, lost ? `lost: ${lost}` : "ok")
     if (lost) {
       run.emit({ type: "status", text: "Putting back something the change removed", since: Date.now() })
-      const note = `\n\nYour previous attempt is in the files above, and it took away something the request did not ask to lose: ${lost}\nPut that back exactly as it was and keep everything the request asked for. This is what the attempt changed ("-" lines are how it was before):\n${removedCode(ws, result.ws)}\nIn report_change, describe the whole change the person asked for, not this correction.`
+      const note = `\n\nYour previous attempt is in the files above, and it took away something the request did not ask to lose: ${lost}\nPut back only that, in a way that fits the new version, and keep everything else the attempt did: do not go back to the old screen. This is what the attempt changed ("-" lines are how it was before):\n${removedCode(ws, result.ws)}\nIn report_change, describe the whole change the person asked for, not this correction.`
       const draft = result
       const retry = await withUsageContext({ repair: true }, () => attempt(draft.ws, buildPrompt(draft.ws, layout) + note))
       emitAttempts(run, retry.attempts)
       if (retry.state === "committed" && retry.changed.length) {
-        result = onTop(ws, draft, retry)
-        lost = await review(result.ws)
+        const fixed = onTop(ws, draft, retry)
+        // Putting everything back is not a fix: the change they asked for stands, and the reply says what it cost.
+        if (!changedNothing(fixed)) {
+          result = fixed
+          lost = await review(result.ws)
+        }
       }
     }
   }
@@ -226,10 +233,7 @@ export async function runVerifiedEdit(
   }
 
   const updatedDoc = docFromWorkspace(doc, result.ws)
-  const after = updatedDoc.data?.collections ?? []
-  // A retry can go further than what they agreed to, and that needs its own yes.
-  const allowed = agreed?.ok && agreed.ws ? (docFromWorkspace(doc, agreed.ws).data?.collections ?? []) : data.collections
-  const opened = connected && openedAccess(allowed, after).length ? openedAccess(data.collections, after) : []
+  const opened = connected && !settled ? openedAccess(data.collections, updatedDoc.data?.collections ?? []) : []
   if (opened.length) {
     if (opts.unattended) {
       console.warn(`[edit ${projectId}] dropped a repair that opens access: ${opened.join(" ")}`)
@@ -273,7 +277,7 @@ export async function runVerifiedEdit(
   const meta = { change, edit: { instruction: edit.instruction.slice(0, 600), targets: result.changed.length ? result.changed : [...targetPaths] } }
   // The reply is the coder's own account of its change; a second look drops any claim the change doesn't back up.
   // A visible change is its own evidence; the second look is for replies about changes the layout can't confirm.
-  const unconfirmed = looksSame || !layout
+  const unconfirmed = looksSame || !layoutTells
   const layoutAfter = unconfirmed && layoutPath && result.intent ? await describeScreenLayout(result.ws, layoutPath) : ""
   const reply = result.intent && unconfirmed ? await withUsageContext({ repair: true }, () => groundReply(edit.instruction, result.intent, changeEvidence(ws, result.ws, result.changed, layout, layoutAfter, { before: describeAccess(data.collections), after: describeAccess(updatedDoc.data?.collections ?? []) }))) : result.intent
   const [msg] = await Promise.all([saveMessage(projectId, { sender: "assistant", kind: "standard", text: (reply || `Updated ${label}.`) + (looksSame && result.changed.length && asksAboutLook(edit.instruction) ? " I can't see any difference on the screen from this, so please check that it looks the way you wanted." : "") + (lost ? `\n\nThis change also took something away: ${lost} Tell me if you want it back.` : ""), version, meta }), setPhase(projectId, "ready")])

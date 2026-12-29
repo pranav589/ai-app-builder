@@ -17,6 +17,9 @@ A loss is one of:
 - an action that no longer does part of what it did (saves fewer fields, no longer updates something else, no longer checks or confirms)
 Not a loss:
 - what the request asks to remove, replace or stop, or what has to go to fix the problem it describes: records or actions the person says are wrong, a wrong value, a wrong filter
+- any detail of an item, its status, date and price included, when the request lists what the item should show ("only the photo and the name"): the person chose what stays, so whatever else that item showed was asked to go
+- something people can still do or see another way on the same screen (a card that opens the event without its own button)
+- when the request asks for a redesign, or for less, simpler, cleaner or minimal: decoration, summaries and extra details that made way for it. What is still a loss then: the only way to do something (search, filter, add, edit, delete, open another screen), or, when the request did not list what to show, a fact people need to use the item (its date, price or status)
 - code that was moved, renamed or written differently and does the same; imports, comments, types, styling
 - anything you are unsure about
 Reply with exactly "OK" when nothing is lost. Otherwise reply "LOST: " and one or two plain sentences naming what people could see or do before and can't now, and on which screen. No code.`

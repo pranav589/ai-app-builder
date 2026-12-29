@@ -8,6 +8,7 @@
 //
 // Ported from poc/verified-code/src/agent/context.ts selectFiles.
 
+import type { AppManifest } from "@app/shared/manifest/schema"
 import { importsOf } from "@app/shared/app-project/project"
 import { isAppOwned } from "@app/shared/verify/ownership"
 import type { Workspace } from "@app/shared/verify/types"
@@ -116,6 +117,20 @@ export function kitPartsBehind(layout: string, ws: Workspace): string {
 const withoutLineNumbers = (layout: string) => layout.replace(/:\d+\)/g, ")")
 
 export const sameLayout = (a: string, b: string) => withoutLineNumbers(a) === withoutLineNumbers(b)
+
+/**
+ * Whether a screen's outline was taken without the records it lists: nobody is signed in there, so a list of "my"
+ * things is drawn empty. Redesigned rows then leave the outline as it was, which says nothing about the change.
+ */
+export function recordsHidden(ws: Workspace, screenPath: string, layout: string): boolean {
+  const collections = (ws.manifest as AppManifest | undefined)?.collections ?? {}
+  const hooks = [...(ws.files[screenPath] ?? "").matchAll(/["']@\/hooks\/use(\w+)["']/g)].map((m) => m[1].toLowerCase())
+  const texts = Object.entries(collections)
+    .filter(([name]) => hooks.includes(name.toLowerCase()))
+    .flatMap(([, c]) => c.seed.flatMap((row) => Object.entries(c.fields).flatMap(([f, d]) => (d.type === "string" || d.type === "text" ? [row[f]] : []))))
+    .filter((v): v is string => typeof v === "string" && v.trim().length > 2)
+  return texts.length > 0 && !texts.some((t) => layout.includes(t.slice(0, 20)))
+}
 
 const MAX_EVIDENCE_LINES = 40
 

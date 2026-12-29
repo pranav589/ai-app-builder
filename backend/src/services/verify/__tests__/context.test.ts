@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { asksAboutLook, describeStores, changeEvidence, filesAskedFor, kitPartsBehind, sameLayout, selectFiles, writersBehind } from "@/lib/verify/context"
+import { asksAboutLook, describeStores, changeEvidence, filesAskedFor, kitPartsBehind, recordsHidden, sameLayout, selectFiles, writersBehind } from "@/lib/verify/context"
 import { dataLayerFiles } from "@/lib/app-project/data-layer"
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import type { Workspace } from "@app/shared/verify/types"
@@ -14,6 +14,21 @@ const ws: Workspace = {
     "theme/index.tsx": "// platform file, not app-owned",
   },
 }
+
+describe("recordsHidden", () => {
+  const events = { fields: { title: { type: "string" }, kind: { type: "enum" } }, seed: [{ id: "e1", title: "Warehouse Jazz Night", kind: "music" }] }
+  const app = (code: string): Workspace => ({ files: { "app/my.tsx": code }, manifest: { collections: { events } } })
+  const list = app(`import { useEvents } from "@/hooks/useEvents"`)
+
+  it("is true when a list's records are not in the outline, false when they are", () => {
+    expect(recordsHidden(list, "app/my.tsx", `"My events" left 16\n"No events yet" left 16`)).toBe(true)
+    expect(recordsHidden(list, "app/my.tsx", `"Warehouse Jazz Night" left 16`)).toBe(false)
+  })
+
+  it("is false for a screen that lists no records", () => {
+    expect(recordsHidden(app(`import { useAuth } from "@/hooks/useAuth"`), "app/my.tsx", `"Settings" left 16`)).toBe(false)
+  })
+})
 
 describe("selectFiles", () => {
   it("includes the target plus its local component and lib imports", () => {

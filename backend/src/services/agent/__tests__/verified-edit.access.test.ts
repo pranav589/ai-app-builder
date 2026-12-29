@@ -20,7 +20,7 @@ vi.mock("../flow-check", () => ({ reportFlowRegressions: vi.fn(async () => {}) }
 vi.mock("@/lib/versions/store", () => ({ commitSnapshot: h.commitSnapshot }))
 vi.mock("@/lib/verify/coder", () => ({ coderAdapter: h.model }))
 vi.mock("@/lib/verify/reply-check", () => ({ groundReply: vi.fn(async (_r: string, reply: string) => reply) }))
-vi.mock("@/lib/verify/gates/render", async (original) => ({ ...(await original<object>()), describeScreenLayout: vi.fn(async () => '"Requests" left 16 (app/x.tsx:1)') }))
+vi.mock("@/lib/verify/gates/render", async (original) => ({ ...(await original<object>()), describeScreenLayout: vi.fn(async () => '"Requests" left 16 (app/x.tsx:1)\n"The God of Small Things" left 16 (app/x.tsx:2)') }))
 
 vi.mock("@/lib/verify/loss-review", async (original) => ({ ...(await original<object>()), reviewLosses: h.reviewLosses }))
 
@@ -58,19 +58,19 @@ describe("an edit that only changes access rules", () => {
     expect(lastMessage().text).toBe("Owners can now accept.")
   }, 60_000)
 
-  it("asks again when a retry after the yes opens more than was agreed", async () => {
+  it("saves what was agreed and never runs the model again after the yes, even when the screen looks the same", async () => {
     patches({ party: "book" })
     const looks = { ...edit, instruction: "the accept button does nothing" }
     await runVerifiedEdit(run, "p", looks)
     const { approve } = lastMessage().meta.pendingEdit
 
-    // Agreed along with a file change, on a request that names a button: a screen that looks the same gets another try.
+    // On a request that names a button, a file change that leaves the screen the same would normally get another try.
     patches("public")
     const files = [{ path: "components/Note.tsx", op: "write" as const, content: "export const NOTE = 1\n" }]
     await runVerifiedEdit(run, "p", looks, { approved: { ...approve!, files } })
-    expect(h.model).toHaveBeenCalledTimes(2)
-    expect(h.commitSnapshot).not.toHaveBeenCalled()
-    expect(lastMessage().text).toContain("After this, anyone, even without signing in.")
+    expect(h.model).toHaveBeenCalledTimes(1)
+    expect(savedRule()).toEqual({ ...SENDER_ONLY, update: { party: "book" } })
+    expect(lastMessage().text).not.toContain("can't see any difference")
   }, 60_000)
 
   it("saves a tighter rule at once, instead of calling it no change", async () => {
@@ -108,6 +108,14 @@ describe("an edit that takes away something nobody asked to lose", () => {
     expect(savedScreen()).toContain(LINE + SENT)
     expect(savedScreen()).toContain("const mine")
     expect(lastMessage().text).toBe("Accept works now.")
+  }, 60_000)
+
+  it("keeps the change when putting it back would undo all of it", async () => {
+    h.model.mockResolvedValueOnce(reply(`${LINE}${SENT});`, `${LINE});`)).mockResolvedValueOnce(reply(`${LINE});`, `${LINE}${SENT});`))
+    h.reviewLosses.mockResolvedValueOnce("Requests you sent are gone from the list.")
+    await runVerifiedEdit(run, "p", edit)
+    expect(savedScreen()).not.toContain(SENT)
+    expect(lastMessage().text).toContain("This change also took something away")
   }, 60_000)
 
   it("says so when it is still missing", async () => {

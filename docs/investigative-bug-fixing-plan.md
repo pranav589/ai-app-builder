@@ -361,3 +361,23 @@ still missing is said in the reply.
   and the rule fix was kept. An extra 11-16 s, only when something is lost.
 - **Live, four bugs:** 4 of 4 fixed, nothing broken, no false alarm, 1.5-5 s extra each, ₹1.36.
 - **Not measured:** how often it is wrong over many ordinary edits, such as redesigns that remove things on purpose.
+
+### Redesigns, and a real Supabase app on the emulator (same day)
+
+**Eight live redesigns, ₹7.22.** The loss check was right to put back search and filters in two of them and to report a missing
+date in a third. Three problems, all fixed:
+
+- **"Calm and simple, less stuff" ended as "I couldn't work out how".** Putting things back undid the whole redesign. Such a
+  retry is now dropped. Run again live: the redesign is kept and habits can still be edited.
+- **It flagged details the person had asked to drop** ("only show the cover and the title"). The reviewer's rules now cover
+  redesigns and lists of what to keep. 47 of 48 checks right, twice; the 48th is a true remark about our own reference fix,
+  which resets "settled" when an expense is edited.
+- **"I can't see any difference" after rows were redesigned**, because the preview has nobody signed in and the list was empty.
+  That also cost a needless extra run, even after a "yes". See `recordsHidden`; a "yes" never runs the model again now.
+
+**Shelfmate on its real Supabase, Android emulator (Expo Go), ₹2.85.** With the "only the sender may change a request" bug planted:
+Meera's Accept was refused as on the stand-in, the complaint led to the right question, "yes" changed the live rule, and Accept
+then worked in the app that was already open. Ravi saw "Accepted". Forms kept the focused field and the Save button above
+the keyboard. The app was put back to its earlier version afterwards.
+
+**Still not tested:** an iPhone's keyboard, which needs a real iPhone.
