@@ -1,5 +1,8 @@
 import { sql } from "drizzle-orm";
 import { bigserial, boolean, customType, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import type { SpanKind, SpanStatus } from "@app/shared/trace-types";
+
+const bytes = customType<{ data: Buffer }>({ dataType: () => "bytea" });
 
 // `id` is the identity provider's user id (a Supabase Auth id).
 export const users = pgTable("users", {
@@ -145,6 +148,48 @@ export const llmUsage = pgTable(
   },
   (t) => [index("llm_usage_project_created").on(t.projectId, t.createdAt), index("llm_usage_run").on(t.runId)]
 );
+
+// One row per turn, step, model call or check of the builder agent, for the admin's traces (services/tracing).
+// No foreign keys: agent_runs rows are deleted after 2 days, and a write must not fail for a project gone meanwhile.
+export type SpanContentRefs = { input?: string[]; tools?: string; output?: string };
+
+export const agentSpans = pgTable(
+  "agent_spans",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    turnId: text("turn_id").notNull(),
+    parentId: text("parent_id"),
+    kind: text("kind").$type<SpanKind>().notNull(),
+    name: text("name").notNull(),
+    status: text("status").$type<SpanStatus>().notNull(),
+    error: text("error"),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    durationMs: integer("duration_ms"),
+    queueMs: integer("queue_ms"),
+    firstTokenMs: integer("first_token_ms"),
+    model: text("model"),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    cachedTokens: integer("cached_tokens"),
+    reasoningTokens: integer("reasoning_tokens"),
+    costInr: doublePrecision("cost_inr"),
+    finishReason: text("finish_reason"),
+    attrs: jsonb("attrs").$type<Record<string, unknown>>(),
+    /** Hashes into trace_blobs; emptied after 14 days. */
+    content: jsonb("content").$type<SpanContentRefs>(),
+  },
+  (t) => [index("agent_spans_project_started").on(t.projectId, t.startedAt), index("agent_spans_turn").on(t.turnId), index("agent_spans_started").on(t.startedAt)]
+);
+
+export type AgentSpanRow = typeof agentSpans.$inferSelect;
+
+/** What spans sent and received, gzipped and stored once by its hash. */
+export const traceBlobs = pgTable("trace_blobs", {
+  hash: text("hash").primaryKey(),
+  data: bytes("data").notNull(),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }).defaultNow().notNull(),
+});
 
 // Every change to users.credits: signup grant, top-up, the charge for one agent run, AI photos, or the AI a generated app used (services/credits).
 // No foreign keys: billing history outlives a deleted user. Managed by drizzle (migration 0011 also adds the one-charge-per-run partial unique index).

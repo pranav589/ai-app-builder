@@ -1223,6 +1223,28 @@ mechanisms create tables, split by `drizzle.config.ts` `tablesFilter`:
 
 ---
 
+### Agent traces
+
+`services/tracing` records what the builder agent does, for the admin pages at `/admin/traces`. It is separate from `llm_usage`, which stays the source for billing.
+
+```
+turn (a run, repair, canvas edit, theme switch, prebuild, design pick, photos)
+  └─ step / screen ─┬─ llm      (one per model request)
+                    ├─ check    (one per verification gate, with its files, findings and parts)
+                    ├─ browser  (Chromium: launch, page load, each measure, flow step, screenshot)
+                    ├─ db       (reads and writes of the project, chat and versions)
+                    └─ image    (one per generated photo, with its cost)
+        │ push, no await
+        ▼
+  in-memory queue (50 MB cap, oldest dropped) ── every 2 s ──> agent_spans + trace_blobs
+```
+
+- Model calls are captured at the gateway client's `fetch` (`services/agent/config.ts`), so SDK retries and failed requests are spans too. The writer, not the request, parses the bytes.
+- Everything that takes time in a run is a span, not only model calls: attempts and repair rounds, applying a change, package installs, API probes, waits. Waiting for a free slot (model, type check, render process, Chromium, memory) is `queue_ms` on the span that waited.
+- The render check runs in a child process (jsdom), so it reports its per-screen timings in `GateResult.steps` and `traceGate` turns them into spans. Screenshots are recorded by size only.
+- Content is masked for key-like strings, gzipped and stored once per hash. It is kept 14 days, span rows 90 days.
+- A crash loses what was still queued; a deploy flushes it on SIGTERM. A call made outside a turn (a generated app's AI, scripts) is not recorded.
+
 ## 9a. Images: seed photos, AI generation, uploads
 
 Three separate image paths, easy to confuse:

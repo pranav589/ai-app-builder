@@ -1854,6 +1854,32 @@ Native packages that no Tendril app has yet (see the Tendril release section of 
 
 ---
 
+## Agent traces (admin)
+
+What the builder agent did, step by step. Signed-in admins only (`ADMIN_EMAILS`); anyone else gets `403`. Types: `shared/trace-types.ts`.
+
+### `GET /api/admin/traces/sessions?q=&page=`
+**Auth**: admin. Projects with traces, latest first, 30 a page. `q` matches the project's name or id, or the owner's email. `errors` counts turns that failed, not checks that failed and were repaired.
+
+**Response 200**: `{ "sessions": [ { "projectId": "proj-1", "projectName": "Tip Tally", "ownerEmail": "a@b.com", "turns": 5, "calls": 11, "inputTokens": 260507, "outputTokens": 14157, "cachedTokens": 36000, "costInr": 3.75, "errors": 0, "lastAt": "2026-12-29T13:35:15.000Z" } ], "hasMore": false }`
+
+### `GET /api/admin/traces/sessions/:projectId`
+**Auth**: admin. Every span of the project's latest 50 turns, oldest first, without content.
+
+**Response 200**: `{ "projectId": "proj-1", "projectName": "Tip Tally", "ownerEmail": "a@b.com", "truncated": false, "spans": [ { "id": "...", "turnId": "run-1", "parentId": null, "kind": "turn", "name": "message", "status": "ok", "error": null, "startedAt": "...", "durationMs": 15400, "queueMs": null, "firstTokenMs": null, "model": null, "inputTokens": null, "outputTokens": null, "cachedTokens": null, "reasoningTokens": null, "costInr": null, "finishReason": null, "preview": "Rename the screen title" } ] }`. `kind` is `turn`, `step`, `screen`, `llm`, `check`, `browser` (Chromium), `db` or `image`; `queueMs` is time spent waiting for a free slot; `status` is `running`, `ok` or `error`. **404** when the project has no traces.
+
+### `GET /api/admin/traces/spans/:spanId`
+**Auth**: admin. One span with what it sent and received.
+
+**Response 200**: `{ "span": { ... }, "attrs": { "settings": { "max_tokens": 12000 } }, "input": ["{\"role\":\"system\",...}"], "tools": "[...]", "output": "{\"text\":\"\",\"toolCalls\":[...]}" }`. For a model call `input` is one JSON string per message. Content is removed after 14 days (empty `input`, `null` `output`). **404** for an unknown id.
+
+### `GET /api/admin/traces/stats?days=7`
+**Auth**: admin. Model calls of the last `days` (1 to 90) by agent and model.
+
+**Response 200**: `{ "days": 7, "rows": [ { "agent": "Verified coder", "model": "anthropic/claude-haiku-5.5", "calls": 3, "failures": 0, "p50Ms": 9500, "p95Ms": 12900, "inputTokens": 149671, "outputTokens": 5696, "cachedTokens": 36000, "costInr": 1.88 } ], "queue": { "waiting": 0, "bytes": 0, "dropped": 0 } }`
+
+---
+
 ## Expo Connect
 
 ### `POST /api/expo/connect`

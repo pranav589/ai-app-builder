@@ -17,6 +17,7 @@ import { withPackageFiles } from "@/lib/packages/packages.service"
 import { logTiming } from "@/lib/timing"
 import { workspaceFromDoc } from "../verify/workspace"
 import { withCurrentPlatform } from "../agent/verify-glue"
+import { traceSpan } from "../tracing/context"
 
 export function publicDeviceHost(reqHost?: string): string {
   if (process.env.NODE_ENV === "production") return reqHost || "localhost:4000"
@@ -138,14 +139,16 @@ export function updatePhones(projectId: string): void {
       inTurn(projectId, async () => {
         const phones = loadedPhones(projectId)
         if (!phones.length) return
-        const found = await phoneFiles(projectId)
-        if (!found) return
-        const revs = new Map<RuntimePlatform, string>()
-        for (const phone of phones) {
-          const rev = revs.get(phone.platform) ?? (await currentRevision(projectId, found.files, phone.platform)).rev
-          revs.set(phone.platform, rev)
-          bringUpToDate(projectId, phone, rev)
-        }
+        await traceSpan("step", "update phones", async () => {
+          const found = await phoneFiles(projectId)
+          if (!found) return
+          const revs = new Map<RuntimePlatform, string>()
+          for (const phone of phones) {
+            const rev = revs.get(phone.platform) ?? (await currentRevision(projectId, found.files, phone.platform)).rev
+            revs.set(phone.platform, rev)
+            bringUpToDate(projectId, phone, rev)
+          }
+        }, { phones: phones.length })
         logTiming(projectId, "device-runtime push", Date.now() - t0, `phones=${phones.length}`)
       }).catch((e) => console.error("updating phones failed", projectId, e))
     }, UPDATE_DEBOUNCE_MS)

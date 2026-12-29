@@ -18,6 +18,8 @@ alter table if exists public.image_jobs enable row level security;
 alter table if exists public.image_library enable row level security;
 alter table if exists public.image_library_misses enable row level security;
 alter table if exists public.llm_usage enable row level security;
+alter table if exists public.agent_spans enable row level security;
+alter table if exists public.trace_blobs enable row level security;
 alter table if exists public.messages enable row level security;
 alter table if exists public.native_package_requests enable row level security;
 alter table if exists public.ota_updates enable row level security;

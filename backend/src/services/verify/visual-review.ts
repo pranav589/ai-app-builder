@@ -1,6 +1,8 @@
 import { Agent, run as runAgent } from "@openai/agents"
 
 import { getFastModel } from "@/lib/agent/config"
+import { rawUsageOf, recordModelCall } from "../usage/record"
+import { traceAgent, traceSpan } from "../tracing/context"
 import { DEVICES } from "@app/shared/preview/devices"
 import type { Workspace } from "@app/shared/verify/types"
 import { getBrowser, openPhone } from "./gates/responsive"
@@ -21,22 +23,26 @@ let reviewer: Agent | null = null
 
 /** PNGs (base64) of up to a few screens as an iPhone draws them, or none when there is no browser: the review then simply doesn't happen. */
 export async function screenshotScreens(ws: Workspace, screens: string[], { max = MAX_SHOTS, fonts = false } = {}): Promise<string[]> {
-  const browser = await getBrowser()
-  if (!browser) return []
-  const profile = DEVICES.find((d) => d.id === "iphone-16") ?? DEVICES[0]
-  const phone = await openPhone(browser, ws, profile, false, fonts).catch(() => null)
-  if (!phone) return []
-  try {
-    const shots: string[] = []
-    for (const screen of screens.slice(0, max)) {
-      await phone.reset(pathnameOf(screen))
-      await phone.page.waitForTimeout(fonts ? PHOTO_SETTLE_MS : SETTLE_MS)
-      shots.push((await phone.page.screenshot()).toString("base64"))
+  return traceSpan("step", "screenshots", async () => {
+    const browser = await getBrowser()
+    if (!browser) return []
+    const profile = DEVICES.find((d) => d.id === "iphone-16") ?? DEVICES[0]
+    const phone = await openPhone(browser, ws, profile, false, fonts).catch(() => null)
+    if (!phone) return []
+    try {
+      const shots: string[] = []
+      for (const screen of screens.slice(0, max)) {
+        await traceSpan("browser", `screenshot ${screen}`, async () => {
+          await phone.reset(pathnameOf(screen))
+          await phone.page.waitForTimeout(fonts ? PHOTO_SETTLE_MS : SETTLE_MS)
+          shots.push((await phone.page.screenshot()).toString("base64"))
+        })
+      }
+      return shots
+    } finally {
+      await phone.context.close().catch(() => {})
     }
-    return shots
-  } finally {
-    await phone.context.close().catch(() => {})
-  }
+  }, { screens: screens.slice(0, max) })
 }
 
 /** What the model sees is wrong with the screens against the request, or null when they look right. A failure here is not a verdict: the edit already passed its gates. */
@@ -45,7 +51,9 @@ export async function reviewLook(request: string, shots: string[]): Promise<stri
   try {
     reviewer ??= new Agent({ name: "Look reviewer", model: getFastModel(), instructions: INSTRUCTIONS })
     const content = [{ type: "input_text", text: `Request: ${request}` }, ...shots.map((s) => ({ type: "input_image", image: `data:image/png;base64,${s}` }))]
-    const out = await runAgent(reviewer, [{ type: "message", role: "user", content }] as never)
+    const started = Date.now()
+    const out = await traceAgent(reviewer.name, () => runAgent(reviewer!, [{ type: "message", role: "user", content }] as never))
+    recordModelCall(reviewer, rawUsageOf(out), Date.now() - started)
     const text = typeof out.finalOutput === "string" ? out.finalOutput.trim() : ""
     return /^FIX:/i.test(text) ? text.replace(/^FIX:\s*/i, "") : null
   } catch {
@@ -82,7 +90,9 @@ export async function reviewDesign(app: string, screens: { id: string; name: str
     designReviewer ??= new Agent({ name: "Design reviewer", model: getFastModel(), instructions: DESIGN_INSTRUCTIONS })
     const listed = screens.slice(0, shots.length).map((s, i) => `${i + 1}. id "${s.id}": ${s.name}, ${s.purpose}`).join("\n")
     const content = [{ type: "input_text", text: `App: ${app}\nScreens, in image order:\n${listed}` }, ...shots.map((p) => ({ type: "input_image", image: `data:image/png;base64,${p}` }))]
-    const out = await runAgent(designReviewer, [{ type: "message", role: "user", content }] as never)
+    const started = Date.now()
+    const out = await traceAgent(designReviewer.name, () => runAgent(designReviewer!, [{ type: "message", role: "user", content }] as never))
+    recordModelCall(designReviewer, rawUsageOf(out), Date.now() - started)
     return parseDesignVerdict(typeof out.finalOutput === "string" ? out.finalOutput : "", screens.map((s) => s.id))
   } catch {
     return []

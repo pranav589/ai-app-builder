@@ -59,6 +59,8 @@ import { emitAttempts, verifyDebugFail } from "./verify-glue"
 import { apiSamplesFor } from "../api-probe/sample"
 import { logTiming } from "../timing"
 import { settleScreen, waiveRun, withUsageContext } from "../usage/context"
+import { noteSpan, outsideTrace, traceSpan, traceSync, traceTurn } from "../tracing/context"
+import { traceGate } from "../tracing/gate"
 import { silentRun } from "./run-store"
 import { adoptPrebuildUsage, foundationKey, hasPrebuild, keepPrebuild, takePrebuild } from "./prebuild"
 
@@ -70,7 +72,7 @@ async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart,
   const hb = heartbeat(run, () => "Creating the theme package and app data")
   try {
     const base = fallbackThemes(plan)[0]
-    const { toolCalls } = await withUsageContext({ step: `foundation:${part}` }, () => runWithTools(foundation, foundationPrompt(plan, base, sampleClock(run.timeZone), part, existing, designDoc)))
+    const { toolCalls } = await withUsageContext({ step: `foundation:${part}` }, () => traceSpan("step", `foundation ${part}`, () => runWithTools(foundation, foundationPrompt(plan, base, sampleClock(run.timeZone), part, existing, designDoc))))
     return toolCallsToFoundation(toolCalls)
   } catch (e) {
     console.warn(`foundation (${part}) generation failed, using fallbacks`, e instanceof Error ? e.message : e)
@@ -195,46 +197,49 @@ async function checkAndFix(
   extra?: (code: string) => Promise<string[]>,
   packages?: Record<string, string>
 ): Promise<{ code: string; problems: string[] }> {
-  const { fixer } = getAgents()
-  const inspect = async (candidate: string) => {
-    const r = inspectFile(path, candidate, files, packages)
-    return { code: r.code, problems: [...r.problems, ...(extra ? await extra(r.code) : [])] }
-  }
-  let { code: current, problems } = await inspect(code)
-  problems = [...reported, ...problems]
-  // Only problems that stop the app from running are worth a (slow) rewrite.
-  // Style warnings ride along in the same request when there is one.
-  for (let attempt = 0; attempt < MAX_FIXES && blocking(problems).length; attempt++) {
-    run.emit({ type: "status", text: `Fixing ${label}` })
-    const hb = heartbeat(run, () => `Fixing ${label}`)
-    // First a small patch (seconds); the last attempt asks for the whole file.
-    const whole = attempt === MAX_FIXES - 1
-    console.warn(`[fix] ${path} attempt ${attempt + 1} (${whole ? "whole file" : "patch"}):`, blocking(problems))
-    try {
-      const { toolCalls } = await withUsageContext({ step: "shell-fix", repair: true }, () => runWithTools(fixer, fixPrompt(path, current, problems, whole ? "file" : "patch")))
-      let candidate: string | null = null
-      const matchesPath = (p: string) => p === path || p.endsWith(path.split("/").pop()!)
-      for (const call of toolCalls) {
-        if (call.name === "write_file" && matchesPath((call.args as { path: string }).path)) candidate = (call.args as { content: string }).content
-        else if (call.name === "edit_file" && matchesPath((call.args as { path: string }).path)) {
-          const applied = applyHunks(candidate ?? current, (call.args as { hunks: { search: string; replace: string }[] }).hunks)
-          if (!applied.failed.length) candidate = applied.code
-        }
-      }
-      if (candidate === null) continue
-      const next = await inspect(candidate)
-      // Keep the fix only if it is no worse. A runtime report counts as fixed once the model has rewritten the file.
-      if (next.problems.length <= problems.length) {
-        current = next.code
-        problems = next.problems
-      }
-    } catch (e) {
-      console.warn("fix attempt failed", path, e instanceof Error ? e.message : e)
-    } finally {
-      hb.stop()
+  return traceSpan("step", `check ${label}`, async (span) => {
+    const { fixer } = getAgents()
+    const inspect = async (candidate: string) => {
+      const r = inspectFile(path, candidate, files, packages)
+      return { code: r.code, problems: [...r.problems, ...(extra ? await extra(r.code) : [])] }
     }
-  }
-  return { code: current, problems }
+    let { code: current, problems } = await inspect(code)
+    problems = [...reported, ...problems]
+    // Only problems that stop the app from running are worth a (slow) rewrite.
+    // Style warnings ride along in the same request when there is one.
+    for (let attempt = 0; attempt < MAX_FIXES && blocking(problems).length; attempt++) {
+      run.emit({ type: "status", text: `Fixing ${label}` })
+      const hb = heartbeat(run, () => `Fixing ${label}`)
+      // First a small patch (seconds); the last attempt asks for the whole file.
+      const whole = attempt === MAX_FIXES - 1
+      console.warn(`[fix] ${path} attempt ${attempt + 1} (${whole ? "whole file" : "patch"}):`, blocking(problems))
+      try {
+        const { toolCalls } = await withUsageContext({ step: "shell-fix", repair: true }, () => runWithTools(fixer, fixPrompt(path, current, problems, whole ? "file" : "patch")))
+        let candidate: string | null = null
+        const matchesPath = (p: string) => p === path || p.endsWith(path.split("/").pop()!)
+        for (const call of toolCalls) {
+          if (call.name === "write_file" && matchesPath((call.args as { path: string }).path)) candidate = (call.args as { content: string }).content
+          else if (call.name === "edit_file" && matchesPath((call.args as { path: string }).path)) {
+            const applied = applyHunks(candidate ?? current, (call.args as { hunks: { search: string; replace: string }[] }).hunks)
+            if (!applied.failed.length) candidate = applied.code
+          }
+        }
+        if (candidate === null) continue
+        const next = await inspect(candidate)
+        // Keep the fix only if it is no worse. A runtime report counts as fixed once the model has rewritten the file.
+        if (next.problems.length <= problems.length) {
+          current = next.code
+          problems = next.problems
+        }
+      } catch (e) {
+        console.warn("fix attempt failed", path, e instanceof Error ? e.message : e)
+      } finally {
+        hb.stop()
+      }
+    }
+    span.set({ output: { problems }, ...(blocking(problems).length && { status: "error", error: "Still broken after its fixes." }) })
+    return { code: current, problems }
+  })
 }
 
 /** Only syntax and import problems stop a file from running; style warnings don't. */
@@ -259,7 +264,7 @@ async function buildShell(
   const hb = heartbeat(run, () => "Setting up components")
   let toolCalls: ToolCallLog = []
   try {
-    ;({ toolCalls } = await withUsageContext({ step: "shell" }, () => runWithTools(shell, shellPrompt(plan, theme, designDoc, packages))))
+    ;({ toolCalls } = await withUsageContext({ step: "shell" }, () => traceSpan("step", "shell", () => runWithTools(shell, shellPrompt(plan, theme, designDoc, packages)))))
   } catch (e) {
     console.warn("shell generation failed", e instanceof Error ? e.message : e)
   } finally {
@@ -290,22 +295,24 @@ async function buildShell(
  * dropped, as buildShell does, so no screen is built on it.
  */
 export async function typecheckComponents(run: LiveRun, projectKey: string, shell: ProjectFiles, files: ProjectFiles, packages?: Record<string, string>): Promise<ProjectFiles> {
-  const paths = Object.keys(shell).filter((p) => p.startsWith("components/") && /\.tsx?$/.test(p))
-  if (!paths.length) return shell
-  const errorsIn = (r: Awaited<ReturnType<typeof typecheckGate>>, path: string) =>
-    r.diagnostics.filter((d) => d.severity === "error" && d.file === path).map((d) => `Type error at line ${d.line} (${d.code}): ${d.message}`)
-  const first = await typecheckGate({ files, packages }, paths, projectKey)
-  const out = { ...shell }
-  for (const path of paths) {
-    if (!errorsIn(first, path).length) continue
-    const recheck = async (code: string) => errorsIn(await typecheckGate({ files: { ...files, [path]: code }, packages }, [path], projectKey), path)
-    const r = await checkAndFix(run, path, shell[path], files, path.replace(/^components\//, ""), [], recheck, packages)
-    if (blocking(r.problems).length) {
-      console.warn("dropping shell component", path, r.problems)
-      delete out[path]
-    } else out[path] = r.code
-  }
-  return out
+  return traceSpan("step", "check components", async () => {
+    const paths = Object.keys(shell).filter((p) => p.startsWith("components/") && /\.tsx?$/.test(p))
+    if (!paths.length) return shell
+    const errorsIn = (r: Awaited<ReturnType<typeof typecheckGate>>, path: string) =>
+      r.diagnostics.filter((d) => d.severity === "error" && d.file === path).map((d) => `Type error at line ${d.line} (${d.code}): ${d.message}`)
+    const first = await traceGate("tsc", paths, () => typecheckGate({ files, packages }, paths, projectKey))
+    const out = { ...shell }
+    for (const path of paths) {
+      if (!errorsIn(first, path).length) continue
+      const recheck = async (code: string) => errorsIn(await traceGate("tsc", [path], () => typecheckGate({ files: { ...files, [path]: code }, packages }, [path], projectKey)), path)
+      const r = await checkAndFix(run, path, shell[path], files, path.replace(/^components\//, ""), [], recheck, packages)
+      if (blocking(r.problems).length) {
+        console.warn("dropping shell component", path, r.problems)
+        delete out[path]
+      } else out[path] = r.code
+    }
+    return out
+  })
 }
 
 // ---------------------------------------------------------------- screen generation
@@ -355,9 +362,16 @@ export async function prebuildFoundation(projectId: string, timeZone: string | u
   if (hasPrebuild(projectId, key)) return
   const usageRunId = `prebuild-${projectId}-${Date.now()}`
   // Its own usage context: not the planning run's (whose bill is settled when it ends), nor any of its waivers.
-  const foundation = withUsageContext({ runId: usageRunId, projectId, step: "prebuild", waived: undefined, screenId: undefined, repair: undefined, background: true }, () =>
-    startFoundation({ ...silentRun(projectId), timeZone }, plan, doc, project.designDoc)
-  )
+  let foundation!: Foundation
+  // Its own turn, not a step of the planning run that started it; the turn ends when every part has landed.
+  void outsideTrace(() =>
+    traceTurn(projectId, { name: "prebuild", turnId: usageRunId }, () => {
+      foundation = withUsageContext({ runId: usageRunId, projectId, step: "prebuild", waived: undefined, screenId: undefined, repair: undefined, background: true }, () =>
+        startFoundation({ ...silentRun(projectId), timeZone }, plan, doc, project.designDoc)
+      )
+      return Promise.all(Object.values(foundation))
+    })
+  ).catch(() => {})
   keepPrebuild(projectId, { key, usageRunId, foundation })
 }
 
@@ -401,6 +415,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   const todo = screens.filter((s) => s.state !== "ready").map((s) => s.id)
   const prebuilt = isNewApp(doc) ? takePrebuild(projectId, foundationKey(plan, project.designDoc, doc.packages, run.timeZone)) : undefined
   if (prebuilt) logTiming(projectId, "prebuild used", 0)
+  noteSpan({ attrs: { prebuildUsed: !!prebuilt, screens: todo } })
 
   const progress = (): BuildProgress => ({ screens: screens.map(({ id, name, state }) => ({ id, name, state })) })
   await saveDoc(projectId, { ...doc, screens }, { status: "generating", screensCount: screens.length })
@@ -427,13 +442,13 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     logTiming(projectId, "foundation themes", Date.now() - t0)
     return t
   })
-  const [{ data: schemaData, motion: dataMotion, seeded }, shellBuilt] = await Promise.all([
+  const [{ data: schemaData, motion: dataMotion, seeded }, shellBuilt] = await traceSpan("step", "wait for data and shell", () => Promise.all([
     (prebuilt?.foundation.data ?? buildData(run, plan, doc, project.designDoc)).then((r) => {
       logTiming(projectId, "foundation schema", Date.now() - t0)
       const seeded = r.seeded.then(async (full) => {
         logTiming(projectId, "foundation seeds", Date.now() - t0)
         const tImages = Date.now()
-        const withImages = await fillSeedImages(full, run)
+        const withImages = await traceSpan("step", "seed-images", () => fillSeedImages(full, run))
         logTiming(projectId, "seed-images", Date.now() - tImages)
         return withImages
       })
@@ -445,7 +460,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
           logTiming(projectId, "shell (components)", Date.now() - t0, `files=${Object.keys(r).length}`)
           return r
         }),
-  ])
+  ]))
 
   // The full seed records replace this when they land (seedsLanded below).
   let data = schemaData
@@ -500,7 +515,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     ...upgradedHooks(doc.files ?? {}, data, client ?? "local", projectId),
   }
   // After the data layer: whether the app opens on sign-in depends on it having an account hook.
-  const generated = compileManifest(manifest, { queryClientModule: client?.queryClientModule, features: backendFeatures(doc.backend), files: { ...platform, ...sideFiles } })
+  const generated = traceSync("write navigation and types", () => compileManifest(manifest, { queryClientModule: client?.queryClientModule, features: backendFeatures(doc.backend), files: { ...platform, ...sideFiles } }))
   let files: ProjectFiles = { ...platform, ...shellBuilt, ...generated, ...sideFiles }
   // Kept components were checked when they were written.
   const shellFiles = keepComponents ? shellBuilt : await typecheckComponents(run, projectId, shellBuilt, files, doc.packages)
@@ -610,7 +625,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
       })
       const model: ModelAdapter = async (turns, onDelta, opts) => {
         const reply = await screenCoderAdapter(turns, onDelta, opts)
-        await seedsLanded
+        await traceSpan("step", "wait for sample data", () => seedsLanded)
         allFiles["data/seed.json"] = files["data/seed.json"]
         return reply
       }
@@ -682,7 +697,14 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // verified: a draft that failed goes along with the verifier's complaints,
   // so they learn from its mistakes instead of waiting out its repairs.
   const tBuild = Date.now()
-  const buildScreen = (screenId: string, n: number, isLead = false) => withUsageContext({ step: "screen", screenId }, () => buildScreenBody(screenId, n, isLead))
+  const buildScreen = (screenId: string, n: number, isLead = false) =>
+    withUsageContext({ step: "screen", screenId }, () =>
+      traceSpan("screen", `screen ${screenId}`, async (span) => {
+        await buildScreenBody(screenId, n, isLead)
+        const built = screens.find((s) => s.id === screenId)
+        if (built?.state !== "ready") span.set({ status: "error", error: "The screen didn't build." })
+      })
+    )
   const queue = todo.map((id, n) => [id, n] as const)
   const drain = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) await buildScreen(next[0], next[1])
@@ -705,7 +727,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   const lost = gatewayFailedIds(screens)
   if (lost.length) {
     run.emit({ type: "status", text: `The AI model dropped ${lost.length} ${lost.length === 1 ? "screen" : "screens"}, trying again` })
-    await new Promise((resolve) => setTimeout(resolve, GATEWAY_RECOVERY_MS))
+    await traceSpan("step", "wait before retry", () => new Promise((resolve) => setTimeout(resolve, GATEWAY_RECOVERY_MS)))
     failures -= lost.length
     const again = lost.map((id) => [id, todo.indexOf(id)] as const)
     const redo = async () => {
@@ -738,7 +760,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   let flows: Awaited<ReturnType<typeof playFlows>> = null
   if (todo.length && !failures) {
     run.emit({ type: "status", text: "Trying the app out", since: Date.now() })
-    flows = await playFlows(projectId).catch((e) => (console.warn(`[build ${projectId}] user flows failed to run`, e instanceof Error ? e.message : e), null))
+    flows = await traceSpan("step", "flows", () => playFlows(projectId)).catch((e) => (console.warn(`[build ${projectId}] user flows failed to run`, e instanceof Error ? e.message : e), null))
   }
   await setPhase(projectId, "ready")
   run.emit({ type: "phase", phase: "ready" })
@@ -756,6 +778,6 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   })
   run.emit({ type: "message_done", message: summary })
   const broken = flows?.filter((f) => !f.ok) ?? []
-  if (broken.length) await repairFlows(run, projectId, broken).catch((e) => console.warn(`[build ${projectId}] flow repair failed`, e instanceof Error ? e.message : e))
-  if (todo.length && !failures) await polishDesign(run, projectId).catch((e) => console.warn(`[build ${projectId}] design polish failed`, e instanceof Error ? e.message : e))
+  if (broken.length) await traceSpan("step", "flow-repair", () => repairFlows(run, projectId, broken)).catch((e) => console.warn(`[build ${projectId}] flow repair failed`, e instanceof Error ? e.message : e))
+  if (todo.length && !failures) await traceSpan("step", "design polish", () => polishDesign(run, projectId)).catch((e) => console.warn(`[build ${projectId}] design polish failed`, e instanceof Error ? e.message : e))
 }

@@ -16,6 +16,7 @@ import type { EditRequest } from "./protocol"
 import type { LiveRun } from "./registry"
 import { checkRequestedApis } from "./api-gate"
 import { logTiming } from "../timing"
+import { traceSpan, traceTurn, type SpanHandle } from "../tracing/context"
 import { reportError } from "../ops/monitoring"
 import { nothingWaived, withUsageContext } from "../usage/context"
 import { updatePhones } from "../device/device.service"
@@ -38,8 +39,18 @@ export function friendlyError(e: unknown) {
  * Runs one agent run, already claimed by the dispatcher, to the end. Everything is persisted as it goes, so the
  * browser can come and go.
  */
-export async function executeRun(row: AgentRunRow): Promise<void> {
+export function executeRun(row: AgentRunRow): Promise<void> {
+  const input = row.input as RunInput
+  return traceTurn(row.projectId, { name: input.task === "plan" ? "message" : input.task, turnId: row.id }, async (turn) => {
+    // Not waited for: the trace must not add to the run's time.
+    void latestUserMessage(row.projectId).then((text) => turn.set({ input: text })).catch(() => {})
+    await runToEnd(row, turn)
+  })
+}
+
+async function runToEnd(row: AgentRunRow, turn: SpanHandle): Promise<void> {
   const runId = row.id
+  turn.set({ queueMs: Date.now() - row.createdAt.getTime(), attrs: { task: (row.input as RunInput).task, action: (row.input as RunInput).action } })
   logTiming(row.projectId, "run-queue-wait", Date.now() - row.createdAt.getTime())
 
   const projectId = row.projectId
@@ -55,7 +66,13 @@ export async function executeRun(row: AgentRunRow): Promise<void> {
     const s = Date.now()
     try {
       // A build is the one bulk job: its calls and checks yield to edits and replies (limiter.ts).
-      return await withUsageContext({ runId, projectId, step: name, waived, background: name === "generation" }, fn)
+      return await withUsageContext({ runId, projectId, step: name, waived, background: name === "generation" }, () =>
+        traceSpan("step", name, async (span) => {
+          const result = await fn()
+          span.set({ output: result })
+          return result
+        })
+      )
     } finally {
       logTiming(projectId, name, Date.now() - s)
     }
@@ -115,6 +132,7 @@ export async function executeRun(row: AgentRunRow): Promise<void> {
     ok = false
     failure = e instanceof Error ? e.message : String(e)
     console.error("agent run failed", projectId, runId, e)
+    turn.set({ status: "error", error: failure })
     reportError(e)
     const fallback = await fallbackPhase(projectId, input.task).catch((): AgentPhase => "draft")
     await setPhase(projectId, fallback).catch(() => {})
@@ -123,15 +141,19 @@ export async function executeRun(row: AgentRunRow): Promise<void> {
   } finally {
     release()
     // Free the project before "done" reaches the browser, so its next message is accepted.
-    await finishRun(runId, ok ? "succeeded" : "failed", failure).catch((e) => console.error("finishing agent run failed", runId, e))
+    await traceSpan("db", "finish run", () => finishRun(runId, ok ? "succeeded" : "failed", failure)).catch((e) => console.error("finishing agent run failed", runId, e))
     // Builds and edits alike can change the data model or its access rules; a connected database follows.
     if (ok) {
       const t = Date.now()
-      await syncBackendSchema(projectId)
+      await traceSpan("step", "sync-backend-schema", () => syncBackendSchema(projectId))
       logTiming(projectId, "sync-backend-schema", Date.now() - t)
     }
     // Charged before "done" so the browser's balance refresh sees the charge. Only work that succeeded is billed.
-    const used = ok ? await chargeRun(runId, projectId, waived).catch((e) => (console.error("charging credits failed", runId, e), reportError(e), 0)) : 0
+    const used = ok ? await traceSpan("step", "charge credits", async (span) => {
+      const credits = await chargeRun(runId, projectId, waived)
+      span.set({ output: { credits } })
+      return credits
+    }).catch((e) => (console.error("charging credits failed", runId, e), reportError(e), 0)) : 0
     // Shown so the user sees what the "repairs are free" promise saved them.
     const freeRepairs = ok ? await freeRepairCount(runId).catch(() => 0) : 0
     const failedWork = ok && (waived.all || waived.screens.size > 0)
@@ -146,6 +168,11 @@ export async function executeRun(row: AgentRunRow): Promise<void> {
   }
 }
 
+
+async function latestUserMessage(projectId: string): Promise<string | undefined> {
+  const [row] = await db.select({ text: messages.text }).from(messages).where(and(eq(messages.projectId, projectId), eq(messages.sender, "user"))).orderBy(desc(messages.createdAt)).limit(1)
+  return row?.text
+}
 
 /** The latest message only asks for another go, and the app has screens that failed to build or the message names the whole app (and a plan to build from). */
 async function retryRequested(projectId: string): Promise<boolean> {

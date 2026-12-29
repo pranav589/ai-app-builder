@@ -5,6 +5,7 @@ import { getAgents, runWithTools } from "./agents"
 import { designPickPrompt } from "./prompts"
 import { toolCallsToDesignPreset } from "./tools"
 import { withUsageContext } from "../usage/context"
+import { traceTurn } from "../tracing/context"
 
 /**
  * The design preset that best fits an app prompt, or null (the built-in
@@ -13,10 +14,14 @@ import { withUsageContext } from "../usage/context"
  */
 export async function pickDesignPreset(prompt: string, projectId: string) {
   try {
-    const { toolCalls } = await withUsageContext({ projectId, step: "design-pick" }, () =>
-      runWithTools(getAgents().designPicker, designPickPrompt(prompt))
-    )
-    return toolCallsToDesignPreset(toolCalls)
+    return await traceTurn(projectId, { name: "design pick", input: prompt }, async (turn) => {
+      const { toolCalls } = await withUsageContext({ projectId, step: "design-pick" }, () =>
+        runWithTools(getAgents().designPicker, designPickPrompt(prompt))
+      )
+      const preset = toolCallsToDesignPreset(toolCalls)
+      turn.set({ output: preset?.name ?? "default design" })
+      return preset
+    })
   } catch (e) {
     console.warn("design pick failed, using the default design", e instanceof Error ? e.message : e)
     return null
