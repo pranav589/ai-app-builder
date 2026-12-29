@@ -1,11 +1,11 @@
 import type { Request, Response, NextFunction } from "express"
-import { getProjectForUser } from "@/db/projects"
+import { getProjectStatusForUser } from "@/db/projects"
 
 declare global {
   namespace Express {
     interface Request {
       /** Set by requireProjectOwner once the project is confirmed to belong to req.user. */
-      project?: { id: string; status: string | null; previewScreens: unknown }
+      project?: { id: string; status: string | null }
     }
   }
 }
@@ -21,7 +21,7 @@ export async function requireProjectOwner(req: Request, res: Response, next: Nex
       res.status(404).json({ error: "Project not found." })
       return
     }
-    const project = await getProjectForUser(projectId, req.user!.id)
+    const project = await getProjectStatusForUser(projectId, req.user!.id)
     if (!project) {
       res.status(404).json({ error: "Project not found." })
       return

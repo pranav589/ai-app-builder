@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, messages, projects, type Project } from "@/db";
 
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
@@ -10,47 +10,44 @@ export type ProjectSummary = {
   prompt: string | null;
   status: string | null;
   createdAt: Date;
+  /** Moves with every change to the app, so a preview fetched for one value stays right until it changes. */
+  updatedAt: Date;
   assetCount: number;
   themeColor: string | null;
-  previewScreens: unknown;
   isPublic: boolean;
   publicSlug: string | null;
 };
+
+// Without previewScreens: it is ~140 KB a project, so lists must not carry it.
+const summaryColumns = {
+  id: projects.id,
+  name: projects.name,
+  prompt: projects.prompt,
+  status: projects.status,
+  assets: projects.assets,
+  createdAt: projects.createdAt,
+  updatedAt: projects.updatedAt,
+  themeColor: projects.themeColor,
+  isPublic: projects.isPublic,
+  publicSlug: projects.publicSlug,
+};
+
+const toSummary = ({ assets, ...row }: Omit<ProjectSummary, "assetCount"> & Pick<Project, "assets">): ProjectSummary => ({
+  ...row,
+  assetCount: assets?.length ?? 0,
+});
 
 /**
  * Returns the most recent 60 projects owned by a user with asset counts.
  */
 export async function listProjectsForUser(userId: string): Promise<ProjectSummary[]> {
   const rows = await db
-    .select({
-      id: projects.id,
-      name: projects.name,
-      prompt: projects.prompt,
-      status: projects.status,
-      assets: projects.assets,
-      createdAt: projects.createdAt,
-      themeColor: projects.themeColor,
-      previewScreens: projects.previewScreens,
-      isPublic: projects.isPublic,
-      publicSlug: projects.publicSlug,
-    })
+    .select(summaryColumns)
     .from(projects)
     .where(eq(projects.userId, userId))
     .orderBy(desc(projects.createdAt))
     .limit(60);
-
-  return rows.map((p) => ({
-    id: p.id,
-    name: p.name,
-    prompt: p.prompt,
-    status: p.status,
-    createdAt: p.createdAt,
-    assetCount: p.assets?.length ?? 0,
-    themeColor: p.themeColor,
-    previewScreens: p.previewScreens,
-    isPublic: p.isPublic,
-    publicSlug: p.publicSlug,
-  }));
+  return rows.map(toSummary);
 }
 
 /**
@@ -130,20 +127,9 @@ export async function duplicateProject(
       isPublic: false,
       publicSlug: null,
     })
-    .returning();
+    .returning(summaryColumns);
 
-  return {
-    id: copy.id,
-    name: copy.name,
-    prompt: copy.prompt,
-    status: copy.status,
-    createdAt: copy.createdAt,
-    assetCount: copy.assets?.length ?? 0,
-    themeColor: copy.themeColor,
-    previewScreens: copy.previewScreens,
-    isPublic: copy.isPublic,
-    publicSlug: copy.publicSlug,
-  };
+  return toSummary(copy);
 }
 
 /**
@@ -177,14 +163,14 @@ export type PublicProjectSummary = {
   name: string;
   tagline: string | null;
   themeColor: string | null;
-  previewScreens: unknown;
+  updatedAt: Date;
   publicSlug: string;
   /** An official starter (no owner), shown ahead of community apps. */
   isTemplate: boolean;
 };
 
 /**
- * Returns the most recently updated public projects for the signed-out gallery.
+ * Returns the most recently updated public projects for the signed-out gallery, without their (large) app docs.
  */
 export async function listPublicProjects(limit = 24): Promise<PublicProjectSummary[]> {
   const rows = await db
@@ -193,7 +179,7 @@ export async function listPublicProjects(limit = 24): Promise<PublicProjectSumma
       name: projects.name,
       tagline: projects.tagline,
       themeColor: projects.themeColor,
-      previewScreens: projects.previewScreens,
+      updatedAt: projects.updatedAt,
       publicSlug: projects.publicSlug,
       isTemplate: isNull(projects.userId).mapWith(Boolean),
     })
@@ -203,6 +189,13 @@ export async function listPublicProjects(limit = 24): Promise<PublicProjectSumma
     .limit(limit);
 
   return rows.filter((r): r is PublicProjectSummary & { publicSlug: string } => Boolean(r.publicSlug));
+}
+
+/** The app docs of the given projects, by project id. */
+export async function getProjectDocs(ids: string[]): Promise<Map<string, unknown>> {
+  if (!ids.length) return new Map();
+  const rows = await db.select({ id: projects.id, doc: projects.previewScreens }).from(projects).where(inArray(projects.id, ids));
+  return new Map(rows.map((r) => [r.id, r.doc]));
 }
 
 /**
@@ -223,9 +216,6 @@ export async function getPublicProjectBySlug(slug: string) {
   return project ?? null;
 }
 
-/**
- * Looks up a project owned by a specific user by ID.
- */
 /** Ownership + status only, for callers that don't need the (large) project doc. */
 export async function getProjectStatusForUser(projectId: string, userId: string) {
   const [project] = await db
@@ -236,6 +226,9 @@ export async function getProjectStatusForUser(projectId: string, userId: string)
   return project ?? null;
 }
 
+/**
+ * Looks up a project owned by a specific user by ID, with its (large) app doc.
+ */
 export async function getProjectForUser(projectId: string, userId: string) {
   const [project] = await db
     .select({
@@ -289,6 +282,7 @@ export async function updateProjectTheme(
     .set({
       previewScreens: sql`jsonb_set(${projects.previewScreens}, '{themes,activeId}', ${JSON.stringify(themeId)}::jsonb)`,
       themeColor: primaryColor,
+      updatedAt: new Date(),
     })
     .where(and(eq(projects.id, projectId), eq(projects.userId, userId)));
 }

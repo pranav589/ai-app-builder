@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from "express"
 import {
   deleteProjectForUser,
   duplicateProject,
+  getProjectForUser,
   listProjectsForUser,
   renameProject,
   setProjectDesignDoc,
@@ -22,6 +23,19 @@ export async function list(req: Request, res: Response, next: NextFunction) {
   try {
     const projects = await listProjectsForUser(req.user!.id)
     res.json({ projects })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function getPreview(req: Request, res: Response, next: NextFunction) {
+  try {
+    const project = await getProjectForUser(String(req.params.projectId || ""), req.user!.id)
+    if (!project) {
+      res.status(404).json({ error: "Project not found." })
+      return
+    }
+    res.json({ previewScreens: project.previewScreens })
   } catch (err) {
     next(err)
   }

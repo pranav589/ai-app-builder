@@ -5,8 +5,8 @@ export type MyProject = {
   status: string | null
   assetCount: number
   createdAt: string
+  updatedAt: string
   themeColor: string | null
-  previewScreens: unknown
   isPublic: boolean
   publicSlug: string | null
 }

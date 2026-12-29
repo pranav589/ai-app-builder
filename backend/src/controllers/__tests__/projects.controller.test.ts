@@ -30,6 +30,11 @@ describe("Projects Controller - Auth Guard", () => {
     expect(res.status).toBe(401)
   })
 
+  it("GET /api/projects/:id/preview rejects unauthenticated request", async () => {
+    const res = await request(app).get("/api/projects/proj-123/preview")
+    expect(res.status).toBe(401)
+  })
+
   it("GET /api/projects/:id/workspace rejects unauthenticated request", async () => {
     const res = await request(app).get("/api/projects/proj-123/workspace")
     expect(res.status).toBe(401)

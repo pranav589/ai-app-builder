@@ -15,7 +15,7 @@ const m = vi.hoisted(() => ({
 }))
 
 vi.mock("../../services/current-user", async (orig) => ({ ...(await orig<typeof import("../../services/current-user")>()), getCurrentUser: m.getCurrentUser }))
-vi.mock("@/db/projects", async (orig) => ({ ...(await orig<typeof import("@/db/projects")>()), getProjectForUser: async () => ({ id: "p1" }) }))
+vi.mock("@/db/projects", async (orig) => ({ ...(await orig<typeof import("@/db/projects")>()), getProjectStatusForUser: async () => ({ id: "p1" }) }))
 // A table-aware stand-in: reads answer the rows set per table, writes are recorded as [kind, table, values].
 vi.mock("@/db", async (orig) => {
   const name = (t: Table) => getTableName(t)

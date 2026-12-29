@@ -955,7 +955,7 @@ flowchart TD
 
 **Step by step, in plain English**:
 
-1. Every project card's preview is a real, live render of the app's first screen — it lazily mounts the same sandboxed iframe runtime the workspace canvas/preview uses (`RuntimeFrame`/`AppRuntimeProvider`), scaled down. There's no separate screenshot pipeline to keep in sync.
+1. Every project card's preview is a real, live render of the app's first screen — it lazily mounts the same sandboxed iframe runtime the workspace canvas/preview uses (`RuntimeFrame`/`AppRuntimeProvider`), scaled down. There's no separate screenshot pipeline to keep in sync. App docs are ~140 KB each and count as database egress, so `GET /api/projects` leaves them out: an owner's card fetches its own (`GET /api/projects/:id/preview`) when it is first seen, and again only after the project's `updatedAt` moves. For the public grid the backend keeps the docs in memory and re-reads only those whose `updated_at` changed (`listPublicProjects` in `services/projects/projects.service.ts`). Every write to `preview_screens` must therefore set `updated_at`.
 2. The three-dot menu on an owner's card calls one small owner-only route per action: rename and delete share `PATCH` / `DELETE /api/projects/:id`, duplicate and visibility each get their own sub-route, and Export reuses the existing `export/zip` route.
 3. Turning "Share" on sets `projects.is_public = true` and generates a `public_slug` the first time (kept stable afterward). That's what makes the project show up in `GET /api/public/projects` and resolvable at `/p/[slug]`. The same toggle is also reachable from inside the workspace itself, via the header's Export menu → "Share project…" (`components/workspace/workspace-header.tsx`'s `ShareDialog`), which calls the identical `visibility` endpoint.
 4. A signed-out visitor clicking a public card never gets the owner's real data or connected backend: the preview always runs against a brand-new `LocalBackend` (seeded from the project's own sample data, isolated to the visitor's browser), regardless of what the project is actually configured to use.
@@ -971,15 +971,16 @@ flowchart TD
 | `components/home/project-card.tsx` | Owner's card: dropdown (rename/duplicate/share/export/delete dialogs) |
 | `components/home/public-project-card.tsx` | Visitor's card: opens the preview dialog |
 | `components/home/card-preview.tsx` | Lazy-mounted live mini render shared by both card types, cropped to the top of the app on a lit sage panel |
+| `hooks/use-project-preview.ts` | One owned project's app doc for its card, cached by `updatedAt` |
 | `components/home/public-preview-dialog.tsx` | Fetches a public project client-side, renders it interactively, and has the Remix button |
 | `hooks/use-remix-project.ts` | Remix mutation: signs the visitor up first if needed, then opens the new project |
 | `backend/scripts/seed-templates.ts`, `scripts/build-from-prompt.ts` | Builds and publishes the official templates; `build-from-prompt` (plan + generate on a draft row) is shared with `eval-apps.ts` |
 | `backend/src/services/projects/remix.ts` | Copies a public project's app doc into a new private project |
 | `components/home/public-app-player.tsx` | Shared `AppRuntimeProvider` + `AppPreview` wiring (local-only backend), used by the dialog and the `/p/[slug]` page |
 | `app/p/[slug]/page.tsx` | Standalone public page for a shared link (server-fetches, no client round trip) |
-| `db/projects.ts` | `renameProject`, `deleteProjectForUser`, `duplicateProject`, `setProjectVisibility`, `listPublicProjects`, `getPublicProjectBySlug` |
+| `db/projects.ts` | `renameProject`, `deleteProjectForUser`, `duplicateProject`, `setProjectVisibility`, `listPublicProjects`, `getProjectDocs`, `getPublicProjectBySlug` |
 | `db/sql/project-visibility.sql` | Adds `is_public` / `public_slug` to `projects` |
-| `backend/src/routes/projects.routes.ts`, `controllers/projects.controller.ts` | `PATCH` / `DELETE /api/projects/:id` (rename; delete, which also removes the stored assets), `POST .../duplicate`, `PATCH .../visibility` and `PUT .../design` (the project's own design.md) |
+| `backend/src/routes/projects.routes.ts`, `controllers/projects.controller.ts` | `GET /api/projects/:id/preview` (a card's app doc), `PATCH` / `DELETE /api/projects/:id` (rename; delete, which also removes the stored assets), `POST .../duplicate`, `PATCH .../visibility` and `PUT .../design` (the project's own design.md) |
 | `backend/src/routes/public.routes.ts`, `controllers/public.controller.ts` | `GET /api/public/projects` (the 24 most recently updated public projects) and `GET /api/public/projects/:slug` (the single-project preview payload), both unauthenticated, and `POST /api/public/projects/:slug/remix` (signed in) |
 | `shared/app-runtime/app-doc.ts` | `projectFilesFromDoc`, `plannedRoutesFromScreens` — shared helpers also used by the workspace |
 

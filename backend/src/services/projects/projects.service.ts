@@ -5,6 +5,7 @@ import {
   deleteProjectForUser,
   duplicateProject as duplicateRow,
   getLastMessageSender,
+  getProjectDocs,
   getProjectForUser,
   getProjectStatusForUser,
   getPublicProjectBySlug as publicRow,
@@ -45,9 +46,28 @@ export async function getPublicProjectBySlug(slug: string) {
   return project && { ...project, previewScreens: withoutBackend(project.previewScreens, project.id) }
 }
 
+/** The gallery's app docs as others may have them, each good for as long as its project's updatedAt stays the same. */
+let publicDocs = new Map<string, { updatedAt: number; previewScreens: unknown }>()
+
+/** Which projects are public is read every time; an app doc only when its project changed, as the docs are nearly all of the bytes. */
 export async function listPublicProjects() {
   const rows = await publicRows()
-  return rows.map((p) => ({ ...p, previewScreens: withoutBackend(p.previewScreens, p.id) }))
+  const known = publicDocs
+  const current = (p: PublicProjectSummary) => {
+    const doc = known.get(p.id)
+    return doc?.updatedAt === p.updatedAt.getTime() ? doc : undefined
+  }
+  const fetched = await getProjectDocs(rows.filter((p) => !current(p)).map((p) => p.id))
+  const docs: typeof publicDocs = new Map()
+  for (const p of rows) {
+    const doc = current(p) ?? (fetched.has(p.id) ? { updatedAt: p.updatedAt.getTime(), previewScreens: withoutBackend(fetched.get(p.id), p.id) } : undefined)
+    if (doc) docs.set(p.id, doc)
+  }
+  publicDocs = docs
+  return rows.flatMap(({ updatedAt: _, ...p }) => {
+    const doc = docs.get(p.id)
+    return doc ? [{ ...p, previewScreens: doc.previewScreens }] : []
+  })
 }
 
 export async function getProjectExportZip(
