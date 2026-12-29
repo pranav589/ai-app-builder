@@ -30,7 +30,7 @@ import type { LiveRun } from "./registry"
 import { emitAttempts, verifyDebugFail, withCurrentPlatform } from "./verify-glue"
 import { apiSamplesFor } from "../api-probe/sample"
 import { logTiming } from "../timing"
-import { waiveRun, withUsageContext } from "../usage/context"
+import { markEdit, waiveRun, withUsageContext } from "../usage/context"
 
 /**
  * The edit path: builds a Workspace from the AppDoc, runs the change
@@ -55,6 +55,7 @@ export async function runVerifiedEdit(
   opts: { escalate?: boolean; strong?: boolean; lookReview?: boolean; flowCheck?: boolean; unattended?: boolean; approved?: ChangeSet; chat?: RecentChat; loaded?: { project: Awaited<ReturnType<typeof loadProject>>; plan: Awaited<ReturnType<typeof latestPlan>> } } = {}
 ): Promise<{ needsPlan: boolean }> {
   const t0 = Date.now()
+  markEdit()
   // The router already read these in this run; nothing writes them in between.
   const [project, plan] = opts.loaded ? [opts.loaded.project, opts.loaded.plan] : await Promise.all([loadProject(projectId), latestPlan(projectId)])
   const chat = opts.chat ?? (await loadRecentChat(projectId))
