@@ -51,16 +51,37 @@ function runtimeFiles(): FileMap {
   }
 }
 
-/** Changes whenever the runtime's code or its dependency set does, so a phone never keeps a runtime that no longer fits. */
+/** Changes whenever the runtime's code or the packages it asks for do, so the server knows its build no longer fits. */
 export function runtimeVersion(): string {
   return createHash("sha256").update(JSON.stringify(runtimeFiles())).digest("hex").slice(0, 16)
 }
 
-/** The built runtime's folder (one `expo export` per platform), or null when it isn't built for the current version. */
+const bundleOf = (dir: string, platform: RuntimePlatform) =>
+  path.join(dir, platform, JSON.parse(fs.readFileSync(path.join(dir, platform, "metadata.json"), "utf8")).fileMetadata[platform].bundle)
+
+let served: { builtAt: number; id: string } | undefined
+
+/**
+ * What phones know a build by: a hash of the bundles themselves. Two builds of one version can differ, since a rebuild
+ * may install newer packages, and a phone keeps a bundle whose name it already has: under the old name it would run the
+ * old bundle with the new build's files, and miss the fonts it asks for.
+ */
+function buildId(dir: string): string {
+  const builtAt = fs.statSync(CURRENT).mtimeMs
+  if (served?.builtAt !== builtAt) {
+    const hash = createHash("sha256")
+    for (const platform of RUNTIME_PLATFORMS) hash.update(fs.readFileSync(bundleOf(dir, platform)))
+    served = { builtAt, id: hash.digest("hex").slice(0, 16) }
+  }
+  return served.id
+}
+
+/** The built runtime's folder (one `expo export` per platform) and its build id, or null when it isn't built for the current version. */
 export function readyRuntime(): { version: string; dir: string } | null {
   try {
     const { version } = JSON.parse(fs.readFileSync(CURRENT, "utf8")) as { version: string }
-    return version === runtimeVersion() && fs.existsSync(outDir(version)) ? { version, dir: outDir(version) } : null
+    const dir = outDir(version)
+    return version === runtimeVersion() && fs.existsSync(dir) ? { version: buildId(dir), dir } : null
   } catch {
     return null
   }
@@ -77,8 +98,7 @@ export async function buildPhoneRuntime(): Promise<string> {
   for (const platform of RUNTIME_PLATFORMS) {
     await runExportCli(RUNTIME_DIR, path.join(target, platform), platform, { dev: true })
     // Served compressed (routes in device.controller.ts): a quarter of the size for a phone's first download.
-    const { bundle } = JSON.parse(fs.readFileSync(path.join(target, platform, "metadata.json"), "utf8")).fileMetadata[platform]
-    const file = path.join(target, platform, bundle)
+    const file = bundleOf(target, platform)
     fs.writeFileSync(`${file}.gz`, gzipSync(fs.readFileSync(file)))
   }
   // Only now: a server reading CURRENT meanwhile keeps serving the previous runtime.

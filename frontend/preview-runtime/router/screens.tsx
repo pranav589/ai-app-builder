@@ -4,7 +4,7 @@
 
 import * as React from "react"
 import * as RN from "react-native-web"
-import { router, usePathname } from "expo-router"
+import { router, useNavigation, usePathname } from "expo-router"
 
 import { config, moduleStore, post } from "../bridge"
 import { PreviewModuleError, requireModule } from "../modules"
@@ -60,7 +60,8 @@ function Notice({ icon, title, body, action }: { icon: string; title: string; bo
 export function NotFound() {
   const pathname = usePathname()
   const planned = moduleStore.get().planned.find((p) => p.pathname === pathname)
-  const canBack = router.canGoBack()
+  // Not router.canGoBack(): it throws when this is the first screen drawn, as it is while an app is being built.
+  const canBack = useNavigation().canGoBack()
   const action = { label: canBack ? "Go back" : "Back to start", onPress: () => (canBack ? router.back() : router.replace(config.route as never)) }
   const notice =
     planned && planned.state !== "ready" && planned.state !== "error" ? (

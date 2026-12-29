@@ -474,7 +474,7 @@ flowchart TD
 
 1. `npm run device:runtime` has built one **phone runtime** per platform on the server: React Native, Expo, every
    package an app may use, and a small module loader. It is the same for every project, so a phone downloads it once
-   per runtime version.
+   per build.
 2. The QR links to this project's manifest (`/api/device/<id>/manifest`), which points the phone at that runtime.
 3. On start the runtime fetches `/api/device/<id>/modules`: every project file compiled to a CommonJS module for that
    platform (Babel, cached by content hash, about 1 ms a file warm), plus a revision name for that exact code. It runs
