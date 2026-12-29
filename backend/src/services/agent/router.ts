@@ -4,7 +4,7 @@ import { STYLE_PATH } from "@/lib/app-project/kit-style"
 import { db, messages } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { ensureManifest } from "@app/shared/manifest/migrate"
-import { pendingEditOf, resumedInstruction, routerPrompt } from "@/lib/verify/router"
+import { pendingEditOf, plainAnswer, resumedInstruction, routerPrompt } from "@/lib/verify/router"
 import { toolCallsToRouterReply } from "@/lib/verify/tools"
 import { getAgents, runWithTools } from "./agents"
 import { describeElement, elementFile, parseElementRef } from "@app/shared/agent/element-context"
@@ -64,6 +64,21 @@ export async function routeMessage(run: LiveRun, projectId: string): Promise<{ h
   const manifest = ensureManifest(doc, plan)
   if (!manifest) return { handled: false }
 
+  const pending = before?.sender === "assistant" ? pendingEditOf(before.pipelineData) : null
+  const answer = pending?.approve ? plainAnswer(lastUser.text) : null
+  if (pending && answer === "no") {
+    const msg = await saveMessage(projectId, { sender: "assistant", kind: "standard", text: "OK, I left it as it was. Nothing was changed." })
+    run.emit({ type: "message_done", message: msg })
+    await setPhase(projectId, "ready")
+    run.emit({ type: "phase", phase: "ready" })
+    return { handled: true }
+  }
+  if (pending && answer === "yes") {
+    run.emit({ type: "run_state", state: "routed" })
+    await runVerifiedEdit(run, projectId, { targets: pending.targets, instruction: pending.instruction }, { loaded: { project, plan }, chat, approved: pending.approve })
+    return { handled: true }
+  }
+
   // "Edit with AI" on a screen, or a selected element, already says it's a
   // change and where: skip the classification call and edit directly. One
   // that turns out to need a new screen still escalates to the planner.
@@ -79,7 +94,6 @@ export async function routeMessage(run: LiveRun, projectId: string): Promise<{ h
 
   // An answer to the question an edit stopped on goes back to that edit, with the request and the question it lacks
   // on its own, instead of being classified as if it were a new request.
-  const pending = before?.sender === "assistant" ? pendingEditOf(before.pipelineData) : null
   if (pending) {
     run.emit({ type: "run_state", state: "routed" })
     const { needsPlan } = await runVerifiedEdit(

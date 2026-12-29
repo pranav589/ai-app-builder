@@ -43,7 +43,7 @@ export type Attempt = {
 }
 
 export type RunResult =
-  | { state: "committed"; ws: Workspace; changed: string[]; intent: string; declined: boolean; attempts: Attempt[] }
+  | { state: "committed"; ws: Workspace; changed: string[]; intent: string; declined: boolean; attempts: Attempt[]; /** All of it as one change to the workspace the run started from. */ changeSet: ChangeSet }
   | { state: "needs_user"; reason: "question" | "exhausted"; message: string; attempts: Attempt[] }
 
 export type RunOpts = {
@@ -176,7 +176,7 @@ export async function runChange(base: Workspace, userPrompt: string | string[], 
 
     if (verdict.ok) {
       emit("committed")
-      return { state: "committed", ws: verdict.ws!, changed: verdict.changed, intent: draft?.cs.intent || parsed.changeSet.intent, declined: !!(draft?.cs.declined ?? parsed.changeSet.declined), attempts }
+      return { state: "committed", ws: verdict.ws!, changed: verdict.changed, intent: draft?.cs.intent || parsed.changeSet.intent, declined: !!(draft?.cs.declined ?? parsed.changeSet.declined), attempts, changeSet: draft?.cs ?? parsed.changeSet }
     }
     emit("verifying", `failed at ${verdict.failedAt}: ${diagnostics}`)
     if (n <= maxRepairs) turns.push({ role: "user", content: repairPrompt(diagnostics!, n, maxRepairs + 1) })

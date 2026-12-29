@@ -84,6 +84,40 @@ export function partyLink(rule: PartyRule, action: keyof CollectionAccess, colle
 /** A rule as words, for the Publish dialog's access table. */
 export const describeRule = (rule: AccessRule) => (isMemberRule(rule) ? `members (${rule.member})` : isPartyRule(rule) ? `creator or ${rule.party}'s owner` : rule)
 
+const ACTIONS = ["read", "create", "update", "delete"] as const
+
+/** Every collection's rules, one line each, for the AI; empty when none has any. */
+export function describeAccess(collections: Shape[]): string {
+  if (!collections.some((c) => c.access)) return ""
+  return collections.map((c) => `- "${c.name}": ${ACTIONS.map((a) => `${a}: ${describeRule(resolveAccess(c.access)[a])}`).join(", ")}`).join("\n")
+}
+
+/** How many people a rule lets in, fewest first. Members and parties are different people, so moving between them counts as opening up. */
+const reachOf = (rule: AccessRule): number => (typeof rule === "object" ? 2 : { none: 0, owner: 1, signedIn: 3, public: 4 }[rule])
+const sameRule = (a: AccessRule, b: AccessRule) => describeRule(a) === describeRule(b)
+
+const VERBS = { read: "see", create: "add", update: "change", delete: "delete" } as const
+
+function peopleOf(rule: AccessRule): string {
+  if (isPartyRule(rule)) return `the person who added them, and the owner of the ${rule.party}`
+  if (isMemberRule(rule)) return "members of the group"
+  return { none: "nobody", owner: "only the person who added them", signedIn: "everyone who is signed in", public: "anyone, even without signing in" }[rule]
+}
+
+/** What a change of rules newly allows, one line each in words for the app's creator; empty when nobody gains anything. A new collection has no records to protect yet. */
+export function openedAccess(before: (Shape & { label: string })[], after: Shape[]): string[] {
+  return before.flatMap((c) => {
+    const next = after.find((x) => x.name === c.name)
+    if (!next) return []
+    // Whoever creates a record owns it, so "owner" on create already means everyone who is signed in.
+    const rules = (s: Shape) => { const r = resolveAccess(s.access); return r.create === "owner" ? { ...r, create: "signedIn" as const } : r }
+    const [was, now] = [rules(c), rules(next)]
+    return ACTIONS.filter((a) => !sameRule(was[a], now[a]) && reachOf(now[a]) >= reachOf(was[a])).map(
+      (a) => `Who can ${VERBS[a]} ${c.label.toLowerCase()}: now ${peopleOf(was[a])}. After this, ${peopleOf(now[a])}.`
+    )
+  })
+}
+
 /** Why an object rule (members, party) doesn't resolve, if it doesn't. */
 export function ruleProblem(rule: AccessRule, action: keyof CollectionAccess, collection: string, all: Shape[]): string | undefined {
   const link = isMemberRule(rule) ? memberLink(rule, action, collection, all) : isPartyRule(rule) ? partyLink(rule, action, collection, all) : null

@@ -1,8 +1,10 @@
 
+import { openedAccess } from "@app/shared/app-runtime/access"
 import { emptyDataModel } from "@app/shared/app-runtime/data-model"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { projectExports } from "@app/shared/app-project/project"
 import { ensureManifest } from "@app/shared/manifest/migrate"
+import { appClientFor } from "@/lib/app-backend/clients"
 import { describeExistingDataLayer } from "@/lib/app-project/data-layer"
 import { coderAdapter } from "@/lib/verify/coder"
 import { describeStores, selectFiles } from "@/lib/verify/context"
@@ -53,6 +55,8 @@ export async function repairFile(run: LiveRun, projectId: string, path: string, 
   if (result.state === "needs_user") return { stuck: result.message }
 
   const updatedDoc = docFromWorkspace(doc, result.ws)
+  // Nobody is asked during a crash repair, so it may not let more people at the app's data.
+  if (appClientFor(doc.backend) && openedAccess(doc.data?.collections ?? [], updatedDoc.data?.collections ?? []).length) return { stuck: "Fixing this needs a change to who can use the app's data. Describe the problem in the chat and I'll ask you before changing it." }
   await commitSnapshot(projectId, updatedDoc, { author: project.userId, intent: `Repaired ${label}`, runId: run.runId })
   const newCode = updatedDoc.screens.find((s) => s.path === path)?.code ?? updatedDoc.files?.[path]
   if (newCode === undefined || newCode === code) return null
