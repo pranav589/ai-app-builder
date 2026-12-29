@@ -325,6 +325,9 @@ function sessionScreens(m: AppManifest): { signedOut: string; home: string } | u
   return { signedOut: is(WELCOME)(initial) ? initial : signIn, home }
 }
 
+/** The first screen someone new to the app sees: the way in when it has sign-in, so there is nothing to go back to from it. */
+export const entryScreenId = (m: AppManifest) => sessionScreens(m)?.signedOut ?? m.navigation.initial
+
 // With no backend, the signed-in user is read back from storage after the first render: until then "nobody" means nothing.
 const RESTORED_HOOK = `function useSessionRestored() {
   const [restored, setRestored] = useState(() => useAuthStore.persist.hasHydrated())

@@ -1258,7 +1258,7 @@ The account-level connections the Integrations page (`/integrations`) shows. Con
   "pushApps": [{ "id": "p4", "name": "Snapline", "ready": false, "detail": "Needs Firebase for Android" }]
 }
 ```
-`accounts` has `github`, `expo` and one entry per backend provider (`BACKEND_PROVIDERS`; today `supabase`). `configured` is false when the server has no OAuth app for it. A backend project's `detail` is its name at the provider, or "Setting up" / "Setup failed". `pushApps` lists the caller's apps that send push notifications (a collection with a `notify` rule); `ready` means a google-services.json is uploaded. Firebase is set up per app, so it has no account entry.
+`accounts` has `github`, `expo` and one entry per backend provider (`BACKEND_PROVIDERS`; today `supabase`). `configured` is false when the server has no OAuth app for it. `connected` means the link works: a backend provider's expired link is refreshed to find out, so one that died on the provider's side reads false (if the provider doesn't answer in 4 seconds, the stored state stands). A backend project's `detail` is its name at the provider, or "Setting up" / "Setup failed". `pushApps` lists the caller's apps that send push notifications (a collection with a `notify` rule); `ready` means a google-services.json is uploaded. Firebase is set up per app, so it has no account entry.
 
 ### `DELETE /api/integrations/:integrationId`
 **Auth**: required; trusted origin. Forgets the account link for `github`, `expo` or a backend provider id (`supabase`). Projects keep what was already made with it (repos, builds, databases). **Response 200**: `{ "ok": true }`. Any other id: `404`.
