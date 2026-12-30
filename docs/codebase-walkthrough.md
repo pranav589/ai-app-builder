@@ -995,11 +995,13 @@ flowchart TD
 - **What is listed.** The home page, the information pages, the legal pages and the official templates. An app someone shares is `noindex` and not in the sitemap, because they chose "Anyone with the link". Workspace, account, sign-in and admin pages are `noindex` too.
 - **Numbers come from the code.** The pricing page reads `CREDIT_PACKS`, `SIGNUP_CREDITS` and `estimateBuildCredits`, so it can't drift from what is charged.
 - A new public page uses `ContentPage` and `pageMetadata`, and is added to `PAGES` in `app/sitemap.ts`.
+- **Visit counts** come from Vercel Web Analytics (`components/site-analytics.tsx`). `publicPageUrl` (`lib/analytics.ts`) drops signed-in pages and shared apps, and strips every query value except `utm_*`, because sign-in and reset links carry one-time codes there.
 
 | File | Role |
 |---|---|
 | `frontend/lib/seo.ts` | `pageMetadata` (title, description, canonical, share card) and `NOINDEX` |
 | `frontend/app/robots.ts`, `sitemap.ts`, `opengraph-image.tsx`, `public/llms.txt` | Crawler rules, the page list, the share image, a plain-text summary for AI tools |
+| `frontend/app/guides/*` | Guides: a `ContentPage` with a `byline` and `Article` structured data. Example figures come from a real build |
 | `frontend/app/pricing`, `features/*`, `india`, `templates`, `about`, `components/home/content-page.tsx` | The information pages and their shared frame |
 | `frontend/lib/templates.ts`, `GET /api/public/templates` | The official templates, refreshed hourly |
 | `frontend/components/json-ld.tsx` | Structured data on the home page |
