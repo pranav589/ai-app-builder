@@ -11,6 +11,7 @@ import {
 import { importFromGithub } from "../services/github/import"
 import { pullFromGithub } from "../services/github/pull"
 import { connectOriginOf, connectReturnUrl, FRONTEND_URL } from "../services/frontend-url"
+import { COOKIE_DOMAIN } from "../services/session"
 
 
 export async function connect(req: Request, res: Response, next: NextFunction) {
@@ -39,6 +40,7 @@ export async function connect(req: Request, res: Response, next: NextFunction) {
       secure: req.secure,
       sameSite: "lax",
       path: "/api/github",
+      domain: COOKIE_DOMAIN,
       maxAge: maxAge * 1000,
     })
     res.redirect(303, authorize)
@@ -50,7 +52,7 @@ export async function connect(req: Request, res: Response, next: NextFunction) {
 export async function callback(req: Request, res: Response, next: NextFunction) {
   try {
     const raw = req.cookies?.[STATE_COOKIE]
-    res.clearCookie(STATE_COOKIE, { path: "/api/github" })
+    res.clearCookie(STATE_COOKIE, { path: "/api/github", domain: COOKIE_DOMAIN })
 
     if (!req.user) {
       res.redirect(303, `${FRONTEND_URL}/`)

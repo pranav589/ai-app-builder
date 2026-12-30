@@ -43,6 +43,29 @@ describe("compileManifest", () => {
     expect(code).not.toContain("home")
   })
 
+  it("app/_layout.tsx drops the top inset in an iOS modal sheet, which already sits below the status bar", () => {
+    const code = out["app/_layout.tsx"]
+    expect(code).toContain("screenLayout={sheetLayout}")
+    expect(code).toContain(
+      'Platform.OS === "ios" && options.presentation === "modal"',
+    )
+    expect(() =>
+      transform(code, {
+        transforms: ["typescript", "jsx"],
+        jsxRuntime: "automatic",
+      }),
+    ).not.toThrow()
+    const noModals = compileManifest({
+      ...manifest,
+      screens: {
+        home: manifest.screens.home,
+        profile: manifest.screens.profile,
+      },
+    })["app/_layout.tsx"]
+    expect(noModals).not.toContain("sheetLayout")
+    expect(noModals).toContain('import { useEffect } from "react"')
+  })
+
   it("app/_layout.tsx wraps the app in GestureHandlerRootView, without which a device build ignores every gesture", () => {
     const code = out["app/_layout.tsx"]
     expect(code).toContain('import { GestureHandlerRootView } from "react-native-gesture-handler"')
