@@ -9,7 +9,7 @@ import { OPERATOR, SITE_URL } from "@/lib/site"
 
 const PATH = "/guides/make-android-app-with-ai"
 const TITLE = "How to make an Android app with AI, from prompt to APK"
-const DESCRIPTION = "Make an Android app with AI without Android Studio: write the prompt, test on your phone, build the APK. With a real three-screen example and what it cost."
+const DESCRIPTION = "Make an Android app with AI without Android Studio: write the prompt, test on your phone, build the APK. With a real two-screen example and what it cost."
 const PUBLISHED = "2026-12-30"
 
 export const metadata = pageMetadata({ title: TITLE, description: DESCRIPTION, path: PATH })
@@ -28,7 +28,7 @@ const ARTICLE = {
 }
 
 export default function MakeAndroidAppGuide() {
-  const { low, high } = estimateBuildCredits(3)
+  const { low, high } = estimateBuildCredits(2)
   return (
     <ContentPage
       title={TITLE}
@@ -50,27 +50,28 @@ export default function MakeAndroidAppGuide() {
       </ul>
 
       <h2>1. Write a prompt that says what each screen does</h2>
-      <p>Name the screens, say what people do on each one, and say where the data lives. This is the prompt behind the example in this guide, an app for lending tools to neighbours:</p>
+      <p>Name the screens and say what is on each one. This is the prompt behind the example in this guide, a plant care app called Sprout Log:</p>
       <blockquote className="border-l-2 border-border pl-5 text-foreground">
-        A small app for lending my tools to neighbours. A list of my tools with a photo and whether each one is lent out, a screen to add a tool, and a tool page where I can mark it lent to someone with a return date or mark it returned. Keep it to 3 screens and save everything on the phone.
+        A small plant care app with two screens: a list of my plants, each with a photo, and an add plant form with a daily watering reminder time. Use at most 2 screens.
       </blockquote>
-      <p>It works because it sets limits. &quot;Keep it to 3 screens&quot; controls the cost, and &quot;save everything on the phone&quot; means no sign-in and no database to set up. If people need accounts or have to see each other&apos;s data, say so at the start, because that changes how the app is built.</p>
+      <p>It is short, but it names both screens, says what each plant has, and sets a limit. &quot;Use at most 2 screens&quot; keeps the cost down. If people need accounts or have to see each other&apos;s data, say so at the start, because that changes how the app is built.</p>
 
       <h2>2. Read the plan before you approve it</h2>
-      <p>Tendril answers with a plan: the screens, what is on each one, and the assumptions it made. For this app it assumed that a borrower is a name you type, not a phone contact. Correcting a wrong assumption here takes one message. Correcting it after the build means changing finished screens.</p>
-      <p>You also see a cost estimate. For three screens it is usually {low} to {high} credits.</p>
+      <p>Tendril answers with a plan: the screens, what is on each one, and the assumptions it made. For this app it said that reminders would run on the phone, with no account or server, and that a plant without a photo would show a leaf instead. Correcting a wrong assumption here takes one message. Correcting it after the build means changing finished screens.</p>
+      <p>You also see a cost estimate. For two screens it is usually {low} to {high} credits.</p>
 
       <h2>3. Try it, then ask for changes</h2>
       <figure className="py-4">
         <Image
-          src="/guides/lendbox-my-tools.webp"
-          alt="The finished app's first screen: a list titled My tools, with a photo of each tool and whether it is available or lent out"
-          width={367}
+          src="/guides/sprout-log-my-plants.webp"
+          alt="The finished app's first screen: a list titled My Plants, with a large photo of each plant, its watering time and an Add plant button"
+          width={366}
           height={798}
           className="mx-auto h-auto w-[260px] rounded-[28px] border border-border"
         />
       </figure>
-      <p>Go through the app as a user would: add something, open it, change it, close the app and come back. In the example, the button for adding a tool first covered the last rows of the list. One follow-up change moved it to the top, where you see it above.</p>
+      <p>Go through the app as a user would: add something, delete something, close the app and come back.</p>
+      <p>Then ask for changes, and describe what should happen, not only what should be written. In the example, the request was to show a small &quot;Last watered: today&quot; line on each plant. Tendril added exactly that, and said it was fixed text because the app doesn&apos;t track watering yet. A better request would be: &quot;Add a Watered button to each plant, and show the date it was last tapped.&quot;</p>
       <p>Ask for one change at a time and name the screen. Every change is saved as a version, so you can go back if you don&apos;t like the result.</p>
 
       <h2>4. Open it on your phone</h2>
@@ -97,13 +98,13 @@ export default function MakeAndroidAppGuide() {
         </thead>
         <tbody>
           <tr><td>Planning</td><td>3</td></tr>
-          <tr><td>Six AI photos for the sample tools, {PHOTO_CREDITS} credit each</td><td>6</td></tr>
-          <tr><td>Building three screens</td><td>13</td></tr>
+          <tr><td>Six AI photos for the sample plants, {PHOTO_CREDITS} credit each</td><td>6</td></tr>
+          <tr><td>Building two screens</td><td>12</td></tr>
           <tr><td>One later change</td><td>2</td></tr>
-          <tr><td><strong>Total</strong></td><td><strong>24</strong></td></tr>
+          <tr><td><strong>Total</strong></td><td><strong>23</strong></td></tr>
         </tbody>
       </table>
-      <p>That fits inside the {SIGNUP_CREDITS} free credits. The build finished about seven minutes after the plan was ready. This is one small app built on 29 December 2026; more screens, sign-in or a database cost more. <Link href="/pricing">See typical costs</Link>.</p>
+      <p>That fits inside the {SIGNUP_CREDITS} free credits. The build finished about four minutes after the plan was ready. This is one small app built on 25 December 2026; more screens, sign-in or a database cost more. <Link href="/pricing">See typical costs</Link>.</p>
 
       <h2>Getting it on Google Play</h2>
       <p>Google Play takes a different file, an AAB, which you can build the same way. You upload it yourself with your own Google Play developer account. If yours is a personal account created after 13 November 2023, Google asks for <a href="https://support.google.com/googleplay/android-developer/answer/14151465">a closed test with at least 12 testers for 14 days in a row</a> before you can publish to everyone. Plan for that time.</p>
