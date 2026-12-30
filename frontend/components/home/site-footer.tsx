@@ -9,6 +9,7 @@ const LINKS = [
   { label: "Android APK", href: "/features/apk" },
   { label: "Android app guide", href: "/guides/make-android-app-with-ai" },
   { label: "App cost guide", href: "/guides/app-cost-in-india" },
+  { label: "No-code guide", href: "/guides/make-app-without-coding" },
   { label: "Code export", href: "/features/export" },
   { label: "India", href: "/india" },
   { label: "About", href: "/about" },

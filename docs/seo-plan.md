@@ -34,7 +34,7 @@ The name stays Tendril for now, and the site moves to `https://tendril.co.in`. T
 
 Live on `https://tendril.co.in`: the Phase 1 code and, from Phase 2, `/pricing`, `/features/react-native`, `/features/apk`, `/features/export`, `/india`, `/about` and `/templates`. The go-live steps below are done; the sitemap is submitted in Search Console and Bing.
 
-Also live: the first guide (`/guides/make-android-app-with-ai`) and Vercel Web Analytics. It reports public pages only and drops one-time codes from addresses (`frontend/lib/analytics.ts`).
+Also live: the first two guides (`/guides/make-android-app-with-ai`, `/guides/app-cost-in-india`) and Vercel Web Analytics. It reports public pages only and drops one-time codes from addresses (`frontend/lib/analytics.ts`).
 
 Held back: `/features/payments` (payments in generated apps are not yet checked in production), use-case pages, more guides and comparisons.
 
@@ -93,7 +93,7 @@ Each page answers one search, opens with a direct two or three sentence answer, 
 
 **Guides**, in this order (from the keyword check below). "How to make an Android app with AI" is live.
 1. What it costs to make an app in India (written 2026-12-30, `/guides/app-cost-in-india`; re-check the agency prices and fees every few months)
-2. How to make an app without coding
+2. How to make an app without coding (written 2026-12-30, `/guides/make-app-without-coding`; re-check the tool prices with the ones above)
 3. Free AI app builders: what free really gets you
 4. How to publish an app on the Play Store
 5. Website to APK: wrapper or real app (Tendril does not convert websites, so say so at the top)

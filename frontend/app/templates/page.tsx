@@ -27,6 +27,7 @@ export default async function TemplatesPage() {
           </li>
         ))}
       </ul>
+      <p>Not sure where to begin? Read <Link href="/guides/make-app-without-coding">how to make an app without coding</Link>.</p>
       {templates.length === 0 && <p>The templates couldn&apos;t be loaded. You can also find them in the gallery on the <Link href="/#gallery">home page</Link>.</p>}
     </ContentPage>
   )

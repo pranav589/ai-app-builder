@@ -10,6 +10,7 @@ const PAGES = [
   "/features/export",
   "/guides/make-android-app-with-ai",
   "/guides/app-cost-in-india",
+  "/guides/make-app-without-coding",
   "/india",
   "/templates",
   "/about",
