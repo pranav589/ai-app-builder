@@ -5,6 +5,7 @@ import { disconnectBackend, getBackendStatus, handlePreviewDataOp } from "../ser
 import { getProvider } from "../services/app-backend/registry"
 import { ConnectError } from "../services/app-backend/types"
 import { connectOriginOf, connectReturnUrl, FRONTEND_URL } from "../services/frontend-url"
+import { COOKIE_DOMAIN } from "../services/session"
 
 const COOKIE_PATH = "/api/backend-providers"
 
@@ -28,7 +29,7 @@ export async function connect(req: Request, res: Response, next: NextFunction) {
     }
 
     const { nonce, cookie, maxAge } = beginConnectState(req.user!.id, projectId, provider.id, services, origin)
-    res.cookie(STATE_COOKIE, cookie, { httpOnly: true, secure: req.secure, sameSite: "lax", path: COOKIE_PATH, maxAge: maxAge * 1000 })
+    res.cookie(STATE_COOKIE, cookie, { httpOnly: true, secure: req.secure, sameSite: "lax", path: COOKIE_PATH, domain: COOKIE_DOMAIN, maxAge: maxAge * 1000 })
     res.redirect(303, provider.connect.authorizeUrl(nonce))
   } catch (err) {
     next(err)
@@ -39,7 +40,7 @@ export async function callback(req: Request, res: Response, next: NextFunction) 
   try {
     const provider = getProvider(req.params.provider)
     const raw = req.cookies?.[STATE_COOKIE]
-    res.clearCookie(STATE_COOKIE, { path: COOKIE_PATH })
+    res.clearCookie(STATE_COOKIE, { path: COOKIE_PATH, domain: COOKIE_DOMAIN })
 
     if (!req.user) {
       res.redirect(303, `${FRONTEND_URL}/`)
