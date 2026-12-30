@@ -6,7 +6,8 @@ export const SESSION_MAX_AGE_MS = SESSION_MAX_AGE * 1000;
 // The frontend's server-rendered pages forward the browser's cookies (frontend/lib/server-api.ts), and in production
 // they run on a sibling subdomain (app.<domain>) of this API (api.<domain>): a host-only cookie never reaches them, so
 // COOKIE_DOMAIN names the parent domain (e.g. "tendril.co.in"). Unset in dev, where localhost shares cookies across ports.
-const COOKIE_DOMAIN = process.env.COOKIE_DOMAIN || undefined;
+// The connect flows' state cookies need it too: they start on the site and their OAuth callback is on app.<domain>.
+export const COOKIE_DOMAIN = process.env.COOKIE_DOMAIN || undefined;
 
 export const SESSION_COOKIE_OPTIONS = {
   httpOnly: true,

@@ -110,22 +110,22 @@ function rootLayoutFile(m: AppManifest, queryClientModule: string | undefined, t
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: t.colors.background }}>
       <StatusBar style={t.dark ? "light" : "dark"} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.colors.background } }}>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.colors.background } }}${modals.length ? " screenLayout={sheetLayout}" : ""}>
 ${modals.map((id) => `        <Stack.Screen name="${id}" options={{ presentation: "modal" }} />`).join("\n")}
       </Stack>
     </GestureHandlerRootView>
   )
 }
-`
+${modals.length ? SHEET_LAYOUT : ""}`
   // QueryClientProvider only once a backend is connected: that's the only
   // time any screen uses React Query (the backend's client module, written by
   // the backend-conversion step alongside the connected screens themselves).
   return `${GENERATED_HEADER}import { Stack } from "expo-router"
 import { StatusBar } from "expo-status-bar"
-import { useEffect } from "react"
-import { Appearance } from "react-native"
+import { ${modals.length ? "type ReactElement, type ReactNode, useEffect" : "useEffect"} } from "react"
+import { Appearance${modals.length ? ", Platform" : ""} } from "react-native"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
-import { SafeAreaProvider } from "react-native-safe-area-context"
+import { ${modals.length ? "SafeAreaInsetsContext, SafeAreaProvider, useSafeAreaInsets" : "SafeAreaProvider"} } from "react-native-safe-area-context"
 import { ThemeProvider, useTheme } from "@/theme"
 ${queryClientModule ? `import { QueryClientProvider } from "@tanstack/react-query"\nimport { queryClient } from "${queryClientModule}"\n` : ""}${toasts ? `import { Toaster } from "@/toast"\n` : ""}${imports}
 ${stackComponent}
@@ -228,6 +228,22 @@ ${m.navigation.tabs
 }
 `
 }
+
+// The preview's stack does the same (preview-runtime/router/stack.tsx), so both draw a sheet alike.
+const SHEET_LAYOUT = `
+// On iOS a modal over another screen is a sheet that starts below the status bar, but the insets are still the
+// window's, so the kit's top padding for the status bar would leave a gap above the sheet's content. Android opens
+// a modal as a whole screen, and a modal opened on its own (a deep link) is the whole screen on iOS too.
+function SheetInsets({ children }: { children: ReactNode }) {
+  const insets = useSafeAreaInsets()
+  return <SafeAreaInsetsContext.Provider value={{ ...insets, top: 0 }}>{children}</SafeAreaInsetsContext.Provider>
+}
+
+function sheetLayout({ children, options, route, navigation }: { children: ReactElement; options: { presentation?: string }; route: { key: string }; navigation: { getState(): { routes: { key: string }[] } } }) {
+  const sheet = Platform.OS === "ios" && options.presentation === "modal" && navigation.getState().routes[0]?.key !== route.key
+  return sheet ? <SheetInsets>{children}</SheetInsets> : children
+}
+`
 
 // Shared by the layouts that put a bar (the drawer's header, the top tabs) above their screens.
 const BELOW_BAR = `
