@@ -17,6 +17,9 @@ export function estimateBuildCredits(screens: number): { low: number; high: numb
  */
 export const PHOTO_CREDITS = 1
 
+/** What a new account starts with. The column default in backend/db/schema.ts must match. */
+export const SIGNUP_CREDITS = 30
+
 /** Top-up packs. One credit is about one rupee; the bigger packs add bonus credits. Prices are in rupees; the server converts to paise. */
 export const CREDIT_PACKS = [
   { id: "p50", rupees: 50, credits: 50 },

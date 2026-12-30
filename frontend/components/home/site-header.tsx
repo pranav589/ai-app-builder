@@ -28,6 +28,8 @@ export function SiteHeader() {
       ]
     : [
         { label: "How it works", href: "/#how-it-works" },
+        { label: "Templates", href: "/templates" },
+        { label: "Pricing", href: "/pricing" },
         { label: "Community", href: "/#gallery" },
       ]
   const isActive = (href: string) => href === pathname

@@ -11,6 +11,7 @@ import {
   getPublicProjectBySlug as publicRow,
   listProjectsForUser,
   listPublicProjects as publicRows,
+  listTemplates,
   renameProject,
   setProjectDesignDoc,
   setProjectVisibility,
@@ -34,6 +35,7 @@ export {
   getLastMessageSender,
   createProjectRecord,
   updateProjectTheme,
+  listTemplates,
   type ProjectSummary,
   type PublicProjectSummary,
 }

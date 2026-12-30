@@ -204,6 +204,23 @@ fields are returned (no `prompt`, `assets`, or `userId`).
 
 ---
 
+### `GET /api/public/templates`
+The official templates (public projects nobody owns), by name and without their app docs. The
+`/templates` page and the sitemap read it.
+
+- **Auth**: none
+
+**Response 200**
+```json
+{
+  "templates": [
+    { "name": "Roast", "tagline": "Order ahead from your corner coffee shop", "publicSlug": "template-roast", "updatedAt": "2026-12-11T09:00:00.000Z" }
+  ]
+}
+```
+
+---
+
 ### `GET /api/public/projects/[slug]`
 Public, unauthenticated preview payload for one public project — everything
 the sandboxed preview runtime (`AppRuntimeProvider`/`RuntimeFrame`) needs to
@@ -217,6 +234,8 @@ doesn't exist or the project has since been made private.
 {
   "id": "proj-...",
   "name": "Recipe Tracker",
+  "tagline": null,
+  "isTemplate": false,
   "themeColor": "#8b5cf6",
   "screens": ["..."],
   "themes": { "themes": ["..."], "activeId": "light", "hash": "..." },

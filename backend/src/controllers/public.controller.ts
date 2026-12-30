@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express"
-import { getPublicProjectBySlug, listPublicProjects } from "../services/projects/projects.service"
+import { getPublicProjectBySlug, listPublicProjects, listTemplates } from "../services/projects/projects.service"
 import { remixPublicProject } from "../services/projects/remix"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 
@@ -7,6 +7,14 @@ export async function list(req: Request, res: Response, next: NextFunction) {
   try {
     const projects = await listPublicProjects()
     res.json({ projects })
+  } catch (err) {
+    next(err)
+  }
+}
+
+export async function templates(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json({ templates: await listTemplates() })
   } catch (err) {
     next(err)
   }
@@ -25,6 +33,8 @@ export async function getBySlug(req: Request, res: Response, next: NextFunction)
     res.json({
       id: project.id,
       name: project.name,
+      tagline: project.tagline,
+      isTemplate: project.isTemplate,
       themeColor: project.themeColor,
       screens: doc.screens,
       themes: doc.themes ?? null,

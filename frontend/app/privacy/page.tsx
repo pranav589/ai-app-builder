@@ -1,9 +1,8 @@
-import type { Metadata } from "next"
-
 import { LegalPage } from "@/components/home/legal-page"
+import { pageMetadata } from "@/lib/seo"
 import { OPERATOR, SUPPORT_EMAIL } from "@/lib/site"
 
-export const metadata: Metadata = { title: "Privacy Policy — Tendril" }
+export const metadata = pageMetadata({ title: "Privacy Policy", description: "What Tendril collects, why, and who else processes it.", path: "/privacy" })
 
 export default function PrivacyPage() {
   return (

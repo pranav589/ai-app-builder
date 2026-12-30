@@ -12,6 +12,8 @@ import type { GeneratedScreen } from "@app/shared/agent/types"
 export type PublicProjectPayload = {
   id: string
   name: string
+  tagline: string | null
+  isTemplate: boolean
   themeColor: string | null
   screens: GeneratedScreen[]
   themes: ThemePackage | null

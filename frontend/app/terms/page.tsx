@@ -1,9 +1,8 @@
-import type { Metadata } from "next"
-
 import { LegalPage } from "@/components/home/legal-page"
+import { pageMetadata } from "@/lib/seo"
 import { OPERATOR, SUPPORT_EMAIL } from "@/lib/site"
 
-export const metadata: Metadata = { title: "Terms of Service — Tendril" }
+export const metadata = pageMetadata({ title: "Terms of Service", description: "The terms for using Tendril: accounts, credits, and who owns the apps you build.", path: "/terms" })
 
 export default function TermsPage() {
   return (
