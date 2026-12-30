@@ -29,7 +29,7 @@ export default function IndiaPage() {
         <li>A notice board and complaints list for a housing society</li>
         <li>A daily expense tracker in rupees</li>
       </ul>
-      <p>You can also <Link href="/templates">start from a ready template</Link> and change it.</p>
+      <p>You can also <Link href="/templates">start from a ready template</Link> and change it. New to this? Read <Link href="/guides/make-app-without-coding">how to make an app without coding</Link>.</p>
 
       <h2>Who is behind it</h2>
       <p>Tendril is built and run from India. <Link href="/about">Read about who makes it</Link>.</p>
