@@ -38,7 +38,7 @@ export default async function PublicAppPage({ params }: { params: Promise<{ slug
   return (
     <div className="min-h-screen bg-background">
       <SiteHeader />
-      <section className="mx-auto flex max-w-5xl flex-col items-center gap-8 px-6 py-16 text-center lg:px-10">
+      <main className="mx-auto flex max-w-5xl flex-col items-center gap-8 px-6 py-16 text-center lg:px-10">
         <div>
           <h1 className="text-3xl font-medium tracking-[-0.03em]">{data.name}</h1>
           {data.tagline && <p className="mt-2 text-lg">{data.tagline}</p>}
@@ -67,7 +67,7 @@ export default async function PublicAppPage({ params }: { params: Promise<{ slug
             </>
           )}
         </div>
-      </section>
+      </main>
     </div>
   )
 }

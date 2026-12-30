@@ -55,6 +55,7 @@ export default function PricingPage() {
 
       <h2>Costs outside Tendril</h2>
       <p>Android and iPhone builds run on your own GitHub and Expo accounts, within the limits of the plans you have there. Google and Apple charge their own developer account fees if you publish to their stores.</p>
+      <p>Comparing with hiring someone? See <Link href="/guides/app-cost-in-india">what it costs to make an app in India</Link>.</p>
       <p>See the <Link href="/refund">Refund Policy</Link> for payment problems.</p>
     </ContentPage>
   )

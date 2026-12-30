@@ -8,6 +8,7 @@
 - [React Native and Expo](https://tendril.co.in/features/react-native): what Tendril writes and how a build works
 - [Android APK](https://tendril.co.in/features/apk): how to get from a prompt to an APK or AAB, and what is needed
 - [Guide: make an Android app with AI](https://tendril.co.in/guides/make-android-app-with-ai): prompt to APK, with a real two-screen example and what it cost
+- [Guide: what it costs to make an app in India](https://tendril.co.in/guides/app-cost-in-india): published agency prices, store and yearly fees, AI builder costs
 - [Source code export](https://tendril.co.in/features/export): ZIP download, GitHub push and pull, ownership
 - [India](https://tendril.co.in/india): paying in rupees, app ideas
 - [Templates](https://tendril.co.in/templates): working apps to try and copy

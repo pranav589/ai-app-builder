@@ -34,9 +34,11 @@ The name stays Tendril for now, and the site moves to `https://tendril.co.in`. T
 
 Live on `https://tendril.co.in`: the Phase 1 code and, from Phase 2, `/pricing`, `/features/react-native`, `/features/apk`, `/features/export`, `/india`, `/about` and `/templates`. The go-live steps below are done; the sitemap is submitted in Search Console and Bing.
 
-On a branch: the first guide (`/guides/make-android-app-with-ai`) and Vercel Web Analytics, which must also be turned on in the Vercel project. It reports public pages only and drops one-time codes from addresses (`frontend/lib/analytics.ts`).
+Also live: the first guide (`/guides/make-android-app-with-ai`) and Vercel Web Analytics. It reports public pages only and drops one-time codes from addresses (`frontend/lib/analytics.ts`).
 
-Held back: `/features/payments` (payments in generated apps are not yet checked in production), use-case pages, more guides and comparisons. Not done: the PageSpeed check.
+Held back: `/features/payments` (payments in generated apps are not yet checked in production), use-case pages, more guides and comparisons.
+
+**PageSpeed, mobile, 2026-12-30:** home 100, templates 100, pricing 99, guide 98, a template page 87 (Total Blocking Time 400 ms, Speed Index 4.9 s: the live app preview loads with the page).
 
 **The domain has a past.** A previous owner used it for gambling spam in 2024. On 2026-12-30 Google showed no manual action or security issue, and the 15 old sitemaps were removed. Check the Pages and Links reports for leftovers.
 
@@ -89,12 +91,14 @@ Each page answers one search, opens with a direct two or three sentence answer, 
 
 **Use-case pages** (only where we have built and tested a real app): habit tracker, gym or class booking, shop ordering, expense tracker, society or tuition management. Six good ones beat fifty templated ones; mass-produced pages risk a spam penalty.
 
-**Guides**, two a week:
-- How to make an Android app with AI, from prompt to APK
-- What it costs to make an app in India
-- Testing an Expo app on your phone by QR code
-- Publishing an AI-built app to Google Play: what actually happens
-- React Native apps versus web wrappers
+**Guides**, in this order (from the keyword check below). "How to make an Android app with AI" is live.
+1. What it costs to make an app in India (written 2026-12-30, `/guides/app-cost-in-india`; re-check the agency prices and fees every few months)
+2. How to make an app without coding
+3. Free AI app builders: what free really gets you
+4. How to publish an app on the Play Store
+5. Website to APK: wrapper or real app (Tendril does not convert websites, so say so at the top)
+
+Dropped as separate guides, too few searches: testing an Expo app by QR code, React Native versus web wrappers.
 
 **Comparisons** (`/compare/...`): Tendril and Rork, FlutterFlow, Lovable, Replit. Date them, cite the other product's own pages, and say where they are better.
 
@@ -102,7 +106,20 @@ Each page answers one search, opens with a direct two or three sentence answer, 
 
 Claim only what works in production. Store submission is hidden and untested, so no "one-click publish". Check iPhone and payments in production before writing their pages.
 
-Keywords above are starting hypotheses with no volume data behind them. Validate in Google Keyword Planner before writing, then re-prioritise monthly from Search Console queries.
+### Keyword check (Google Keyword Planner, 2026-12-30)
+
+India, all languages, average monthly searches, Dec 2025 to Nov 2026. The account runs no ads, so Google shows only broad ranges. "Low" and "Medium" are competition between advertisers, not how hard it is to rank.
+
+| Searches a month | Phrases |
+|---|---|
+| 10K to 100K | ai app builder, app maker free |
+| 1K to 10K, Low | app development cost, how to make an app, website to apk |
+| 1K to 10K, Medium | ai app maker, ai app generator (falling), free ai app builder, how to make an android app, no code app builder, rork ai (falling) |
+| 100 to 1K, Low | app development cost in india, mobile app development cost in india, how to publish app on play store (rising), lovable mobile app, ecommerce app builder |
+| 100 to 1K, Medium | ai mobile app builder, ai apk builder, apk maker, android app maker, create app with ai, prompt to app, text to app, how to make an app without coding, make app without coding, lovable alternative (falling) |
+| 10 to 100 | ai react native app builder, react native app builder, expo app builder, prompt to apk, app builder india, how much does it cost to make an app (rising), how to create an app for business, restaurant app builder, flutterflow alternative, rork alternative |
+
+"Rising" and "falling" mean a move to another range within the last three months or against a year ago. Re-prioritise monthly from Search Console queries.
 
 ## Phase 3: AEO and GEO (from week 3, ongoing)
 

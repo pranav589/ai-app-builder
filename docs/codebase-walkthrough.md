@@ -1001,7 +1001,7 @@ flowchart TD
 |---|---|
 | `frontend/lib/seo.ts` | `pageMetadata` (title, description, canonical, share card) and `NOINDEX` |
 | `frontend/app/robots.ts`, `sitemap.ts`, `opengraph-image.tsx`, `public/llms.txt` | Crawler rules, the page list, the share image, a plain-text summary for AI tools |
-| `frontend/app/guides/*` | Guides: a `ContentPage` with a `byline` and `Article` structured data. Example figures come from a real build |
+| `frontend/app/guides/*`, `components/home/guide-page.tsx` | Guides: `GuidePage` adds the author, date and `Article` structured data to `ContentPage`. Example figures come from a real build; outside prices link to their source |
 | `frontend/app/pricing`, `features/*`, `india`, `templates`, `about`, `components/home/content-page.tsx` | The information pages and their shared frame |
 | `frontend/lib/templates.ts`, `GET /api/public/templates` | The official templates, refreshed hourly |
 | `frontend/components/json-ld.tsx` | Structured data on the home page |

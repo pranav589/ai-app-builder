@@ -2,45 +2,25 @@ import Image from "next/image"
 import Link from "next/link"
 import { PHOTO_CREDITS, SIGNUP_CREDITS, estimateBuildCredits } from "@app/shared/credits"
 
-import { ContentPage } from "@/components/home/content-page"
-import { JsonLd } from "@/components/json-ld"
+import { GuidePage } from "@/components/home/guide-page"
 import { pageMetadata } from "@/lib/seo"
-import { OPERATOR, SITE_URL } from "@/lib/site"
 
-const PATH = "/guides/make-android-app-with-ai"
-const TITLE = "How to make an Android app with AI, from prompt to APK"
-const DESCRIPTION = "Make an Android app with AI without Android Studio: write the prompt, test on your phone, build the APK. With a real two-screen example and what it cost."
-const PUBLISHED = "2026-12-30"
-
-export const metadata = pageMetadata({ title: TITLE, description: DESCRIPTION, path: PATH })
-
-const ARTICLE = {
-  "@context": "https://schema.org",
-  "@type": "Article",
-  headline: TITLE,
-  description: DESCRIPTION,
-  datePublished: PUBLISHED,
-  dateModified: PUBLISHED,
-  mainEntityOfPage: `${SITE_URL}${PATH}`,
-  image: `${SITE_URL}/opengraph-image`,
-  author: { "@type": "Person", name: OPERATOR, url: `${SITE_URL}/about` },
-  publisher: { "@type": "Organization", name: "Tendril", url: SITE_URL },
+const PAGE = {
+  title: "How to make an Android app with AI, from prompt to APK",
+  description: "Make an Android app with AI without Android Studio: write the prompt, test on your phone, build the APK. With a real two-screen example and what it cost.",
+  path: "/guides/make-android-app-with-ai",
 }
+
+export const metadata = pageMetadata(PAGE)
 
 export default function MakeAndroidAppGuide() {
   const { low, high } = estimateBuildCredits(2)
   return (
-    <ContentPage
-      title={TITLE}
+    <GuidePage
+      {...PAGE}
+      published="2026-12-30"
       lead="Describe the app in a few plain sentences, let an AI app builder write it, try it on your own phone, then build an APK file you can install and share. You don't need to code or install Android Studio. This guide uses Tendril, which we make, and a real app built with it."
-      byline={
-        <>
-          By {OPERATOR}, who builds Tendril. Updated <time dateTime={PUBLISHED}>30 December 2026</time>.
-        </>
-      }
     >
-      <JsonLd data={ARTICLE} />
-
       <h2>What you need</h2>
       <ul>
         <li>An idea you can explain in three or four sentences.</li>
@@ -104,13 +84,13 @@ export default function MakeAndroidAppGuide() {
           <tr><td><strong>Total</strong></td><td><strong>23</strong></td></tr>
         </tbody>
       </table>
-      <p>That fits inside the {SIGNUP_CREDITS} free credits. The build finished about four minutes after the plan was ready. This is one small app built on 25 December 2026; more screens, sign-in or a database cost more. <Link href="/pricing">See typical costs</Link>.</p>
+      <p>That fits inside the {SIGNUP_CREDITS} free credits. The build finished about four minutes after the plan was ready. This is one small app built on 25 December 2026; more screens, sign-in or a database cost more. <Link href="/pricing">See typical costs</Link>, or <Link href="/guides/app-cost-in-india">how that compares with hiring someone</Link>.</p>
 
       <h2>Getting it on Google Play</h2>
       <p>Google Play takes a different file, an AAB, which you can build the same way. You upload it yourself with your own Google Play developer account. If yours is a personal account created after 13 November 2023, Google asks for <a href="https://support.google.com/googleplay/android-developer/answer/14151465">a closed test with at least 12 testers for 14 days in a row</a> before you can publish to everyone. Plan for that time.</p>
 
       <h2>When AI is the wrong choice</h2>
       <p>AI-written code can have mistakes that automatic checks miss. For an app that handles money, health information or other people&apos;s private data, have a developer review it before release. Tendril is in beta, and you can <Link href="/features/export">export the full source</Link> to give them.</p>
-    </ContentPage>
+    </GuidePage>
   )
 }
