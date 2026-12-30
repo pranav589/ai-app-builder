@@ -972,7 +972,7 @@ flowchart TD
 | `components/home/public-project-card.tsx` | Visitor's card: opens the preview dialog |
 | `components/home/card-preview.tsx` | Lazy-mounted live mini render shared by both card types, cropped to the top of the app on a lit sage panel |
 | `hooks/use-project-preview.ts` | One owned project's app doc for its card, cached by `updatedAt` |
-| `components/home/public-preview-dialog.tsx` | Fetches a public project client-side, renders it interactively, and has the Remix button |
+| `components/home/public-preview-dialog.tsx`, `remix-button.tsx` | Fetches a public project client-side and renders it interactively; the Remix button, also on the template pages (`/p/[slug]`) |
 | `hooks/use-remix-project.ts` | Remix mutation: signs the visitor up first if needed, then opens the new project |
 | `backend/scripts/seed-templates.ts`, `scripts/build-from-prompt.ts` | Builds and publishes the official templates; `build-from-prompt` (plan + generate on a draft row) is shared with `eval-apps.ts` |
 | `backend/src/services/projects/remix.ts` | Copies a public project's app doc into a new private project |
@@ -983,6 +983,27 @@ flowchart TD
 | `backend/src/routes/projects.routes.ts`, `controllers/projects.controller.ts` | `GET /api/projects/:id/preview` (a card's app doc), `PATCH` / `DELETE /api/projects/:id` (rename; delete, which also removes the stored assets), `POST .../duplicate`, `PATCH .../visibility` and `PUT .../design` (the project's own design.md) |
 | `backend/src/routes/public.routes.ts`, `controllers/public.controller.ts` | `GET /api/public/projects` (the 24 most recently updated public projects) and `GET /api/public/projects/:slug` (the single-project preview payload), both unauthenticated, and `POST /api/public/projects/:slug/remix` (signed in) |
 | `shared/app-runtime/app-doc.ts` | `projectFilesFromDoc`, `plannedRoutesFromScreens` — shared helpers also used by the workspace |
+
+---
+
+## 14b. Public pages and search visibility
+
+**What it does**: the pages that explain Tendril to visitors, search engines and AI assistants, and the tags that say which pages may be listed. The plan and what is still to do: `docs/seo-plan.md`.
+
+**How it works:**
+- **One address.** `SITE_URL` (`https://tendril.co.in`) is used for canonical links, the sitemap and share cards. With `REDIRECT_APP_HOST=1`, page visits on `app.tendril.co.in` redirect there; `/api` does not, because OAuth callbacks, webhooks and apps already built call it.
+- **What is listed.** The home page, the information pages, the legal pages and the official templates. An app someone shares is `noindex` and not in the sitemap, because they chose "Anyone with the link". Workspace, account, sign-in and admin pages are `noindex` too.
+- **Numbers come from the code.** The pricing page reads `CREDIT_PACKS`, `SIGNUP_CREDITS` and `estimateBuildCredits`, so it can't drift from what is charged.
+- A new public page uses `ContentPage` and `pageMetadata`, and is added to `PAGES` in `app/sitemap.ts`.
+
+| File | Role |
+|---|---|
+| `frontend/lib/seo.ts` | `pageMetadata` (title, description, canonical, share card) and `NOINDEX` |
+| `frontend/app/robots.ts`, `sitemap.ts`, `opengraph-image.tsx`, `public/llms.txt` | Crawler rules, the page list, the share image, a plain-text summary for AI tools |
+| `frontend/app/pricing`, `features/*`, `india`, `templates`, `about`, `components/home/content-page.tsx` | The information pages and their shared frame |
+| `frontend/lib/templates.ts`, `GET /api/public/templates` | The official templates, refreshed hourly |
+| `frontend/components/json-ld.tsx` | Structured data on the home page |
+| `backend/src/middleware/origin.ts` | Trusts both `FRONTEND_URL` (the site) and `NEXT_PUBLIC_APP_URL` (the older app address) |
 
 ---
 

@@ -13,11 +13,14 @@ vi.mock("../../services/projects/projects.service", () => ({
       isTemplate: false,
     },
   ]),
+  listTemplates: vi.fn(async () => [{ name: "Roast", tagline: "Order ahead", publicSlug: "template-roast", updatedAt: new Date(0) }]),
   getPublicProjectBySlug: vi.fn(async (slug: string) => {
     if (slug === "demo-app") {
       return {
         id: "p1",
         name: "Demo App",
+        tagline: "A demo",
+        isTemplate: false,
         themeColor: "#000",
         previewScreens: { screens: [] },
       }
@@ -56,7 +59,13 @@ describe("Public Controller", () => {
   it("GET /api/public/projects/:slug returns project for known slug", async () => {
     const res = await request(app).get("/api/public/projects/demo-app")
     expect(res.status).toBe(200)
-    expect(res.body.name).toBe("Demo App")
+    expect(res.body).toMatchObject({ name: "Demo App", tagline: "A demo", isTemplate: false })
+  })
+
+  it("GET /api/public/templates lists the official templates without authentication", async () => {
+    const res = await request(app).get("/api/public/templates")
+    expect(res.status).toBe(200)
+    expect(res.body.templates).toEqual([{ name: "Roast", tagline: "Order ahead", publicSlug: "template-roast", updatedAt: "1970-01-01T00:00:00.000Z" }])
   })
 
   it("POST /api/public/projects/:slug/remix rejects unauthenticated request", async () => {

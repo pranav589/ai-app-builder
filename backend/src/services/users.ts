@@ -2,8 +2,7 @@ import { eq } from "drizzle-orm";
 import { creditLedger, db, users, type User } from "@/db";
 import type { IdentityUser } from "@/lib/identity";
 import { isDisposableEmail } from "@app/shared/auth-validation";
-
-export const SIGNUP_CREDITS = 30;
+import { SIGNUP_CREDITS } from "@app/shared/credits";
 
 /** Thrown instead of creating an account (and granting its free credits) when the caller says no more are allowed. */
 export class SignupLimitError extends Error {}

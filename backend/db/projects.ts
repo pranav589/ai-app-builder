@@ -191,6 +191,16 @@ export async function listPublicProjects(limit = 24): Promise<PublicProjectSumma
   return rows.filter((r): r is PublicProjectSummary & { publicSlug: string } => Boolean(r.publicSlug));
 }
 
+/** The official templates (public projects nobody owns), without their app docs. */
+export async function listTemplates() {
+  const rows = await db
+    .select({ name: projects.name, tagline: projects.tagline, publicSlug: projects.publicSlug, updatedAt: projects.updatedAt })
+    .from(projects)
+    .where(and(eq(projects.isPublic, true), isNull(projects.userId)))
+    .orderBy(projects.name);
+  return rows.filter((r): r is typeof r & { publicSlug: string } => Boolean(r.publicSlug));
+}
+
 /** The app docs of the given projects, by project id. */
 export async function getProjectDocs(ids: string[]): Promise<Map<string, unknown>> {
   if (!ids.length) return new Map();
@@ -207,7 +217,9 @@ export async function getPublicProjectBySlug(slug: string) {
     .select({
       id: projects.id,
       name: projects.name,
+      tagline: projects.tagline,
       themeColor: projects.themeColor,
+      isTemplate: isNull(projects.userId).mapWith(Boolean),
       previewScreens: projects.previewScreens,
     })
     .from(projects)

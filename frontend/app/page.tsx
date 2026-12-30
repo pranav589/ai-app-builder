@@ -5,10 +5,41 @@ import { AppGallery } from "@/components/home/app-gallery"
 import { AppFramePreview } from "@/components/home/app-frame-preview"
 import { HowItWorks } from "@/components/home/how-it-works"
 import { CloseSection } from "@/components/home/close-section"
+import { JsonLd } from "@/components/json-ld"
+import { pageMetadata } from "@/lib/seo"
+import { SITE_URL, SUPPORT_EMAIL } from "@/lib/site"
+import { SIGNUP_CREDITS } from "@app/shared/credits"
+
+const DESCRIPTION = `Describe an app and Tendril builds it in React Native. Run it on your phone by QR code, export the code or make an Android APK. ${SIGNUP_CREDITS} free credits to start.`
+
+export const metadata = pageMetadata({
+  title: "Tendril: AI mobile app builder for Android and iPhone",
+  description: DESCRIPTION,
+  path: "/",
+})
+
+const STRUCTURED_DATA = {
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "Organization", "@id": `${SITE_URL}/#organization`, name: "Tendril", url: SITE_URL, logo: `${SITE_URL}/apple-icon.png`, email: SUPPORT_EMAIL },
+    { "@type": "WebSite", "@id": `${SITE_URL}/#website`, name: "Tendril", url: SITE_URL, publisher: { "@id": `${SITE_URL}/#organization` } },
+    {
+      "@type": "WebApplication",
+      name: "Tendril",
+      url: SITE_URL,
+      description: DESCRIPTION,
+      applicationCategory: "DeveloperApplication",
+      operatingSystem: "Web",
+      offers: { "@type": "Offer", price: 0, priceCurrency: "INR" },
+      publisher: { "@id": `${SITE_URL}/#organization` },
+    },
+  ],
+}
 
 export default function Home() {
   return (
     <div className="flex min-h-screen flex-col bg-background">
+      <JsonLd data={STRUCTURED_DATA} />
       <SiteHeader />
 
       <main className="flex-1">

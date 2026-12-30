@@ -1,9 +1,8 @@
-import type { Metadata } from "next"
-
 import { LegalPage } from "@/components/home/legal-page"
+import { pageMetadata } from "@/lib/seo"
 import { SUPPORT_EMAIL } from "@/lib/site"
 
-export const metadata: Metadata = { title: "Refund Policy — Tendril" }
+export const metadata = pageMetadata({ title: "Refund Policy", description: "When Tendril refunds a payment, and how to ask.", path: "/refund" })
 
 export default function RefundPage() {
   return (

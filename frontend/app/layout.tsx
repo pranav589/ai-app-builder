@@ -3,6 +3,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import { AuthProvider } from "@/components/auth/auth-provider";
 import { QueryProvider } from "@/components/query-provider";
+import { SITE_URL } from "@/lib/site";
 
 // Bundled rather than fetched from Google at build time: a build that got a different answer from Google for the
 // server and client passes shipped a class name the CSS didn't define, and the whole site fell back to Times.
@@ -24,7 +25,8 @@ const plexMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "Tendril — Build mobile apps with AI",
+  metadataBase: new URL(SITE_URL),
+  title: { default: "Tendril — Build mobile apps with AI", template: "%s — Tendril" },
   description:
     "Describe your idea and turn it into a real, working mobile app.",
 };
