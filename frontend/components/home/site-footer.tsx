@@ -7,6 +7,7 @@ const LINKS = [
   { label: "Templates", href: "/templates" },
   { label: "React Native", href: "/features/react-native" },
   { label: "Android APK", href: "/features/apk" },
+  { label: "Android app guide", href: "/guides/make-android-app-with-ai" },
   { label: "Code export", href: "/features/export" },
   { label: "India", href: "/india" },
   { label: "About", href: "/about" },

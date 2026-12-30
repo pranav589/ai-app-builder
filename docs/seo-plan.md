@@ -32,7 +32,13 @@ The name stays Tendril for now, and the site moves to `https://tendril.co.in`. T
 
 ## Status (2026-12-30)
 
-Built, not deployed: all the Phase 1 code except analytics and the PageSpeed check, and from Phase 2 the pages `/pricing`, `/features/react-native`, `/features/apk`, `/features/export`, `/india`, `/about` and `/templates`. Held back: `/features/payments` (payments in generated apps are not yet checked in production), use-case pages, guides and comparisons.
+Live on `https://tendril.co.in`: the Phase 1 code and, from Phase 2, `/pricing`, `/features/react-native`, `/features/apk`, `/features/export`, `/india`, `/about` and `/templates`. The go-live steps below are done; the sitemap is submitted in Search Console and Bing.
+
+On a branch: the first guide (`/guides/make-android-app-with-ai`) and Vercel Web Analytics, which must also be turned on in the Vercel project. It reports public pages only and drops one-time codes from addresses (`frontend/lib/analytics.ts`).
+
+Held back: `/features/payments` (payments in generated apps are not yet checked in production), use-case pages, more guides and comparisons. Not done: the PageSpeed check.
+
+**The domain has a past.** A previous owner used it for gambling spam in 2024. On 2026-12-30 Google showed no manual action or security issue, and the 15 old sitemaps were removed. Check the Pages and Links reports for leftovers.
 
 ### Go-live steps, in this order
 

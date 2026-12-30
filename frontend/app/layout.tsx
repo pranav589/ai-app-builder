@@ -3,6 +3,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import { AuthProvider } from "@/components/auth/auth-provider";
 import { QueryProvider } from "@/components/query-provider";
+import { SiteAnalytics } from "@/components/site-analytics";
 import { SITE_URL } from "@/lib/site";
 
 // Bundled rather than fetched from Google at build time: a build that got a different answer from Google for the
@@ -57,6 +58,7 @@ export default function RootLayout({
         <QueryProvider>
           <AuthProvider>{children}</AuthProvider>
         </QueryProvider>
+        <SiteAnalytics />
       </body>
     </html>
   );

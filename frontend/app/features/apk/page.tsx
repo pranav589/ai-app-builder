@@ -39,7 +39,7 @@ export default function ApkPage() {
 
       <h2>What about iPhone?</h2>
       <p>The same project can be built for iOS. That needs a paid Apple Developer account and signing credentials set up in Expo.</p>
-      <p>See <Link href="/pricing">what a build costs</Link>.</p>
+      <p>See <Link href="/guides/make-android-app-with-ai">a full example from prompt to APK</Link>, or <Link href="/pricing">what a build costs</Link>.</p>
     </ContentPage>
   )
 }

@@ -8,6 +8,7 @@ const PAGES = [
   "/features/react-native",
   "/features/apk",
   "/features/export",
+  "/guides/make-android-app-with-ai",
   "/india",
   "/templates",
   "/about",
