@@ -11,12 +11,14 @@ import type { Request, Response, NextFunction } from "express"
 const allowedOrigins = [
   "http://localhost:3000",
   "http://127.0.0.1:3000",
-  ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL.replace(/\/+$/, "")] : []),
+  // Two addresses can serve the frontend: the site (FRONTEND_URL) and the one OAuth callbacks and exported apps were
+  // registered with (NEXT_PUBLIC_APP_URL), where a tab may still be open after the site moved.
+  ...[process.env.FRONTEND_URL, process.env.NEXT_PUBLIC_APP_URL].filter((u): u is string => Boolean(u)).map((u) => u.replace(/\/+$/, "")),
 ]
 
 /**
  * Outside production, any origin: local dev runs frontend/backend on different ports with no fixed set of LAN
- * addresses (this also drives index.ts's credentialed cors()). In production only the configured frontend is trusted,
+ * addresses (this also drives index.ts's credentialed cors()). In production only the configured frontend addresses are trusted,
  * matched exactly: a prefix or suffix test on the string would also accept hosts like "http://10.evil.com".
  */
 export function isAllowedOrigin(origin: string): boolean {

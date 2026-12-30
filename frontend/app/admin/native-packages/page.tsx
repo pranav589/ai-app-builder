@@ -2,7 +2,7 @@ import type { Metadata } from "next"
 
 import { NativePackages } from "@/components/admin/native-packages"
 
-export const metadata: Metadata = { title: "Native packages — Tendril", robots: { index: false } }
+export const metadata: Metadata = { title: "Native packages", robots: { index: false } }
 
 export default function NativePackagesPage() {
   return (

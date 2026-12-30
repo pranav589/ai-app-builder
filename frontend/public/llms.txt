@@ -1,0 +1,13 @@
+# Tendril
+
+> Tendril (https://tendril.co.in) is an AI mobile app builder made in India. You describe an app in plain words and it writes a React Native (Expo, TypeScript) project that you can run on your phone by QR code, edit in chat, and export. It is in beta. It is not related to other companies named Tendril.
+
+## Pages
+
+- [Pricing](https://tendril.co.in/pricing): free starting credits, credit packs in rupees, typical build costs
+- [React Native and Expo](https://tendril.co.in/features/react-native): what Tendril writes and how a build works
+- [Android APK](https://tendril.co.in/features/apk): how to get from a prompt to an APK or AAB, and what is needed
+- [Source code export](https://tendril.co.in/features/export): ZIP download, GitHub push and pull, ownership
+- [India](https://tendril.co.in/india): paying in rupees, app ideas
+- [Templates](https://tendril.co.in/templates): working apps to try and copy
+- [About](https://tendril.co.in/about): who runs Tendril and what it doesn't do yet

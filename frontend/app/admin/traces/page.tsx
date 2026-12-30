@@ -2,7 +2,7 @@ import type { Metadata } from "next"
 
 import { TracesHome } from "@/components/admin/traces/traces-home"
 
-export const metadata: Metadata = { title: "Agent traces — Tendril", robots: { index: false } }
+export const metadata: Metadata = { title: "Agent traces", robots: { index: false } }
 
 export default function TracesPage() {
   return (

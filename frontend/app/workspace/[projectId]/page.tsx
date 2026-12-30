@@ -1,5 +1,6 @@
 import { cache } from "react"
 import { notFound, redirect } from "next/navigation"
+import { NOINDEX } from "@/lib/seo"
 import { serverFetch } from "@/lib/server-api"
 import { WorkspaceShell } from "@/components/workspace/workspace-shell"
 import type { ChatMessage, WorkspaceProject } from "@/components/workspace/types"
@@ -21,7 +22,7 @@ const loadWorkspace = cache(async (projectId: string) => {
 export async function generateMetadata({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params
   const data = await loadWorkspace(projectId).catch(() => null)
-  return { title: data?.project ? `${data.project.name} — Tendril` : "Workspace — Tendril" }
+  return { title: data?.project.name ?? "Workspace", robots: NOINDEX }
 }
 
 export default async function WorkspacePage({
