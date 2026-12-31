@@ -9,6 +9,7 @@ import { describeExistingDataLayer } from "@/lib/app-project/data-layer"
 import { coderAdapter } from "@/lib/verify/coder"
 import { describeStores, selectFiles } from "@/lib/verify/context"
 import { verifiedEditPrompt } from "@/lib/verify/prompts"
+import { agreedApisGate } from "@/lib/verify/gates/agreed-apis"
 import { runChange } from "@/lib/verify/run"
 import { docFromWorkspace, workspaceFromDoc } from "@/lib/verify/workspace"
 import { commitSnapshot } from "@/lib/versions/store"
@@ -47,6 +48,7 @@ export async function repairFile(run: LiveRun, projectId: string, path: string, 
     packages: doc.packages,
   })
   const result = await runChange(ws, prompt, coderAdapter, {
+    extraGates: [agreedApisGate([])],
     debugFail: verifyDebugFail(),
     projectKey: projectId,
     onState: (state) => run.emit({ type: "run_state", state }),

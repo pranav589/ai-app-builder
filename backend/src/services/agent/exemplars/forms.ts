@@ -7,6 +7,7 @@ export default function NewExpense() {
   const [title, setTitle] = useState("")
   const [amount, setAmount] = useState("")
   const [split, setSplit] = useState(true)
+  const share = (Number(amount) || 0) / (split ? 4 : 1)
   const valid = title.trim().length > 0 && Number(amount) > 0
   return (
     <Screen
@@ -21,19 +22,18 @@ export default function NewExpense() {
         </Stack>
       </Card>
       <Card>
-        <Toggle label="Split equally" description="4 people, $0.00 each" value={split} onValueChange={setSplit} />
+        <Toggle label="Split equally" description={split ? "4 people, $" + share.toFixed(2) + " each" : "You pay all of it, $" + share.toFixed(2)} value={split} onValueChange={setSplit} />
       </Card>
     </Screen>
   )
 }
 `
 
-export const SETTINGS = `import { useState } from "react"
-import { Avatar, Card, Icon, ListItem, Row, Screen, Section, Stack, Text, Toggle } from "@/kit"
+export const SETTINGS = `import { Avatar, Card, Chip, Icon, ListItem, Row, Screen, Section, Stack, Text, Toggle } from "@/kit"
+import { useSettings } from "@/hooks/useSettings"
 
 export default function Settings() {
-  const [showDone, setShowDone] = useState(true)
-  const [haptics, setHaptics] = useState(true)
+  const { settings, set } = useSettings()
   return (
     <Screen>
       <Text variant="largeTitle">Settings</Text>
@@ -46,14 +46,16 @@ export default function Settings() {
       <Section title="Preferences">
         <Card>
           <Stack gap="md">
-            <Toggle label="Show completed tasks" description="Keep finished tasks at the bottom of each list" value={showDone} onValueChange={setShowDone} />
-            <Toggle label="Haptic feedback" value={haptics} onValueChange={setHaptics} />
+            <Toggle label="Show completed tasks" description="Keep finished tasks at the bottom of each list" value={settings.showDone} onValueChange={(showDone) => set({ showDone })} />
+            <Row justify="between" align="center">
+              <Text>Distances</Text>
+              <Row gap="sm">{["km", "miles"].map((u) => <Chip key={u} label={u} selected={settings.distanceUnit === u} onPress={() => set({ distanceUnit: u })} />)}</Row>
+            </Row>
           </Stack>
         </Card>
       </Section>
       <Section title="App">
         <Card padding="sm">
-          <ListItem title="Units" subtitle="Metric" leading={<Icon name="speedometer-outline" tone="primary" />} onPress={() => {}} />
           <ListItem title="Help and feedback" leading={<Icon name="chatbubble-ellipses-outline" tone="primary" />} onPress={() => {}} />
         </Card>
       </Section>

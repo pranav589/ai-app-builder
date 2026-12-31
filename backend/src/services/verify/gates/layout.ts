@@ -24,12 +24,18 @@ const INSET_NUMBERS = new Set([54, 47, 44, 34])
 const INSET_KEYS = new Set(["paddingTop", "marginTop", "top", "paddingBottom", "marginBottom", "bottom"])
 // Containers that lay their children out one after another: a gradient placed directly in one is a block on its own.
 const FLOW = new Set(["Screen", "Stack", "Row", "Section", "Card"])
+// How apps name what they draw behind a screen (AuroraBackdrop, GlowBackground).
+const BACKDROP = /(Backdrop|Background|Glow|Blooms?)$/
 const numeric = (e: ts.Expression | undefined) => (e && ts.isNumericLiteral(e) ? Number(e.text) : undefined)
 const isPercent = (e: ts.Expression | undefined) => !!e && ts.isStringLiteralLike(e) && e.text.endsWith("%")
 
 const opening = (n: ts.Node): ts.JsxOpeningLikeElement | undefined => (ts.isJsxElement(n) ? n.openingElement : ts.isJsxSelfClosingElement(n) ? n : undefined)
 const tag = (o: ts.JsxOpeningLikeElement) => o.tagName.getText()
 const attr = (o: ts.JsxOpeningLikeElement, name: string) => o.attributes.properties.find((a): a is ts.JsxAttribute => ts.isJsxAttribute(a) && a.name.getText() === name)
+const tagOf = (n: ts.Node) => {
+  const o = opening(n)
+  return o ? tag(o) : ""
+}
 const isFalse = (a: ts.JsxAttribute | undefined) => !!a?.initializer && ts.isJsxExpression(a.initializer) && a.initializer.expression?.kind === ts.SyntaxKind.FalseKeyword
 const isVertical = (o: ts.JsxOpeningLikeElement) => !attr(o, "horizontal") || isFalse(attr(o, "horizontal"))
 
@@ -139,6 +145,8 @@ export function layoutViolations(file: string, code: string): Violation[] {
   const add = (n: ts.Node, code: string, message: string) => out.push({ code, message, line: sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1 })
   const collections = collectionNames(sf)
 
+  const drawsBackdrop = BACKDROP.test(file.replace(/\.tsx?$/, ""))
+
   const visit = (n: ts.Node) => {
     const o = opening(n)
     if (o) {
@@ -154,6 +162,8 @@ export function layoutViolations(file: string, code: string): Violation[] {
         add(n, "layout_padded", `<${name} padded={false}> leaves every section without a screen margin, so the content sits on different edges. Remove it: <Hero rounded={false}> and <HScroll> already reach the screen edges inside the padded screen. (padded={false} is only for a <Screen scroll={false}> that is one full-bleed visual.)`)
       if (name === "LinearGradient" && ts.isJsxSelfClosingElement(n) && ts.isJsxElement(n.parent) && isEmptyBlock(n, n.parent))
         add(n, "layout_empty_gradient", `A gradient with nothing on it reads as an image that failed to load, not as decoration. Remove it, or put it behind the content it belongs to (text or a photo on top of it, or a Hero / StatHero). A welcome or sign-in screen opens with the Wordmark and a big headline, not a colored box.`)
+      if (isScreenFile && BACKDROP.test(name) && inScreenFlow(n))
+        add(n, "layout_backdrop", `<${name}> is laid out as part of the page, so it takes up empty space and stops at the side margins. Remove it from there, with any box made only to hold it, and pass it to the screen: <Screen backdrop={<${name} />}>, or backdrop="glow" for the kit's own soft light. It then fills the phone edge to edge behind everything.`)
       if (isScreenFile && (name === "KeyboardAvoidingView" || name === "SafeAreaView") && !above.some((a) => tag(a) === "Modal"))
         add(n, "layout_keyboard", `<${name}> isn't needed: Screen and ListScreen already handle the safe areas and keep the footer above the keyboard. Remove it and put the content in <Screen>.`)
     }
@@ -171,6 +181,8 @@ export function layoutViolations(file: string, code: string): Violation[] {
       // A scrim anchored to a photo's bottom edge is how the rules say to put text on a photo, not a hand-made bar.
       if (isScreenFile && pos && ts.isStringLiteralLike(pos) && pos.text === "absolute" && props.has("bottom") && styleOwner(n) !== "LinearGradient")
         add(n, "layout_absolute", `Nothing in a screen is positioned at the bottom by hand: a floating add button is the Screen's fab prop, a persistent bar its dock prop, a pinned action or composer its footer prop.`)
+      if (drawsBackdrop && pos && ts.isStringLiteralLike(pos) && pos.text === "absolute" && props.has("borderRadius") && props.has("width"))
+        add(n, "layout_hard_glow", `A circle cut out of a gradient has a hard edge, so it reads as a shape in front of the page, not as light behind it. For a glow behind a screen use the kit's own: <Screen backdrop="glow">, with no component of yours. Otherwise fill the parent with LinearGradients that fade to the same color at zero opacity, with no borderRadius.`)
       for (const key of ["width", "minWidth"]) {
         const w = numeric(props.get(key))
         if (w !== undefined && w > MAX_FIXED_WIDTH)
@@ -218,6 +230,16 @@ export function layoutViolations(file: string, code: string): Violation[] {
     }
   }
   return out
+}
+
+/** Whether an element is one of the blocks of a page: directly in the Screen (or beside it), or alone in a box that is. */
+function inScreenFlow(n: ts.Node): boolean {
+  const parent = n.parent
+  if (ts.isJsxFragment(parent)) return parent.children.some((c) => KIT_ROOTS.has(tagOf(c)))
+  if (!ts.isJsxElement(parent)) return false
+  if (KIT_ROOTS.has(tagOf(parent))) return true
+  const alone = parent.children.filter((c) => !ts.isJsxText(c) || c.text.trim()).length === 1
+  return alone && tagOf(parent) === "View" && inScreenFlow(parent)
 }
 
 /** A gradient drawn as a block of its own: the only child of its box, or set straight into a layout container. A progress fill (a style with a width) or a thin rule is not one. */

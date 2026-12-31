@@ -45,6 +45,12 @@ describe("repairFlows", () => {
     expect(lastMessage()).toContain('"Delete a habit" work now')
   })
 
+  it("says nothing about a flow left out of the replay because a public API didn't answer", async () => {
+    runFlows.mockResolvedValueOnce([])
+    await repairFlows(run, "p1", [fail("Delete a habit")])
+    expect(saveMessage).not.toHaveBeenCalled()
+  })
+
   it("stops after two rounds and says plainly what still fails", async () => {
     runFlows.mockResolvedValueOnce([{ ...fail("Delete a habit"), problem: "Step 3 broke instead" }]).mockResolvedValue([fail("Delete a habit")])
     await repairFlows(run, "p1", [fail("Delete a habit")])

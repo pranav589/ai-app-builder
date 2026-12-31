@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 import { compileManifest } from "@app/shared/manifest/compile"
 import type { FlowStep } from "@app/shared/agent/types"
 import type { AppManifest } from "@app/shared/manifest/schema"
@@ -6,6 +6,9 @@ import type { Workspace } from "@app/shared/verify/types"
 import { runFlows } from "@/lib/verify/flows"
 import { getBrowser } from "@/lib/verify/gates/responsive"
 import { baseWorkspace } from "../../app-project/__tests__/test-workspace"
+
+const safeGet = vi.hoisted(() => vi.fn())
+vi.mock("../../api-probe/safe-get", async (original) => ({ ...(await original<object>()), safeGet }))
 
 // A real Chromium, as in responsive.test.ts; skipped without one.
 let available = false
@@ -51,6 +54,43 @@ export default function Detail() {
 `
 const app = (): Workspace => ({ files: { ...baseWorkspace(HOME).files, ...compileManifest(manifest), "app/detail.tsx": DETAIL } })
 const play = async (steps: FlowStep[]) => (await runFlows(app(), [{ name: "f", steps }], { home: "/home", detail: "/detail" }))![0]
+
+describe("user flows in an app that reads a public API", () => {
+  const SEARCH = `import { useState } from "react"
+import { Screen, Text, TextField } from "@/kit"
+import { useCity } from "@/hooks/useCity"
+export default function Home() {
+  const [q, setQ] = useState("")
+  const country = useCity(q)
+  return <Screen><TextField label="Search city" value={q} onChangeText={setQ} /><Text>{country}</Text></Screen>
+}
+`
+  const HOOK = `import { useEffect, useState } from "react"
+export function useCity(q: string) {
+  const [country, setCountry] = useState("")
+  useEffect(() => {
+    if (q) fetch("https://geo.example.com/search?name=" + q).then((r) => r.json()).then((j) => setCountry(j.country)).catch(() => {})
+  }, [q])
+  return country
+}
+`
+  const files = { ...app().files, "app/home.tsx": SEARCH, "hooks/useCity.ts": HOOK }
+  const search = (see: string) => runFlows({ files }, [{ name: "f", steps: [{ open: "home" }, { type: "Paris", into: "Search city" }, { see }] }], { home: "/home" })
+
+  it("get its real answer, and still fail when the app doesn't show it", async (ctx) => {
+    if (!available) return ctx.skip()
+    safeGet.mockResolvedValue({ status: 200, contentType: "application/json", body: '{"country":"France"}', truncated: false })
+    expect(await search("France")).toEqual([{ flow: "f", ok: true }])
+    expect(safeGet).toHaveBeenCalledWith("https://geo.example.com/search?name=Paris")
+    expect(await search("Spain")).toMatchObject([{ ok: false, failedStep: 3 }])
+  }, 60000)
+
+  it("are left out, not failed, when it doesn't answer", async (ctx) => {
+    if (!available) return ctx.skip()
+    safeGet.mockRejectedValue(new Error("no answer"))
+    expect(await search("France")).toEqual([])
+  }, 60000)
+})
 
 describe("user flows look at the screen in front", () => {
   it("doesn't see a text left behind on the screen underneath", async (ctx) => {

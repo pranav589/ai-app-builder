@@ -22,7 +22,7 @@ export const NEW_SCREEN_NUDGE =
 
 /** Sent to the planner once it has asked about an API: the question is not asked twice, whatever the answer was. */
 export const API_ASKED_NUDGE =
-  "You already asked this person whether they have an API, so do not ask it again. If their messages hold no API URL (they said they have none, or did not answer), plan the app now with realistic sample data and say so in your assumptions. If a tested API's real response is shown to you, plan around its fields."
+  "You already asked this person about an API, so do not ask it again. If they agreed to the APIs you suggested, or to some of them, plan the app around the real responses shown to you and list exactly those URLs in the plan's \"apis\". If they gave their own, use that. If they declined, asked for sample data, or did not answer the question, leave \"apis\" out, plan the app now with realistic sample data and say so in your assumptions."
 
 /**
  * Phase 8 fast path: for a project that already has a built app, classify

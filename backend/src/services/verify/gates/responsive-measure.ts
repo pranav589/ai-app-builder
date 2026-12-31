@@ -44,11 +44,12 @@ export const MEASURE_SCRIPT = `({ width, height, top, bottom }) => {
   const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())
   const interactive = (el) => el.matches('[role="button"], a, input, textarea, [role="tab"]')
 
+  // What a screen draws behind itself (the kit's backdrop) is cut at the screen on purpose: a soft shape runs off the edge.
   const over = new Set()
   for (const el of body.querySelectorAll("*")) {
     const r = el.getBoundingClientRect()
     const cs = getComputedStyle(el)
-    if (!visible(el, cs, r) || cs.position === "fixed" || inHScroller(el)) continue
+    if (!visible(el, cs, r) || cs.position === "fixed" || inHScroller(el) || el.closest('[data-testid="kit-backdrop"]')) continue
     // What shows is what an ancestor that clips doesn't cut away (a progress fill slid out of its track is not overflow).
     let left = r.left
     let right = r.right

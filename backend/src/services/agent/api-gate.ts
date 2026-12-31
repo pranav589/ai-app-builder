@@ -11,6 +11,50 @@ import type { LiveRun } from "./registry"
 /** The planner's question about an API: a reply with no plan that mentions one and asks something. */
 export const isApiQuestion = (text: string) => /\bAPIs?\b/.test(text) && text.includes("?")
 
+/** What an assistant message that asked about an API keeps in its `pipelineData`: the URLs it suggested that answered. */
+export type ApiQuestion = { apiQuestion: true; suggestedApis: string[] }
+
+export function apiQuestionOf(meta: unknown): ApiQuestion | null {
+  const m = meta as Partial<ApiQuestion> | null
+  return m?.apiQuestion ? { apiQuestion: true, suggestedApis: Array.isArray(m.suggestedApis) ? m.suggestedApis : [] } : null
+}
+
+/**
+ * Tests the APIs a question suggests before the person is asked to agree to them: the model writes URLs from memory. One
+ * chance to replace those that don't answer; any that still don't are named in the question, so nobody says yes to a dead link.
+ */
+export async function testSuggestedApis(question: string, askAgain: (note: string) => Promise<string>, given = ""): Promise<{ text: string; working: string[] }> {
+  const theirs = new Set(urlsIn(given))
+  const test = (text: string) => probeUrls(urlsIn(text).filter((u) => !theirs.has(u)))
+  const isOpen = (p: Probe) => p.ok && !p.needsKey
+  let text = question
+  let probes = await test(text)
+  if (!probes.every(isOpen)) {
+    const results = probes.map((p) => `- ${p.url}: ${isOpen(p) ? "works" : p.needsKey ? "needs a key" : `not working. ${p.reason}`}`).join("\n")
+    const again = await askAgain(
+      `The person has not seen your question yet. The APIs you suggested were just tested:\n${results}\nWrite the whole question again, keeping the ones that work and replacing the others with a free API that needs no key and that you are sure of, or leaving them out and saying that part will use sample data. Do not mention this test.`
+    ).catch(() => "")
+    if (isApiQuestion(again)) {
+      text = again
+      probes = await test(text)
+    }
+  }
+  const dead = probes.filter((p) => !isOpen(p))
+  if (dead.length) text += `\n\nI tested these just now and couldn't use ${dead.map((p) => p.url).join(" or ")}, so I'd use sample data for that part.`
+  return { text, working: probes.filter(isOpen).map((p) => p.url) }
+}
+
+const endpointOf = (url: string) => url.split(/[?#]/)[0].replace(/\/$/, "")
+
+/**
+ * The plan's APIs that the person gave or was asked about; any other URL was never agreed to, so it is dropped. Matched
+ * without the query, which the model may retype, and returned as the URL that was tested.
+ */
+export function agreedApis(planned: string[] | undefined, known: string[]): string[] {
+  const match = (url: string) => known.find((k) => k === url) ?? known.find((k) => endpointOf(k) === endpointOf(url))
+  return [...new Set((planned ?? []).flatMap((u) => match(u) ?? []))]
+}
+
 function failureText(probes: Probe[]) {
   const bad = probes.filter((p) => !p.ok)
   const list = bad.map((p) => `- ${p.url}\n  ${p.reason}`).join("\n")

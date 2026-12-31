@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { baseWorkspace } from "@/lib/app-project/__tests__/test-workspace"
+import { baseWorkspace, data } from "@/lib/app-project/__tests__/test-workspace"
+import { settingsLayer } from "@/lib/app-project/settings-layer"
 import { policyGate } from "@/lib/verify/gates/policy"
 import { renderGate } from "@/lib/verify/gates/render"
 import { typecheckGate } from "@/lib/verify/gates/typecheck"
@@ -9,6 +10,7 @@ describe("exemplar screens", () => {
   for (const [name, code] of Object.entries(EXEMPLARS)) {
     it(`${name} type-checks, passes policy and mounts against the real kit`, async () => {
       const ws = baseWorkspace(code)
+      Object.assign(ws.files, settingsLayer({ ...data, settings: { showDone: true, distanceUnit: "km" } }, "example"))
       expect((await typecheckGate(ws, undefined, `exemplar-${name}`)).diagnostics.filter((d) => d.severity === "error")).toEqual([])
       expect(policyGate(ws, ["app/home.tsx"]).diagnostics.filter((d) => d.severity === "error")).toEqual([])
       expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)

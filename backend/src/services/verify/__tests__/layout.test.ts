@@ -112,6 +112,23 @@ describe("layout gate", () => {
     })
   })
 
+  it("rejects a backdrop laid out as a block of the page, but not one passed to the screen or drawn behind a piece of it", () => {
+    const imports = `import { Screen, Text } from "@/kit"\nimport { View } from "react-native"\nimport { AuroraBackdrop } from "@/components/AuroraBackdrop"`
+    expect(codes(screen(`<Screen><View style={{ height: 400 }}><AuroraBackdrop /></View><Text>Hi</Text></Screen>`, imports))).toContain("layout_backdrop")
+    expect(codes(screen(`<Screen><AuroraBackdrop /><Text>Hi</Text></Screen>`, imports))).toContain("layout_backdrop")
+    expect(codes(screen(`<><AuroraBackdrop /><Screen><Text>Hi</Text></Screen></>`, imports))).toContain("layout_backdrop")
+    expect(codes(screen(`<Screen backdrop={<AuroraBackdrop />}><Text>Hi</Text></Screen>`, imports))).toEqual([])
+    expect(codes(screen(`<Screen backdrop="glow"><Text>Hi</Text></Screen>`, imports))).toEqual([])
+    expect(codes(screen(`<Screen><View style={{ height: 200 }}><AuroraBackdrop /><Text>Hi</Text></View></Screen>`, imports))).toEqual([])
+  })
+
+  it("rejects a circle cut out of a gradient as a backdrop, but not a gradient that fills it or a rounded box elsewhere", () => {
+    const blob = `const s = { bloom: { position: "absolute", width: "95%", aspectRatio: 1, borderRadius: 9999, overflow: "hidden" } }`
+    expect(codes(blob, "components/AuroraBackdrop.tsx")).toEqual(["layout_hard_glow"])
+    expect(codes(blob, "components/KpDial.tsx")).toEqual([])
+    expect(codes(`const s = { fill: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } }`, "components/AuroraBackdrop.tsx")).toEqual([])
+  })
+
   it("requires the root to be Screen or ListScreen", () => {
     const v = `import { Screen } from "@/kit"\nimport { View } from "react-native"`
     expect(codes(screen(`<View style={{ flex: 1 }}><Screen><Text>x</Text></Screen></View>`, v))).toContain("layout_root")

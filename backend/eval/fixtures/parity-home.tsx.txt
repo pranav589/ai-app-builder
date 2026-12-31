@@ -74,8 +74,9 @@ export default function ParityHome() {
         </Row>
         <SearchField value={query} onChangeText={setQuery} placeholder="Search" />
         <TextField label="Name" value={name} onChangeText={setName} placeholder="Your name" />
-        <Toggle label="Notifications" description="Remind me the day before" value={on} onValueChange={setOn} />
-        <TimeField label="Reminder time" value={time} onChange={setTime} />
+        <Toggle label="Open late" description="Only places open after ten" value={on} onValueChange={setOn} />
+        <TimeField label="Arrival time" value={time} onChange={setTime} />
+        <Text variant="caption" tone="muted">{[name, chip, query, on ? time : "off"].filter(Boolean).join(" · ")}</Text>
         <ProgressBar value={0.6} />
         <Row gap="lg"><Stat label="Nights" value={4} /><Stat label="Total" value="$516" caption="incl. fees" size="lg" /></Row>
       </Section>
