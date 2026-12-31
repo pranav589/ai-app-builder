@@ -1,44 +1,36 @@
-import type { FlowStep, UserFlow } from "./types"
+import type { FlowStep, PlannedStep, UserFlow } from "./types"
 
-export const describeStep = (step: FlowStep): string =>
-  "open" in step ? `open the "${step.open}" screen` : "tap" in step ? `tap "${step.tap}"` : "type" in step ? `type "${step.type}" into "${step.into}"` : "see" in step ? `see "${step.see}"` : `not see "${step.notSee}"`
+export const describeStep = (step: FlowStep): string => {
+  if ("open" in step) return `open the "${step.open}" screen`
+  if ("press" in step) return `press "${step.press}" on "${step.on}"`
+  if ("enter" in step) return `enter "${step.enter}" into "${step.field}" on "${step.on}"`
+  if ("expect" in step) return step.expect === "screen" ? "the screen changes" : step.field ? `the app saves what was entered into "${step.field}"` : "the app's saved data changes"
+  if ("tap" in step) return `tap "${step.tap}"`
+  if ("type" in step) return `type "${step.type}" into "${step.into}"`
+  return "see" in step ? `see "${step.see}"` : `not see "${step.notSee}"`
+}
 
 export const describeFlow = (flow: UserFlow): string => `${flow.name}: ${flow.steps.map(describeStep).join(", then ")}`
 
-const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+export const isPlannedStep = (step: FlowStep): step is PlannedStep => "open" in step || "press" in step || "enter" in step || "expect" in step
 
 /**
- * Seeing a label the flow tapped itself ("tap History, see History") proves nothing, so such a step is dropped. The
- * planner is told this, and still wrote it.
+ * A flow whose controls are named by testID and whose result is the app's own data. Plans made before that name labels
+ * and sentences the planner made up, so a failure of theirs may only mean the wording differs.
  */
-export function withoutEchoes(steps: FlowStep[]): FlowStep[] {
-  const tapped: string[] = []
-  return steps.filter((step) => {
-    if ("tap" in step) tapped.push(step.tap)
-    return !("see" in step && tapped.some((t) => sameText(t, step.see)))
-  })
+export const isPlannedFlow = (flow: UserFlow): boolean => flow.steps.every(isPlannedStep)
+
+/** A control a flow uses on a screen: the testID the screen must give it. */
+export type FlowControl = { id: string; kind: "press" | "enter"; screen: string }
+
+export function flowControls(flows: UserFlow[] | undefined): FlowControl[] {
+  const out = new Map<string, FlowControl>()
+  for (const step of (flows ?? []).flatMap((f) => f.steps)) {
+    const control: FlowControl | null = "press" in step ? { id: step.press, kind: "press", screen: step.on } : "enter" in step ? { id: step.field, kind: "enter", screen: step.on } : null
+    if (control) out.set(`${control.screen}/${control.id}`, control)
+  }
+  return [...out.values()]
 }
 
-/**
- * The texts a flow saved and should find again, longest first (numbers alone are too common to search for): what it
- * typed, when a tap (a Save or Add) comes after the last typing. Empty for a flow that saves nothing, such as a
- * search, for one that ends by removing what it made (it checks with notSee), for one that checks a refusal (a wrong
- * invite code, then "Code not found"), and for one that already proves it by opening a screen again and seeing the
- * text there.
- */
-// What is typed into a search or filter field only looks things up; nothing of it is kept.
-const LOOKUP_FIELD = /\b(search|find|filter|look ?up|query)\b/i
-const REFUSAL = /\b(not found|invalid|incorrect|wrong|error|couldn'?t|can'?t|cannot|failed|try again|doesn'?t exist|no such)\b/i
-
-export function savedTextsToFind(flow: UserFlow): string[] {
-  const typedAt = flow.steps.flatMap((s, i) => ("type" in s && !LOOKUP_FIELD.test(s.into) ? [i] : []))
-  const lastTyped = typedAt.at(-1)
-  if (lastTyped === undefined || !flow.steps.slice(lastTyped).some((s) => "tap" in s) || flow.steps.slice(lastTyped).some((s) => "notSee" in s)) return []
-  const typed = typedAt.map((i) => (flow.steps[i] as { type: string }).type.trim())
-  const lastTap = flow.steps.length - 1 - [...flow.steps].reverse().findIndex((s) => "tap" in s)
-  const after = flow.steps.slice(lastTap)
-  if (after.some((s) => "see" in s && REFUSAL.test(s.see))) return []
-  const reopened = after.findIndex((s) => "open" in s)
-  const proven = reopened >= 0 && after.slice(reopened).some((s) => "see" in s && typed.some((t) => s.see.toLowerCase().includes(t.toLowerCase())))
-  return proven ? [] : typed.filter((t) => t.length >= 3 && !/^[\d\s.,:]+$/.test(t)).sort((a, b) => b.length - a.length)
-}
+/** Whether code gives something this testID, as a prop or as a key of an object prop (Screen's fab). */
+export const namesControl = (code: string, id: string): boolean => new RegExp(`\\btestID\\s*(?:=\\s*\\{?|:)\\s*["'\`]${id.replace(/[^\w-]/g, "")}["'\`]`).test(code)

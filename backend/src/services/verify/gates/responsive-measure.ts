@@ -2,13 +2,16 @@
 // layout doesn't fit this phone. It is a string because the backend has no DOM typings and Playwright serialises it
 // anyway. It returns { issues: { code, text, eid, amount }[] } and touches nothing.
 //
-// Six problems it finds, all things a person sees on a small phone and the jsdom render gate cannot:
+// Seven problems it finds, all things a person sees on a small phone and the jsdom render gate cannot:
 //   overflow   an element reaches past the screen's left or right edge (and isn't inside a horizontal scroller);
 //   clipped    text that an ancestor with overflow hidden cuts off;
 //   under_bar  something tappable inside the status bar, or one that cannot scroll away inside the home indicator area;
 //   overlap    text mostly hidden behind another box that scrolls with it;
 //   broken_word  a word split across two lines because its box is too narrow.
 //   under_fab  a row's own control (a check, a toggle, a button) mostly under the floating action button at rest.
+//   tab_bar    a tab of the app's own tab bar that is off screen, too small to tap, or covered.
+
+import { TAB_BAR_TEST_ID } from "@app/shared/manifest/tab-bar"
 
 export const MEASURE_SCRIPT = `({ width, height, top, bottom }) => {
   const body = document.querySelector('[data-testid="pv-screen-body"]')
@@ -200,6 +203,22 @@ export const MEASURE_SCRIPT = `({ width, height, top, bottom }) => {
     if (broken) issues.push({ code: "broken_word", text: broken, eid: eidOf(el), amount: broken.length })
   }
   wider.remove()
+
+  // tab_bar: the app's own bar lies outside the screen's body, so nothing above has looked at it.
+  const bar = document.querySelector('[data-testid="${TAB_BAR_TEST_ID}"]')
+  for (const el of bar ? bar.querySelectorAll('[role="tab"]') : []) {
+    const r = el.getBoundingClientRect()
+    if (!visible(el, getComputedStyle(el), r)) continue
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    const text = [...el.querySelectorAll("*")].find((c) => ownText(c) && !/^[\uE000-\uF8FF]+$/.test(c.textContent.trim()) && (c.getBoundingClientRect().left < -SLACK || c.getBoundingClientRect().right > width + SLACK))
+    const problem =
+      r.left < -SLACK || r.right > width + SLACK || text ? "runs past the edge of the screen"
+      : r.bottom > height - bottom + SLACK ? "reaches into the home indicator or navigation bar area"
+      : r.width < 44 - SLACK || r.height < 44 - SLACK ? "is only " + Math.round(r.width) + "x" + Math.round(r.height) + "pt, too small to tap"
+      : !hit || !el.contains(hit) ? "is covered by something else, so it can't be tapped"
+      : null
+    if (problem) issues.push({ code: "tab_bar", text: labelOf(el), other: problem, eid: eidOf(el), amount: 0 })
+  }
 
   return { issues }
 }`

@@ -20,6 +20,21 @@ describe("the app's style in an edit's prompt", () => {
   })
 })
 
+describe("the tab bar in an edit's prompt", () => {
+  const withTabs = { ...manifest, navigation: { ...manifest.navigation, tabs: ["feed", "profile"] } }
+  const prompt = (m: typeof manifest, tabBar?: "own" | "native") => verifiedEditPrompt("x", [], { manifest: m, components: "", data, tabBar })
+
+  it("gives its rules only when the request may be about it, saying which bar the app has now", () => {
+    expect(prompt(withTabs)).not.toContain("# The bottom tab bar")
+    expect(prompt(withTabs, "native")).toContain("uses the phone's native tab bar")
+    expect(prompt(withTabs, "own")).toContain("To go back to the phone's native bar, delete it")
+  })
+
+  it("offers no bar to an app without bottom tabs", () => {
+    expect(prompt({ ...withTabs, navigation: { ...withTabs.navigation, drawer: true } }, "native")).toContain("no bottom tab bar")
+  })
+})
+
 describe("what a new screen is told", () => {
   const plain = { tasks: { label: "Tasks", fields: { title: { type: "string" as const } }, seed: [] } }
 

@@ -5,11 +5,14 @@ import { emptyDataModel } from "@app/shared/app-runtime/data-model"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { projectExports } from "@app/shared/app-project/project"
 import type { ChangeSet, Workspace } from "@app/shared/verify/types"
+import type { AppManifest } from "@app/shared/manifest/schema"
 import { ensureManifest } from "@app/shared/manifest/migrate"
+import { hasOwnTabBar, TAB_BAR_PATH } from "@app/shared/manifest/tab-bar"
+import { isCompilerOwned } from "@app/shared/verify/ownership"
 import { appClientFor } from "@/lib/app-backend/clients"
 import { describeExistingDataLayer, missingAuthLayer, upgradedHooks } from "@/lib/app-project/data-layer"
 import { coderAdapter } from "@/lib/verify/coder"
-import { asksAboutLook, changeEvidence, describeStores, filesAskedFor, kitPartsBehind, liveDataHidden, recordsHidden, sameLayout, selectFiles, writersBehind } from "@/lib/verify/context"
+import { asksAboutLook, changeEvidence, describeStores, filesAskedFor, kitPartsBehind, liveDataHidden, mentionsTabBar, recordsHidden, sameLayout, selectFiles, writersBehind } from "@/lib/verify/context"
 import { removedCode, reviewLosses } from "@/lib/verify/loss-review"
 import { groundReply } from "@/lib/verify/reply-check"
 import { reviewLook, screenshotScreens } from "@/lib/verify/visual-review"
@@ -84,8 +87,12 @@ async function changeApp(run: LiveRun, projectId: string, edit: EditRequest, opt
   const targetPaths = new Set<string>()
   let unknownScreen = false
   for (const t of edit.targets) {
+    // The last edit's changed files are targets of a follow-up, and a tab bar or manifest change lists generated ones.
+    if (isCompilerOwned(t)) continue
     const screen = ready.find((s) => s.id === t || norm(s.name) === norm(t) || s.path === t)
     if (screen) targetPaths.add(screen.path!)
+    // Not there until the app gets its own bar: the edit writes it.
+    else if (t === TAB_BAR_PATH) targetPaths.add(t)
     else if (ws.files[t.replace(/^@\//, "")]) targetPaths.add(t.replace(/^@\//, ""))
     else if (!t.includes("/") || /^app\//.test(t)) unknownScreen = true
   }
@@ -99,7 +106,7 @@ async function changeApp(run: LiveRun, projectId: string, edit: EditRequest, opt
     return { needsPlan: false }
   }
   if (!targetPaths.size && ready[0]) targetPaths.add(ready[0].path!)
-  const nameOf = (path: string) => ready.find((s) => s.path === path)?.name ?? path.split("/").pop()!.replace(/\.\w+$/, "")
+  const nameOf = (path: string) => path === TAB_BAR_PATH ? "the tab bar" : ready.find((s) => s.path === path)?.name ?? path.split("/").pop()!.replace(/\.\w+$/, "")
   const label = [...targetPaths].map(nameOf).join(", ")
 
   run.emit({ type: "status", text: `Editing ${label}`, since: Date.now() })
@@ -125,6 +132,7 @@ async function changeApp(run: LiveRun, projectId: string, edit: EditRequest, opt
       layout: screenLayout,
       kitParts: kitPartsBehind(screenLayout, w),
       packages: doc.packages,
+      tabBar: targetPaths.has(TAB_BAR_PATH) || mentionsTabBar(edit.instruction) ? (hasOwnTabBar(manifest, w.files) ? "own" : "native") : undefined,
     })
   }
   const prompt = buildPrompt(ws, layout)
@@ -175,6 +183,8 @@ async function changeApp(run: LiveRun, projectId: string, edit: EditRequest, opt
   if (result.state === "committed" && !settled && layoutPath && layout && !result.declined) {
     // Every screen the change touched, not only the first one named: units chosen in Settings show on the other screens.
     const sameAsBefore = async (r: Committed) => {
+      // The outline is of the screen only, never the tab bar over it.
+      if (r.changed.includes(TAB_BAR_PATH)) return false
       if (!layoutTells || liveDataHidden(ws, r.ws, r.changed, layoutPath) || !sameLayout(await describeScreenLayout(r.ws, layoutPath), layout)) return false
       for (const path of r.changed.filter((p) => p !== layoutPath && ready.some((s) => s.path === p)))
         if (!sameLayout(await describeScreenLayout(r.ws, path), await describeScreenLayout(ws, path))) return false
@@ -196,7 +206,7 @@ async function changeApp(run: LiveRun, projectId: string, edit: EditRequest, opt
   if (opts.lookReview && result.state === "committed" && result.changed.length && !result.declined) {
     run.emit({ type: "status", text: "Checking how it looks", since: Date.now() })
     const styled = result.ws
-    const shots = await screenshotScreens(styled, screensToCheck(styled, result.changed))
+    const shots = await screenshotScreens(styled, screensToCheck(styled, result.changed), tabBarLook(styled))
     const problem = await withUsageContext({ repair: true }, () => reviewLook(edit.instruction, shots))
     if (problem) {
       const note = `\n\nYour previous attempt is in the files above. Looking at the screens after it: ${problem}\nFix that and keep everything the request asked for. In report_change, describe the whole change the person asked for, not this correction.`
@@ -336,6 +346,13 @@ function joined(first: ChangeSet, next: Committed): ChangeSet {
   const later = next.changeSet.files.filter((f) => !files.some((x) => x.path === f.path))
   const written = later.map((f) => (next.ws.files[f.path] === undefined ? { path: f.path, op: "delete" as const } : { path: f.path, op: "write" as const, content: next.ws.files[f.path] }))
   return { intent: next.intent, manifestPatch: [...first.manifestPatch, ...next.changeSet.manifestPatch], files: [...files, ...written] }
+}
+
+/** How to photograph an app with its own tab bar: with the icon font, which most of the bar is, on a phone that shows the bar. */
+function tabBarLook(ws: Workspace) {
+  const manifest = ws.manifest as AppManifest
+  if (!hasOwnTabBar(manifest, ws.files)) return {}
+  return { fonts: true, ...(manifest.navigation.tabBarOn === "android" ? { device: "android-small" } : {}) }
 }
 
 function sameFiles(a: Record<string, string>, b: Record<string, string>): boolean {

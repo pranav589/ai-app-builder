@@ -1361,13 +1361,13 @@ flowchart TD
   before ends the loop, as a second one would likely repeat it at the same cost. Then one message: what now works, or
   plainly what still doesn't. Repairs are never billed (`repair: true`) and get their own `waived`, so a
   fix that changes nothing doesn't waive the build. No browser means no check and no message.
-  A flow that stops at its Save tap is not trusted to pass on that alone: `verify/flows.ts` counts what it typed on
-  every screen that opens without an id before and after the flow, and one count must rise (`savedTextsToFind`,
-  `withoutEchoes` in `shared/agent/flows.ts`), unless the flow ends on an error message (it checks a refusal). A tap
-  goes to a button with that label before any other text, since a heading often repeats a button's words.
+  Only planned flows whose every testID is still in the code are played (`playableFlows`): controls are found by
+  testID and a save is read from the stored data, never from a sentence on the screen (`verify/saved-data.ts`). After
+  a flow with exactly one save, a screen that opens without an id must look different (texts, icons, colors) from
+  before it, or it fails with "nobody can see it".
 - **User flows after an edit** (`reportFlowRegressions` in `agent/flow-check.ts`, called at the end of
   `runVerifiedEdit` when the change touched `app/`, `components/` or `hooks/`, after the reply). Plays all
-  flows on the edited app; only the failing ones are replayed on the app before the edit, and a flow that
+  playable flows on the edited app (and those of older plans, which read labels); only the failing ones are replayed on the app before the edit, and a flow that
   passed before and fails after is reported in chat, never auto-repaired (the person may have renamed or
   removed that part on purpose). `repairFlows` passes `flowCheck: false`, since it replays on its own.
 - **Flows in the evals** (`scripts/eval-apps.ts` `scoreSaved`, `eval/score-app.ts` `withFlows`): every
@@ -1537,6 +1537,7 @@ A fixed rule list, in order:
    `WebSocket` and `eval(`/`new Function(` are blocked everywhere (checked with comments
    stripped first). So is a count written before `pluralize` of the same value
    (`pluralize_count`): `pluralize` already includes the number, and an app showed "4 4 recipes".
+   A new screen must also have the testIDs the plan's flows use on it (`missing_control`, `gates/flow-controls.ts`).
 5. **Reanimated dependency arrays** — `useAnimatedStyle`, `useDerivedValue`,
    `useAnimatedProps` and `useAnimatedReaction` must end with a dependency array
    (`reanimated_deps`). On device the worklets Babel plugin finds the shared values a
@@ -1604,20 +1605,20 @@ A fixed rule list, in order:
 11. **Responsive layout** (`gates/responsive.ts`, `responsive-measure.ts`, `responsive_*`) — the
    same screens opened in Chromium at 360 and 375pt and at 393pt with large text (one page per check, switched between
    phones by the `device` host message, `Phone.switchDevice`), reporting
-   `responsive_overflow` (not for what the kit's `backdrop` draws, which runs off the edge on purpose), `responsive_clipped` (neither looks at a pager's off-screen `aria-hidden` pages, such as the other top tabs), `responsive_under_bar`, `responsive_overlap` (text mostly hidden behind a box that scrolls with it, found by hit-testing the text) `responsive_broken_word` (a word split across two lines; measured with slightly widened letters because the page has no network and lays text out in a narrower system font) and `responsive_under_fab` (a control narrower than 60% of the screen, such as a row's check or Settle button, at least 40% under the kit's floating button, found through its `testID="kit-fab"`; the fix is an `IconButton` in the header or the control on the row's left) with the phone size and
+   `responsive_overflow` (not for what the kit's `backdrop` draws, which runs off the edge on purpose), `responsive_clipped` (neither looks at a pager's off-screen `aria-hidden` pages, such as the other top tabs), `responsive_under_bar`, `responsive_overlap` (text mostly hidden behind a box that scrolls with it, found by hit-testing the text) `responsive_broken_word` (a word split across two lines; measured with slightly widened letters because the page has no network and lays text out in a narrower system font) `responsive_tab_bar` (a tab of the app's own bar that is off screen, under 44pt, covered or inside the bottom inset; reported once, not per screen) and `responsive_under_fab` (a control narrower than 60% of the screen, such as a row's check or Settle button, at least 40% under the kit's floating button, found through its `testID="kit-fab"`; the fix is an `IconButton` in the header or the control on the row's left) with the phone size and
    the measured amount, so the repair loop can say "on a 360pt-wide phone 'Brown Butter Squash
    Pasta' runs 22pt past the edge". Only a problem the edit added blocks (the base workspace is
    audited too, cached by a hash of the layout files). Shares the in-memory backend with the
    jsdom render gate through `render-host.ts`. See architecture.md for the sandbox, the budget and
    when it steps aside.
 12. **User flows** (`lib/verify/flows.ts`, run after each build by `agent/flow-check.ts`) — plays a plan's
-   `flows` (`AppPlan.flows`, steps `open` / `tap` / `type` / `see` / `notSee`) in the same Chromium page
-   as the responsive gate (`openPhone`, sharing its `phoneSlot` limit), each flow from a fresh copy of the app and its seed data. Steps
-   find things by label or visible text, as a person does. A failed step is reported with what was on the
+   `flows` (`AppPlan.flows`, steps `open` / `press` / `enter` / `expect`) in the same Chromium page
+   as the responsive gate (`openPhone`, sharing its `phoneSlot` limit), each flow from a fresh copy of the app and its seed data. Controls
+   are found by testID, results in the app's stored data. The evals' hand-written checks use label steps instead
+   (`tap` / `type` / `see` / `notSee`, `LabelStep`), as they are written against an app that exists. A failed step is reported with what was on the
    screen (its texts and labels), for a repair. `scripts/run-flows.ts` plays flows on a saved eval app.
-   The planner writes 2-4 flows in `propose_plan` (`flows`, with the labels also written into the screens'
-   keyElements). `normalizePlan` (`agent/protocol.ts`) keeps a flow only if every step is one valid action
-   and every `open` names a planned screen (rewritten to its normalized id), at most 4 flows of 10 steps.
+   The planner writes 2-4 flows in `propose_plan` (`flows`). `normalizePlan` (`agent/protocol.ts`) keeps a flow only if every step is one valid action
+   on a planned screen (rewritten to its normalized id) and it expects a result after an action, at most 4 flows of 10 steps.
    Every screen prompt lists all flows (`verifiedNewScreenPrompt`, `flowsBlock`), so the buttons and
    fields carry the exact labels. Flows are not part of `screenBuildHash`, so editing them rebuilds nothing.
    An `Alert.alert` or action sheet is held open as the phone's `dialog` (`openPhone`; the gates never answer
@@ -1722,6 +1723,7 @@ flowchart TD
     E -- "question" --> F["Answer directly from\nproject structure —\nno file changes at all"]
     E -- "theme" --> T["runThemeEdit(): apply the\nrouter's color/radius change\nto the theme package —\nno screen rebuilt, no approval"]
     E -- "design_system" --> S["runVerifiedEdit() with kit/style.ts\nas its only target: the app-wide\nlook (control shapes, type scale)\nis one file, every screen follows.\nlookReview: screenshots of the screens\n(verify/visual-review.ts) go to the model,\none fix round if it sees a miss"]
+    E -- "tab_bar" --> TB["runVerifiedEdit() with\ncomponents/AppTabBar.tsx as its only\ntarget, also with lookReview\n(a side-menu app goes to the planner)"]
     E -- "edit" --> G["Route straight to\nrunVerifiedEdit() with the\nnamed target screens —\nskips the full planner"]
     E -- "add_screen / structure" --> H["Always falls through to\nthe full planner\n(router never attempts\nthese itself)"]
     E -- "integration" --> I["Explain the capability gap —\nno ChangeSet produced"]
@@ -1865,6 +1867,8 @@ A few deliberate design choices worth calling out:
 - Every object is `.strict()` — an unknown field is a validation error, not silently ignored.
 - `presentation: "stack"` screens (like `recipe-detail`) are correctly **not** listed in `navigation.tabs` — they're pushed onto the stack from another screen, not a tab destination.
 - Navigation can nest (version 2): `"within": ["home"]` on a stack screen pushes it inside the Home tab's own stack, so the tab bar stays under it (with several tabs listed, it opens in the stack of whichever tab it was opened from: an array group like `app/(tabs)/(home,saved)/<id>.tsx`, and each such tab gets a stack layout anchored on itself); `"group": "auth"` puts it in a route group with its own stack; `"drawer": true` in `navigation` shows the main destinations in a side drawer instead of a tab bar. URLs don't change: every screen stays `/<id>`.
+- The bottom tab bar is the phone's native one unless the app has `components/AppTabBar.tsx`, the one part of navigation the AI may draw (`shared/manifest/tab-bar.ts`). The file is the switch: `applyChangeSet` recompiles the tabs layout when it is written or deleted, and the layout then uses expo-router's `Tabs` with that component, handing it each tab with a ready-made `button` (its press handler and accessibility props), so a restyle can't lose a route. The bar lies over the screens and is measured; its height becomes the bottom safe area they see, which the kit already pads for, and it hides while the Android keyboard is open. `navigation.tabBarOn: "android" | "ios"` keeps the native bar on the other platform. A rebuild with a new design keeps the file (`isShellFile` in `agent/generation.ts`). It is written by edits only: a first build always starts on the native bar.
+- Changing tabs is animated by the compiled layout, never by a screen: the app's own bar uses expo-router's `shift` (a short slide and cross-fade), iOS's native bar cross-fades by itself, and on Android, where the native bar has no transition, each tab is wrapped in `TabEntrance` (a 200 ms fade and rise). The wrapper follows the navigator's focus events, because native tabs don't render a kept screen again when the tab changes. "Reduce motion" on the phone turns the first and last off.
 - `validateManifest()` checks *cross-references* too, not just shapes: every tab screen must actually be in `navigation.tabs` and vice versa, every `icon` must exist in the app's known icon set, every `collection` reference must point at a real collection. These come back as the same `Diagnostic` shape the verify gates use (gate name `"manifest"`), so a broken manifest is caught the same way a broken screen is.
 - `shared/manifest/migrate.ts`'s `fromLegacy` is what turns a looser, prose-friendly `AppPlan` (see E3 below) into this strict shape — the plan is what the AI reasons in; the manifest is what the compiler trusts.
 
@@ -2095,7 +2099,8 @@ original eight plus `chat`, `grid`, `sectioned-list`, `search` and `full-bleed`.
 writes each screen's `keyElements` in those terms ("Fixed top: title, search, chips"), and what
 the person says about where something sits or whether it scrolls overrides the default. A
 design document that describes a custom bottom navigation or reserved bottom padding is
-overridden in `designDocBlock`: the tab bar and the content padding belong to the platform.
+overridden in `designDocBlock`: the tab bar and the content padding belong to the platform
+(a person can still ask for a bar of their own afterwards, see `tab-bar.ts` above).
 
 **design.md.** Look and feel can also come from a document. `shared/agent/default-design.ts`
 holds `DEFAULT_DESIGN_MD` (layout, type, imagery, rhythm, surfaces, color, motion) and

@@ -22,8 +22,9 @@ import { readFileSync } from "node:fs"
 import { JSDOM } from "jsdom"
 
 import { BRIDGE_TAG, type FrameMessage, type HostMessage } from "@app/shared/preview/protocol"
+import { TAB_BAR_PATH, TAB_BAR_TEST_ID } from "@app/shared/manifest/tab-bar"
 import type { Diagnostic, GateResult, Workspace } from "@app/shared/verify/types"
-import { activeTheme, compileWorkspace, gateModel, handleHttp, handleRpc, makeSnapshot, pathnameOf, readsParams, sampleIds, screensToCheck, type Rec, type Snapshot } from "./render-host"
+import { activeTheme, compileWorkspace, gateModel, handleHttp, handleRpc, makeSnapshot, ownTabCount, pathnameOf, readsParams, sampleIds, screensToCheck, type Rec, type Snapshot } from "./render-host"
 
 // Handed over by render.ts, which knows where the preview bundle is: this process isn't allowed to go looking for it.
 function runtimeJsPath(): string {
@@ -295,6 +296,12 @@ async function check(ws: Workspace, changed: string[] | undefined, crashFirstScr
 
     const onOpen = await mount(route)
     describe(screen, "on open", onOpen)
+    // Absent on the platform that keeps the native bar. One report is enough: every tab draws the same bar.
+    const bar = env.win.document.querySelector(`[data-testid="${TAB_BAR_TEST_ID}"]`)
+    const shown = bar?.querySelectorAll('[role="tab"]').length
+    const tabCount = ownTabCount(ws)
+    if (shown !== undefined && shown !== tabCount && !onOpen.errors.length && !diagnostics.some((d) => d.code === "tab_bar_tabs"))
+      diagnostics.push({ gate: "render", code: "tab_bar_tabs", severity: "error", file: TAB_BAR_PATH, message: `The tab bar has ${shown} working tabs, but the app has ${tabCount}. Draw every item of the tabs prop as a Pressable from "react-native" with {...tab.button} spread on it (PressableScale replaces what it needs).` })
 
     // A screen that reads its params is opened with a real record of every collection, since any of them may be its own.
     const code = ws.files[screen] ?? ""

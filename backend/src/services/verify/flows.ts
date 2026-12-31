@@ -3,18 +3,20 @@
 // adds to the cart). It drives the same Chromium page as the responsive gate (openPhone), so the app runs on its
 // in-memory backend, seeded from the app's data, with no network but the public APIs it reads (live-answers.ts).
 //
-// Steps find things the way a person does, by a label or visible text, so a flow written before the screens (by the
-// planner) still applies to whatever code the coder wrote, as long as the labels it was told to use are there.
+// A planned flow never depends on wording: its controls are found by the testIDs the screens were made to have
+// (gates/flow-controls.ts), and its result is read from what the app stored (saved-data.ts). Flows written against an
+// app that already exists (the evals) may instead name labels and visible text.
 
 import type { Locator, Page } from "playwright-core"
 
 import { DEVICES } from "@app/shared/preview/devices"
-import { describeStep, savedTextsToFind } from "@app/shared/agent/flows"
-import type { FlowStep, UserFlow } from "@app/shared/agent/types"
+import { describeStep, flowControls, isPlannedFlow, isPlannedStep, namesControl } from "@app/shared/agent/flows"
+import type { LabelStep, PlannedStep, UserFlow } from "@app/shared/agent/types"
 import type { Workspace } from "@app/shared/verify/types"
 import { getBrowser, openPhone, phoneSlot, type Phone } from "./gates/responsive"
 import { pathnameOf } from "./gates/render-host"
 import { liveAnswers } from "./live-answers"
+import { newlyHolds, savedData, type SavedData } from "./saved-data"
 import { traceSpan } from "../tracing/context"
 
 export type FlowResult = {
@@ -122,18 +124,131 @@ function answerDialog(phone: Phone, label: string): boolean {
   return false
 }
 
+/** A planned flow has no step for an alert, since it can't know whether the app asks: the person wanted what they pressed, so they agree. */
+function agreeToDialog(phone: Phone): boolean {
+  const dialog = phone.dialog.open
+  if (!dialog) return false
+  phone.dialog.open = null
+  const agree = dialog.buttons.findIndex((b) => !b.cancel)
+  dialog.choose(agree >= 0 ? agree : dialog.buttons.length ? 0 : -1)
+  return true
+}
+
+/** The part of a kit control that takes the press or the text: a labelled field or switch puts its testID on the box around them. */
+async function within(control: Locator, inner: string): Promise<Locator> {
+  if (await control.evaluate((el, selector) => el.matches(selector), inner)) return control
+  const part = control.locator(inner).first()
+  return (await part.count()) ? part : control
+}
+const PRESSABLE = 'button, [role="button"], [role="switch"], [role="checkbox"], [role="radio"], [role="link"], input[type="checkbox"]'
+const FIELD = "input, textarea"
+
+/** What the screens in front show: texts, icons and colors, without what is typed in fields, the toast or the tab bar. */
+const SHOWN_SCRIPT = `(() => {
+  const out = []
+  for (const body of document.querySelectorAll('[data-testid="pv-screen-body"]:not([${COVERED}])')) {
+    out.push(body.innerText)
+    // Colors too: a switch, a picked chip or a checked-off row may show it in nothing else.
+    for (const el of body.querySelectorAll("*")) { const c = getComputedStyle(el); out.push(c.color + c.backgroundColor + (el.getAttribute("aria-valuenow") || "")) }
+  }
+  return out.join("\\n")
+})()`
+
+async function shown(page: Page): Promise<string> {
+  await page.evaluate(MARK_COVERED_SCRIPT).catch(() => {})
+  return String(await page.evaluate(SHOWN_SCRIPT).catch(() => ""))
+}
+
+/** The screen once it has stopped moving: lists fill in a moment after it opens. */
+async function settled(page: Page): Promise<string> {
+  let last = await shown(page)
+  for (const until = Date.now() + 1000; Date.now() < until; ) {
+    await page.waitForTimeout(150)
+    const now = await shown(page)
+    if (now === last) return now
+    last = now
+  }
+  return last
+}
+
+const plainRoutes = (routes: Record<string, string>) => [...new Set(Object.values(routes).filter((r) => !r.includes("[")))].sort()
+
+/** Every screen that opens without a record's id, as shown now. */
+async function shownEverywhere(phone: Phone, routes: Record<string, string>): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  for (const route of plainRoutes(routes)) {
+    await phone.reset(route)
+    out.set(route, await settled(phone.page))
+  }
+  return out
+}
+
+/** Polls until `done`, agreeing to any alert on the way (the save may wait behind one). */
+async function until(phone: Phone, done: () => boolean | Promise<boolean>): Promise<boolean> {
+  for (const end = Date.now() + STEP_TIMEOUT_MS; ; await phone.page.waitForTimeout(100)) {
+    if (await done()) return true
+    agreeToDialog(phone)
+    if (Date.now() > end) return false
+  }
+}
+
+/** What a planned flow compares its results with: the state before its first action, and since its last proven result. */
+type Progress = { saved: SavedData; shown: string; entered: Map<string, string> }
+
+async function runPlannedStep(phone: Phone, step: PlannedStep, routes: Record<string, string>, progress: Progress): Promise<string | null> {
+  const { page } = phone
+  if ("open" in step) {
+    const problem = await openScreen(phone, step.open, routes)
+    if (!problem) await settled(page)
+    return problem
+  }
+  if ("expect" in step) {
+    if (step.expect === "screen") return (await until(phone, async () => (await shown(page)) !== progress.shown)) ? null : "Nothing on the screen changed."
+    let now = progress.saved
+    const entered = step.field ? progress.entered.get(step.field) : undefined
+    const kept = await until(phone, () => {
+      now = savedData(phone.snap)
+      return now.key !== progress.saved.key && (entered === undefined || newlyHolds(progress.saved, now, entered))
+    })
+    if (now.key === progress.saved.key) return "The app stored nothing: its saved data is the same as before."
+    if (!kept) return `The app stored something, but not "${entered}" that was entered into "${step.field}".`
+    progress.saved = now
+    return null
+  }
+  if (agreeToDialog(phone)) await page.waitForTimeout(SETTLE_MS)
+  const id = "press" in step ? step.press : step.field
+  const control = await waitInFront(page, () => page.getByTestId(id))
+  if (!control) return `The control with testID "${id}" isn't on the screen in front.`
+  progress.shown = await shown(page)
+  try {
+    if ("press" in step) await (await within(control, PRESSABLE)).click({ timeout: STEP_TIMEOUT_MS })
+    else {
+      await (await within(control, FIELD)).fill(step.enter, { timeout: STEP_TIMEOUT_MS })
+      progress.entered.set(step.field, step.enter)
+    }
+  } catch {
+    return "press" in step ? `The control with testID "${id}" is on the screen but can't be pressed: it is disabled or covered.` : `The control with testID "${id}" doesn't take text.`
+  }
+  await page.waitForTimeout(SETTLE_MS)
+  return null
+}
+
+async function openScreen(phone: Phone, screen: string, routes: Record<string, string>): Promise<string | null> {
+  const route = routes[screen]
+  if (!route) return `There is no "${screen}" screen.`
+  await phone.reset(route)
+  // The app only reports a pathname that differs from the one it was on.
+  if (!phone.visited.length) phone.visited.push(route)
+  return null
+}
+
 /** Whether a text is on the screen in front of the person. */
 export const showsText = async (phone: Phone, text: string) => (await (await inFront(phone.page, phone.page.getByText(containing(text)))).count()) > 0
 
-/** Runs one step; returns a problem, or null when it worked. */
-export async function runStep(phone: Phone, step: FlowStep, routes: Record<string, string>): Promise<string | null> {
+/** Runs one step that names what a person sees; returns a problem, or null when it worked. */
+export async function runStep(phone: Phone, step: LabelStep, routes: Record<string, string>): Promise<string | null> {
   const { page } = phone
-  if ("open" in step) {
-    const route = routes[step.open]
-    if (!route) return `There is no "${step.open}" screen.`
-    await phone.reset(route)
-    return null
-  }
+  if ("open" in step) return openScreen(phone, step.open, routes)
   if ("tap" in step) {
     if (answerDialog(phone, step.tap)) {
       await page.waitForTimeout(SETTLE_MS)
@@ -192,13 +307,16 @@ function screensVisited(phone: Phone, routes: Record<string, string>): string[] 
 async function runFlow(phone: Phone, flow: UserFlow, routes: Record<string, string>): Promise<FlowResult> {
   const crashes: string[] = []
   phone.page.on("pageerror", (e) => crashes.push(e.message))
-  const saved = savedTextsToFind(flow)
-  const before = saved.length ? await traceSpan("browser", "look for the saved text before", () => countOnScreens(phone, saved, routes)) : []
+  // One saved result can be looked for on the screens afterwards. Several may undo each other (add, then delete).
+  const saves = isPlannedFlow(flow) && flow.steps.filter((s) => "expect" in s && s.expect === "saved").length === 1
+  const before = saves ? await traceSpan("browser", "read the screens before", () => shownEverywhere(phone, routes)) : null
   // A flow that doesn't say where it starts starts where the app opens.
   if (!("open" in (flow.steps[0] ?? {}))) await phone.reset("/")
+  await settled(phone.page)
+  const progress: Progress = { saved: savedData(phone.snap), shown: "", entered: new Map() }
   for (const [i, step] of flow.steps.entries()) {
     const problem = await traceSpan("browser", describeStep(step), async (span) => {
-      const failed = await runStep(phone, step, routes)
+      const failed = isPlannedStep(step) ? await runPlannedStep(phone, step, routes, progress) : await runStep(phone, step, routes)
       if (failed) span.set({ status: "error", error: failed })
       return failed
     })
@@ -207,35 +325,33 @@ async function runFlow(phone: Phone, flow: UserFlow, routes: Record<string, stri
       return { flow: flow.name, ok: false, failedStep: i + 1, problem: `Step ${i + 1} (${describeStep(step)}): ${why}`, screen: await outline(phone), screens: screensVisited(phone, routes) }
     }
   }
-  if (!saved.length) return { flow: flow.name, ok: true }
+  if (!before) return { flow: flow.name, ok: true }
   const visited = screensVisited(phone, routes)
+  // A result that only shows on a record's own screen can't be looked for: that screen can't be opened by itself.
+  if (routes[visited.at(-1) ?? ""]?.includes("[")) return { flow: flow.name, ok: true }
   const screen = await outline(phone)
-  const after = await traceSpan("browser", "look for the saved text after", () => countOnScreens(phone, saved, routes))
-  if (after.some((n, i) => n > before[i])) return { flow: flow.name, ok: true }
+  const showsIt = await traceSpan("browser", "read the screens after", async () => {
+    for (const [route, was] of before) {
+      await phone.reset(route)
+      if ((await settled(phone.page)) !== was || (await until(phone, async () => (await shown(phone.page)) !== was))) return true
+    }
+    return false
+  })
+  if (showsIt) return { flow: flow.name, ok: true }
   return {
     flow: flow.name,
     ok: false,
     failedStep: flow.steps.length,
-    problem: `After the last step, what this flow typed and saved (${saved.map((t) => `"${t}"`).join(", ")}) didn't show up anywhere new when the app's screens were opened again, so it wasn't saved, or isn't shown where people would look for it.`,
+    problem: "The app saved the change, but every one of its screens looks exactly as it did before, so nobody can see it.",
     screen,
     screens: visited,
   }
 }
 
-/**
- * The planner's flows often stop at the Save tap, which proves the form works but not that anything was kept. So the
- * screens are opened before the flow and again after it, as a person would come back to them (the data stays), and
- * one of the typed texts must show up more often on one of them. Counting, not just looking, because the sample data
- * may already hold the same words ("Push Day"). Screens that need an id (a detail) can't be opened alone: skipped.
- * One count per screen and text, in a fixed order.
- */
-async function countOnScreens(phone: Phone, texts: string[], routes: Record<string, string>): Promise<number[]> {
-  const counts: number[] = []
-  for (const route of [...new Set(Object.values(routes).filter((r) => !r.includes("[")))].sort()) {
-    await phone.reset(route)
-    for (const text of texts) counts.push(await (await inFront(phone.page, phone.page.getByText(containing(text)))).count())
-  }
-  return counts
+/** The flows that say something about this code: planned ones whose every control is still in it. One that isn't was written for a screen since rebuilt or changed. */
+export const playableFlows = (flows: UserFlow[], files: Record<string, string>): UserFlow[] => {
+  const code = Object.entries(files).filter(([p]) => /^(app|components)\/.*\.tsx$/.test(p)).map(([, c]) => c).join("\n")
+  return flows.filter((f) => isPlannedFlow(f) && flowControls([f]).every((c) => namesControl(code, c.id)))
 }
 
 /** Screen id -> the pathname it is shown at ("/cart"), for runFlows. */

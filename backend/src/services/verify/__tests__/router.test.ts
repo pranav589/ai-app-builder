@@ -73,6 +73,18 @@ describe("ROUTER_INSTRUCTIONS", () => {
   })
 })
 
+describe("the tab_bar route", () => {
+  it("is for how the bar looks, and leaves which tabs there are to structure", () => {
+    const line = ROUTER_INSTRUCTIONS.split("\n").find((l) => l.startsWith("- tab_bar")) ?? ""
+    expect(line).toMatch(/floating pill.*active tab.*order and icons is "structure"/s)
+    expect(parseRouterReply("<route>tab_bar</route>")).toEqual({ route: "tab_bar", targets: [], answer: undefined })
+  })
+
+  it("tells the router when the app has a side menu and no bottom tabs", () => {
+    expect(routerPrompt({ ...manifest, navigation: { ...manifest.navigation, drawer: true } }, "x")).toContain("Side menu (no bottom tabs)")
+  })
+})
+
 describe("resuming an edit that asked a question", () => {
   const pending = { instruction: "Make the feed read posts from the store", targets: ["app/feed.tsx"] }
 

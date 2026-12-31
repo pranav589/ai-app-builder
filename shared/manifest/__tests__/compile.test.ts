@@ -89,7 +89,7 @@ describe("compileManifest", () => {
 
   it("app/(tabs)/_layout.tsx hides the tab bar while the Android keyboard is open", () => {
     const code = out["app/(tabs)/_layout.tsx"]
-    expect(code).toContain("<NativeTabs hidden={keyboardOpen}")
+    expect(code).toMatch(/<NativeTabs [^>]*hidden=\{keyboardOpen\}/)
     expect(code).toContain('Keyboard.addListener("keyboardDidShow"')
     expect(code).toContain("if (IOS) return")
   })

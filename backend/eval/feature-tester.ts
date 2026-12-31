@@ -8,7 +8,7 @@ import { z } from "zod"
 import { tool } from "@openai/agents"
 
 import { DEVICES } from "@app/shared/preview/devices"
-import type { FlowStep } from "@app/shared/agent/types"
+import type { LabelStep } from "@app/shared/agent/types"
 import type { Workspace } from "@app/shared/verify/types"
 import { getFastModel } from "@/lib/agent/config"
 import { isGatewayError } from "@/lib/verify/retry"
@@ -131,7 +131,7 @@ async function tryOnce(agent: Agent, phone: Phone, feature: Feature, routes: Rec
       steps.push("went back to the first screen")
       continue
     }
-    const step: FlowStep = act.action === "tap" ? { tap: act.target } : { type: act.text, into: act.target }
+    const step: LabelStep = act.action === "tap" ? { tap: act.target } : { type: act.text, into: act.target }
     const problem = await runStep(phone, step, routes)
     const done = act.action === "tap" ? `tapped "${act.target}"` : `typed "${act.text}" into "${act.target}"`
     // Told once, it kept tapping the same missing thing until it ran out of steps.

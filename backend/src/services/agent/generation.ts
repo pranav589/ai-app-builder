@@ -22,9 +22,12 @@ import { withDependencies } from "@/lib/app-project/api-client"
 import { compileManifest } from "@app/shared/manifest/compile"
 import { syncManifest } from "@app/shared/manifest/migrate"
 import { withFittedNotify } from "@app/shared/manifest/push"
+import { TAB_BAR_PATH } from "@app/shared/manifest/tab-bar"
 import { screenCoderAdapter } from "@/lib/verify/coder"
 import { polishDesign } from "./design-polish"
 import { playFlows, repairFlows } from "./flow-check"
+import { flowControls, isPlannedFlow } from "@app/shared/agent/flows"
+import { flowControlsGate } from "@/lib/verify/gates/flow-controls"
 import { MAX_REPAIRS, runChange, type ModelAdapter } from "@/lib/verify/run"
 import { verifiedNewScreenPrompt } from "@/lib/verify/prompts"
 import { exemplarFor } from "./exemplars"
@@ -254,6 +257,8 @@ const blocking = (problems: string[]) => problems.filter((p) => !p.startsWith("F
 
 // The layouts are compiled from the manifest (compileManifest), so the AI's shell is only the app's own components.
 const SHELL_PATH = /^components\/[\w-]+\.tsx?$/
+// The app's own tab bar is not the shell's: a new design rewrites the shared components, and the bar the person asked for stays.
+const isShellFile = (path: string) => SHELL_PATH.test(path) && path !== TAB_BAR_PATH
 
 /** The app's own shared components, written by the AI; files are checked in parallel. */
 async function buildShell(
@@ -275,7 +280,7 @@ async function buildShell(
   } finally {
     hb.stop()
   }
-  const generated = Object.fromEntries(Object.entries(toolCallsToFileMap(toolCalls)).filter(([p]) => SHELL_PATH.test(p)))
+  const generated = Object.fromEntries(Object.entries(toolCallsToFileMap(toolCalls)).filter(([p]) => isShellFile(p)))
   // Screens don't exist yet, but components may reference their files.
   const placeholders = Object.fromEntries(plannedPaths.map((p) => [p, ""]))
   const all: ProjectFiles = { ...platform, ...placeholders, ...generated }
@@ -399,7 +404,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // The shell is the shared components, which follow the design; the layouts are compiled from the manifest, so a
   // navigation change with the same design needs no AI shell at all.
   const keepShell = doc.shellHash === sHash && !!doc.files?.["app/_layout.tsx"]
-  const oldComponents = Object.fromEntries(Object.entries(doc.files ?? {}).filter(([p]) => SHELL_PATH.test(p)))
+  const oldComponents = Object.fromEntries(Object.entries(doc.files ?? {}).filter(([p]) => isShellFile(p)))
   const keepComponents =
     keepShell ||
     (Object.keys(oldComponents).length > 0 &&
@@ -517,7 +522,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   // the missing ones; an older app that reads its stores directly keeps doing so.
   const freshApp = ![...previous.values()].some((s) => s.code)
   let sideFiles = {
-    ...storedSideFiles(doc.files ?? {}, (p) => SHELL_PATH.test(p)),
+    ...storedSideFiles(doc.files ?? {}, isShellFile),
     ...missingDataLayer(doc.files ?? {}, data, client ?? "local", projectId, freshApp),
     ...upgradedHooks(doc.files ?? {}, data, client ?? "local", projectId),
     ...settingsUpdate(doc.files ?? {}, doc.data, data, projectId),
@@ -590,6 +595,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   const buildScreenBody = async (screenId: string, n: number, isLead = false) => {
     const spec = plan.screens.find((s) => s.id === screenId)!
     const path = screenFile(placement, spec.id)
+    const ownControls = flowControls(plan.flows?.filter(isPlannedFlow)).filter((c) => c.screen === screenId)
     // A finished screen keeps the rest consistent; before one exists, the lead's draft does.
     const verified = screens.find((s) => s.state === "ready" && s.code && s.id !== screenId)?.code
     const reference = verified ?? (lead?.code || undefined)
@@ -641,7 +647,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         debugFail: verifyDebugFail(),
         projectKey: projectId,
         requiredFiles: [path],
-        extraGates: [await apis],
+        extraGates: [flowControlsGate(path, ownControls), await apis],
         onDelta: (delta) => {
           hb.touch()
           // A retry that rewrites the file replaces the live preview (the

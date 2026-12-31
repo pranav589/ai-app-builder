@@ -156,6 +156,8 @@ export const manifestSchema = z
         tabs: z.array(screenId).max(MAX_DRAWER),
         initial: screenId,
         drawer: z.boolean().optional(),
+        /** The one platform the app's own tab bar (tab-bar.ts) is used on; both when absent. */
+        tabBarOn: z.enum(["android", "ios"]).optional(),
       })
       .strict(),
     collections: z.record(z.string(), manifestCollectionSchema).default({}),

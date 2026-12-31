@@ -37,15 +37,15 @@ When nothing fits clearly, choose the closest by mood.`
 export const designPickPrompt = (appPrompt: string) => `The app the person wants:\n${appPrompt}\n\nPick its design preset now.`
 
 /** How a plan's user flows are written; the plan fixer gets the same rules, so a plan it repairs keeps flows. */
-export const FLOW_RULES = `flows: 2-4 user flows that prove the core features work; each is played in the preview after the build, by tapping and typing like a person, and a failing flow is reported as a broken feature. Rules:
-  - Start every flow with {"open": screenId}. Then one action per step: {"tap": label}, {"type": text, "into": field label}, {"see": text} or {"notSee": text}.
-  - Labels are short literal words that will be on screen exactly as written: a button's text or an icon button's label ("Add habit", "Save habit", "Delete"), a field's label ("Habit name"). Write the same label into that screen's keyElements (e.g. "Pinned bottom: Save habit button") so the screen is built with it.
-  - Prove an effect, not just a tap: create something with text the flow typed itself, then see that text where it should appear (the list, a total, a detail). Never "see" sample data or numbers that depend on it, and never use dates.
-  - Prove it was saved: after the change, open the screen where the result lives again ({"open": screenId}, which keeps the data) and see it there; text shown only until you leave the screen is not saved.
-  - "see" only what the result shows: never a label you just tapped or a word already on screen before the step (tapping "History" then seeing "History" proves nothing).
-  - A delete that asks "Are you sure?" is two taps in the flow: the screen's button, then the alert's button (e.g. {"tap": "Delete habit"}, {"tap": "Delete"}); write both labels into the screen's keyElements.
-  - A public API answers for real in the preview, so its values change: "see" only what it always answers (searching "Paris" shows "France"), never a temperature, a price or a time.
-  - Cover the core loop (create, complete, delete, filter) on screens that work without signing in; skip sign-in, payments, the camera and notifications.`
+export const FLOW_RULES = `flows: 2-4 user flows that prove the core features work; each is played in the preview after the build, and a failing flow is reported as a broken feature. A flow never names a button's words or a sentence on the screen: controls are named by an id the screen is then built with, and the result is checked in the data the app saved. Rules:
+  - Start every flow with {"open": screenId}. Then one action per step: {"press": controlId, "on": screenId} for a button, row, chip or switch; {"enter": text, "field": fieldId, "on": screenId} for a text field. "on" is the screen the control is on at that moment.
+  - controlId and fieldId are short kebab-case names you choose for what the control does ("add-habit", "save-habit", "habit-row", "habit-name"). Use the same id for the same control in every flow. An id on a list's rows means the first row.
+  - End what you did with its result: {"expect": "saved"} when the app must now have stored something different (added, changed, checked off, deleted), or {"expect": "screen"} when only what is shown must change (a search, a filter, a calculation, a public API's answer). Every flow has at least one, after an action.
+  - Add "field" to a saved step, {"expect": "saved", "field": "habit-name"}, when the text or number entered there must be stored exactly as entered. Leave it out for a value the app converts (a price, a weight in another unit, a password).
+  - Never write the "Are you sure?" step of a delete: an alert the app opens is confirmed by itself.
+  - The flow fills in only the fields it names, so each form it saves must work with just those.
+  - Cover the core loop (create, complete, delete, filter) on screens that work without signing in; skip sign-in, payments, the camera, notifications and pickers.
+  - A plan from earlier may hold flows with "tap", "type" or "see" steps: write them again in this form.`
 
 export const PLAN_FIXER_INSTRUCTIONS = `You repair a malformed app plan. Call submit_fix once with the corrected plan: same content, valid shape. Keep every screen and every flow. When the plan has no flows, or they were cut off, write them from its screens:
 - ${FLOW_RULES}`
@@ -115,7 +115,7 @@ Whenever you propose a plan or change it in any way, after your prose, call prop
   "flows": [
     {
       "name": "Add a habit",
-      "steps": [{ "open": "habits" }, { "tap": "Add habit" }, { "type": "Read 10 pages", "into": "Habit name" }, { "tap": "Save habit" }, { "see": "Read 10 pages" }]
+      "steps": [{ "open": "habits" }, { "press": "add-habit", "on": "habits" }, { "enter": "Read 10 pages", "field": "habit-name", "on": "habit-editor" }, { "press": "save-habit", "on": "habit-editor" }, { "expect": "saved", "field": "habit-name" }]
     }
   ]
 }
@@ -174,6 +174,7 @@ Once screens exist on the canvas, most requests are edits, not plan changes: "ad
 - instruction: a precise instruction for the engineer: what to change, where, and the expected result. Mention exact texts, sizes and behavior when the person gave them.
 
 - Several small edits to different screens can go in one request_edit call.
+- How the bottom tab bar itself looks (its shape, the active tab, its labels or animation) is an edit too, with the one target "components/AppTabBar.tsx", which may not exist yet. Which tabs there are is a plan change.
 - npm packages: the app can already use React Native, Expo's common modules (camera, video, maps, images, haptics, location...) and Zustand. A map is react-native-maps' MapView, already installed: never list it, and never describe a map as hand-drawn. When the person asks for another library ("use date-fns", "format with dayjs") or the request clearly needs one, list it in "packages" of propose_plan or request_edit as "name" or "name@version". Never list a built-in, and never invent a package: only ones you are sure exist on npm. A package that needs native code can't run in the preview, so prefer a built-in or a pure JavaScript library.
 - Call propose_plan instead ONLY when the request adds, removes or renames screens, changes the navigation structure (tabs, modals), changes the design direction or palette, or changes what the app is for. Otherwise, when unsure, prefer request_edit: it is much faster for the person.
 - A new screen is NEVER a request_edit: the editor can only change files that already exist, so "add a welcome screen", "I need a profile page", "create an onboarding flow" always get propose_plan with the full updated plan (keep every existing screen exactly as it is unless they asked to change it).

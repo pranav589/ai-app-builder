@@ -8,6 +8,9 @@ import { compileForPreview, importsOf, isCodeFile, projectExports, resolveProjec
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import { restToOp } from "@app/shared/app-runtime/rest-ops"
 import type { AppTheme } from "@app/shared/app-runtime/theme"
+import { screenFile } from "@app/shared/manifest/routes"
+import type { AppManifest } from "@app/shared/manifest/schema"
+import { hasOwnTabBar, TAB_BAR_PATH } from "@app/shared/manifest/tab-bar"
 import type { Workspace } from "@app/shared/verify/types"
 import { changesEveryScreen, isCompilerOwned } from "@app/shared/verify/ownership"
 import { runAppOp } from "../../app-backend/app-ops"
@@ -192,7 +195,7 @@ export function screensToCheck(ws: Workspace, changed?: string[]): string[] {
   // A change to the app's style or a kit component it replaced can move every screen.
   if (changed.some(changesEveryScreen)) return screens
   const changedSet = new Set(changed)
-  return screens.filter((p) => {
+  const touched = (p: string) => {
     if (changedSet.has(p)) return true
     const code = ws.files[p]
     if (!code) return false
@@ -201,7 +204,17 @@ export function screensToCheck(ws: Workspace, changed?: string[]): string[] {
       const resolved = resolveProjectImport(p, spec, ws.files)
       return resolved !== null && changedSet.has(resolved)
     })
-  })
+  }
+  // No screen imports the app's own tab bar: the layout draws it, over every tab.
+  const manifest = ws.manifest as AppManifest | undefined
+  const underBar = new Set(manifest && touched(TAB_BAR_PATH) ? manifest.navigation.tabs.map((id) => screenFile(manifest, id)) : [])
+  return screens.filter((p) => underBar.has(p) || touched(p))
+}
+
+/** How many tabs the app's own tab bar must show; 0 when it has none and the platform draws the bar. */
+export function ownTabCount(ws: Workspace): number {
+  const manifest = ws.manifest as AppManifest | undefined
+  return manifest && hasOwnTabBar(manifest, ws.files) ? manifest.navigation.tabs.length : 0
 }
 
 /**

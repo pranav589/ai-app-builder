@@ -17,6 +17,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { previewFontCss, previewSystemFontCss } from "@app/shared/app-project/fonts"
 import { DEVICES, deviceMetrics, type DeviceProfile } from "@app/shared/preview/devices"
 import { BRIDGE_TAG, type FrameMessage, type HostMessage } from "@app/shared/preview/protocol"
+import { TAB_BAR_PATH } from "@app/shared/manifest/tab-bar"
 import type { Diagnostic, GateResult, Workspace } from "@app/shared/verify/types"
 import { getImageKitConfig } from "../../imagekit"
 import { withPackageModules } from "../../packages/packages.service"
@@ -48,7 +49,7 @@ const SETTLE_MS = 150
 const MOUNT_TIMEOUT_MS = 3000
 const BASE_CACHE_SIZE = 30
 
-export type Issue = { code: "overflow" | "clipped" | "under_bar" | "overlap" | "broken_word" | "under_fab"; text: string; other?: string | null; eid: string | null; amount: number; axis?: "x" | "y"; profile: string; largeText: boolean; screen: string }
+export type Issue = { code: "overflow" | "clipped" | "under_bar" | "overlap" | "broken_word" | "under_fab" | "tab_bar"; text: string; other?: string | null; eid: string | null; amount: number; axis?: "x" | "y"; profile: string; largeText: boolean; screen: string }
 
 /** Off in tests (they must not depend on a browser) and wherever RESPONSIVE_GATE=off. */
 export const responsiveEnabled = () => process.env.RESPONSIVE_GATE !== "off" && !(process.env.NODE_ENV === "test" && process.env.RESPONSIVE_GATE !== "on")
@@ -243,7 +244,8 @@ async function audit(browser: Browser, ws: Workspace, changed: string[] | undefi
         await phone.reset(pathnameOf(screen) + (id ? `?id=${encodeURIComponent(id)}` : ""))
         await page.waitForTimeout(SETTLE_MS)
         const found = (await page.evaluate(`(${MEASURE_SCRIPT})(${JSON.stringify({ width: profile.width, height: profile.height, top: profile.insets.top, bottom: profile.insets.bottom })})`)) as { issues: Omit<Issue, "profile" | "largeText" | "screen">[] }
-        for (const i of found.issues) issues.push({ ...i, profile: name, largeText, screen })
+        // The tab bar is the same over every screen: filed under itself, so a bad tab is reported once.
+        for (const i of found.issues) issues.push({ ...i, profile: name, largeText, screen: i.code === "tab_bar" ? TAB_BAR_PATH : screen })
         return found.issues
       }
       try {
@@ -297,6 +299,7 @@ const describe = (i: Issue): string => {
   if (i.code === "clipped") return `On a ${i.profile}, ${what} is cut off by ${i.amount}pt: its box is too small for the text. Give the box room (minHeight and padding, not a fixed height) or limit the text with numberOfLines.`
   if (i.code === "overlap") return `On a ${i.profile}, ${what} is ${i.amount}% hidden behind "${i.other ?? "another box"}". Lay the two out one after the other in a column (gap or margin, not a negative margin or absolute position), and do not show the same title twice.`
   if (i.code === "under_fab") return `On a ${i.profile}, ${what} is ${i.amount}% under the floating action button, so a tap there hits the button instead. When rows carry their own control on the right (a check, a toggle, a Settle button), drop the fab and put the add action in the header as an IconButton, or move the row's control to its left side.`
+  if (i.code === "tab_bar") return `On a ${i.profile}, the tab ${what} ${i.other}. Every tab must be whole, uncovered and at least 44x44, above the bottom inset from useSafeAreaInsets(): let tabs share the width (flex: 1, minWidth: 0), and shorten or drop the labels if they don't fit.`
   if (i.code === "broken_word") return `On a ${i.profile}, the word "${i.text}" breaks across two lines: its box is too narrow. Give it more width (stack the items, let the row wrap, or use flex: 1 with minWidth) or shrink the text with adjustsFontSizeToFit.`
   return `On a ${i.profile}, ${what} sits ${i.amount}pt inside the status bar or home indicator area. Screen and ListScreen clear the safe areas; put it inside one, or add the inset from useSafeAreaInsets().`
 }

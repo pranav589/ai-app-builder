@@ -1,9 +1,10 @@
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { compileManifest } from "@app/shared/manifest/compile"
-import type { FlowStep } from "@app/shared/agent/types"
+import type { FlowStep, PlannedStep } from "@app/shared/agent/types"
 import type { AppManifest } from "@app/shared/manifest/schema"
 import type { Workspace } from "@app/shared/verify/types"
-import { runFlows } from "@/lib/verify/flows"
+import { playableFlows, runFlows } from "@/lib/verify/flows"
+import { flowControlsGate } from "@/lib/verify/gates/flow-controls"
 import { getBrowser } from "@/lib/verify/gates/responsive"
 import { baseWorkspace } from "../../app-project/__tests__/test-workspace"
 
@@ -129,4 +130,84 @@ export default function Home() {
     const [r] = (await runFlows(ws, [{ name: "f", steps: [{ open: "home" }, { type: "hi", into: "Message" }, { tap: "Send" }, { see: "Sent: hi" }] }], { home: "/home", detail: "/detail" }))!
     expect(r.problem).toBeUndefined()
   }, 60000)
+})
+
+describe("planned flows", () => {
+  const LIST = `import { Alert } from "react-native"
+import { Button, ListItem, Screen, Text, TextField, Toggle } from "@/kit"
+import { useState } from "react"
+import { useNotes } from "@/hooks/useNotes"
+export default function Home() {
+  const { items, add, clear, loud, setLoud } = useNotes()
+  const [text, setText] = useState("")
+  return (
+    <Screen fab={{ icon: "trash", label: "Weg", onPress: () => Alert.alert("Sicher?", "", [{ text: "Nein", style: "cancel" }, { text: "Ja", onPress: clear }]), testID: "clear-notes" }}>
+      <Text>{items.length} von 8</Text><Text>Notizen</Text>
+      <TextField label="Titel" value={text} onChangeText={setText} testID="note-title" />
+      <Toggle label="Laut" value={loud} onValueChange={setLoud} testID="loud" />
+      <Button label="Los" onPress={() => add(text)} testID="save-note" />
+      {items.map((n) => <ListItem key={n} title={n} />)}
+    </Screen>
+  )
+}
+`
+  // The wording is German and the count is split over two texts: nothing a planner could have predicted.
+  const HOOK = `import AsyncStorage from "@react-native-async-storage/async-storage"
+import { create } from "zustand"
+import { createJSONStorage, persist } from "zustand/middleware"
+type S = { items: string[]; loud: boolean; add: (t: string) => void; clear: () => void; setLoud: (v: boolean) => void }
+export const useNotes = create<S>()(persist((set) => ({ items: ["Brot"], loud: false, add: (t) => set((s) => ({ items: [...s.items, t] })), clear: () => set({ items: [] }), setLoud: (loud) => set({ loud }) }), { name: "app:notes", storage: createJSONStorage(() => AsyncStorage) }))
+`
+  const notes = (screen = LIST, hook = HOOK): Workspace => ({ files: { ...app().files, "app/home.tsx": screen, "hooks/useNotes.ts": hook } })
+  const planned = async (steps: PlannedStep[], ws = notes()) => (await runFlows(ws, [{ name: "f", steps: [{ open: "home" }, ...steps] }], { home: "/home", detail: "/detail" }))![0]
+  const on = "home"
+  const save: PlannedStep[] = [{ enter: "Milch", field: "note-title", on }, { press: "save-note", on }, { expect: "saved", field: "note-title" }]
+
+  it("pass on what was stored, whatever the screen's language or layout", async (ctx) => {
+    if (!available) return ctx.skip()
+    expect(await planned(save)).toEqual({ flow: "f", ok: true })
+    expect(await planned([{ press: "loud", on }, { expect: "saved" }])).toEqual({ flow: "f", ok: true })
+  }, 60000)
+
+  it("agree to the app's own question, and may add then delete", async (ctx) => {
+    if (!available) return ctx.skip()
+    expect(await planned([...save, { press: "clear-notes", on }, { expect: "saved" }])).toEqual({ flow: "f", ok: true })
+  }, 60000)
+
+  it("fail when nothing is stored, when something else is, and when no screen shows it", async (ctx) => {
+    if (!available) return ctx.skip()
+    const forgets = LIST.replace("onPress={() => add(text)}", "onPress={() => setText(\"\")}")
+    const wrong = LIST.replace("add(text)", "add(\"note\")")
+    const hides = LIST.replace("{items.length} von 8", "Hallo").replace(/\{items\.map.*\n/, "")
+    const [a, b, c] = await Promise.all([planned(save, notes(forgets)), planned(save, notes(wrong)), planned(save, notes(hides))])
+    expect(a.problem).toContain("stored nothing")
+    expect(b.problem).toContain('not "Milch"')
+    expect(c.problem).toContain("nobody can see it")
+  }, 60000)
+
+  it("fail on a disabled button, and on a screen that doesn't react", async (ctx) => {
+    if (!available) return ctx.skip()
+    const disabled = LIST.replace('testID="save-note"', 'testID="save-note" disabled')
+    const dead = LIST.replace("onPress={() => add(text)}", "onPress={() => {}}")
+    const [a, b, c] = await Promise.all([planned(save, notes(disabled)), planned([{ press: "save-note", on }, { expect: "screen" }], notes(dead)), planned([{ press: "save-note", on }, { expect: "screen" }])])
+    expect(a.problem).toContain("disabled or covered")
+    expect(b.problem).toContain("Nothing on the screen changed")
+    expect(c.ok).toBe(true)
+  }, 60000)
+
+  it("are only played on code that still has their controls", () => {
+    const flows = [{ name: "f", steps: [{ open: "home" }, ...save] }, { name: "old", steps: [{ open: "home" }, { tap: "Los" }] as FlowStep[] }]
+    expect(playableFlows(flows, notes().files).map((f) => f.name)).toEqual(["f"])
+    expect(playableFlows(flows, notes(LIST.replace("save-note", "other")).files)).toEqual([])
+  })
+
+  it("hold a screen to its controls, also when a component of its own has them", async () => {
+    const controls = [{ id: "save-note", kind: "press" as const, screen: "home" }, { id: "note-date", kind: "enter" as const, screen: "home" }]
+    const split = notes('import { Form } from "@/components/home/Form"\nexport default function Home() { return <Form /> }')
+    split.files["components/home/Form.tsx"] = LIST
+    for (const ws of [notes(), split]) {
+      const result = await flowControlsGate("app/home.tsx", controls)(ws)
+      expect(result.diagnostics.map((d) => [d.code, d.message.includes('testID="note-date"')])).toEqual([["missing_control", true]])
+    }
+  })
 })

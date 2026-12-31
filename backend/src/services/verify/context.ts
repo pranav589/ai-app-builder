@@ -9,6 +9,8 @@
 // Ported from poc/verified-code/src/agent/context.ts selectFiles.
 
 import type { AppManifest } from "@app/shared/manifest/schema"
+import { screenFile } from "@app/shared/manifest/routes"
+import { TAB_BAR_PATH } from "@app/shared/manifest/tab-bar"
 import { importsOf } from "@app/shared/app-project/project"
 import { isAppOwned } from "@app/shared/verify/ownership"
 import type { Workspace } from "@app/shared/verify/types"
@@ -35,7 +37,13 @@ export function selectFiles(ws: Workspace, targetPaths: string[]): { path: strin
     }
   }
   for (const target of targetPaths) {
-    if (ws.files[target] === undefined) continue
+    if (ws.files[target] === undefined) {
+      // A tab bar about to be written: a screen it will sit under shows the app's style.
+      const manifest = ws.manifest as AppManifest | undefined
+      const home = target === TAB_BAR_PATH && manifest?.navigation.tabs.length ? screenFile(manifest, manifest.navigation.tabs[0]) : undefined
+      if (home && ws.files[home] !== undefined) picked.add(home)
+      continue
+    }
     picked.add(target)
     follow(ws.files[target], ["@/components/", "@/hooks/", "@/lib/", "@/stores/"])
   }
@@ -180,3 +188,6 @@ const LOOK_WORDS = /\b(bigger|larger|smaller|size|font|bold|thin|text|title|head
 
 /** Whether a request is about how something looks, so a change that leaves the layout identical is a likely miss rather than a legitimate non-visual edit. */
 export const asksAboutLook = (request: string) => LOOK_WORDS.test(request) || LOOK_PHRASES.test(request)
+
+/** Whether a request may be about the bottom tab bar itself, which no screen file draws. */
+export const mentionsTabBar = (request: string) => /\b(?:tab ?bars?|(?:bottom|active|selected) (?:tabs?|bar|nav\w*|menu)|nav(?:igation)? ?bar)\b/i.test(request)
