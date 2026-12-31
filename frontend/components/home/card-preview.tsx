@@ -61,7 +61,7 @@ export function CardPreviewFrame({ children }: { children: React.ReactNode }) {
   const { ref, inView } = useInView<HTMLDivElement>()
   return (
     <div ref={ref} className="relative flex h-72 items-end justify-center overflow-hidden" style={{ background: "var(--lit)" }}>
-      <div className="zoom h-60 w-64 overflow-hidden rounded-t-[26px] bg-[#f1f1ef] text-[#1c1c1c] shadow-[0_-10px_40px_-10px_rgba(0,0,0,0.35)]">
+      <div className="zoom h-60 w-64 max-w-[86%] overflow-hidden rounded-t-[26px] bg-[#f1f1ef] text-[#1c1c1c] shadow-[0_-10px_40px_-10px_rgba(0,0,0,0.35)]">
         {inView ? children : <PlaceholderPreview />}
       </div>
     </div>

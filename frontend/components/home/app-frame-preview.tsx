@@ -49,7 +49,7 @@ function ProductPhone() {
   )
 }
 
-/** The product, drawn as live markup: the agent building an app, in a lit frame that fades into the page. */
+/** The product, drawn as live markup: the agent building an app, in a lit frame that fades into the page. Phones get only the finished app; the steps are shown further down the page. */
 export function AppFramePreview() {
   return (
     <div
@@ -68,7 +68,7 @@ export function AppFramePreview() {
           <span className="font-mono text-xs text-[#a3a49f]">Expo · iOS</span>
         </div>
         <div className="grid h-[476px] grid-cols-1 md:grid-cols-[330px_1fr]">
-          <div className="flex flex-col gap-3.5 border-white/[0.07] p-[18px] text-sm leading-snug md:border-r">
+          <div className="hidden flex-col gap-3.5 border-r border-white/[0.07] p-[18px] text-sm leading-snug md:flex">
             <p className="rounded-(--r-md) bg-[#262626] px-3.5 py-3 text-[#f1f1ef]">
               A habit tracker with a streak I can see at a glance.
             </p>
@@ -84,7 +84,7 @@ export function AppFramePreview() {
               Done. Three screens and a 12-day streak, ready on your phone.
             </p>
           </div>
-          <div className="hidden justify-center bg-[#1e1e1e] pt-6 md:flex">
+          <div className="flex justify-center bg-[#1e1e1e] pt-6">
             <ProductPhone />
           </div>
         </div>

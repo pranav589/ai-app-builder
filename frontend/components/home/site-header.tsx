@@ -1,5 +1,6 @@
 "use client"
 
+import * as React from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { Menu as MenuIcon } from "lucide-react"
@@ -19,6 +20,7 @@ import { cn } from "@/lib/utils"
 export function SiteHeader() {
   const { user, isPending, openAuthDialog } = useAuth()
   const pathname = usePathname()
+  const [menuOpen, setMenuOpen] = React.useState(false)
   // Rooted at "/" so the home page's sections are reachable from the other pages too.
   const NAV_LINKS = user
     ? [
@@ -71,22 +73,23 @@ export function SiteHeader() {
             </Button>
           )}
 
-          <Sheet>
+          <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
             <SheetTrigger
               render={
-                <Button variant="ghost" size="icon" className="md:hidden" aria-label="Open menu">
+                <Button variant="ghost" size="icon" className="-mr-2 size-11 md:hidden" aria-label="Open menu">
                   <MenuIcon />
                 </Button>
               }
             />
             <SheetContent side="right" className="w-72">
-              <div className="mt-8 flex flex-col gap-1">
+              <div className="mt-14 flex flex-col gap-1 px-3">
                 {NAV_LINKS.map((link) => (
                   <Link
                     key={link.href}
                     href={link.href}
+                    onClick={() => setMenuOpen(false)}
                     aria-current={isActive(link.href) ? "page" : undefined}
-                    className={cn("rounded-md px-3 py-2 text-sm font-medium hover:bg-muted hover:text-foreground", isActive(link.href) ? "bg-muted text-foreground" : "text-muted-foreground")}
+                    className={cn("rounded-md px-3 py-3 text-base font-medium hover:bg-muted hover:text-foreground", isActive(link.href) ? "bg-muted text-foreground" : "text-muted-foreground")}
                   >
                     {link.label}
                   </Link>
@@ -95,7 +98,10 @@ export function SiteHeader() {
                   <div className="mt-4 flex flex-col gap-2 px-3">
                     <Button
                       className="h-11 rounded-(--r-sm) text-base"
-                      onClick={() => openAuthDialog()}
+                      onClick={() => {
+                        setMenuOpen(false)
+                        openAuthDialog()
+                      }}
                     >
                       Get started
                     </Button>
