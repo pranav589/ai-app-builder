@@ -43,20 +43,20 @@ export default function Home() {
       <SiteHeader />
 
       <main className="flex-1">
-        <section id="top" className="relative overflow-hidden px-6 pt-16 sm:pt-20 lg:px-10">
+        <section id="top" className="relative overflow-hidden px-6 pt-12 sm:pt-20 lg:px-10">
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(70%_50%_at_50%_0%,color-mix(in_oklch,var(--action),transparent_86%),transparent_70%)]"
           />
 
           <div className="mx-auto flex max-w-4xl flex-col items-center text-center">
-            <h1 className="text-5xl leading-[1.02] font-medium tracking-[-0.035em] text-balance sm:text-7xl">
+            <h1 className="text-[2.75rem] leading-[1.02] font-medium tracking-[-0.035em] text-balance sm:text-7xl">
               Tendril turns a prompt into a phone app
             </h1>
             <p className="enter mt-6 max-w-xl text-lg leading-relaxed text-muted-foreground sm:text-xl" style={{ "--i": 1 } as React.CSSProperties}>
               An agent designs, writes and bundles a real Expo app. Scan a QR code and it runs on your phone.
             </p>
-            <div className="enter relative isolate mt-10 w-full max-w-3xl" style={{ "--i": 2 } as React.CSSProperties}>
+            <div className="enter relative isolate mt-8 w-full max-w-3xl sm:mt-10" style={{ "--i": 2 } as React.CSSProperties}>
               <div
                 aria-hidden
                 className="glow pointer-events-none absolute -inset-x-[18%] -inset-y-[70%] -z-10 bg-[radial-gradient(closest-side,color-mix(in_oklch,var(--action),transparent_55%),color-mix(in_oklch,var(--action),transparent_85%)_55%,transparent)] blur-2xl"
@@ -65,13 +65,13 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="enter mx-auto mt-16 max-w-7xl" style={{ "--i": 4 } as React.CSSProperties}>
+          <div className="enter mx-auto mt-10 max-w-7xl sm:mt-16" style={{ "--i": 4 } as React.CSSProperties}>
             <AppFramePreview />
           </div>
         </section>
 
         <HowItWorks />
-        <div className="pt-24">
+        <div className="pt-16 sm:pt-24">
           <AppGallery />
         </div>
 

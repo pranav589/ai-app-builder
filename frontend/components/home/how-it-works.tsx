@@ -2,7 +2,7 @@ const LIT = { background: "var(--lit)" }
 
 function Panel({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex h-[280px] items-center justify-center overflow-hidden rounded-[calc(var(--r-lg)-12px)]" style={LIT}>
+    <div className="flex h-[220px] md:h-[280px] items-center justify-center overflow-hidden rounded-[calc(var(--r-lg)-12px)]" style={LIT}>
       {children}
     </div>
   )
@@ -18,9 +18,9 @@ const STEPS = [
       <Panel>
         <div className={WINDOW}>
           <p className="text-[15px] leading-snug">A budget that tells me what is left for today.</p>
-          <div className="mt-[18px] flex items-center justify-between border-t border-white/[0.08] pt-3 text-[12.5px] text-muted-foreground">
-            <span>Attach · Design reference</span>
-            <span className="rounded-(--r-sm) bg-(image:--lit-button) px-3 py-1.5 font-medium text-primary-foreground">Build it</span>
+          <div className="mt-[18px] flex items-center justify-between gap-3 border-t border-white/[0.08] pt-3 text-[12.5px] text-muted-foreground">
+            <span>Attach · Design</span>
+            <span className="shrink-0 rounded-(--r-sm) bg-(image:--lit-button) px-3 py-1.5 font-medium text-primary-foreground">Build it</span>
           </div>
         </div>
       </Panel>
@@ -70,11 +70,11 @@ const STEPS = [
 export function HowItWorks() {
   return (
     <section id="how-it-works" className="scroll-mt-16 bg-(--stone) text-(--stone-ink)">
-      <div className="mx-auto max-w-7xl px-6 py-24 lg:px-10 lg:py-28">
+      <div className="mx-auto max-w-7xl px-6 py-16 sm:py-24 lg:px-10 lg:py-28">
         <h2 className="max-w-3xl text-4xl leading-[1.06] font-medium tracking-[-0.035em] sm:text-5xl">
           From one sentence to an app on your phone
         </h2>
-        <div className="mt-14 grid grid-cols-1 gap-5 md:grid-cols-3">
+        <div className="mt-8 grid sm:mt-14 grid-cols-1 gap-5 md:grid-cols-3">
           {STEPS.map((s) => (
             <div key={s.title} className="lift flex flex-col rounded-(--r-lg) bg-background p-3 text-foreground">
               {s.visual}

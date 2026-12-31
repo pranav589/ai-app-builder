@@ -218,6 +218,31 @@ html[data-radius="round"] {
 .lift .zoom { transition: transform 0.6s var(--ease-out); }
 .lift:hover .zoom { transform: scale(1.02); }
 
+/* Card carousel on phones: the centred card is full size, its neighbours recede, and the picture inside drifts for depth.
+   Tied to the scroll position, so it tracks the finger. Browsers without scroll timelines keep the plain swipeable row. */
+@keyframes carousel-slide {
+  0% { opacity: 0.4; transform: translateX(-5%) scale(0.9); }
+  50% { opacity: 1; transform: none; }
+  100% { opacity: 0.4; transform: translateX(5%) scale(0.9); }
+}
+@keyframes carousel-picture {
+  from { transform: translateX(28px); }
+  to { transform: translateX(-28px); }
+}
+@supports (animation-timeline: view()) {
+  @media (width < 40rem) and (prefers-reduced-motion: no-preference) {
+    .carousel-slide {
+      view-timeline: --slide inline;
+      animation: carousel-slide linear both;
+      animation-timeline: view(inline);
+    }
+    .carousel-slide .zoom {
+      animation: carousel-picture linear both;
+      animation-timeline: --slide;
+    }
+  }
+}
+
 /* Hero loop: agent steps arrive about 0.9s apart, hold, then replay. */
 @keyframes step-in-1 { 0%, 8% { opacity: 0; transform: translateY(8px); } 14%, 92% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; } }
 @keyframes step-in-2 { 0%, 21% { opacity: 0; transform: translateY(8px); } 27%, 92% { opacity: 1; transform: none; } 97%, 100% { opacity: 0; } }

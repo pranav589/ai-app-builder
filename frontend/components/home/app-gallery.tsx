@@ -9,6 +9,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { apiClient } from "@/lib/api-client"
+import { CardCarousel } from "./card-carousel"
 import { ImportFromGithub } from "./import-github-dialog"
 import { ProjectCard } from "./project-card"
 import { PublicProjectCard } from "./public-project-card"
@@ -18,7 +19,7 @@ import type { PublicProject } from "./types"
 
 function GallerySkeleton() {
   return (
-    <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+    <CardCarousel showPosition={false}>
       {Array.from({ length: 6 }).map((_, i) => (
         <Card key={i} className="overflow-hidden p-0">
           <Skeleton className="h-52 w-full rounded-none" />
@@ -28,7 +29,7 @@ function GallerySkeleton() {
           </CardContent>
         </Card>
       ))}
-    </div>
+    </CardCarousel>
   )
 }
 
@@ -56,11 +57,11 @@ function CommunityApps() {
           <p className="max-w-sm text-sm text-muted-foreground">Be the first to share something you&apos;ve built.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        <CardCarousel>
           {community.map((app) => (
             <PublicProjectCard key={app.id} app={app} onPreview={setPreviewSlug} />
           ))}
-        </div>
+        </CardCarousel>
       )}
 
       <PublicPreviewDialog slug={previewSlug} onOpenChange={(open) => !open && setPreviewSlug(null)} />
@@ -83,7 +84,7 @@ export function AppGallery() {
 
   if (isPending) {
     return (
-      <section className="mx-auto max-w-7xl px-6 pb-24 lg:px-10">
+      <section className="mx-auto max-w-7xl px-6 pb-16 sm:pb-24 lg:px-10">
         <GallerySkeleton />
       </section>
     )
@@ -91,10 +92,10 @@ export function AppGallery() {
 
   if (isSignedIn) {
     return (
-      <section id="gallery" className="mx-auto max-w-7xl scroll-mt-16 px-6 pb-24 lg:px-10">
-        <div className="mb-10 flex items-center justify-between">
+      <section id="gallery" className="mx-auto max-w-7xl scroll-mt-16 px-6 pb-16 sm:pb-24 lg:px-10">
+        <div className="mb-8 flex flex-col gap-5 sm:mb-10 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-3xl font-medium tracking-[-0.03em]">Your projects</h2>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 *:flex-1 *:px-4 sm:*:flex-none sm:*:px-6">
             <ImportFromGithub />
             <Button
               variant="outline"
@@ -129,16 +130,16 @@ export function AppGallery() {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          <CardCarousel>
             {mine.map((project) => (
               <ProjectCard key={project.id} project={project} />
             ))}
-          </div>
+          </CardCarousel>
         )}
 
-        <div className="mt-20">
+        <div className="mt-16 sm:mt-20">
           <h2 className="text-3xl font-medium tracking-[-0.03em]">Start from a community app</h2>
-          <p className="mb-10 mt-2 text-base text-muted-foreground">
+          <p className="mb-8 mt-2 sm:mb-10 text-base text-muted-foreground">
             Open one, try it, and remix it into your own project, then change anything by chatting.
           </p>
           <CommunityApps />
@@ -148,8 +149,8 @@ export function AppGallery() {
   }
 
   return (
-    <section id="gallery" className="mx-auto max-w-7xl scroll-mt-16 px-6 pb-24 lg:px-10">
-      <div className="mb-10 flex items-end justify-between">
+    <section id="gallery" className="mx-auto max-w-7xl scroll-mt-16 px-6 pb-16 sm:pb-24 lg:px-10">
+      <div className="mb-8 flex items-end justify-between sm:mb-10">
         <div>
           <h2 className="text-3xl font-medium tracking-[-0.03em]">Built by the community</h2>
           <p className="mt-2 text-base text-muted-foreground">
