@@ -3,6 +3,7 @@
 // the data, so nothing here is secret.
 
 import { BACKEND_PROVIDERS } from "@app/shared/app-backend/providers"
+import { ROOM_TOPIC } from "../room-sql"
 import { BUCKET } from "../schema-sql"
 
 export const [SUPABASE_PATH, SUPABASE_CONFIG_PATH] = BACKEND_PROVIDERS.supabase.clientPaths
@@ -202,6 +203,61 @@ export function watchCollections(names: string[], onChange: (name: string) => vo
   return () => {
     stopped = true
     void supabase.removeChannel(channel)
+  }
+}
+
+type Person = { id: string; name: string }
+type RoomOptions = { presence: boolean; onPeople: (list: Person[]) => void; onEvent: (event: string, data: unknown, from: Person) => void }
+/** Channels still closing: the client hands out the old one again until it is gone. */
+const closing = new Map<string, Promise<unknown>>()
+
+/**
+ * Joins the people looking at one record. The database lets in only those who may read it. What they send isn't checked:
+ * a name or an id here is what that phone says it is.
+ */
+export function joinRoom(collection: string, id: string, me: Person, { presence, onPeople, onEvent }: RoomOptions): { send: (event: string, data: unknown) => void; leave: () => void } {
+  const topic = "${ROOM_TOPIC}" + tableOf(collection) + ":" + id
+  let channel: ReturnType<typeof supabase.channel> | undefined
+  let ready = false
+  let left = false
+  const start = async () => {
+    // The session decides which rooms the person may enter.
+    await supabase.realtime.setAuth().catch(() => {})
+    await closing.get(topic)
+    if (left) return
+    const joined = supabase.channel(topic, { config: { private: true, presence: { key: me.id, enabled: presence } } })
+    channel = joined
+    joined.on("broadcast", { event: "*" }, ({ event, payload }) => {
+      const from = payload?.from as Partial<Person> | undefined
+      if (typeof from?.id === "string" && from.id !== me.id) onEvent(event, payload.data, { id: from.id, name: String(from.name ?? "").slice(0, 60) })
+    })
+    if (presence)
+      joined.on("presence", { event: "sync" }, () => {
+        const here = Object.entries(joined.presenceState<{ name?: unknown }>())
+        onPeople(here.map(([key, [first]]) => ({ id: key, name: String(first?.name ?? "").slice(0, 60) })))
+      })
+    joined.subscribe((status) => {
+      ready = status === "SUBSCRIBED"
+      if (left) return
+      if (ready && presence) void joined.track({ name: me.name })
+      // Out of touch, nobody can be said to be there.
+      if (!ready) onPeople([])
+    })
+  }
+  void start()
+  return {
+    send: (event, data) => {
+      if (ready) void channel?.send({ type: "broadcast", event, payload: { from: me, data } })
+    },
+    leave: () => {
+      left = true
+      ready = false
+      if (!channel) return
+      const gone: Promise<unknown> = supabase.removeChannel(channel).finally(() => {
+        if (closing.get(topic) === gone) closing.delete(topic)
+      })
+      closing.set(topic, gone)
+    },
   }
 }
 `

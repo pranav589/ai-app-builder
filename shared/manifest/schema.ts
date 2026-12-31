@@ -17,6 +17,7 @@ import { ALLOWED_PACKAGES } from "@app/shared/app-project/project"
 import { isPartyRule, ruleProblem } from "@app/shared/app-runtime/access"
 import { FIELD_TYPES } from "@app/shared/app-runtime/data-model"
 import { liveProblem, MAX_LIVE } from "@app/shared/app-runtime/live-rule"
+import { MAX_ROOMS, ROOM_VALUES, roomProblem } from "@app/shared/app-runtime/room-rule"
 import { MAX_NOTIFY, notifyRuleProblems, type PushMessage } from "@app/shared/app-runtime/notify-rule"
 import { paymentRuleProblems } from "@app/shared/app-runtime/payment-rule"
 import { MAX_SCHEDULE, scheduleRuleProblems } from "@app/shared/app-runtime/schedule-rule"
@@ -130,6 +131,14 @@ const paymentRule = z
   })
   .strict()
 
+const roomRule = z
+  .object({
+    presence: z.literal(true).optional(),
+    typing: z.literal(true).optional(),
+    events: z.record(z.string(), z.record(z.string(), z.enum(ROOM_VALUES))).optional(),
+  })
+  .strict()
+
 export const manifestCollectionSchema = z
   .object({
     label: z.string().min(1).max(40),
@@ -143,6 +152,7 @@ export const manifestCollectionSchema = z
     schedule: z.array(scheduleRule).max(MAX_SCHEDULE).optional(),
     payment: paymentRule.optional(),
     live: z.literal(true).optional(),
+    room: roomRule.optional(),
   })
   .strict()
 
@@ -226,7 +236,7 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
       }
     })
   }
-  out.push(...relationIssues(m), ...notifyIssues(m), ...scheduleIssues(m), ...paymentIssues(m), ...liveIssues(m), ...memberIssues(m))
+  out.push(...relationIssues(m), ...notifyIssues(m), ...scheduleIssues(m), ...paymentIssues(m), ...liveIssues(m), ...roomIssues(m), ...memberIssues(m))
   if (m.server) out.push(...serverProblems(m.server).map((p) => issue(p.path, "server_secret", p.message)))
   return { manifest: out.length ? undefined : m, diagnostics: out }
 }
@@ -324,6 +334,17 @@ function liveIssues(m: AppManifest): Diagnostic[] {
     return problem ? [issue(`/collections/${name}/live`, "live_rule", problem)] : []
   })
   if (live.length > MAX_LIVE) out.push(issue("/collections", "live_rule", `At most ${MAX_LIVE} collections can be "live", not ${live.length} (${live.map(([name]) => name).join(", ")}). Keep it on the ones people watch.`))
+  return out
+}
+
+/** Rooms: few, on records people share, with usable event names. */
+function roomIssues(m: AppManifest): Diagnostic[] {
+  const rooms = Object.entries(m.collections).filter(([, c]) => c.room)
+  const out = rooms.flatMap(([name, c]) => {
+    const problem = roomProblem({ name, ...c })
+    return problem ? [issue(`/collections/${name}/room`, "room_rule", problem)] : []
+  })
+  if (rooms.length > MAX_ROOMS) out.push(issue("/collections", "room_rule", `At most ${MAX_ROOMS} collections can have a "room", not ${rooms.length} (${rooms.map(([name]) => name).join(", ")}).`))
   return out
 }
 

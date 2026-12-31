@@ -18,6 +18,7 @@ import { generateDataTypes, repairRelations, type DataCollection, type DataModel
 import type { FileMap } from "@app/shared/verify/types"
 import { pushSource, withFittedNotify } from "./push"
 import { LIVE_PATH, liveSource } from "./live"
+import { ROOMS_PATH, roomsSource } from "./rooms"
 import { remindersSource } from "./reminders"
 import { groupsOf, hostFolder, mainFolder, stackHosts, topFolder, topTabsOf } from "./routes"
 import type { AppManifest, ManifestScreen } from "./schema"
@@ -536,6 +537,7 @@ const toCollection = (name: string, c: AppManifest["collections"][string], field
   ...(c.schedule ? { schedule: c.schedule } : {}),
   ...(c.payment ? { payment: c.payment } : {}),
   ...(c.live ? { live: c.live } : {}),
+  ...(c.room ? { room: c.room } : {}),
 })
 
 function toDataModel(m: AppManifest): DataModel {
@@ -588,6 +590,8 @@ export function compileManifest(m: AppManifest, opts: CompileOptions = {}): File
     "data/types.ts": generateDataTypes(data),
   }
   if (live) out[LIVE_PATH] = GENERATED_HEADER + live.file
+  const rooms = roomsSource(m, { features: opts.features, files })
+  if (rooms) out[ROOMS_PATH] = GENERATED_HEADER + rooms
   const ownBar = hasOwnTabBar(m, files)
   if (m.navigation.tabs.length) out[`${mainFolder(m)}/_layout.tsx`] = m.navigation.drawer ? drawerLayoutFile(m) : ownBar ? ownTabsLayoutFile(m) : tabsLayoutFile(m)
   // Kept while the file exists, drawer or not: it imports them.

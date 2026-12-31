@@ -577,7 +577,7 @@ flowchart LR
 | App code | `AppClient` (`app-backend/app-client.ts`): client module and config files, dependencies, hook templates, account hook, conversion guide, and `calls` (its `lib/backend-calls.ts`) | `app-backend/clients.ts` | Everything about the code a built app contains. Pure |
 
 The hook generator, conversion, prompts and gates use only `AppClient`. What a provider can do beyond data, auth and
-files is declared once, as `features` in `shared/app-backend/providers.ts` (`push`, `serverApis`, `ai`, `live`), next to its
+files is declared once, as `features` in `shared/app-backend/providers.ts` (`push`, `serverApis`, `ai`, `live`, `rooms`), next to its
 reserved key prefixes and client file paths. Everything else asks `backendFeatures(doc.backend)`, never a provider's
 name: the manifest compiler (whether to write push registration and a live API client), the store checklist, the
 test push and the Integrations panels. Only an app that talks to its provider directly has features.
@@ -585,7 +585,8 @@ test push and the Integrations panels. Only an app that talks to its provider di
 Compiled code reaches the server side through one provider-neutral module, `lib/backend-calls.ts`
 (`BACKEND_CALLS_MODULE`): `callFunction(name, body)` answers `{ data }` or `{ error: { code, message } }`, and
 `callProcedure(name, args)` throws a message fit to show, and `watchCollections(names, onChange, onReady)` tells of
-changes to records the person may read. Each provider writes its own version (`AppClient.calls`;
+changes to records the person may read. `joinRoom(collection, id, me, room)` passes on what people looking at the same
+record tell each other. Each provider writes its own version (`AppClient.calls`;
 Supabase: Edge Functions, RPCs and Realtime), and `workspaceFromDoc` always puts the current one in a direct app's files, so an
 app connected before it existed has it by the time its next compiled push or API code imports it.
 
@@ -776,6 +777,25 @@ can change the records, and past 4 per app. The AI only declares it; it never wr
   everything live is read once, because changes in between were missed. Signing in or out starts it anew.
 - The preview's CSP allows `wss:`. The verifier's render window and Chromium phones never connect a socket.
 - Without a backend there is one person and nothing to hear about, so nothing is compiled.
+
+### Rooms
+
+A collection's `room` rule (`shared/app-runtime/room-rule.ts`) is for what people looking at the same record tell each
+other without saving it: `presence` (who is here), `typing`, and `events` with typed fields (a game's moves, a moving
+position). It goes on the record they gather around: the group, not its messages. What must still be there later is a
+record, often a `live` one (`ROOM_RULE_DOC`). At most 2 per app, and none where only the creator can read the record.
+
+- **App** (`shared/manifest/rooms.ts`): the compiler writes `lib/rooms.ts` with `useRoom` and, with `typing`,
+  `useTyping`, which owns its timers. The hooks of a screen share one connection. An event another phone sends is dropped
+  unless its fields fit the rule, and one event is sent at most every 100 ms, the newest winning. People leave when the
+  screen closes or the app goes to the background.
+- **Backend** (`joinRoom` in `lib/backend-calls.ts`): on Supabase, a private Realtime channel
+  `room:<table>:<record id>`. `app-backend/supabase/room-sql.ts` adds two policies on `realtime.messages` that call
+  `app_room_open`, which runs as the caller, so the table's own read policy decides who gets in. Someone signed out may
+  listen where everyone may read, and speak only where anyone may change the record.
+- **Trust**: the database checks who is in the room, not what they say. A member can send any event under any name, so
+  scores and turns are records with access rules.
+- Without a backend the hooks are the same and the person is alone.
 
 ### Payment rules (payment providers)
 

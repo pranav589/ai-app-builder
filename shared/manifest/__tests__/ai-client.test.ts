@@ -33,7 +33,7 @@ export function useScreen() {
 }
 `
 
-const RUNS_AI: BackendFeatures = { push: false, serverApis: false, ai: true, live: false }
+const RUNS_AI: BackendFeatures = { push: false, serverApis: false, ai: true, live: false, rooms: false }
 
 describe("lib/ai.ts", () => {
   it.each([

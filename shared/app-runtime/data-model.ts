@@ -10,6 +10,7 @@ import { isImageLibraryCategory } from "@app/shared/image-library/categories"
 import { answerableRequests, parseAccessSetting, settleRules } from "./access"
 import { asList, asLocation, holdsDate, withZone } from "./field-values"
 import { settleLive } from "./live-rule"
+import { parseRoomRule, settleRooms } from "./room-rule"
 import { parseNotifyRules } from "./notify-rule"
 import { parseReminderRule } from "./reminder-rule"
 import { parsePaymentRule } from "./payment-rule"
@@ -189,6 +190,7 @@ export function normalizeDataModel(raw: unknown, hash: string): DataModel {
     const category = isImageLibraryCategory(col.category) ? col.category : undefined
     const access = parseAccessSetting(col.access)
     const reminder = parseReminderRule(col.reminder, fields)
+    const room = parseRoomRule(col.room)
     collections.push({
       name,
       label: typeof col.label === "string" ? col.label.slice(0, 40) : name,
@@ -201,11 +203,12 @@ export function normalizeDataModel(raw: unknown, hash: string): DataModel {
       ...(Array.isArray(col.schedule) ? { schedule: col.schedule as ScheduleRule[] } : {}),
       ...(col.payment && typeof col.payment === "object" ? { payment: col.payment as PaymentRule } : {}),
       ...(col.live === true ? { live: true as const } : {}),
+      ...(room ? { room } : {}),
       ...(Array.isArray(col.unique) ? { unique: col.unique as string[][] } : {}),
       ...(col.derived && typeof col.derived === "object" && !Array.isArray(col.derived) ? { derived: col.derived as Record<string, DerivedField> } : {}),
     })
   }
-  const repaired = settleLive(answerableRequests(settleRules(repairRelations(collections))))
+  const repaired = settleRooms(settleLive(answerableRequests(settleRules(repairRelations(collections)))))
   collections.length = 0
   collections.push(...repaired)
   const settings = m.settings && typeof m.settings === "object" && !Array.isArray(m.settings) ? (m.settings as Record<string, unknown>) : {}
@@ -334,7 +337,7 @@ export function describeDataModel(m: DataModel) {
       const fields = c.fields.map((f) => `${f.name}:${f.type}${f.options?.length ? `(${f.options.join("|")})` : f.to ? `(${f.to})` : ""}`).join(", ")
       const derived = Object.keys(c.derived ?? {}).join(", ")
       const sample = c.seed[0] ? JSON.stringify(c.seed[0]).slice(0, 260) : "{}"
-      return `- "${c.name}" (${c.label}, ${c.seed.length} seed records). Fields: id, ${fields}, createdAt${derived ? `. Computed (read-only): ${derived}` : ""}${c.reminder ? `. Reminders: scheduled by the app itself from ${JSON.stringify(c.reminder)}` : ""}${c.live ? ". Live: other people's changes show by themselves" : ""}. Example: ${sample}`
+      return `- "${c.name}" (${c.label}, ${c.seed.length} seed records). Fields: id, ${fields}, createdAt${derived ? `. Computed (read-only): ${derived}` : ""}${c.reminder ? `. Reminders: scheduled by the app itself from ${JSON.stringify(c.reminder)}` : ""}${c.live ? ". Live: other people's changes show by themselves" : ""}${c.room ? ". Has a room (see ROOMS)" : ""}. Example: ${sample}`
     })
     .join("\n")
 }
