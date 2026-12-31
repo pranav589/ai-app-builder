@@ -49,6 +49,7 @@ function collectionsFrom(data: DataModel, screens: AppManifest["screens"]): AppM
       ...(c.notify ? { notify: c.notify } : {}),
       ...(c.schedule ? { schedule: c.schedule } : {}),
       ...(c.payment ? { payment: c.payment } : {}),
+      ...(c.live ? { live: c.live } : {}),
     }
   }
   return collections

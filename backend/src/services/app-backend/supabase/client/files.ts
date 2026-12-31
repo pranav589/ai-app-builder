@@ -51,7 +51,9 @@ export function check<R extends { data: unknown; error: { message: string; code?
   const { data, error } = result
   if (!error) return data
   if (error.code === "23505") throw new Error("That already exists.")
-  if (error.code === "23503" || error.code === "23001") throw new Error("Other items still use this, or it refers to one that no longer exists.")
+  // The same code both ways round: adding a record that points at nothing (a wrong invite code), or deleting one still in use.
+  if (error.code === "23503" && error.message.startsWith("insert or update")) throw new Error("That no longer exists.")
+  if (error.code === "23503" || error.code === "23001") throw new Error("Other items still use this.")
   if (error.code === "42501") throw new Error("You can't do that.")
   throw new Error(error.message)
 }
@@ -117,8 +119,8 @@ export async function withUploads<T extends Record<string, unknown>>(row: T): Pr
 }
 `
 
-/** lib/backend-calls.ts (shared/app-backend/providers.ts) on Supabase: functions are Edge Functions, procedures are RPCs. */
-export const CALLS_SOURCE = `// Platform module: how the app's compiled code reaches its server side on Supabase. Import it, never rewrite it.
+/** lib/backend-calls.ts (shared/app-backend/providers.ts) on Supabase: functions are Edge Functions, procedures are RPCs, live changes come from Realtime. */
+export const callsSource = (prefix: string) => `// Platform module: how the app's compiled code reaches its server side on Supabase. Import it, never rewrite it.
 import { check, supabase } from "./supabase"
 
 /** Calls one of the app's server functions. A refusal comes back as the function's own { code, message }. */
@@ -137,5 +139,28 @@ export async function callFunction(name: string, body: unknown): Promise<{ data?
 /** Runs one of the app's database procedures; throws a message fit to show. */
 export async function callProcedure(name: string, args: Record<string, unknown>): Promise<unknown> {
   return check(await supabase.rpc(name, args))
+}
+
+const tableOf = (collection: string) => ${JSON.stringify(prefix)} + collection.toLowerCase().replace(/[^a-z0-9]+/g, "_")
+let listeners = 0
+
+/**
+ * Tells which of the collections changed, for records the signed-in person may read. onReady runs each time it starts
+ * listening, also after a lost connection. Returns how to stop.
+ */
+export function watchCollections(names: string[], onChange: (name: string) => void, onReady: () => void): () => void {
+  // A name of its own: the last person's channel may still be closing.
+  const channel = supabase.channel("live-" + ++listeners)
+  for (const name of names) channel.on("postgres_changes", { event: "*", schema: "public", table: tableOf(name) }, () => onChange(name))
+  let stopped = false
+  const start = () => {
+    if (!stopped) channel.subscribe((status) => { if (status === "SUBSCRIBED" && !stopped) onReady() })
+  }
+  // The session first: it decides which changes the person hears about.
+  supabase.realtime.setAuth().then(start, start)
+  return () => {
+    stopped = true
+    void supabase.removeChannel(channel)
+  }
 }
 `

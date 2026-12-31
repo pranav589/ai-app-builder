@@ -574,11 +574,12 @@ version. After that the app talks only to the creator's project.
 | `app-backend/types.ts`, `registry.ts` | `BackendProvider` (the server side of a provider) and the list of them |
 | `app-backend/app-client.ts`, `clients.ts` | `AppClient` (the code a built app talks to its backend with) and which one an app uses |
 | `app-backend/client-config.ts` | The public values written into an app's client |
-| `app-backend/supabase/client/` | Supabase's `AppClient`: `lib/supabase.ts`, its config, the hook templates and `CALLS_SOURCE` (its `lib/backend-calls.ts`: Edge Functions and RPCs) |
+| `app-backend/supabase/client/` | Supabase's `AppClient`: `lib/supabase.ts`, its config, the hook templates and `callsSource` (its `lib/backend-calls.ts`: Edge Functions, RPCs and live changes) |
 | `app-backend/supabase/push-tokens.ts`, `store/test-push.ts` | The test push: the provider's `push.tokensFor` reads the creator's phones from the app's database |
 | `app-backend/supabase/schema-sql.ts`, `sync.ts` | Data model -> tables, grants, policies, computed fields; applying it and seeding. Foreign keys come after every table and seeds link their relations in a second pass (`seedEmpty`), so a relation to its own collection (comment replies) or a cycle works |
 | `app-backend/supabase/push-sql.ts`, `shared/app-runtime/notify-rule.ts` | A collection's `notify` rules: checked, then compiled into triggers that send push notifications from the app's own database |
 | `app-backend/supabase/schedule-sql.ts`, `shared/app-runtime/schedule-rule.ts` | A collection's `schedule` rules (push, change fields or delete once a record's moment comes): checked, then compiled into `app_schedule_tick()`, which `pg_cron` runs every 5 minutes in the app's own database |
+| `app-backend/supabase/live-sql.ts`, `shared/app-runtime/live-rule.ts`, `shared/manifest/live.ts` | A collection's `live: true` (other people's changes show by themselves): checked, announced by Supabase Realtime, and compiled into `lib/live.ts`, which reads the lists that show the change again |
 | `app-backend/supabase/payment-sql.ts`, `payment-function.ts`, `shared/app-runtime/payment-rule.ts`, `shared/manifest/payments-client.ts` | A collection's `payment` rule (amount from the database through a relation): the paid field kept from clients and a paid record frozen, the provider-neutral `app-pay` Edge Function (start, check, redirect, webhook), and `lib/payments.ts` (`pay`, `usePay`) |
 | `shared/payments/providers.ts`, `app-payments/gateway.ts`, `app-payments/razorpay.ts`, `app-payments/registry.ts` | Payment providers: each one's label, currency, limits and keys, and its gateway (the server-side checkout code the payment function runs); Razorpay (Payment Links) is the first |
 | `app-project/push.ts`, `shared/manifest/push.ts` | The app's side of push: links the phone to who is signed in, asks for permission, opens the screen a tapped push names; `fitNotifyToScreens` fixes a fresh app's tap targets to the screens it has |
@@ -1570,6 +1571,9 @@ A fixed rule list, in order:
    reminder, alert or notification in an app that schedules none. When the settings hold an alert switch and the app
    reads live data, a build holds the screen the app opens on to scheduling it (`alert_not_scheduled`), and the
    settings screen may keep its switch while that screen isn't built yet.
+   **Whose record** (`record-identity.ts`) — `identity_by_name`: a record's field compared with `user.name` to decide
+   what is "mine" (use `ownerId`); `record_id_case`: `.id.toUpperCase()` and the like, which break an invite code once
+   the app has a backend. Only an *added* one blocks a file.
 10. **Screen layout** (`layout.ts`, `layout_*`) — a TypeScript-AST check that a screen follows the
    kit's anatomy (fixed `header`, one scrolling body, fixed `footer`, floating `fab`/`dock`),
    which type checking and the jsdom render gate (no layout) can't see. Rules:

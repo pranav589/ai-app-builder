@@ -40,7 +40,7 @@ export function useScreen() {
 }
 `
 
-const RUNS_APIS: BackendFeatures = { push: false, serverApis: true, ai: false }
+const RUNS_APIS: BackendFeatures = { push: false, serverApis: true, ai: false, live: false }
 
 describe("lib/server.ts", () => {
   it("types a sample: array objects merged, missing keys optional, null kept", () => {

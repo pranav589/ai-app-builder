@@ -3,6 +3,7 @@ import type { AccessRule, DataCollection, DataModel, DerivedField } from "@app/s
 import { hasAccounts } from "../../app-project/auth-layer"
 import { effectiveFields, PG_TYPE, type EffectiveField } from "../postgres-data/data"
 import { MAX_UPLOAD, UPLOAD_TYPES } from "../uploads"
+import { liveSql } from "./live-sql"
 import { paymentSql } from "./payment-sql"
 import { pushSql } from "./push-sql"
 import { scheduleSql } from "./schedule-sql"
@@ -216,7 +217,7 @@ begin
   return new;
 end $$;`
 
-/** The tables, keys, grants, policies, computed columns, push notifications, schedules and payment guards for an app's data model. */
+/** The tables, keys, grants, policies, computed columns, push notifications, schedules, payment guards and live updates for an app's data model. */
 export function schemaSql(model: DataModel, prefix = ""): string {
   const collections = model.collections
   // Keys come after every table exists, so a relation to its own collection, or two collections pointing at each other, works.
@@ -231,7 +232,7 @@ export function schemaSql(model: DataModel, prefix = ""): string {
   const members = [...[...links.values()].flatMap((link) => memberFunctionSql(link, model, prefix)), ...[...partyParents(model)].flatMap((p) => ownsFunctionSql(p, prefix))]
   const policies = collections.map((c) => policySql(table(c.name, prefix), c, model, prefix).join("\n"))
   const schedules = scheduleSql(model, prefix)
-  return [TOUCH, ...collections.map((c) => tableSql(c, model, prefix)), ...relations, ...members, ...policies, ...derived, ...pushSql(model, prefix, schedules.sends), ...schedules.sql, ...paymentSql(model, prefix), "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
+  return [TOUCH, ...collections.map((c) => tableSql(c, model, prefix)), ...relations, ...members, ...policies, ...derived, ...pushSql(model, prefix, schedules.sends), ...schedules.sql, ...paymentSql(model, prefix), ...liveSql(model, prefix), "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
 }
 
 /**

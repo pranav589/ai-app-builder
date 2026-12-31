@@ -17,6 +17,7 @@ import { screenHref } from "@app/shared/app-project/project"
 import { generateDataTypes, repairRelations, type DataCollection, type DataModel } from "@app/shared/app-runtime/data-model"
 import type { FileMap } from "@app/shared/verify/types"
 import { pushSource, withFittedNotify } from "./push"
+import { LIVE_PATH, liveSource } from "./live"
 import { remindersSource } from "./reminders"
 import { groupsOf, hostFolder, mainFolder, stackHosts, topFolder, topTabsOf } from "./routes"
 import type { AppManifest, ManifestScreen } from "./schema"
@@ -534,6 +535,7 @@ const toCollection = (name: string, c: AppManifest["collections"][string], field
   ...(c.notify ? { notify: c.notify } : {}),
   ...(c.schedule ? { schedule: c.schedule } : {}),
   ...(c.payment ? { payment: c.payment } : {}),
+  ...(c.live ? { live: c.live } : {}),
 })
 
 function toDataModel(m: AppManifest): DataModel {
@@ -576,13 +578,16 @@ type CompileOptions = {
 
 export function compileManifest(m: AppManifest, opts: CompileOptions = {}): FileMap {
   const files = opts.files ?? {}
-  const parts = [remindersSource(m, files), pushSource(m, files, opts.features)].filter((p) => p !== undefined)
+  const data = toDataModel(m)
+  const live = liveSource(data, { ...opts, files })
+  const parts = [remindersSource(m, files), pushSource(m, files, opts.features), live?.part].filter((p) => p !== undefined)
   const out: FileMap = {
     "app/_layout.tsx": rootLayoutFile(m, opts.queryClientModule, files["toast/index.tsx"] !== undefined, parts),
     "app/index.tsx": indexFile(m, opts),
     "lib/nav.ts": navFile(m),
-    "data/types.ts": generateDataTypes(toDataModel(m)),
+    "data/types.ts": generateDataTypes(data),
   }
+  if (live) out[LIVE_PATH] = GENERATED_HEADER + live.file
   const ownBar = hasOwnTabBar(m, files)
   if (m.navigation.tabs.length) out[`${mainFolder(m)}/_layout.tsx`] = m.navigation.drawer ? drawerLayoutFile(m) : ownBar ? ownTabsLayoutFile(m) : tabsLayoutFile(m)
   // Kept while the file exists, drawer or not: it imports them.

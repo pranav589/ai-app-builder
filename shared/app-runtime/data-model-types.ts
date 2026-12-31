@@ -56,7 +56,7 @@ export type ReminderRule = {
  */
 export type NotifyRule = {
   on: "create" | "update"
-  /** Who: "ownerId" (the record's creator), or a path over one or two relations that ends in it ("photo.ownerId"). */
+  /** Who: "ownerId" (the record's creator), a path over one or two relations that ends in it ("photo.ownerId"), or "members": everyone in the group, when the collection is read by a group's members. */
   to: string[]
   /**
    * Only when `field` changes (to `becomes`, if given; on create, has that value), and only when it is `mutual`: the
@@ -144,6 +144,8 @@ export type DataCollection = {
   notify?: NotifyRule[]
   schedule?: ScheduleRule[]
   payment?: PaymentRule
+  /** Other people's changes show by themselves while someone is looking (a chat, an order's status), once the app has a backend. */
+  live?: true
   /** Closest match from IMAGE_LIBRARY_CATEGORIES, when this collection has an "image" field; hard-filters its seed image lookup. Omitted when nothing fits. */
   category?: string
 }

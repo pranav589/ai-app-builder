@@ -78,6 +78,8 @@ async function createEnv(): Promise<Env> {
     window.ResizeObserver = ResizeObserver
     window.matchMedia = () => ({ matches: false, media: "", addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true } })
     window.fetch = () => new Promise(() => {})
+    // Never connects either: a live app would listen to its owner's real backend.
+    window.WebSocket = class WebSocket extends EventTarget { static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3; readyState = 0; send() {} close() {} }
     // A Supabase app builds its client as it loads, which needs Headers.
     window.Headers ??= class Headers {
       #map = new Map()

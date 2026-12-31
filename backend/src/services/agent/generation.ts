@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm"
 
 import { db, messages } from "@/db"
 import { readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
+import { settleLive } from "@app/shared/app-runtime/live-rule"
 import { emptyDataModel, normalizeDataModel, seedsOf, withSeeds, type DataModel } from "@app/shared/app-runtime/data-model"
 import { blankImageDescriptions } from "@app/shared/app-runtime/image-fields"
 import { asMotionLevel, baseThemeFromPlan, fallbackThemes, normalizeThemes, type AppTheme, type MotionLevel, type ThemePackage } from "@app/shared/app-runtime/theme"
@@ -149,8 +150,10 @@ export async function buildThemes(run: LiveRun, plan: AppPlan, doc: AppDoc, desi
  */
 function mergeDataModels(old: DataModel, next: DataModel, hash: string): DataModel {
   const names = new Set(old.collections.map((c) => c.name))
+  // The new plan may want other people's changes to show in what is already there.
+  const live = new Set(next.collections.flatMap((c) => (c.live ? [c.name] : [])))
   return {
-    collections: [...old.collections, ...next.collections.filter((c) => !names.has(c.name))],
+    collections: [...settleLive(old.collections.map((c) => (live.has(c.name) ? { ...c, live: true as const } : c))), ...next.collections.filter((c) => !names.has(c.name))],
     settings: { ...next.settings, ...old.settings },
     user: old.user,
     hash,

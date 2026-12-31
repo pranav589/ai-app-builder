@@ -11,6 +11,7 @@
 import {
   collectionPascalName,
   collectionTypeName,
+  dependents,
   derivedSource,
   type DataCollection,
   type DataModel,
@@ -57,12 +58,6 @@ function toggleShape(c: DataCollection, version: HookVersion): HookShape["toggle
   const param = version >= 6 ? `${ident(field)}Id` : field
   return { field, param, entry: param === field ? field : `${field}: ${param}` }
 }
-
-/** Collections whose records embed or count this one, so a change here has to refetch them too. */
-const dependents = (c: DataCollection, data: DataModel) =>
-  data.collections.filter(
-    (d) => d.name !== c.name && (d.fields.some((f) => f.type === "relation" && f.to === c.name) || Object.values(d.derived ?? {}).some((x) => derivedSource(x).split(".")[0] === c.name))
-  )
 
 /** Everything a client needs to write one collection's hook. */
 function hookShape(c: DataCollection, data: DataModel, version: HookVersion): HookShape {
