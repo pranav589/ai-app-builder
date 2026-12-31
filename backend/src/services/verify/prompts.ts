@@ -11,7 +11,7 @@ import { serverApisDoc } from "@app/shared/manifest/server-client"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
 import { designDocBlock } from "@app/shared/agent/default-design"
 import { artDirectionLines, LAYOUT_ARCHETYPES, LAYOUT_RECIPES, type ArtDirection } from "@app/shared/agent/design"
-import { describeFlow } from "@app/shared/agent/flows"
+import { describeFlow, flowControls, isPlannedFlow } from "@app/shared/agent/flows"
 import type { PlanScreen, UserFlow } from "@app/shared/agent/types"
 import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
 import { SCHEDULE_EVERY_MINUTES } from "@app/shared/app-runtime/schedule-rule"
@@ -135,6 +135,7 @@ The app's structure (screens, navigation, data collections) is declared in a man
 - Removing a screen: a patch_manifest call removing "/screens/<id>" (and "/navigation/tabs/<index>" if it was a tab) AND a delete_file call for its file.
 - Renaming a tab or changing navigation order/icons: a patch_manifest call alone (e.g. "replace" on "/screens/<id>/title" or "/screens/<id>/icon"); no file changes needed.
 - A request that only changes existing screens' own content needs no patch_manifest call at all.
+- A testID in the code belongs to the control's job, not its look: keep it on the control when you restyle, move or reword it, and drop it only with the control itself.
 
 # Changing the data
 The data collections (listed with the request) live in the same manifest, under "/collections". Use patch_manifest to change them; "@/data/types" is regenerated from the result right after, and the stored data file and the app's backend tables follow, so never write those yourself.
@@ -334,7 +335,7 @@ ${screenId === entryScreenId(ctx.manifest) ? "The app opens on this screen, so n
 ${spec.keyElements.map((e) => `- ${e}`).join("\n") || "- the elements its purpose needs"}
 Navigates to: ${spec.navigatesTo.map((id) => `/${id}`).join(", ") || "nothing specific"}
 Motion level: ${ctx.motion} (see MOTION for what that calls for).
-${ctx.flows?.length ? "Every user-flow step above that happens on this screen must work here.\n" : ""}
+${controlsBlock(ctx.flows, screenId)}
 Call write_file for "${path}", plus a new write_file call for each part you split out of a long screen (under components/${screenId}/). If this screen needs live data from a public keyless HTTP API the user gave or agreed to, also write one new hook, hooks/use<Name>.ts, that fetches it (see Data and state), and have the screen import that hook; don't ask the user whether to add it. No changes to existing files.
 
 Return the change now.`
@@ -342,16 +343,26 @@ Return the change now.`
 }
 
 /**
- * The plan's user flows are played in the preview once every screen is built, tapping and typing by label. Every
- * screen sees all of them because a flow crosses screens: the coder can't tell which steps land on its screen from
- * the plan alone, but can tell from its own buttons and fields.
+ * The plan's user flows are played in the preview once every screen is built. Every screen sees all of them because a
+ * flow crosses screens; the controls of its own are listed again with it (controlsBlock).
  */
-function flowsBlock(flows: UserFlow[] | undefined): string {
+function flowsBlock(all: UserFlow[] | undefined): string {
+  const flows = all?.filter(isPlannedFlow)
   if (!flows?.length) return ""
   return `
-User flows (played in the preview once every screen is built, by tapping and typing like a person):
+User flows (played in the preview once every screen is built; "x" in press "x" is a testID):
 ${flows.map((f) => `- ${describeFlow(f)}`).join("\n")}
-Every step on the screen being written must work there: a tapped label is the button's visible text or an IconButton's label, exactly as written; a field typed into has that label; what a step expects to see after saving is shown where it says, from the real data (the hook's create/update, not local state that is lost on navigation).
+Every step on the screen being written must work there. "Saves" is checked in the data the app stores (the hook's create/update/remove or the settings), never in local state that is lost on navigation, and text entered is stored as entered. A flow fills in only the fields it names, so a form must save with just those: other fields are optional or have a default. A delete may ask first with Alert.alert, never with a sheet of its own.
+`
+}
+
+/** The testIDs this screen must have; gates/flow-controls.ts rejects it without them. */
+function controlsBlock(flows: UserFlow[] | undefined, screenId: string): string {
+  const own = flowControls(flows?.filter(isPlannedFlow)).filter((c) => c.screen === screenId)
+  if (!own.length) return ""
+  return `The user flows need these controls on this screen, each with its testID written literally as a prop (testID="${own[0].id}"); on a list, every row's control has it:
+${own.map((c) => `- testID="${c.id}": ${c.kind === "press" ? "the button, row, chip or switch that does this" : "the text field for this"}`).join("\n")}
+testID is a prop of Button, IconButton, Chip, ListItem, Card, Toggle, TextField, SearchField, StickyCTA, MediaCard, PressableScale and React Native's own controls, and a key of Screen's fab ({ icon, label, onPress, testID }).
 `
 }
 

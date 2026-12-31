@@ -52,7 +52,7 @@ export type Space = keyof Theme["spacing"]
 /** What is drawn behind a whole screen: edge to edge, up under the status bar, still while the content scrolls over it, and it takes no space and no touches. "glow": soft light in the theme's accent and primary colors falling from the top and fading into the background. Or your own element that fills its parent (a photo, a pattern). */
 export type ScreenBackdrop = "glow" | React.ReactElement
 /** Page container. Put one at the root of every screen that is not a list of records. Scrolls by default. Screen anatomy: header = the fixed top (back button, title, search field, filter chips), it never scrolls; the content below it is the one scrolling body, filling the remaining height; footer = the fixed bottom bar (a StickyCTA, a submit Button, a message composer), it rises with the keyboard and clears the home indicator, so never position it yourself. fab: the screen's one floating action (add, compose), drawn bottom-right on a primary circle (give text for an extended pill, e.g. "Sell"); the content gets bottom padding so nothing ends up under it, so never position a floating button yourself. dock: a persistent bar shared by the main screens (a mini audio player, a now-playing or cart bar); Screen docks it just above the tab bar with the screen margin on both sides and pads the content so nothing hides under it, so pass the element here and never position it yourself: the element is laid out in normal flow, so it has no position, left, right or bottom of its own (remove them if the component had any). scroll={false}: for a body that does not scroll (onboarding pages) or scrolls by itself; with padded={false} too the body is full-bleed, with no padding at all, under the status bar (a ParallaxScroll, a map). backdrop: the glow, gradient or picture behind the screen; never put one among the children, where it takes up room and gets the side margins. Never put a FlatList or SectionList inside a Screen: a list of records is a ListScreen. */
-export type ScreenProps = { children?: React.ReactNode; scroll?: boolean; padded?: boolean; fab?: { icon: IconName; label: string; onPress: () => void; text?: string }; dock?: React.ReactNode; header?: React.ReactNode; footer?: React.ReactNode; backdrop?: ScreenBackdrop }
+export type ScreenProps = { children?: React.ReactNode; scroll?: boolean; padded?: boolean; fab?: { icon: IconName; label: string; onPress: () => void; text?: string; testID?: string }; dock?: React.ReactNode; header?: React.ReactNode; footer?: React.ReactNode; backdrop?: ScreenBackdrop }
 /** A screen whose body is a list of records (a collection from a data hook, messages, search results, a feed). The list is the only thing that scrolls and fills the height under header, so a title, SearchField and filter chips stay put while rows scroll under the fab, dock and footer (all work as in Screen, and so does backdrop). Pass data, or sections for rows grouped under sticky headings ({ title, data }); renderItem draws one row; keyExtractor returns the record id. empty: shown centred in the body when there are no rows. loading: skeleton rows in the body instead of rows (pass the data hook's isLoading). numColumns: a grid, a number of columns or "auto" to fit as many tiles of at least minTileWidth (default 160) as the phone is wide, so a grid is 1 column on a small phone and 2 on a big one. inverted: a chat, newest at the bottom (data newest first). ListHeaderComponent: content that should scroll away with the rows (a hero, a stat strip, a profile block). itemGap: space between rows. onRefresh with refreshing: pull to refresh. */
 export type ListScreenProps<T> = {
   data?: T[]
@@ -82,21 +82,21 @@ export type RowProps = { children?: React.ReactNode; gap?: Space; align?: "start
 /** largeTitle: a screen's one big title; title: a section-level title; heading: a block heading; body: 17pt text; callout: 15pt secondary text; caption: 13pt muted; label: 13pt semibold. */
 export type TextProps = { children?: React.ReactNode; variant?: "largeTitle" | "title" | "heading" | "body" | "callout" | "caption" | "label"; tone?: Tone; align?: "left" | "center" | "right"; numberOfLines?: number }
 /** Surface with padding and rounded corners. Pressable when onPress is set. variant: "elevated" (default, soft shadow), "outlined" (hairline border), "tinted" (soft primary fill, for a highlighted block). */
-export type CardProps = { children?: React.ReactNode; onPress?: () => void; padding?: Space; variant?: "elevated" | "outlined" | "tinted" }
+export type CardProps = { testID?: string; children?: React.ReactNode; onPress?: () => void; padding?: Space; variant?: "elevated" | "outlined" | "tinted" }
 /** A floating surface over content (a mini player, a toolbar, a chip bar): Liquid Glass on iOS 26+, a solid themed surface with a hairline border everywhere else. Always use this instead of GlassView, which has no background on Android and older iOS, so the control would be invisible there. radius: "pill" for a capsule. Its children stack in a column; put a Row inside for a horizontal bar. */
 export type GlassProps = { children?: React.ReactNode; padding?: Space; radius?: "md" | "lg" | "xl" | "pill" }
 /** loading: a spinner replaces the icon and presses are ignored while a submit is in flight; keep the label so the button does not change width. */
-export type ButtonProps = { label: string; onPress: () => void; variant?: "primary" | "secondary" | "ghost" | "danger"; icon?: IconName; disabled?: boolean; loading?: boolean; fullWidth?: boolean }
-export type IconButtonProps = { icon: IconName; onPress: () => void; label: string; tone?: Tone }
-export type ListItemProps = { title: string; subtitle?: string; leading?: React.ReactNode; trailing?: React.ReactNode; onPress?: () => void }
+export type ButtonProps = { testID?: string; label: string; onPress: () => void; variant?: "primary" | "secondary" | "ghost" | "danger"; icon?: IconName; disabled?: boolean; loading?: boolean; fullWidth?: boolean }
+export type IconButtonProps = { testID?: string; icon: IconName; onPress: () => void; label: string; tone?: Tone }
+export type ListItemProps = { testID?: string; title: string; subtitle?: string; leading?: React.ReactNode; trailing?: React.ReactNode; onPress?: () => void }
 /** A labelled number. */
 export type StatProps = { label: string; value: string | number; caption?: string; size?: "sm" | "lg"; tone?: Tone }
 /** value is a fraction from 0 to 1. */
 export type ProgressBarProps = { value: number; tone?: Tone }
 /** A search box: magnifier icon, clear button, search key on the keyboard. The fixed-top search of a list screen: pass it in ListScreen's header. onSubmit runs when the search key is pressed. */
-export type SearchFieldProps = { value: string; onChangeText: (text: string) => void; placeholder?: string; onSubmit?: () => void }
-export type TextFieldProps = { label: string; value: string; onChangeText: (text: string) => void; placeholder?: string; keyboard?: "default" | "number" | "email"; multiline?: boolean }
-export type ToggleProps = { label: string; value: boolean; onValueChange: (value: boolean) => void; description?: string }
+export type SearchFieldProps = { testID?: string; value: string; onChangeText: (text: string) => void; placeholder?: string; onSubmit?: () => void }
+export type TextFieldProps = { testID?: string; label: string; value: string; onChangeText: (text: string) => void; placeholder?: string; keyboard?: "default" | "number" | "email"; multiline?: boolean }
+export type ToggleProps = { testID?: string; label: string; value: boolean; onValueChange: (value: boolean) => void; description?: string }
 /** A time of day, as "HH:mm" on the 24-hour clock (what a daily reminder takes). Hours and minutes are stepped, not typed. */
 export type TimeFieldProps = { label: string; value: string; onChange: (time: string) => void }
 export type EmptyStateProps = { title: string; message?: string; icon?: IconName; art?: React.ReactNode; action?: { label: string; onPress: () => void } }
@@ -235,6 +235,7 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer, backdr
           // testID lets the layout gate find the button and flag a row control hidden under it.
           <View testID="kit-fab" pointerEvents="box-none" style={{ position: "absolute", right: margin, bottom: t.spacing.lg + (footer ? footerHeight : clearance) + dockSpace }}>
           <PressableScale
+            testID={fab.testID}
             onPress={fab.onPress}
             accessibilityLabel={fab.label}
             style={{ minWidth: 56, height: 56, paddingHorizontal: fab.text ? t.spacing.xl : 0, borderRadius: t.radius.pill, backgroundColor: t.colors.primary, boxShadow: k.shadow.lg, flexDirection: "row", gap: t.spacing.sm, alignItems: "center", justifyContent: "center" }}

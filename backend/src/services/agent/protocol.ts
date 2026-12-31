@@ -2,11 +2,10 @@ import { createHash } from "node:crypto"
 import { z } from "zod"
 
 import { ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS } from "@app/shared/agent/design"
-import { withoutEchoes } from "@app/shared/agent/flows"
 import { FONT_PAIRING_IDS } from "@app/shared/app-project/fonts"
 import { MAX_TOP_TABS } from "@app/shared/manifest/schema"
 import { serverProblems, serverSchema, usesAi } from "@app/shared/manifest/server"
-import type { AppPlan, FlowStep, PlanScreen, UserFlow } from "@app/shared/agent/types"
+import type { AppPlan, PlannedStep, PlanScreen, UserFlow } from "@app/shared/agent/types"
 
 // The planner answers in prose and, when it proposes or revises a plan,
 // appends one <plan>{json}</plan> block. When the user clearly approves the
@@ -54,10 +53,10 @@ const text = z.string().trim().min(1).max(60)
 const withoutNulls = (v: unknown) => (v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, x]) => x != null)) : v)
 const flowStepSchema = z.preprocess(withoutNulls, z.union([
   z.object({ open: text }).strict(),
-  z.object({ tap: text }).strict(),
-  z.object({ type: text, into: text }).strict(),
-  z.object({ see: text }).strict(),
-  z.object({ notSee: text }).strict(),
+  z.object({ press: text, on: text }).strict(),
+  z.object({ enter: text, field: text, on: text }).strict(),
+  z.object({ expect: z.literal("saved"), field: text.optional() }).strict(),
+  z.object({ expect: z.literal("screen") }).strict(),
 ]))
 const MAX_FLOW_STEPS = 10
 const flowSchema = z.object({
@@ -113,10 +112,11 @@ export const planSchema = z.object({
 })
 
 /**
- * Keeps the flows that can be played: every "open" must name a planned screen
- * (by its id or name, as the planner wrote it), and is rewritten to that
- * screen's normalized id. A flow with a bad step is dropped whole, since a
- * flow missing a step tests something else.
+ * Keeps the flows that can be played and prove something: every screen named
+ * must be a planned one (by its id or name, as the planner wrote it; it is
+ * rewritten to the normalized id), a saved field must be one entered before,
+ * and there must be a result to expect after an action. A flow with a bad step
+ * is dropped whole, since a flow missing a step tests something else.
  */
 function normalizeFlows(raw: unknown[] | undefined, screenIdFor: Map<string, string>): UserFlow[] | undefined {
   if (!raw) return undefined
@@ -124,14 +124,27 @@ function normalizeFlows(raw: unknown[] | undefined, screenIdFor: Map<string, str
   for (const item of raw) {
     const f = flowSchema.safeParse(item)
     if (!f.success) continue
-    const steps: FlowStep[] = []
+    const steps: PlannedStep[] = []
+    const entered = new Set<string>()
+    let acted = false
+    let proves = false
     for (const step of f.data.steps) {
-      if (!("open" in step)) { steps.push(step); continue }
-      const id = screenIdFor.get(slug(step.open))
-      if (!id) break
-      steps.push({ open: id })
+      if ("expect" in step) {
+        const field = "field" in step && step.field ? slug(step.field) : undefined
+        if (!acted || (field && !entered.has(field))) break
+        proves = true
+        steps.push(step.expect === "screen" ? { expect: "screen" } : { expect: "saved", ...(field ? { field } : {}) })
+        continue
+      }
+      const screen = screenIdFor.get(slug("open" in step ? step.open : step.on))
+      if (!screen) break
+      if ("open" in step) { steps.push({ open: screen }); continue }
+      acted = true
+      if ("press" in step) { steps.push({ press: slug(step.press), on: screen }); continue }
+      entered.add(slug(step.field))
+      steps.push({ enter: step.enter, field: slug(step.field), on: screen })
     }
-    if (steps.length === f.data.steps.length) flows.push({ name: f.data.name, steps: withoutEchoes(steps) })
+    if (proves && steps.length === f.data.steps.length) flows.push({ name: f.data.name, steps })
     if (flows.length === MAX_FLOWS) break
   }
   return flows.length ? flows : undefined

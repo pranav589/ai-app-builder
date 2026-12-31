@@ -1,7 +1,7 @@
 // The hands of a hidden bug check (eval/bugs.ts): plays steps on an app as a person would and reads what is on screen.
 
 import { DEVICES } from "@app/shared/preview/devices"
-import type { FlowStep } from "@app/shared/agent/types"
+import type { LabelStep } from "@app/shared/agent/types"
 import { describeStep } from "@app/shared/agent/flows"
 import type { Workspace } from "@app/shared/verify/types"
 import { runStep } from "@/lib/verify/flows"
@@ -12,7 +12,7 @@ const PROFILE = DEVICES.find((d) => d.id === "iphone-16") ?? DEVICES[0]
 const COVERED = "[data-pv-covered]"
 
 export type BugTester = {
-  do: (...steps: FlowStep[]) => Promise<void>
+  do: (...steps: LabelStep[]) => Promise<void>
   /** Everything readable on the screen in front, one line per text. */
   text: () => Promise<string>
   /** Whether the checkbox whose label holds `label` is ticked. */

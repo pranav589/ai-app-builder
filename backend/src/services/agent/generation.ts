@@ -26,6 +26,8 @@ import { TAB_BAR_PATH } from "@app/shared/manifest/tab-bar"
 import { screenCoderAdapter } from "@/lib/verify/coder"
 import { polishDesign } from "./design-polish"
 import { playFlows, repairFlows } from "./flow-check"
+import { flowControls, isPlannedFlow } from "@app/shared/agent/flows"
+import { flowControlsGate } from "@/lib/verify/gates/flow-controls"
 import { MAX_REPAIRS, runChange, type ModelAdapter } from "@/lib/verify/run"
 import { verifiedNewScreenPrompt } from "@/lib/verify/prompts"
 import { exemplarFor } from "./exemplars"
@@ -593,6 +595,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   const buildScreenBody = async (screenId: string, n: number, isLead = false) => {
     const spec = plan.screens.find((s) => s.id === screenId)!
     const path = screenFile(placement, spec.id)
+    const ownControls = flowControls(plan.flows?.filter(isPlannedFlow)).filter((c) => c.screen === screenId)
     // A finished screen keeps the rest consistent; before one exists, the lead's draft does.
     const verified = screens.find((s) => s.state === "ready" && s.code && s.id !== screenId)?.code
     const reference = verified ?? (lead?.code || undefined)
@@ -644,7 +647,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         debugFail: verifyDebugFail(),
         projectKey: projectId,
         requiredFiles: [path],
-        extraGates: [await apis],
+        extraGates: [flowControlsGate(path, ownControls), await apis],
         onDelta: (delta) => {
           hb.touch()
           // A retry that rewrites the file replaces the live preview (the

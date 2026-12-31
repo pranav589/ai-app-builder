@@ -2,7 +2,7 @@
 // against a private stand-in for its Supabase project. Answers which of LENDING work, so one run both tells whether the
 // reported bug is gone and whether a fix broke, or opened up, something else.
 
-import type { FlowStep } from "@app/shared/agent/types"
+import type { LabelStep } from "@app/shared/agent/types"
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import type { Workspace } from "@app/shared/verify/types"
 import { runStep } from "@/lib/verify/flows"
@@ -51,7 +51,7 @@ export async function lendingAudit(ws: Workspace, model: DataModel, routes: Reco
       if (problem) problems.set(ability, problem)
       else works.add(ability)
     }
-    const play = async (phone: typeof meera, ...steps: FlowStep[]) => {
+    const play = async (phone: typeof meera, ...steps: LabelStep[]) => {
       phone.crashes.length = 0
       for (const step of steps) {
         const problem = (await runStep(phone, step, routes)) ?? (phone.crashes[0] ? `the app crashed: ${phone.crashes[0]}` : null)

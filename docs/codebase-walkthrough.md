@@ -1361,13 +1361,13 @@ flowchart TD
   before ends the loop, as a second one would likely repeat it at the same cost. Then one message: what now works, or
   plainly what still doesn't. Repairs are never billed (`repair: true`) and get their own `waived`, so a
   fix that changes nothing doesn't waive the build. No browser means no check and no message.
-  A flow that stops at its Save tap is not trusted to pass on that alone: `verify/flows.ts` counts what it typed on
-  every screen that opens without an id before and after the flow, and one count must rise (`savedTextsToFind`,
-  `withoutEchoes` in `shared/agent/flows.ts`), unless the flow ends on an error message (it checks a refusal). A tap
-  goes to a button with that label before any other text, since a heading often repeats a button's words.
+  Only planned flows whose every testID is still in the code are played (`playableFlows`): controls are found by
+  testID and a save is read from the stored data, never from a sentence on the screen (`verify/saved-data.ts`). After
+  a flow with exactly one save, a screen that opens without an id must look different (texts, icons, colors) from
+  before it, or it fails with "nobody can see it".
 - **User flows after an edit** (`reportFlowRegressions` in `agent/flow-check.ts`, called at the end of
   `runVerifiedEdit` when the change touched `app/`, `components/` or `hooks/`, after the reply). Plays all
-  flows on the edited app; only the failing ones are replayed on the app before the edit, and a flow that
+  playable flows on the edited app (and those of older plans, which read labels); only the failing ones are replayed on the app before the edit, and a flow that
   passed before and fails after is reported in chat, never auto-repaired (the person may have renamed or
   removed that part on purpose). `repairFlows` passes `flowCheck: false`, since it replays on its own.
 - **Flows in the evals** (`scripts/eval-apps.ts` `scoreSaved`, `eval/score-app.ts` `withFlows`): every
@@ -1537,6 +1537,7 @@ A fixed rule list, in order:
    `WebSocket` and `eval(`/`new Function(` are blocked everywhere (checked with comments
    stripped first). So is a count written before `pluralize` of the same value
    (`pluralize_count`): `pluralize` already includes the number, and an app showed "4 4 recipes".
+   A new screen must also have the testIDs the plan's flows use on it (`missing_control`, `gates/flow-controls.ts`).
 5. **Reanimated dependency arrays** — `useAnimatedStyle`, `useDerivedValue`,
    `useAnimatedProps` and `useAnimatedReaction` must end with a dependency array
    (`reanimated_deps`). On device the worklets Babel plugin finds the shared values a
@@ -1611,13 +1612,13 @@ A fixed rule list, in order:
    jsdom render gate through `render-host.ts`. See architecture.md for the sandbox, the budget and
    when it steps aside.
 12. **User flows** (`lib/verify/flows.ts`, run after each build by `agent/flow-check.ts`) — plays a plan's
-   `flows` (`AppPlan.flows`, steps `open` / `tap` / `type` / `see` / `notSee`) in the same Chromium page
-   as the responsive gate (`openPhone`, sharing its `phoneSlot` limit), each flow from a fresh copy of the app and its seed data. Steps
-   find things by label or visible text, as a person does. A failed step is reported with what was on the
+   `flows` (`AppPlan.flows`, steps `open` / `press` / `enter` / `expect`) in the same Chromium page
+   as the responsive gate (`openPhone`, sharing its `phoneSlot` limit), each flow from a fresh copy of the app and its seed data. Controls
+   are found by testID, results in the app's stored data. The evals' hand-written checks use label steps instead
+   (`tap` / `type` / `see` / `notSee`, `LabelStep`), as they are written against an app that exists. A failed step is reported with what was on the
    screen (its texts and labels), for a repair. `scripts/run-flows.ts` plays flows on a saved eval app.
-   The planner writes 2-4 flows in `propose_plan` (`flows`, with the labels also written into the screens'
-   keyElements). `normalizePlan` (`agent/protocol.ts`) keeps a flow only if every step is one valid action
-   and every `open` names a planned screen (rewritten to its normalized id), at most 4 flows of 10 steps.
+   The planner writes 2-4 flows in `propose_plan` (`flows`). `normalizePlan` (`agent/protocol.ts`) keeps a flow only if every step is one valid action
+   on a planned screen (rewritten to its normalized id) and it expects a result after an action, at most 4 flows of 10 steps.
    Every screen prompt lists all flows (`verifiedNewScreenPrompt`, `flowsBlock`), so the buttons and
    fields carry the exact labels. Flows are not part of `screenBuildHash`, so editing them rebuilds nothing.
    An `Alert.alert` or action sheet is held open as the phone's `dialog` (`openPhone`; the gates never answer
