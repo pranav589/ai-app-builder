@@ -15,7 +15,7 @@ type Format = {
   timeAgo: (d: unknown, now?: unknown) => string
   formatMoney: (amount: number, currency: string) => string
   formatNumber: (value: number, compact?: boolean) => string
-  pluralize: (n: number, singular: string, plural?: string) => string
+  pluralize: (n: number, singular: string, plural: string) => string
   initialsOf: (name: string) => string
 }
 
@@ -67,8 +67,8 @@ describe("the formatting module (@/format)", () => {
     expect(f.formatNumber(1240)).toBe("1,240")
     expect(f.formatNumber(1240, true)).toBe("1.2k")
     expect(f.formatNumber(2_000_000, true)).toBe("2M")
-    expect(f.pluralize(1, "habit")).toBe("1 habit")
-    expect(f.pluralize(3, "habit")).toBe("3 habits")
+    expect(f.pluralize(1, "habit", "habits")).toBe("1 habit")
+    expect(f.pluralize(3, "glass", "glasses")).toBe("3 glasses")
     expect(f.pluralize(2, "person", "people")).toBe("2 people")
     expect(f.initialsOf("Ada  Byron")).toBe("AB")
     expect(f.initialsOf("ada")).toBe("A")

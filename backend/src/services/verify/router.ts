@@ -9,7 +9,7 @@ import type { AppManifest } from "@app/shared/manifest/schema"
 import type { AppTheme, ThemeChange } from "@app/shared/app-runtime/theme"
 import type { ChangeSet } from "@app/shared/verify/types"
 
-export const ROUTES = ["question", "edit", "theme", "design_system", "add_screen", "structure", "integration", "unsupported"] as const
+export const ROUTES = ["question", "edit", "theme", "design_system", "tab_bar", "add_screen", "structure", "integration", "unsupported"] as const
 export type Route = (typeof ROUTES)[number]
 
 export type RouterReply = { route: Route; targets: string[]; answer?: string; theme?: ThemeChange; packages?: string[] }
@@ -21,6 +21,7 @@ Routes:
 - edit: a small, concrete change to one or more screens or components that already exist (text, layout, styling, a bug fix, a new field on an existing screen, using an npm package), or to who may see, add, edit or delete the records people already have in the app ("let any member edit any book", "only the owner can delete": target the screens those records are shown and changed on). List the screen ids it's about in "targets". When the person names an npm package to use or install (a name, "use date-fns", a npmjs.com link), or the change clearly needs one, put it in "packages" as "name" or "name@version": any package on npm can be added, so never refuse one, and never invent a name.
 - theme: a change to the whole app's look that the theme tokens control: its colors (primary, accent, background, text...) or how rounded corners are across the app (buttons, cards, inputs). Put the change in "theme": only the colors that change, as hex values picked to match the request (e.g. "deep teal" -> "#0f766e"), and/or "radius" ("sharp" | "soft" | "round"; "round" for pill-like buttons). People say "accent color", "brand color", "main color" or "theme color" for the color of the buttons and highlights, which is "primary" (with "primarySoft" and "onPrimary" following it); change "accent" only when they clearly mean the secondary highlight color. Use "edit" instead when the change is to one screen's own layout or content.
 - design_system: a change to how the whole app is drawn that colors and the global corner style don't cover: the shape or size of one kind of control everywhere (pill-shaped or square buttons, taller fields, a squarer card, rounder chips), or the type scale (bigger, smaller, lighter or bolder titles and body text everywhere), or the short success and error message shown after saving or deleting (the toast: its position, shape or icon), or a general "make the whole app feel more premium/refined/bolder" when it means those. Every screen follows at once. A request about one screen or one element is "edit", never this.
+- tab_bar: how the app's bottom tab bar itself looks or moves: its shape (a floating pill, square, a raised or notched center), what the active tab looks like (a pill, a dot, a circle, a growing label), showing or hiding its labels, its own colors, its animation, or going back to the phone's standard bar. Which tabs it has, their names, order and icons is "structure". Tabs or chips inside a screen are "edit". With no bottom tabs (see the Tabs line), use "structure".
 - add_screen: the user wants a new screen, tab or page added.
 - structure: a change to navigation, the data model (not who may see or change its records: that is an edit), or several screens at once that is not a simple edit (renaming or reordering tabs, a field used across many screens, a broad redesign, push notifications about what other people do: "notify me when someone likes my photo").
 - integration: the request needs a capability this app builder can't do yet (a live network integration other than calling an HTTP API (public, or one that needs a key the creator sets later); maps, camera, video, npm packages, reminders at a set time, push notifications about what other people do, payments and jobs on a clock are supported, so never this route; AI features in the app are too, once a backend is connected: see the Backend line). Explain in "answer" what's missing, and suggest the closest smaller version if there is one.
@@ -44,7 +45,7 @@ export function routerPrompt(manifest: AppManifest, message: string, theme?: App
   return `App structure:
 Screens:
 ${screens || "(none yet)"}
-Tabs: ${manifest.navigation.tabs.join(", ") || "none"}
+${manifest.navigation.drawer ? "Side menu (no bottom tabs)" : "Tabs"}: ${manifest.navigation.tabs.join(", ") || "none"}
 ${theme ? `Current theme "${theme.name}" (${theme.mode}, radius ${theme.radius}): ${JSON.stringify(theme.colors)}\n` : ""}${BACKEND_LINE[backend]}
 
 ${history ? `${history}

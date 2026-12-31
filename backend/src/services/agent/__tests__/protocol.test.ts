@@ -1,3 +1,4 @@
+import { proposePlanParams } from "../tools"
 import { describe, expect, it } from "vitest"
 import { MAX_SCREENS, TagStreamFilter, componentsHash, decodedPlan, describeUnparsed, normalizePlan, parseEditTag, parsePlannerReply, planSchema, screenBuildHash, shellHash, themeHash } from "@/lib/agent/protocol"
 import type { AppPlan, PlanScreen } from "@app/shared/agent/types"
@@ -165,37 +166,50 @@ describe("normalizePlan flows", () => {
   }
   const addHabit = {
     name: "Add a habit",
-    steps: [{ open: "Habit List" }, { tap: "Add habit" }, { type: "Read", into: "Habit name" }, { tap: "Save habit" }, { see: "Read" }],
+    steps: [{ open: "Habit List" }, { press: "Add habit", on: "Habits" }, { enter: "Read", field: "habit-name", on: "habit-edit" }, { press: "save-habit", on: "Edit habit" }, { expect: "saved", field: "Habit name" }],
   }
 
-  it("keeps playable flows and rewrites open to the normalized screen id", () => {
-    const plan = normalizePlan({ ...base, flows: [addHabit, { name: "By name", steps: [{ open: "Edit habit" }] }] })
-    expect(plan?.flows?.[0].steps[0]).toEqual({ open: "habit-list" })
-    expect(plan?.flows?.[0].steps).toHaveLength(5)
-    expect(plan?.flows?.[1].steps[0]).toEqual({ open: "habit-edit" })
+  it("keeps playable flows, with every screen and control as its normalized id", () => {
+    expect(normalizePlan({ ...base, flows: [addHabit] })?.flows?.[0].steps).toEqual([
+      { open: "habit-list" },
+      { press: "add-habit", on: "habit-list" },
+      { enter: "Read", field: "habit-name", on: "habit-edit" },
+      { press: "save-habit", on: "habit-edit" },
+      { expect: "saved", field: "habit-name" },
+    ])
   })
 
   it("drops a flow with an unknown screen or a malformed step, keeping the plan", () => {
     const plan = normalizePlan({
       ...base,
       flows: [
-        { name: "Ghost", steps: [{ open: "settings" }, { tap: "Save" }] },
-        { name: "Two actions", steps: [{ open: "habit-edit" }, { tap: "Save", see: "Saved" }] },
-        { name: "Typing without a field", steps: [{ open: "habit-edit" }, { type: "Read" }] },
+        { name: "Ghost", steps: [{ open: "settings" }, { press: "save", on: "habit-edit" }, { expect: "saved" }] },
+        { name: "Control on no screen", steps: [{ open: "habit-edit" }, { press: "save", on: "settings" }, { expect: "saved" }] },
+        { name: "Two actions", steps: [{ open: "habit-edit" }, { press: "save", on: "habit-edit", expect: "saved" }] },
+        { name: "Entering without a field", steps: [{ open: "habit-edit" }, { enter: "Read", on: "habit-edit" }, { expect: "saved" }] },
+        { name: "By wording", steps: [{ open: "habit-edit" }, { tap: "Save" }, { see: "Saved" }] },
         addHabit,
       ],
     })
     expect(plan?.flows?.map((f) => f.name)).toEqual(["Add a habit"])
   })
 
-  it("drops a step that only sees a label the flow tapped", () => {
-    const plan = normalizePlan({ ...base, flows: [{ name: "Tabs", steps: [{ open: "Habit List" }, { tap: "History" }, { see: "History" }] }] })
-    expect(plan?.flows?.[0].steps).toEqual([{ open: "habit-list" }, { tap: "History" }])
+  it("drops a flow that proves nothing: no result, a result before any action, or a field nothing was entered into", () => {
+    const press = { press: "save", on: "habit-edit" }
+    for (const steps of [[{ open: "habit-edit" }, press], [{ open: "habit-edit" }, { expect: "saved" }, press], [{ open: "habit-edit" }, press, { expect: "saved", field: "habit-name" }]])
+      expect(normalizePlan({ ...base, flows: [{ name: "f", steps }] })?.flows).toBeUndefined()
   })
 
   it("ignores keys the tool call sent as null", () => {
-    const plan = normalizePlan({ ...base, flows: [{ name: "Nulls", steps: [{ open: "habit-edit", tap: null }, { tap: "Save habit", see: null }] }] })
-    expect(plan?.flows?.[0].steps).toEqual([{ open: "habit-edit" }, { tap: "Save habit" }])
+    const plan = normalizePlan({ ...base, flows: [{ name: "Nulls", steps: [{ open: "habit-edit", press: null }, { press: "save", on: "habit-edit" }, { expect: "saved", field: null }] }] })
+    expect(plan?.flows?.[0].steps).toEqual([{ open: "habit-edit" }, { press: "save", on: "habit-edit" }, { expect: "saved" }])
+  })
+
+  // The schema the planner is given and the check its plan must pass were once changed apart, and every flow was dropped.
+  it("accepts every kind of step the planner's tool offers, and the tool passes them all on", () => {
+    const steps = [{ open: "habit-list" }, { press: "add", on: "habit-list" }, { enter: "Read", field: "name", on: "habit-edit" }, { expect: "saved" }, { expect: "saved", field: "name" }, { expect: "screen" }]
+    const sent = proposePlanParams.parse({ plan: { ...base, screens: base.screens.map((s) => ({ ...s, purpose: "", keyElements: [], navigatesTo: [] })), flows: [{ name: "All", steps }] } }) as { plan: unknown }
+    expect(normalizePlan(sent.plan)?.flows?.[0].steps).toEqual(steps)
   })
 
   it("leaves flows out when none survive or they are not a list", () => {

@@ -4,11 +4,11 @@
 // this proves "add a habit" adds the habit.
 
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
-import { describeFlow } from "@app/shared/agent/flows"
+import { describeFlow, isPlannedFlow } from "@app/shared/agent/flows"
 import type { UserFlow } from "@app/shared/agent/types"
 import type { Workspace } from "@app/shared/verify/types"
 import { ensureManifest } from "@app/shared/manifest/migrate"
-import { routesOf, runFlows, type FlowResult } from "@/lib/verify/flows"
+import { playableFlows, routesOf, runFlows, type FlowResult } from "@/lib/verify/flows"
 import { workspaceFromDoc } from "@/lib/verify/workspace"
 import { latestPlan, loadProject, saveMessage } from "./history"
 import type { LiveRun } from "./registry"
@@ -19,15 +19,21 @@ import { nothingWaived, withUsageContext } from "../usage/context"
 
 const MAX_REPAIR_ROUNDS = 2
 
-/** Plays the plan's flows (only those named in `only`, if given) on the project as saved. Null when there is nothing to play or no browser. */
+/**
+ * Plays the plan's flows (only those named in `only`, if given) on the project as saved. Null when there is nothing to
+ * play or no browser. Only flows that prove something by themselves are played: a failure here is repaired, so one that
+ * may just mean other wording (a plan from before testIDs) must never get this far.
+ */
 export async function playFlows(projectId: string, only?: string[]): Promise<FlowResult[] | null> {
   const t0 = Date.now()
   const [project, plan] = await Promise.all([loadProject(projectId), latestPlan(projectId)])
-  const flows = (plan?.flows ?? []).filter((f) => !only || only.includes(f.name))
   const doc = readAppDoc(project.previewScreens)
   const manifest = ensureManifest(doc, plan)
-  if (!flows.length || !manifest) return null
-  const results = await runFlows(withCurrentPlatform(workspaceFromDoc({ ...doc, manifest })), flows, routesOf(doc.screens))
+  if (!manifest) return null
+  const ws = withCurrentPlatform(workspaceFromDoc({ ...doc, manifest }))
+  const flows = playableFlows(plan?.flows ?? [], ws.files).filter((f) => !only || only.includes(f.name))
+  if (!flows.length) return null
+  const results = await runFlows(ws, flows, routesOf(doc.screens))
   if (results) logTiming(projectId, "flows", Date.now() - t0, `passed=${results.filter((r) => r.ok).length}/${results.length}`)
   return results
 }
@@ -41,9 +47,9 @@ function repairInstruction(failed: FlowResult[], flows: Map<string, UserFlow>): 
     const where = r.screens?.length ? `\n  Screens it went through: ${r.screens.join(", ")} (it failed on ${r.screens.at(-1)})` : ""
     return `- ${flow ? describeFlow(flow) : r.flow}\n  ${r.problem ?? "It failed."}${where}\n  On screen at that moment: ${r.screen ?? "-"}`
   })
-  return `Playing the app's user flows in the preview, tapping and typing the way a person would, found ${failed.length === 1 ? "a feature that doesn't" : "features that don't"} work. The flows are fixed: change the app so every step below works exactly as written, and keep everything else as it is.
+  return `Playing the app's user flows in the preview found ${failed.length === 1 ? "a feature that doesn't" : "features that don't"} work. The flows are fixed: change the app so every step below works exactly as written, and keep everything else as it is.
 ${blocks.join("\n")}
-How the steps find things: a tapped label is a button's visible text or an IconButton's label, matched whole ("Delete" does not match a "Delete habit" button), and an open alert's buttons count; a field is found by its label or placeholder; "see" looks for the text anywhere on screen. When the labels are right but the feature itself is broken (saving doesn't add the item to the list), fix the feature: write through the data hook, not state that is lost on navigation.`
+How the steps work: a control is found by its testID on the screen in front, so keep every testID. "Saves" and "saved data" mean what the app stores through its data hooks (or settings), compared with before the flow; state that is lost on navigation is not saved. An alert the app opens is agreed to. The flow fills in only the fields it names, so a form must save with just those: give the others a default or make them optional. Never change wording or labels to satisfy a flow; it doesn't read them.`
 }
 
 /** Up to MAX_REPAIR_ROUNDS edits aimed at the screens each failed flow went through, then one plain message on how it ended. */
@@ -87,7 +93,10 @@ type Played = { ws: Workspace; routes: Record<string, string> }
 export async function reportFlowRegressions(run: LiveRun, projectId: string, flows: UserFlow[] | undefined, before: Played, after: Played): Promise<void> {
   if (!flows?.length) return
   const t0 = Date.now()
-  const failing = (await runFlows(after.ws, flows, after.routes))?.filter((r) => !r.ok) ?? []
+  // A flow from an older plan reads labels, but failing only after the edit it still tells that something moved or went.
+  const played = [...playableFlows(flows, after.ws.files), ...flows.filter((f) => !isPlannedFlow(f))]
+  if (!played.length) return
+  const failing = (await runFlows(after.ws, played, after.routes))?.filter((r) => !r.ok) ?? []
   const earlier = failing.length ? await runFlows(before.ws, flows.filter((f) => failing.some((r) => r.flow === f.name)), before.routes) : []
   const broken = failing.filter((r) => earlier?.some((e) => e.flow === r.flow && e.ok))
   logTiming(projectId, "edit-flows", Date.now() - t0, `failing=${failing.length} broken_by_edit=${broken.length}`)

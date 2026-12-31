@@ -48,7 +48,7 @@ export type RevealProps = { children?: React.ReactNode; from?: "up" | "down" | "
 /** A vertical stack that reveals its children one after another. */
 export type StaggerProps = { children?: React.ReactNode; from?: RevealProps["from"]; gap?: keyof Theme["spacing"] }
 /** Pressable that springs down on touch, with a light haptic on press. Use for custom tappable cards, tiles and chips. */
-export type PressableScaleProps = { children?: React.ReactNode; onPress?: () => void; onLongPress?: () => void; disabled?: boolean; haptic?: boolean; accessibilityLabel?: string; style?: StyleProp<ViewStyle> }
+export type PressableScaleProps = { testID?: string; children?: React.ReactNode; onPress?: () => void; onLongPress?: () => void; disabled?: boolean; haptic?: boolean; accessibilityLabel?: string; style?: StyleProp<ViewStyle> }
 /** A number that counts to its value (and re-counts when it changes). */
 export type AnimatedNumberProps = { value: number; decimals?: number; prefix?: string; suffix?: string; style?: StyleProp<TextStyle> }
 /** A pulsing placeholder block for loading states. */

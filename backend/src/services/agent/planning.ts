@@ -212,8 +212,8 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
     const fixed = await runWithTools(planFixer, describeToolCalls(toolCalls)).catch(() => ({ text: "", toolCalls: [] as ToolCallLog }))
     plan = toolCallsToFixedPlan(fixed.toolCalls)
     if (!plan) console.warn(`[planner ${projectId}] the plan fixer couldn't repair it either`)
-    else if (!plan.flows?.length) console.warn(`[planner ${projectId}] the repaired plan has no user flows, so nothing will prove its features work`)
   }
+  if (plan && !plan.flows?.length) console.warn(`[planner ${projectId}] the plan has no playable user flows, so nothing will prove its features work`)
 
   if (plan?.apis) {
     const given = history.flatMap((m) => (m.sender === "user" ? urlsIn(m.text) : []))

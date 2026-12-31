@@ -11,6 +11,7 @@ import type { DataModel } from "@app/shared/app-runtime/data-model"
 import { compileManifest, dataFromManifest } from "@app/shared/manifest/compile"
 import { appClientFor } from "@/lib/app-backend/clients"
 import { screenFile } from "@app/shared/manifest/routes"
+import { TAB_BAR_PATH } from "@app/shared/manifest/tab-bar"
 import { applyPatch, validateManifest, type AppManifest } from "@app/shared/manifest/schema"
 import { connectedHooks } from "@/lib/app-project/data-layer"
 import { dataFiles } from "@/lib/app-project/templates"
@@ -197,7 +198,9 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
     }
   }
 
-  if (manifest && cs.manifestPatch.length) {
+  // Writing or deleting the app's own tab bar switches the tabs layout with no manifest change.
+  const tabBarSwitched = (files[TAB_BAR_PATH] === undefined) !== (base.files[TAB_BAR_PATH] === undefined)
+  if (manifest && (cs.manifestPatch.length || tabBarSwitched)) {
     const generated = compileManifest(manifest, { queryClientModule: base.queryClientModule, features: base.features, files })
     for (const [path, code] of Object.entries(generated)) {
       if (files[path] !== code) changed.add(path)

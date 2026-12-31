@@ -89,6 +89,7 @@ function nativeIconName(icon: TriggerSpec["icon"], focused: boolean): string {
 type NativeTabsProps = {
   children?: React.ReactNode
   hidden?: boolean
+  screenLayout?: React.ComponentProps<typeof Tabs>["screenLayout"]
   tintColor?: string
   backgroundColor?: string
   iconColor?: string | { default?: string; selected?: string }
@@ -195,7 +196,9 @@ function NativeTabsView(props: NativeTabsProps) {
   return (
     <TabBody bottom={bottom}>
       <Tabs
-        screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: t.colors.background } }}
+        // iOS cross-fades between native tabs itself; on Android the app's layout animates them (screenLayout).
+        screenOptions={{ headerShown: false, animation: config.platform === "ios" ? "fade" : "none", sceneStyle: { backgroundColor: t.colors.background } }}
+        screenLayout={props.screenLayout}
         tabBar={(bar) => <NativeTabBar {...(bar as unknown as BarProps)} specs={specs} props={props} />}
       >
         {/* As on the phone, only a route with a trigger is a tab. */}

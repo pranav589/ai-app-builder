@@ -78,14 +78,14 @@ const planInputSchema = z.object({
           .array(
             z.object({
               open: z.string().optional(),
-              tap: z.string().optional(),
-              type: z.string().optional(),
-              into: z.string().optional(),
-              see: z.string().optional(),
-              notSee: z.string().optional(),
+              press: z.string().optional(),
+              enter: z.string().optional(),
+              field: z.string().optional(),
+              on: z.string().optional(),
+              expect: z.enum(["saved", "screen"]).optional(),
             })
           )
-          .describe(`Each step has exactly one action: {"open": screenId}, {"tap": label}, {"type": text, "into": field label}, {"see": text} or {"notSee": text}.`),
+          .describe(`Each step is exactly one of: {"open": screenId}, {"press": controlId, "on": screenId}, {"enter": text, "field": fieldId, "on": screenId}, {"expect": "saved"}, {"expect": "saved", "field": fieldId} or {"expect": "screen"}.`),
       })
     )
     .optional()

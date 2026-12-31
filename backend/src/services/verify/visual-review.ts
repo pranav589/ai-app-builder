@@ -21,12 +21,12 @@ A list continuing past the bottom edge or under the tab bar is scrolling, not cl
 
 let reviewer: Agent | null = null
 
-/** PNGs (base64) of up to a few screens as an iPhone draws them, or none when there is no browser: the review then simply doesn't happen. */
-export async function screenshotScreens(ws: Workspace, screens: string[], { max = MAX_SHOTS, fonts = false } = {}): Promise<string[]> {
+/** PNGs (base64) of up to a few screens as an iPhone (or `device`) draws them, or none when there is no browser: the review then simply doesn't happen. */
+export async function screenshotScreens(ws: Workspace, screens: string[], { max = MAX_SHOTS, fonts = false, device = "iphone-16" } = {}): Promise<string[]> {
   return traceSpan("step", "screenshots", async () => {
     const browser = await getBrowser()
     if (!browser) return []
-    const profile = DEVICES.find((d) => d.id === "iphone-16") ?? DEVICES[0]
+    const profile = DEVICES.find((d) => d.id === device) ?? DEVICES[0]
     const phone = await openPhone(browser, ws, profile, false, fonts).catch(() => null)
     if (!phone) return []
     try {

@@ -40,7 +40,7 @@ Boot an Android emulator first (and run `npm run device:deps` once). The script 
 | Area | What to look for |
 |---|---|
 | Colours and status bar | Status bar icon colour follows the app (`<StatusBar style>`); background and surfaces match |
-| Tab bar | Android: 80 high, 64×32 indicator, 12 label. iOS: floating capsule. Colours from the app theme in dark mode too |
+| Tab bar | Android: 80 high, 64×32 indicator, 12 label. iOS: floating capsule. Changing tabs: iOS cross-fades, Android fades in with a slight rise (`TabEntrance` in the compiled layout). Colours from the app theme in dark mode too |
 | Fonts and wrapping | Same lines break at the same words; no title wraps on the phone that fits in the preview |
 | Icons | Same glyph and weight (Ionicons only) |
 | Gradients and scrims | Hero scrim fades smoothly from the bottom; the primary gradient runs the same diagonal on a wide card |

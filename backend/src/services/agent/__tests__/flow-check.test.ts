@@ -6,12 +6,13 @@ const plan = {
   appName: "Habits",
   screens: [],
   flows: [
-    { name: "Add a habit", steps: [{ open: "today" }, { tap: "Add habit" }, { see: "Read" }] },
-    { name: "Delete a habit", steps: [{ open: "today" }, { tap: "Delete" }] },
+    { name: "Add a habit", steps: [{ open: "today" }, { press: "add-habit", on: "today" }, { expect: "saved" }] },
+    { name: "Delete a habit", steps: [{ open: "today" }, { press: "delete-habit", on: "today" }, { expect: "saved" }] },
   ],
 } as unknown as AppPlan
 
 const runFlows = vi.hoisted(() => vi.fn<() => Promise<FlowResult[] | null>>())
+const playableFlows = vi.hoisted(() => vi.fn((flows: unknown[]) => flows))
 const runVerifiedEdit = vi.hoisted(() => vi.fn(async () => ({ needsPlan: false })))
 const saveMessage = vi.hoisted(() => vi.fn(async (_id: string, m: { text: string }) => m))
 
@@ -20,7 +21,7 @@ vi.mock("../verified-edit", () => ({ runVerifiedEdit }))
 vi.mock("../verify-glue", () => ({ withCurrentPlatform: (ws: unknown) => ws }))
 vi.mock("@app/shared/manifest/migrate", () => ({ ensureManifest: () => ({}) }))
 vi.mock("@/lib/verify/workspace", () => ({ workspaceFromDoc: () => ({ files: {} }) }))
-vi.mock("@/lib/verify/flows", () => ({ runFlows, routesOf: () => ({}) }))
+vi.mock("@/lib/verify/flows", () => ({ runFlows, playableFlows, routesOf: () => ({}) }))
 vi.mock("../../timing", () => ({ logTiming: () => {} }))
 
 const { repairFlows, reportFlowRegressions } = await import("../flow-check")
@@ -40,7 +41,7 @@ describe("repairFlows", () => {
     expect(runVerifiedEdit).toHaveBeenCalledTimes(1)
     const [, , edit] = runVerifiedEdit.mock.calls[0] as unknown as [unknown, string, { targets: string[]; instruction: string }]
     expect(edit.targets).toEqual(["today", "habit-editor"])
-    expect(edit.instruction).toContain('Delete a habit: open the "today" screen, then tap "Delete"')
+    expect(edit.instruction).toContain('Delete a habit: open the "today" screen, then press "delete-habit" on "today"')
     expect(edit.instruction).toContain("Step 2 broke in Delete a habit")
     expect(lastMessage()).toContain('"Delete a habit" work now')
   })
@@ -73,6 +74,12 @@ describe("repairFlows", () => {
     expect(flows.map((f) => f.name)).toEqual(["Add a habit"])
     const [, , edit] = runVerifiedEdit.mock.calls[0] as unknown as [unknown, string, { targets: string[] }]
     expect(edit.targets).toEqual(["today"])
+  })
+
+  it("plays nothing when the code no longer has the flows' controls", async () => {
+    playableFlows.mockReturnValueOnce([])
+    await repairFlows(run, "p1", [fail("Add a habit")])
+    expect(runFlows).not.toHaveBeenCalled()
   })
 
   it("says nothing when the replay can't run", async () => {

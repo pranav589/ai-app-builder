@@ -11,11 +11,12 @@ import { serverApisDoc } from "@app/shared/manifest/server-client"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
 import { designDocBlock } from "@app/shared/agent/default-design"
 import { artDirectionLines, LAYOUT_ARCHETYPES, LAYOUT_RECIPES, type ArtDirection } from "@app/shared/agent/design"
-import { describeFlow } from "@app/shared/agent/flows"
+import { describeFlow, flowControls, isPlannedFlow } from "@app/shared/agent/flows"
 import type { PlanScreen, UserFlow } from "@app/shared/agent/types"
 import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
 import { SCHEDULE_EVERY_MINUTES } from "@app/shared/app-runtime/schedule-rule"
 import type { AppManifest } from "@app/shared/manifest/schema"
+import { TAB_BAR_PATH } from "@app/shared/manifest/tab-bar"
 import { entryScreenId } from "@app/shared/manifest/compile"
 import { topTabsOf } from "@app/shared/manifest/routes"
 
@@ -134,6 +135,7 @@ The app's structure (screens, navigation, data collections) is declared in a man
 - Removing a screen: a patch_manifest call removing "/screens/<id>" (and "/navigation/tabs/<index>" if it was a tab) AND a delete_file call for its file.
 - Renaming a tab or changing navigation order/icons: a patch_manifest call alone (e.g. "replace" on "/screens/<id>/title" or "/screens/<id>/icon"); no file changes needed.
 - A request that only changes existing screens' own content needs no patch_manifest call at all.
+- A testID in the code belongs to the control's job, not its look: keep it on the control when you restyle, move or reword it, and drop it only with the control itself.
 
 # Changing the data
 The data collections (listed with the request) live in the same manifest, under "/collections". Use patch_manifest to change them; "@/data/types" is regenerated from the result right after, and the stored data file and the app's backend tables follow, so never write those yourself.
@@ -200,6 +202,25 @@ This change is to the whole app's look, which lives in kit/style.ts (given below
 `
     : ""
 
+/** The app's bottom tab bar: only in a request that may be about it, since no screen draws it. */
+const tabBarBlock = (manifest: AppManifest, own: boolean) => `
+# The bottom tab bar
+This section is what counts for the bar, whatever the design system says about it being native.
+${
+  manifest.navigation.drawer || !manifest.navigation.tabs.length
+    ? "This app has no bottom tab bar, so there is none to restyle."
+    : `${own ? `This app draws its own tab bar in ${TAB_BAR_PATH}${manifest.navigation.tabBarOn ? ` (on ${manifest.navigation.tabBarOn} only)` : ""}; change that file. To go back to the phone's native bar, delete it.` : `This app uses the phone's native tab bar, whose shape and active item can't be changed. When the request is about how the bar itself looks (its shape, the active tab, its labels, colors or animation), write ${TAB_BAR_PATH}: it replaces the native bar, and the layout picks it up by itself. Leave the screens as they are. For a request about anything else, do not write it.`}
+Rules for ${TAB_BAR_PATH}:
+- \`export default function AppTabBar({ tabs, activeIndex }: TabBarProps)\`, with \`import type { TabBarProps } from "@/lib/tab-bar"\` (generated: never write it). It is given everything it shows and reads no route, store or hook of its own. Each tab is { id, label, icon, activeIcon, active, button }; icon and activeIcon are Ionicons names, outline and filled.
+- Draw every tab, in order, each as one Pressable from "react-native" (not PressableScale) with {...tab.button} spread on it: that opens the tab and names it for screen readers. At least 44x44 each. Let tabs share the width (flex: 1, minWidth: 0) so ${manifest.navigation.tabs.length} fit on a 360pt phone at a large text size; labels take numberOfLines={1} and a size from the type scale (type.caption from useTokens()).
+- The bar lies over the bottom of the screen and is measured: the screens pad themselves by its whole height, so never touch their padding. Its root is in normal flow (no position: "absolute", no fixed height that includes the inset). Clear the home indicator with useSafeAreaInsets(): a full-width bar has paddingBottom: insets.bottom inside its background; a floating one has marginBottom: Math.max(insets.bottom, t.spacing.md) and side margins, with nothing painted around it and pointerEvents="box-none" on any wrapper wider than the bar.
+- Something raised above the bar (a lifted active circle, a center button) must lie inside the root's own box, so leave paddingTop for it: Android ignores taps outside a parent's box.
+- The active tab must be clear at a glance in light and dark, by more than color alone. Colors come from useTheme(). Animate what moves between tabs (a sliding pill, a growing label) with "react-native-reanimated" shared values driven by activeIndex or tab.active and useMotion() from "@/motion"; measure positions with onLayout, never assume a screen width.
+- A center action button that isn't a tab is a Pressable of its own with accessibilityRole="button" and a label, opening its screen with go() from "@/lib/nav".
+- If the person wants it on one phone type only ("on Android"), also call patch_manifest with { "op": "add", "path": "/navigation/tabBarOn", "value": "android" } (or "ios"); the other keeps its native bar. Remove that key when they want it on both.`
+}
+`
+
 /** What the screen shows now (render-core.ts outline), so a vague "move that" or "it looks off" can be matched to a real item and its real spacing. */
 const layoutBlock = (layout?: string, kitParts?: string) =>
   layout
@@ -226,7 +247,7 @@ const hooksBlock = (hooks?: string) =>
 
 /** npm packages added to this app: the TECH rules list only the built-in ones, so the model is told these are allowed too. */
 
-export function verifiedEditPrompt(instruction: string, files: { path: string; code: string }[], ctx: { manifest: AppManifest; components: string; data: DataModel; hooks?: string; stores?: string; designDoc?: string | null; history?: string; apiSamples?: string; layout?: string; kitParts?: string; packages?: Record<string, string>; writers?: { path: string; code: string }[]; access?: string }) {
+export function verifiedEditPrompt(instruction: string, files: { path: string; code: string }[], ctx: { manifest: AppManifest; components: string; data: DataModel; hooks?: string; stores?: string; designDoc?: string | null; history?: string; apiSamples?: string; layout?: string; kitParts?: string; packages?: Record<string, string>; writers?: { path: string; code: string }[]; access?: string; tabBar?: "own" | "native" }) {
   const { manifest } = ctx
   const block = (f: { path: string; code: string }) => `<current path="${f.path}">\n${f.code.trimEnd()}\n</current>`
   const screens = Object.entries(manifest.screens)
@@ -254,7 +275,7 @@ ${ctx.access}
 When a request says something isn't saved, goes back to how it was, or never shows up for another person, compare it with these rules before changing any code: if a rule refuses it, only patch_manifest on that collection's access can fix it. Let in no more people than the request needs.
 ` : ""}${hooksBlock(ctx.hooks)}${storesBlock(ctx.stores)}${packagesBlock(ctx.packages)}
 ${designDocBlock(ctx.designDoc)}
-${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(manifest.server)}${serverAiDoc(manifest.server)}${layoutBlock(ctx.layout, ctx.kitParts)}${styleBlock(files)}
+${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(manifest.server)}${serverAiDoc(manifest.server)}${layoutBlock(ctx.layout, ctx.kitParts)}${styleBlock(files)}${ctx.tabBar ? tabBarBlock(manifest, ctx.tabBar === "own") : ""}
 Current files to change:
 ${files.map(block).join("\n\n")}
 ${ctx.writers?.length ? `
@@ -314,7 +335,7 @@ ${screenId === entryScreenId(ctx.manifest) ? "The app opens on this screen, so n
 ${spec.keyElements.map((e) => `- ${e}`).join("\n") || "- the elements its purpose needs"}
 Navigates to: ${spec.navigatesTo.map((id) => `/${id}`).join(", ") || "nothing specific"}
 Motion level: ${ctx.motion} (see MOTION for what that calls for).
-${ctx.flows?.length ? "Every user-flow step above that happens on this screen must work here.\n" : ""}
+${controlsBlock(ctx.flows, screenId)}
 Call write_file for "${path}", plus a new write_file call for each part you split out of a long screen (under components/${screenId}/). If this screen needs live data from a public keyless HTTP API the user gave or agreed to, also write one new hook, hooks/use<Name>.ts, that fetches it (see Data and state), and have the screen import that hook; don't ask the user whether to add it. No changes to existing files.
 
 Return the change now.`
@@ -322,16 +343,26 @@ Return the change now.`
 }
 
 /**
- * The plan's user flows are played in the preview once every screen is built, tapping and typing by label. Every
- * screen sees all of them because a flow crosses screens: the coder can't tell which steps land on its screen from
- * the plan alone, but can tell from its own buttons and fields.
+ * The plan's user flows are played in the preview once every screen is built. Every screen sees all of them because a
+ * flow crosses screens; the controls of its own are listed again with it (controlsBlock).
  */
-function flowsBlock(flows: UserFlow[] | undefined): string {
+function flowsBlock(all: UserFlow[] | undefined): string {
+  const flows = all?.filter(isPlannedFlow)
   if (!flows?.length) return ""
   return `
-User flows (played in the preview once every screen is built, by tapping and typing like a person):
+User flows (played in the preview once every screen is built; "x" in press "x" is a testID):
 ${flows.map((f) => `- ${describeFlow(f)}`).join("\n")}
-Every step on the screen being written must work there: a tapped label is the button's visible text or an IconButton's label, exactly as written; a field typed into has that label; what a step expects to see after saving is shown where it says, from the real data (the hook's create/update, not local state that is lost on navigation).
+Every step on the screen being written must work there. "Saves" is checked in the data the app stores (the hook's create/update/remove or the settings), never in local state that is lost on navigation, and text entered is stored as entered. A flow fills in only the fields it names, so a form must save with just those: other fields are optional or have a default. A delete may ask first with Alert.alert, never with a sheet of its own.
+`
+}
+
+/** The testIDs this screen must have; gates/flow-controls.ts rejects it without them. */
+function controlsBlock(flows: UserFlow[] | undefined, screenId: string): string {
+  const own = flowControls(flows?.filter(isPlannedFlow)).filter((c) => c.screen === screenId)
+  if (!own.length) return ""
+  return `The user flows need these controls on this screen, each with its testID written literally as a prop (testID="${own[0].id}"); on a list, every row's control has it:
+${own.map((c) => `- testID="${c.id}": ${c.kind === "press" ? "the button, row, chip or switch that does this" : "the text field for this"}`).join("\n")}
+testID is a prop of Button, IconButton, Chip, ListItem, Card, Toggle, TextField, SearchField, StickyCTA, MediaCard, PressableScale and React Native's own controls, and a key of Screen's fab ({ icon, label, onPress, testID }).
 `
 }
 

@@ -1,51 +1,29 @@
 import { describe, expect, it } from "vitest"
-import { savedTextsToFind, withoutEchoes } from "../flows"
+import { flowControls, isPlannedFlow, namesControl } from "../flows"
 import type { UserFlow } from "../types"
 
-const flow = (steps: UserFlow["steps"]): UserFlow => ({ name: "f", steps })
+const add: UserFlow = {
+  name: "Add",
+  steps: [{ open: "habits" }, { press: "add-habit", on: "habits" }, { enter: "Read", field: "habit-name", on: "editor" }, { press: "save-habit", on: "editor" }, { expect: "saved", field: "habit-name" }],
+}
 
-describe("withoutEchoes", () => {
-  it("drops a see of a label the flow tapped, and keeps every other step", () => {
-    expect(withoutEchoes([{ open: "home" }, { tap: "History" }, { see: "history" }, { see: "Ran 5 km" }])).toEqual([{ open: "home" }, { tap: "History" }, { see: "Ran 5 km" }])
-    expect(withoutEchoes([{ see: "History" }, { tap: "History" }])).toEqual([{ see: "History" }, { tap: "History" }])
-  })
-})
-
-describe("savedTextsToFind", () => {
-  it("looks for nothing after a search: what's typed into a search field isn't kept", () => {
-    const search = { name: "Search", steps: [{ open: "search" }, { type: "Dune", into: "Search movies" }, { tap: "Search" }, { see: "Dune" }] }
-    expect(savedTextsToFind(search)).toEqual([])
-    const filterThenAdd = { name: "Add", steps: [{ type: "gym", into: "Filter" }, { type: "Leg day", into: "Workout name" }, { tap: "Save" }] }
-    expect(savedTextsToFind(filterThenAdd)).toEqual(["Leg day"])
+describe("flows", () => {
+  it("tells a planned flow from one that reads labels", () => {
+    expect(isPlannedFlow(add)).toBe(true)
+    expect(isPlannedFlow({ name: "Old", steps: [{ open: "habits" }, { tap: "Add habit" }, { see: "Read" }] })).toBe(false)
   })
 
-  it("asks a flow that stops at its Save tap to find what it typed again, longest first and without bare numbers", () => {
-    const log = flow([{ open: "week" }, { tap: "Log workout" }, { type: "Push Day", into: "Workout name" }, { type: "Bench Press", into: "Exercise" }, { type: "3", into: "Sets" }, { tap: "Save workout" }])
-    expect(savedTextsToFind(log)).toEqual(["Bench Press", "Push Day"])
+  it("lists each control once, with its screen", () => {
+    expect(flowControls([add, { ...add, name: "Again" }])).toEqual([
+      { id: "add-habit", kind: "press", screen: "habits" },
+      { id: "habit-name", kind: "enter", screen: "editor" },
+      { id: "save-habit", kind: "press", screen: "editor" },
+    ])
+    expect(flowControls(undefined)).toEqual([])
   })
 
-  it("asks nothing of a flow that already reopens a screen and sees the text there", () => {
-    const proven = flow([{ open: "habits" }, { type: "Read", into: "Habit name" }, { tap: "Save habit" }, { open: "habits" }, { see: "Read" }])
-    expect(savedTextsToFind(proven)).toEqual([])
-  })
-
-  it("still asks when the flow only saw the text before leaving the screen", () => {
-    const unproven = flow([{ open: "habits" }, { type: "Read", into: "Habit name" }, { tap: "Save habit" }, { see: "Read" }])
-    expect(savedTextsToFind(unproven)).toEqual(["Read"])
-  })
-
-  it("asks nothing of a flow that removes what it made", () => {
-    const remove = flow([{ open: "habits" }, { type: "Stretch", into: "Habit name" }, { tap: "Save habit" }, { tap: "Delete habit" }, { tap: "Delete" }, { notSee: "Stretch" }])
-    expect(savedTextsToFind(remove)).toEqual([])
-  })
-
-  it("asks nothing of a flow that checks a refusal", () => {
-    const wrongCode = flow([{ open: "groups" }, { tap: "Join" }, { type: "NOTREAL1", into: "Invite code" }, { tap: "Join group" }, { see: "Code not found" }])
-    expect(savedTextsToFind(wrongCode)).toEqual([])
-  })
-
-  it("asks nothing of a search, which types without saving", () => {
-    expect(savedTextsToFind(flow([{ open: "library" }, { type: "Squat", into: "Search" }, { see: "Back Squat" }]))).toEqual([])
-    expect(savedTextsToFind(flow([{ open: "library" }, { tap: "Legs" }, { see: "Back Squat" }]))).toEqual([])
+  it("finds a testID however it is written, and only the whole id", () => {
+    for (const code of ['<Button testID="add-habit" />', '<Button testID={"add-habit"} />', '{ icon: "add", testID: "add-habit" }']) expect(namesControl(code, "add-habit")).toBe(true)
+    for (const code of ['<Button testID="add-habit-2" />', '<Button label="add-habit" />', ""]) expect(namesControl(code, "add-habit")).toBe(false)
   })
 })

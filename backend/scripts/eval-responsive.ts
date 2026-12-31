@@ -44,7 +44,7 @@ const count = (issues: Issue[]) => {
     const key = `${i.profile}|${i.screen}|${i.code}|${i.text}`
     if (seen.has(key)) continue
     seen.add(key)
-    const row = tally.get(i.profile) ?? { overflow: 0, clipped: 0, under_bar: 0, overlap: 0, broken_word: 0, under_fab: 0 }
+    const row = tally.get(i.profile) ?? { overflow: 0, clipped: 0, under_bar: 0, overlap: 0, broken_word: 0, under_fab: 0, tab_bar: 0 }
     row[i.code]++
     tally.set(i.profile, row)
   }

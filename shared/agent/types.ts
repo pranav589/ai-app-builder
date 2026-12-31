@@ -73,17 +73,27 @@ export type AppPlan = {
 }
 
 /**
- * One step of a user flow. Targets are what a person sees: a button's or field's label, or a piece of text. `see` and
- * `notSee` match text anywhere on the screen (any case); `tap` and `type` match a label or text exactly (any case).
+ * One step of a flow the planner writes. Nothing in it depends on wording chosen before the screen exists: `press` and
+ * `field` are testIDs the screen `on` must give its controls (checked when it is written), and `expect` is about what
+ * the app stored ("saved", holding what was entered into `field` if given) or that the screen changed ("screen").
  */
-export type FlowStep =
+export type PlannedStep =
   | { open: string }
-  | { tap: string }
-  | { type: string; into: string }
-  | { see: string }
-  | { notSee: string }
+  | { press: string; on: string }
+  | { enter: string; field: string; on: string }
+  | { expect: "saved"; field?: string }
+  | { expect: "screen" }
 
-/** A feature as a person uses it, e.g. "Add a habit": open the list, tap Add, type a name, save, see it in the list. */
+/**
+ * A step written against an app that already exists (eval checks), or in a plan made before PlannedStep: targets are
+ * what a person sees. `see` and `notSee` match text anywhere on the screen (any case); `tap` and `type` match a label
+ * or text exactly (any case).
+ */
+export type LabelStep = { open: string } | { tap: string } | { type: string; into: string } | { see: string } | { notSee: string }
+
+export type FlowStep = PlannedStep | LabelStep
+
+/** A feature as a person uses it, e.g. "Add a habit": open the list, press Add, enter a name, press Save, expect it saved. */
 export type UserFlow = { name: string; steps: FlowStep[] }
 
 /** Project lifecycle, stored in projects.status. */

@@ -4,6 +4,7 @@ import { STYLE_PATH } from "@/lib/app-project/kit-style"
 import { db, messages } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { ensureManifest } from "@app/shared/manifest/migrate"
+import { TAB_BAR_PATH } from "@app/shared/manifest/tab-bar"
 import { pendingEditOf, plainAnswer, resumedInstruction, routerPrompt } from "@/lib/verify/router"
 import { toolCallsToRouterReply } from "@/lib/verify/tools"
 import { getAgents, runWithTools } from "./agents"
@@ -128,6 +129,13 @@ export async function routeMessage(run: LiveRun, projectId: string): Promise<{ h
   if (reply.route === "design_system") {
     run.emit({ type: "run_state", state: "routed" })
     const { needsPlan } = await runVerifiedEdit(run, projectId, { targets: [STYLE_PATH], instruction: message }, { loaded: { project, plan }, chat, lookReview: true })
+    return { handled: !needsPlan }
+  }
+
+  if (reply.route === "tab_bar") {
+    if (!manifest.navigation.tabs.length || manifest.navigation.drawer) return { handled: false }
+    run.emit({ type: "run_state", state: "routed" })
+    const { needsPlan } = await runVerifiedEdit(run, projectId, { targets: [TAB_BAR_PATH], instruction: message }, { loaded: { project, plan }, chat, lookReview: true })
     return { handled: !needsPlan }
   }
 
