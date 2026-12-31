@@ -173,6 +173,10 @@ function KeyboardLift({ floor, navInset, onOpen, children }: { floor: number; na
       hide.remove()
     }
   }, [android, floor, lift, onOpen, settle])
+  // An app's own tab bar hides after the keyboard event and gives its height back, so what was measured on the event is out of date.
+  React.useEffect(() => {
+    if (android) settle()
+  }, [android, settle])
   const style = useAnimatedStyle(() => ({ paddingBottom: lift.get() }), [lift])
   // The window resize lands after the keyboard event, so a layout pass is what says how much is still covered.
   return <Animated.View ref={ref} onLayout={android ? settle : undefined} style={[{ flex: 1 }, style]}>{children}</Animated.View>

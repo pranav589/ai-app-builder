@@ -356,6 +356,10 @@ Supporting pieces:
   Zod-validated manifest, not free-form files. Layout/nav/type files are compiled
   *deterministically* from the manifest (`shared/manifest/compile.ts`), so the AI cannot
   break routing or navigation — it only edits manifest-owned content and screen bodies.
+  The look of the bottom tab bar is the one exception: when `components/AppTabBar.tsx` exists
+  the compiled tabs layout draws it in place of the native bar, passing it the tabs and their
+  press handlers, and gives the screens its measured height as their bottom safe area
+  (`shared/manifest/tab-bar.ts`). The render gate checks that every tab is there.
   Navigation (manifest version 2) can nest: the main destinations are a tab bar or, with
   `navigation.drawer`, a side drawer (up to 8 items); a "stack" screen with `within: [<tab>, ...]`
   is pushed inside the stack of the tab it was opened from, so the tab bar stays under it

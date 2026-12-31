@@ -16,6 +16,7 @@ import type { PlanScreen, UserFlow } from "@app/shared/agent/types"
 import { describeDataModel, type DataModel } from "@app/shared/app-runtime/data-model"
 import { SCHEDULE_EVERY_MINUTES } from "@app/shared/app-runtime/schedule-rule"
 import type { AppManifest } from "@app/shared/manifest/schema"
+import { TAB_BAR_PATH } from "@app/shared/manifest/tab-bar"
 import { entryScreenId } from "@app/shared/manifest/compile"
 import { topTabsOf } from "@app/shared/manifest/routes"
 
@@ -200,6 +201,25 @@ This change is to the whole app's look, which lives in kit/style.ts (given below
 `
     : ""
 
+/** The app's bottom tab bar: only in a request that may be about it, since no screen draws it. */
+const tabBarBlock = (manifest: AppManifest, own: boolean) => `
+# The bottom tab bar
+This section is what counts for the bar, whatever the design system says about it being native.
+${
+  manifest.navigation.drawer || !manifest.navigation.tabs.length
+    ? "This app has no bottom tab bar, so there is none to restyle."
+    : `${own ? `This app draws its own tab bar in ${TAB_BAR_PATH}${manifest.navigation.tabBarOn ? ` (on ${manifest.navigation.tabBarOn} only)` : ""}; change that file. To go back to the phone's native bar, delete it.` : `This app uses the phone's native tab bar, whose shape and active item can't be changed. When the request is about how the bar itself looks (its shape, the active tab, its labels, colors or animation), write ${TAB_BAR_PATH}: it replaces the native bar, and the layout picks it up by itself. Leave the screens as they are. For a request about anything else, do not write it.`}
+Rules for ${TAB_BAR_PATH}:
+- \`export default function AppTabBar({ tabs, activeIndex }: TabBarProps)\`, with \`import type { TabBarProps } from "@/lib/tab-bar"\` (generated: never write it). It is given everything it shows and reads no route, store or hook of its own. Each tab is { id, label, icon, activeIcon, active, button }; icon and activeIcon are Ionicons names, outline and filled.
+- Draw every tab, in order, each as one Pressable from "react-native" (not PressableScale) with {...tab.button} spread on it: that opens the tab and names it for screen readers. At least 44x44 each. Let tabs share the width (flex: 1, minWidth: 0) so ${manifest.navigation.tabs.length} fit on a 360pt phone at a large text size; labels take numberOfLines={1} and a size from the type scale (type.caption from useTokens()).
+- The bar lies over the bottom of the screen and is measured: the screens pad themselves by its whole height, so never touch their padding. Its root is in normal flow (no position: "absolute", no fixed height that includes the inset). Clear the home indicator with useSafeAreaInsets(): a full-width bar has paddingBottom: insets.bottom inside its background; a floating one has marginBottom: Math.max(insets.bottom, t.spacing.md) and side margins, with nothing painted around it and pointerEvents="box-none" on any wrapper wider than the bar.
+- Something raised above the bar (a lifted active circle, a center button) must lie inside the root's own box, so leave paddingTop for it: Android ignores taps outside a parent's box.
+- The active tab must be clear at a glance in light and dark, by more than color alone. Colors come from useTheme(). Animate what moves between tabs (a sliding pill, a growing label) with "react-native-reanimated" shared values driven by activeIndex or tab.active and useMotion() from "@/motion"; measure positions with onLayout, never assume a screen width.
+- A center action button that isn't a tab is a Pressable of its own with accessibilityRole="button" and a label, opening its screen with go() from "@/lib/nav".
+- If the person wants it on one phone type only ("on Android"), also call patch_manifest with { "op": "add", "path": "/navigation/tabBarOn", "value": "android" } (or "ios"); the other keeps its native bar. Remove that key when they want it on both.`
+}
+`
+
 /** What the screen shows now (render-core.ts outline), so a vague "move that" or "it looks off" can be matched to a real item and its real spacing. */
 const layoutBlock = (layout?: string, kitParts?: string) =>
   layout
@@ -226,7 +246,7 @@ const hooksBlock = (hooks?: string) =>
 
 /** npm packages added to this app: the TECH rules list only the built-in ones, so the model is told these are allowed too. */
 
-export function verifiedEditPrompt(instruction: string, files: { path: string; code: string }[], ctx: { manifest: AppManifest; components: string; data: DataModel; hooks?: string; stores?: string; designDoc?: string | null; history?: string; apiSamples?: string; layout?: string; kitParts?: string; packages?: Record<string, string>; writers?: { path: string; code: string }[]; access?: string }) {
+export function verifiedEditPrompt(instruction: string, files: { path: string; code: string }[], ctx: { manifest: AppManifest; components: string; data: DataModel; hooks?: string; stores?: string; designDoc?: string | null; history?: string; apiSamples?: string; layout?: string; kitParts?: string; packages?: Record<string, string>; writers?: { path: string; code: string }[]; access?: string; tabBar?: "own" | "native" }) {
   const { manifest } = ctx
   const block = (f: { path: string; code: string }) => `<current path="${f.path}">\n${f.code.trimEnd()}\n</current>`
   const screens = Object.entries(manifest.screens)
@@ -254,7 +274,7 @@ ${ctx.access}
 When a request says something isn't saved, goes back to how it was, or never shows up for another person, compare it with these rules before changing any code: if a rule refuses it, only patch_manifest on that collection's access can fix it. Let in no more people than the request needs.
 ` : ""}${hooksBlock(ctx.hooks)}${storesBlock(ctx.stores)}${packagesBlock(ctx.packages)}
 ${designDocBlock(ctx.designDoc)}
-${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(manifest.server)}${serverAiDoc(manifest.server)}${layoutBlock(ctx.layout, ctx.kitParts)}${styleBlock(files)}
+${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(manifest.server)}${serverAiDoc(manifest.server)}${layoutBlock(ctx.layout, ctx.kitParts)}${styleBlock(files)}${ctx.tabBar ? tabBarBlock(manifest, ctx.tabBar === "own") : ""}
 Current files to change:
 ${files.map(block).join("\n\n")}
 ${ctx.writers?.length ? `

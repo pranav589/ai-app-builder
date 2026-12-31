@@ -176,7 +176,7 @@ export function describeToolCalls(log: ToolCallLog): string {
 
 export const classifyParams = z.object({
   route: z.enum(ROUTES),
-  targets: z.array(z.string()).optional().describe("Screen ids the message is about, for route \"edit\". Leave empty for \"design_system\": it changes the whole app."),
+  targets: z.array(z.string()).optional().describe("Screen ids the message is about, for route \"edit\". Leave empty for \"design_system\" and \"tab_bar\": they change the whole app."),
   answer: z.string().optional().describe("Required for \"question\", \"integration\" or \"unsupported\"; omitted otherwise."),
   packages: z.array(z.string()).max(5).optional().describe("For route \"edit\": npm packages the change needs, as \"name\" or \"name@1.2.3\"."),
   theme: z
