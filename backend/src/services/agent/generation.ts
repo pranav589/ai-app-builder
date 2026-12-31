@@ -432,7 +432,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     sender: "assistant",
     kind: "build",
     text: todo.length
-      ? `Building ${todo.length} React Native ${todo.length === 1 ? "screen" : "screens"}, one at a time, on a switchable theme package.`
+      ? `Building ${todo.length} React Native ${todo.length === 1 ? "screen" : "screens, one at a time,"} on a switchable theme package.`
       : "Every screen is already up to date.",
     build: progress(),
   })
@@ -782,7 +782,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     text:
       (failures
         ? `${done} of ${screens.length} screens are ready. ${failures === 1 ? "One screen" : `${failures} screens`} didn't come out right; say "retry" and I'll rebuild ${failures === 1 ? "it" : "them"}.`
-        : `All ${screens.length} screens are written in React Native and wired together.${flowsNote} Tap through the app in **Preview**, see the code in **Code**, try other looks from the **theme menu** above the canvas, or select a screen and choose **Edit with AI**.`) + keptNote,
+        : `${screens.length === 1 ? "Your screen is written in React Native." : `All ${screens.length} screens are written in React Native and wired together.`}${flowsNote} Tap through the app in **Preview**, see the code in **Code**, try other looks from the **theme menu** above the canvas, or select a screen and choose **Edit with AI**.`) + keptNote,
     version,
   })
   run.emit({ type: "message_done", message: summary })

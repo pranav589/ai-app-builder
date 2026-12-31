@@ -153,7 +153,7 @@ function PlanCard({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold">{plan.appName}</span>
           <span className="block text-xs text-muted-foreground">
-            {plan.screens.length} screens · {current ? (approved ? "Approved" : "Proposed plan") : "Earlier version"}
+            {plan.screens.length} {plan.screens.length === 1 ? "screen" : "screens"} · {current ? (approved ? "Approved" : "Proposed plan") : "Earlier version"}
           </span>
         </span>
         {approved && (
