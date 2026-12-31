@@ -968,6 +968,7 @@ flowchart TD
 | File | Role |
 |---|---|
 | `components/home/app-gallery.tsx` | Fetches + lays out the signed-in grid; `CommunityApps` (public grid + preview dialog) is shown to everyone |
+| `components/home/card-carousel.tsx` | The grid both lists use. On phones it becomes a swipeable carousel: native scroll-snap, a CSS scroll-driven depth effect (`.carousel-slide` in `globals.css`) and a position bar |
 | `components/home/project-card.tsx` | Owner's card: dropdown (rename/duplicate/share/export/delete dialogs) |
 | `components/home/public-project-card.tsx` | Visitor's card: opens the preview dialog |
 | `components/home/card-preview.tsx` | Lazy-mounted live mini render shared by both card types, cropped to the top of the app on a lit sage panel |
@@ -1149,7 +1150,7 @@ A new model call needs `traceAgent(name, ...)` around it to be listed under its 
 | `shared/credits.ts`, `shared/api-types.ts` (`CreditLedgerPage`) | `estimateBuildCredits`, `CREDIT_PACKS` and the history types |
 | `frontend/app/credits/page.tsx`, `components/credits/credits-view.tsx`, `credits-pill.tsx`, `hooks/use-credit-ledger.ts` | The Credits page (balance, top-up, history), the header balance pill, and the paged history query |
 | `backend/src/services/agent/agent.service.ts`, `execute.ts` | The check before a run starts, and the charge before `done` |
-| `frontend/app/terms`, `privacy`, `refund` (`page.tsx`), `components/home/legal-page.tsx`, `site-footer.tsx`, `lib/site.ts` | Terms, Privacy and Refund pages (static, shared frame), the footer that links them and the support address, and the one place that holds the support email, operator name and "last updated" date. The account menu's "Report a problem" is a `mailto:` to the same address |
+| `frontend/app/terms`, `privacy`, `refund` (`page.tsx`), `components/home/legal-page.tsx`, `site-footer.tsx`, `lib/site.ts` | Terms, Privacy and Refund pages (static, shared frame), the footer (links grouped as Product, Guides, Company and Legal) that links them and the support address, and the one place that holds the support email, operator name and "last updated" date. The account menu's "Report a problem" is a `mailto:` to the same address |
 | `backend/db/schema.ts`, `backend/drizzle/0011_signup_credits_30.sql` | `credit_ledger` and the 30-credit default |
 | `frontend/components/auth/auth-provider.tsx` (`refreshUser`), `workspace/use-agent.ts`, `workspace/chat-panel.tsx` | The balance refresh, the credits-used line and the `402` handling |
 

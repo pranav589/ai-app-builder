@@ -331,7 +331,7 @@ export function PromptBox() {
               type="button"
               variant="secondary"
               disabled={busy}
-              className="h-9 gap-2 rounded-(--r-sm) px-3 text-sm text-muted-foreground hover:text-foreground"
+              className="h-11 gap-2 rounded-(--r-sm) sm:h-9 px-3 text-sm text-muted-foreground hover:text-foreground"
               onClick={() => fileInputRef.current?.click()}
             >
               <Paperclip /> <span className="max-[359px]:hidden">Attach</span>
@@ -343,7 +343,7 @@ export function PromptBox() {
                     type="button"
                     variant="secondary"
                     disabled={busy}
-                    className="h-9 gap-2 rounded-(--r-sm) px-3 text-sm text-muted-foreground hover:text-foreground"
+                    className="h-11 gap-2 rounded-(--r-sm) sm:h-9 px-3 text-sm text-muted-foreground hover:text-foreground"
                     title="Choose the look of your app"
                   />
                 }
@@ -391,7 +391,7 @@ export function PromptBox() {
             type="button"
             disabled={!value.trim() || busy}
             onClick={handleSubmit}
-            className="h-9 gap-2 rounded-(--r-sm) px-4 text-sm"
+            className="h-11 gap-2 rounded-(--r-sm) sm:h-9 px-4 text-sm"
           >
             {busy ? (
               <>
@@ -431,7 +431,7 @@ export function PromptBox() {
         </p>
       )}
 
-      <div className="mt-6 flex flex-wrap justify-center gap-2.5">
+      <div className="-mx-6 mt-5 flex gap-2.5 overflow-x-auto px-6 py-1 scrollbar-none sm:mx-0 sm:flex-wrap sm:justify-center sm:overflow-visible sm:px-0">
         {SUGGESTIONS.map((suggestion) => (
           <button
             key={suggestion}
@@ -439,7 +439,7 @@ export function PromptBox() {
             disabled={busy}
             onClick={() => setValue(suggestion)}
             className={cn(
-              "inline-flex items-center gap-2 rounded-full border border-border bg-background/80 px-4 py-2 text-sm text-muted-foreground shadow-sm backdrop-blur transition-all hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-50",
+              "inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border sm:min-h-0 border-border bg-background/80 px-4 py-2 text-sm text-muted-foreground shadow-sm backdrop-blur transition-all hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-50",
               "hover:border-foreground/20 hover:bg-muted hover:text-foreground"
             )}
           >
