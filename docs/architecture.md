@@ -254,7 +254,7 @@ Key properties of this flow:
   set up (`reason: "no_runtime"`).
   - **The manifest points at it** (`buildRuntimeDeviceManifest`, launch asset `runtime-<version>-<platform>`), and on
     start it fetches the project's code from `GET /api/device/:id/modules`. Each file is compiled on its own on the
-    server (`runtime/compile-core.ts`: babel-preset-expo, the worklets plugin, the React Compiler when app.json turns it on),
+    server (`runtime/compile-core.ts`: React Refresh's signatures first, from the source as written, then babel-preset-expo, the worklets plugin, the React Compiler when app.json turns it on),
     cached by content hash in memory and on disk (`.device/_cache/runtime-modules/`, pruned after 30 days), about 1 ms warm.
     Compiling runs in a worker thread (`compile-worker.ts`, posted to by `compile.ts`; `scripts/build.mjs` emits
     `dist/compile-worker.js`): a project's first compile takes several seconds, which on the main thread stalled every

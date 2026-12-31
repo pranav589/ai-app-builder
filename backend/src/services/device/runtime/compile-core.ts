@@ -17,6 +17,7 @@ type Babel = { transformSync: (code: string, options: object) => { code?: string
 let babel: Babel | undefined
 let preset: string | undefined
 let worklets: string | undefined
+let refreshPlugins: { refresh: string; typescript: string; jsx: string } | undefined
 
 export type CompileOptions = { platform: RuntimePlatform; reactCompiler: boolean }
 
@@ -36,6 +37,9 @@ export function pruneCompiled(now = Date.now()) {
   }
 }
 
+// Raised when compileModule itself changes what it makes of the same source.
+const OUTPUT_VERSION = 2
+
 // The compilers' versions are part of every key: a new shared install compiles everything again.
 let toolVersions: string | undefined
 const versions = () =>
@@ -43,14 +47,14 @@ const versions = () =>
 
 export function compileModule(file: string, source: string, { platform, reactCompiler }: CompileOptions): string {
   if (file.endsWith(".json")) return `module.exports = ${source}`
-  const key = createHash("sha1").update(`${versions()}|${platform}|${reactCompiler}|${file}|`).update(source).digest("hex")
+  const key = createHash("sha1").update(`${OUTPUT_VERSION}|${versions()}|${platform}|${reactCompiler}|${file}|`).update(source).digest("hex")
   const hit = cache.get(key) ?? readCompiled(key)
   if (hit !== undefined) return remember(key, hit)
   babel ??= depsRequire("@babel/core") as Babel
   preset ??= depsRequire.resolve("babel-preset-expo")
   worklets ??= depsRequire.resolve("react-native-worklets/plugin")
   const code =
-    babel.transformSync(source, {
+    babel.transformSync(withRefreshSignatures(babel, file, source), {
       // Its name is how React Refresh and worklets tell modules apart; the runtime resolves imports itself.
       filename: path.posix.join("/project", file),
       babelrc: false,
@@ -60,11 +64,36 @@ export function compileModule(file: string, source: string, { platform, reactCom
       // disk, and there is no file, only this source.
       presets: [[preset, { enableBabelRuntime: false, worklets: false, reanimated: false }]],
       plugins: [[worklets, { disableSourceMaps: true }]],
-      caller: { name: "metro", bundler: "metro", platform, isDev: true, isServer: false, isHMREnabled: true, supportsReactCompiler: reactCompiler },
+      caller: { name: "metro", bundler: "metro", platform, isDev: true, isServer: false, isHMREnabled: false, supportsReactCompiler: reactCompiler },
       sourceMaps: false,
     })?.code ?? ""
   writeCompiled(key, code)
   return remember(key, code)
+}
+
+/**
+ * Adds React Refresh's calls to the source as written, before the preset. The preset adds them after the React Compiler,
+ * which hides what they record: `useState({ hours: [] })` has become `useState(t0)`, and some hook calls are no longer
+ * seen as hooks. An edit to the state's shape then looked like no change, and the new code ran on the old state.
+ */
+function withRefreshSignatures(babel: Babel, file: string, source: string): string {
+  refreshPlugins ??= {
+    refresh: depsRequire.resolve("react-refresh/babel"),
+    typescript: depsRequire.resolve("@babel/plugin-syntax-typescript"),
+    jsx: depsRequire.resolve("@babel/plugin-syntax-jsx"),
+  }
+  const isTs = /\.tsx?$/.test(file)
+  const syntax = [...(file.endsWith(".ts") ? [] : [refreshPlugins.jsx]), ...(isTs ? [[refreshPlugins.typescript, { isTSX: file.endsWith(".tsx") }]] : [])]
+  return (
+    babel.transformSync(source, {
+      filename: path.posix.join("/project", file),
+      babelrc: false,
+      configFile: false,
+      plugins: [...syntax, [refreshPlugins.refresh, { skipEnvCheck: true }]],
+      retainLines: true,
+      sourceMaps: false,
+    })?.code ?? source
+  )
 }
 
 function remember(key: string, code: string): string {
