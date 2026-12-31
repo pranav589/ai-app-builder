@@ -53,6 +53,13 @@ describe("responsive gate", () => {
     expect((await codes(wide.replace("Plan", "Plans"), wide)).ok).toBe(true)
   }, 60000)
 
+  it("lets a screen's backdrop run off the edge, since it is cut at the screen on purpose", async (ctx) => {
+    if (!available) return ctx.skip()
+    const blob = `<View style={{ position: "absolute", width: 500, height: 200, left: -60, backgroundColor: "#ddd" }} />`
+    expect((await codes(screen(row(100)).replace("<Screen>", `<Screen backdrop={${blob}}>`))).ok).toBe(true)
+    expect((await codes(screen(blob))).codes).toContain("responsive_overflow")
+  }, 60000)
+
   it("doesn't measure a pager's other pages, laid out off screen and hidden, but still a small hidden box that overflows", async (ctx) => {
     if (!available) return ctx.skip()
     const pages = `<View style={{ height: 40 }}>

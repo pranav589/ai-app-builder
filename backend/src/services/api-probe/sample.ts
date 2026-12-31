@@ -13,6 +13,8 @@ export type Probe = {
   url: string
   /** A 2xx answer with data in it, or an API that only wants its key. */
   ok: boolean
+  /** It refused a call without a key. */
+  needsKey?: true
   /** Why it isn't working, in words that can be shown to the user. */
   reason?: string
   /** The `<api>` block for the model: the trimmed response, or what went wrong. */
@@ -52,6 +54,7 @@ const failed = (url: string, reason: string): Probe => ({
 const needsKey = (url: string, status: number): Probe => ({
   url,
   ok: true,
+  needsKey: true,
   block: `<api url="${attr(url)}" status="${status}">\nIt refused a call without a key, so it is an API that needs a key: build it as one. Its real answer wasn't seen, so use the fields its public documentation gives; if you don't know them, ask the person for a sample answer.\n</api>`,
 })
 
@@ -83,23 +86,27 @@ async function probe(url: string): Promise<Probe> {
 /** Probes every URL in parallel. Never throws. */
 export const probeUrls = (urls: string[]): Promise<Probe[]> => Promise.all(urls.map(probe))
 
+/** What the samples can't show by themselves. Each line is a mistake a build made with them. */
+const READING_RULES = `The values in a URL's query are examples. The hook takes the ones that belong to the app as arguments (the person's latitude and longitude, a date, a search) and fetches again when they change; never leave the example's place or date in the code. Times are often UTC: turn them into Date objects and pick "now", "tonight" or "today" by comparing times, never by position in the array, and don't show past readings as a forecast.`
+
 /** The prompt block for the working probes' real responses, or "" when none worked. */
 export function samplesBlock(probes: Probe[]): string {
   const working = probes.filter((p) => p.ok)
   if (!working.length) return ""
-  return `Live responses fetched just now from the API URLs the person gave. Plan and write against exactly these fields, and handle any of them being missing:\n${working.map((p) => p.block).join("\n")}\n`
+  return `Live responses fetched just now from the API URLs the person gave or agreed to. Plan and write against exactly these fields, and handle any of them being missing. ${READING_RULES}\n${working.map((p) => p.block).join("\n")}\n`
 }
 
 /**
  * The block for the URLs in `text`. For a build, `workingOnly` leaves out the ones that failed: the person has
  * already been told about those and chose a different way forward (a new URL, or sample data), and a failed
  * URL left in would send the coder back to it. An edit keeps them, so the coder asks rather than guesses.
+ * `agreed` are the plan's URLs, which the person said yes to without writing them.
  */
-export async function apiSamplesFor(text: string, opts: { workingOnly?: boolean } = {}): Promise<string> {
-  const urls = urlsIn(text)
+export async function apiSamplesFor(text: string, opts: { workingOnly?: boolean; agreed?: string[] } = {}): Promise<string> {
+  const urls = [...new Set([...(opts.agreed ?? []), ...urlsIn(text)])]
   if (!urls.length) return ""
   const probes = await probeUrls(urls)
   if (opts.workingOnly) return samplesBlock(probes)
-  const header = "Live responses fetched just now from the URLs in the request. Write the hook's types and parsing against exactly these fields, and handle any of them being missing. A URL marked not working can't be built against: ask the user for a working one.\n"
+  const header = `Live responses fetched just now from the URLs in the request. Write the hook's types and parsing against exactly these fields, and handle any of them being missing. A URL marked not working can't be built against: ask the user for a working one. ${READING_RULES}\n`
   return `${header}${probes.map((p) => p.block).join("\n")}\n`
 }

@@ -66,14 +66,26 @@ export function writersBehind(ws: Workspace, files: { path: string; code: string
     .map(([path, code]) => ({ path, code }))
 }
 
+const SAYS_MISSING = /\b(?:do not|don['’]t|didn['’]t|wasn['’]t) (?:have|get|given)\b|\bcan(?:not|['’]t) see\b|\b(?:send|share|paste|give|show) (?:me|it|that|the)\b/i
+
+/** "the Forecast screen" for app/(tabs)/forecast.tsx: replies are written for the person, so they name a screen and not its file. */
+function namesScreen(path: string, reply: string): boolean {
+  const name = /^app\/(?:.*\/)?([a-z][\w-]*)\.tsx$/.exec(path)?.[1]
+  return !!name && name !== "index" && new RegExp(`\\b${name.replace(/[-_]/g, "[ -]")}(?: (?:screen|tab|page))`, "i").test(reply)
+}
+
 /** App files a reply names that weren't in its prompt: the model is asking to see them, and only we can show them. */
 export const filesAskedFor = (ws: Workspace, shown: { path: string }[], reply: string): string[] =>
-  Object.keys(ws.files).filter((p) => isAppOwned(p) && reply.includes(p) && !shown.some((f) => f.path === p))
+  Object.keys(ws.files).filter((p) => isAppOwned(p) && !shown.some((f) => f.path === p) && (reply.includes(p) || (SAYS_MISSING.test(reply) && namesScreen(p, reply))))
+
+const MAX_STORE_CHARS = 2000
 
 /**
  * One line per store in the app: its path, exported store and state fields. An edit only gets the stores its target
  * files import, so without this a hook that should read another collection's store (or a hook importing the wrong
- * one) can't see the right one exists, and the model asks or writes a duplicate.
+ * one) can't see the right one exists, and the model asks or writes a duplicate. A store the AI wrote itself (settings,
+ * a cart) has no fixed shape to read the fields from and no collection hook described elsewhere, so it is shown whole,
+ * with the hooks that read it.
  */
 export function describeStores(files: Record<string, string>): string {
   return Object.entries(files)
@@ -83,7 +95,11 @@ export function describeStores(files: Record<string, string>): string {
       const store = /export const (\w+)\s*=/.exec(code)?.[1] ?? "?"
       const state = /type State = \{([\s\S]*?)\n\}/.exec(code)?.[1] ?? ""
       const fields = [...state.matchAll(/^\s+(\w+)\??:/gm)].map((m) => m[1])
-      return `- ${path}: ${store}${fields.length ? ` { ${fields.join(", ")} }` : ""} (import { ${store} } from "@/${path.replace(/\.tsx?$/, "")}")`
+      const module = `@/${path.replace(/\.tsx?$/, "")}`
+      const line = `- ${path}: ${store}${fields.length ? ` { ${fields.join(", ")} }` : ""} (import { ${store} } from "${module}")`
+      if (fields.length) return line
+      const readers = Object.keys(files).filter((p) => p.startsWith("hooks/") && importsOf(files[p]).includes(module)).sort()
+      return `${line}${readers.length ? `, which screens read through ${readers.join(", ")}` : ""}. Its code:\n${code.trim().slice(0, MAX_STORE_CHARS)}`
     })
     .join("\n")
 }
@@ -132,21 +148,35 @@ export function recordsHidden(ws: Workspace, screenPath: string, layout: string)
   return texts.length > 0 && !texts.some((t) => layout.includes(t.slice(0, 20)))
 }
 
+/** The lines a change added to a file. */
+function addedLines(before: Workspace, after: Workspace, path: string): string[] {
+  const was = new Set((before.files[path] ?? "").split("\n").map((l) => l.trim()))
+  return (after.files[path] ?? "").split("\n").map((l) => l.trim()).filter((l) => l && !was.has(l))
+}
+
+/**
+ * Whether a change is to live data the outline is drawn without: the render has no network, so a corrected forecast
+ * leaves the screen as it was. A restyle of the same screen (no hook touched) is still judged by the outline.
+ */
+export function liveDataHidden(before: Workspace, after: Workspace, changed: string[], screenPath: string): boolean {
+  const near = [...selectFiles(after, [screenPath]).map((f) => f.path), ...changed]
+  if (!near.some((p) => p.startsWith("hooks/") && /\bfetch\(/.test(after.files[p] ?? ""))) return false
+  return changed.some((p) => p.startsWith("hooks/") || addedLines(before, after, p).some((l) => /\buse[A-Z]\w*\(/.test(l)))
+}
+
 const MAX_EVIDENCE_LINES = 40
 
 /** What a change did, in lines a model can compare with a claim: the layout lines that are new or different, and the lines each changed file gained. */
 export function changeEvidence(before: Workspace, after: Workspace, changed: string[], layoutBefore: string, layoutAfter: string, rules: { before: string; after: string }): string {
   const old = new Set(withoutLineNumbers(layoutBefore).split("\n"))
   const layout = layoutAfter.split("\n").filter((l) => !old.has(withoutLineNumbers(l)))
-  const files = changed.map((path) => {
-    const was = new Set((before.files[path] ?? "").split("\n").map((l) => l.trim()))
-    const added = (after.files[path] ?? "").split("\n").filter((l) => l.trim() && !was.has(l.trim()))
-    return `${path}${after.files[path] === undefined ? " (deleted)" : ""}:\n${added.slice(0, MAX_EVIDENCE_LINES).map((l) => `+ ${l.trim()}`).join("\n")}`
-  })
+  const files = changed.map((path) => `${path}${after.files[path] === undefined ? " (deleted)" : ""}:\n${addedLines(before, after, path).slice(0, MAX_EVIDENCE_LINES).map((l) => `+ ${l}`).join("\n")}`)
   return `Layout lines that are new or different:\n${layout.slice(0, MAX_EVIDENCE_LINES).join("\n") || "(none)"}\n\nLines added to files:\n${files.join("\n\n") || "(none)"}${rules.before === rules.after ? "" : `\n\nWho may do what with the records was changed, which takes effect at once and shows in no file or layout. Before:\n${rules.before || "everyone may do everything"}\nNow:\n${rules.after || "everyone may do everything"}`}`
 }
 
-const LOOK_WORDS = /\b(bigger|larger|smaller|size|font|bold|thin|text|title|heading|label|color|colour|dark|light|bright|margin|padding|spacing|space|gap|align\w*|center\w*|middle|left|right|edge|wide|narrow|tall|short|height|width|image|picture|photo|icon|button|look\w*|cramped|crowded|squished|close|far|stand out|prominent|visible|overlap\w*|cut off|hidden)\b/i
+// Words that are only sometimes about looks count in a phrase that is: not "the space station" or "the right time".
+const LOOK_PHRASES = /\b(?:(?:more|less|extra|empty|white|blank|much|no) space|space (?:between|around|above|below|under)|(?:to|on|at) the (?:left|right)|(?:left|right)[- ](?:side|hand|corner|align\w*)|(?:move|shift|push|align)\b.{0,40}\b(?:left|right)|(?:too|so|very) (?:close|far))\b/i
+const LOOK_WORDS = /\b(bigger|larger|smaller|size|font|bold|thin|text|title|heading|label|color|colour|dark|light|bright|margin|padding|spacing|gap|align\w*|center\w*|middle|edge|wide|narrow|tall|short|height|width|image|picture|photo|icon|button|look\w*|cramped|crowded|squished|stand out|prominent|visible|overlap\w*|cut off|hidden)\b/i
 
 /** Whether a request is about how something looks, so a change that leaves the layout identical is a likely miss rather than a legitimate non-visual edit. */
-export const asksAboutLook = (request: string) => LOOK_WORDS.test(request)
+export const asksAboutLook = (request: string) => LOOK_WORDS.test(request) || LOOK_PHRASES.test(request)

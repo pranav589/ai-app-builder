@@ -42,6 +42,12 @@ export function rawUsageOf(result: { rawResponses: { providerData?: unknown }[] 
   return (result.rawResponses?.at(-1)?.providerData as { usage?: RawUsage } | undefined)?.usage
 }
 
+/** Whether a finished non-streaming run was cut short by a length limit: ours, or a lower one the gateway set (it gives less room when the wallet is nearly empty). */
+export function ranOutOfRoom(result: { rawResponses: { providerData?: unknown }[] }): boolean {
+  const reply = result.rawResponses?.at(-1)?.providerData as { choices?: { finish_reason?: string }[] } | undefined
+  return reply?.choices?.[0]?.finish_reason === "length"
+}
+
 /** Claude's cache prices, as a share of the normal input price: storing a prompt for 5 minutes, and reading it back. */
 const CACHE_WRITE = 1.25
 const CACHE_READ = 0.1

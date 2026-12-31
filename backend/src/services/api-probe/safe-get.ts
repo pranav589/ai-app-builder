@@ -2,6 +2,7 @@
 // request only goes to public addresses: the host is resolved here, every address must be public, and the
 // connection is made to that resolved address (not re-resolved), which closes the DNS-rebinding gap.
 
+import type { LookupAddress } from "node:dns"
 import dns from "node:dns/promises"
 import http from "node:http"
 import https from "node:https"
@@ -14,6 +15,8 @@ const MAX_REDIRECTS = 3
 
 /** Safe to show to the model and the user; never carries anything but our own wording. */
 export class ProbeError extends Error {}
+/** No answer from the address, as opposed to one we refuse to call: worth one more try. */
+class NoAnswerError extends ProbeError {}
 
 export type SafeResponse = { status: number; contentType: string; body: string; truncated: boolean }
 
@@ -39,58 +42,68 @@ export function isPublicAddress(address: string): boolean {
   return false
 }
 
-function once(url: URL): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string; truncated: boolean }> {
-  return resolveHost(url).then(
-    (target) =>
-      new Promise((resolveOnce, rejectOnce) => {
-        // A total deadline, not an idle one: a server that trickles bytes must not hold the request open.
-        const timer = setTimeout(() => req.destroy(new ProbeError("The request timed out.")), TIMEOUT_MS)
-        const resolve: typeof resolveOnce = (v) => (clearTimeout(timer), resolveOnce(v))
-        const reject = (e: unknown) => (clearTimeout(timer), rejectOnce(e))
-        const secure = url.protocol === "https:"
-        const options: https.RequestOptions = {
-          host: target.address,
-          family: target.family,
-          port: url.port || undefined,
-          path: `${url.pathname}${url.search}`,
-          method: "GET",
-          // Compressed bodies would be cut mid-stream at the size cap.
-          headers: { Host: url.host, Accept: "application/json, text/*;q=0.8", "Accept-Encoding": "identity", "User-Agent": "app-builder-api-probe" },
-          servername: net.isIP(url.hostname) ? undefined : url.hostname,
-        }
-        const req = (secure ? https : http).request(options, (res) => {
-          const chunks: Buffer[] = []
-          let size = 0
-          let truncated = false
-          const finish = () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8"), truncated })
-          res.on("data", (chunk: Buffer) => {
-            size += chunk.length
-            chunks.push(chunk)
-            if (size > MAX_BYTES) {
-              truncated = true
-              req.destroy()
-              finish()
-            }
-          })
-          res.on("end", finish)
-          res.on("error", () => reject(new ProbeError("The connection dropped while reading the response.")))
-        })
-        req.on("error", (e) => reject(e instanceof ProbeError ? e : new ProbeError("Couldn't reach that address.")))
-        req.end()
-      })
-  )
+type Answer = { status: number; headers: http.IncomingHttpHeaders; body: string; truncated: boolean }
+
+/** One stalled connection must not make a working API look dead: a second try goes to the host's next address, if it has one. */
+async function once(url: URL): Promise<Answer> {
+  const addresses = await resolveHost(url)
+  try {
+    return await request(url, addresses[0])
+  } catch (e) {
+    if (!(e instanceof NoAnswerError)) throw e
+    return request(url, addresses[1] ?? addresses[0])
+  }
 }
 
-async function resolveHost(url: URL) {
+function request(url: URL, target: LookupAddress): Promise<Answer> {
+  return new Promise((resolveOnce, rejectOnce) => {
+    // A total deadline, not an idle one: a server that trickles bytes must not hold the request open.
+    const timer = setTimeout(() => req.destroy(new NoAnswerError("The request timed out.")), TIMEOUT_MS)
+    const resolve: typeof resolveOnce = (v) => (clearTimeout(timer), resolveOnce(v))
+    const reject = (e: unknown) => (clearTimeout(timer), rejectOnce(e))
+    const secure = url.protocol === "https:"
+    const options: https.RequestOptions = {
+      host: target.address,
+      family: target.family,
+      port: url.port || undefined,
+      path: `${url.pathname}${url.search}`,
+      method: "GET",
+      // Compressed bodies would be cut mid-stream at the size cap.
+      headers: { Host: url.host, Accept: "application/json, text/*;q=0.8", "Accept-Encoding": "identity", "User-Agent": "app-builder-api-probe" },
+      servername: net.isIP(url.hostname) ? undefined : url.hostname,
+    }
+    const req = (secure ? https : http).request(options, (res) => {
+      const chunks: Buffer[] = []
+      let size = 0
+      let truncated = false
+      const finish = () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8"), truncated })
+      res.on("data", (chunk: Buffer) => {
+        size += chunk.length
+        chunks.push(chunk)
+        if (size > MAX_BYTES) {
+          truncated = true
+          req.destroy()
+          finish()
+        }
+      })
+      res.on("end", finish)
+      res.on("error", () => reject(new ProbeError("The connection dropped while reading the response.")))
+    })
+    req.on("error", (e) => reject(e instanceof ProbeError ? e : new NoAnswerError("Couldn't reach that address.")))
+    req.end()
+  })
+}
+
+async function resolveHost(url: URL): Promise<LookupAddress[]> {
   const hostname = url.hostname.replace(/^\[|\]$/g, "")
-  let addresses
+  let addresses: LookupAddress[]
   try {
     addresses = await dns.lookup(hostname, { all: true })
   } catch {
     throw new ProbeError("That host name doesn't resolve.")
   }
   if (!addresses.length || !addresses.every((a) => isPublicAddress(a.address))) throw new ProbeError("Only public internet addresses can be fetched.")
-  return addresses[0]
+  return addresses
 }
 
 export async function safeGet(rawUrl: string): Promise<SafeResponse> {

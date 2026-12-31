@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { asksAboutLook, describeStores, changeEvidence, filesAskedFor, kitPartsBehind, recordsHidden, sameLayout, selectFiles, writersBehind } from "@/lib/verify/context"
+import { asksAboutLook, describeStores, changeEvidence, filesAskedFor, kitPartsBehind, liveDataHidden, recordsHidden, sameLayout, selectFiles, writersBehind } from "@/lib/verify/context"
 import { dataLayerFiles } from "@/lib/app-project/data-layer"
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import type { Workspace } from "@app/shared/verify/types"
@@ -98,6 +98,11 @@ describe("filesAskedFor", () => {
     expect(filesAskedFor(ws, shown, "app/home.tsx is fine. Could you share app/profile.tsx?")).toEqual(["app/profile.tsx"])
   })
 
+  it("finds a screen the reply says it doesn't have by its name, but not one an ordinary question mentions", () => {
+    expect(filesAskedFor(ws, shown, "That needs the Profile screen's code, which I don't have here. If you send me that screen, I'll do it.")).toEqual(["app/profile.tsx"])
+    expect(filesAskedFor(ws, shown, "Should the button go on the Home screen or the Profile screen?")).toEqual([])
+  })
+
   it("ignores platform files, files that don't exist and ordinary questions", () => {
     expect(filesAskedFor(ws, shown, "I need theme/index.tsx and app/settings.tsx. Which colour do you want?")).toEqual([])
   })
@@ -111,8 +116,15 @@ describe("describeStores", () => {
     expect(describeStores(files)).toBe('- stores/usePostsStore.ts: usePostsStore { items, add, update, remove } (import { usePostsStore } from "@/stores/usePostsStore")')
   })
 
-  it("still names a store it can't read the state of, and is empty with no stores", () => {
-    expect(describeStores({ "stores/useCart.ts": "export const useCart = create(() => ({}))" })).toBe('- stores/useCart.ts: useCart (import { useCart } from "@/stores/useCart")')
+  it("shows a store the AI wrote itself whole, with the hook that reads it, so an edit to another screen knows its fields", () => {
+    const code = "type Prefs = { homeName: string }\nexport const useSettingsStore = create<Prefs>()(() => ({ homeName: 'Oslo' }))"
+    const out = describeStores({ "stores/useSettingsStore.ts": code, "hooks/useSettings.ts": 'import { useSettingsStore } from "@/stores/useSettingsStore"', "hooks/useOther.ts": "" })
+    expect(out).toContain("which screens read through hooks/useSettings.ts. Its code:")
+    expect(out).toContain("homeName: string")
+    expect(out).not.toContain("useOther")
+  })
+
+  it("is empty with no stores", () => {
     expect(describeStores({ "app/feed.tsx": "x" })).toBe("")
   })
 })
@@ -155,7 +167,32 @@ describe("sameLayout and changeEvidence", () => {
   })
 })
 
+describe("liveDataHidden", () => {
+  const before = { files: { "app/alerts.tsx": 'import { useForecast } from "@/hooks/useForecast"\nconst a = 1', "hooks/useForecast.ts": "fetch(URL)" } }
+  const after = (files: Record<string, string>) => ({ files: { ...before.files, ...files } })
+
+  it("is true when a change reads or fetches live data differently, which the render has none of", () => {
+    const screen = after({ "app/alerts.tsx": `${before.files["app/alerts.tsx"]}\nconst { data } = useForecast()` })
+    expect(liveDataHidden(before, screen, ["app/alerts.tsx"], "app/alerts.tsx")).toBe(true)
+    expect(liveDataHidden(before, after({ "hooks/useForecast.ts": "fetch(URL2)" }), ["hooks/useForecast.ts"], "app/alerts.tsx")).toBe(true)
+  })
+
+  it("is false for a restyle of that screen, and for a screen with no live data", () => {
+    const restyled = after({ "app/alerts.tsx": `${before.files["app/alerts.tsx"]}\nconst size = 20` })
+    expect(liveDataHidden(before, restyled, ["app/alerts.tsx"], "app/alerts.tsx")).toBe(false)
+    const local = { files: { "app/home.tsx": "const { items } = useHabits()", "hooks/useHabits.ts": "useHabitsStore()" } }
+    expect(liveDataHidden({ files: {} }, local, ["app/home.tsx"], "app/home.tsx")).toBe(false)
+  })
+})
+
 describe("asksAboutLook", () => {
+  it("takes a word that is only sometimes about looks for it only in a phrase that is", () => {
+    expect(asksAboutLook("the space station altitude should follow km or mi")).toBe(false)
+    expect(asksAboutLook("it says none is coming. Show the right next time.")).toBe(false)
+    expect(asksAboutLook("move the price to the right and leave more space")).toBe(true)
+    expect(asksAboutLook("the chips are too close")).toBe(true)
+  })
+
   it("recognises requests about appearance and not behaviour", () => {
     expect(asksAboutLook("make the Cookbook title bigger")).toBe(true)
     expect(asksAboutLook("the chips are too close to the heading")).toBe(true)

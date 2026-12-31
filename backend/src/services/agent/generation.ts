@@ -13,6 +13,7 @@ import { applyHunks } from "@/lib/app-project/patch"
 import { ICONS } from "@app/shared/app-project/icons"
 import { platformFiles } from "@/lib/app-project/templates"
 import { describeExistingDataLayer, missingDataLayer, upgradedHooks } from "@/lib/app-project/data-layer"
+import { settingsUpdate } from "@/lib/app-project/settings-layer"
 import { designStyleSource, STYLE_PATH } from "@/lib/app-project/design-style"
 import { PLATFORM_KIT_FILES } from "@/lib/app-project/platform-kits"
 import { backendClientFiles } from "@/lib/app-backend/client-config"
@@ -56,7 +57,9 @@ import type { LiveRun } from "./registry"
 import { sampleClock, seedsToUtc } from "./time-zone"
 import type { AppPlan, BuildProgress, GeneratedScreen } from "@app/shared/agent/types"
 import { emitAttempts, verifyDebugFail } from "./verify-glue"
-import { apiSamplesFor } from "../api-probe/sample"
+import { apiSamplesFor, urlsIn } from "../api-probe/sample"
+import { agreedApisGate } from "@/lib/verify/gates/agreed-apis"
+import { layoutViolations } from "@/lib/verify/gates/layout"
 import { logTiming } from "../timing"
 import { settleScreen, waiveRun, withUsageContext } from "../usage/context"
 import { noteSpan, outsideTrace, traceSpan, traceSync, traceTurn } from "../tracing/context"
@@ -163,8 +166,10 @@ const MAX_FIXES = 2
  */
 function inspectFile(path: string, code: string, files: ProjectFiles, packages?: Record<string, string>): { code: string; problems: string[] } {
   const exports = projectExports(files)
-  const fixed = autoImport(code, exports)
+  // Removed from React Native but still in the preview's, so only a phone would show it (policy.ts, removed_api).
+  const fixed = autoImport(code.replace(/\babsoluteFillObject\b/g, "absoluteFill"), exports)
   const problems = checkFile(path, fixed, files, { packages })
+  if (path.startsWith("components/")) problems.push(...layoutViolations(path, fixed).filter((v) => v.code === "layout_hard_glow").map((v) => v.message))
   if (!problems.some((p) => p.startsWith("Syntax error"))) {
     const missing = undefinedNames(path, fixed)
     if (missing.length) {
@@ -382,7 +387,9 @@ export async function runGeneration(run: LiveRun, projectId: string) {
   const project = await loadProject(projectId)
   // Started now so the request overlaps the foundation work; every screen build then reads the same samples. The API can have
   // come in any message, and one the person was already told is broken (and moved on from) is left out.
-  const apiSamples = userMessagesText(projectId).then((text) => apiSamplesFor(text, { workingOnly: true }))
+  const said = userMessagesText(projectId)
+  const apiSamples = said.then((text) => apiSamplesFor(text, { workingOnly: true, agreed: plan.apis }))
+  const apis = said.then((text) => agreedApisGate([...(plan.apis ?? []), ...urlsIn(text)]))
   const doc = readAppDoc(project.previewScreens)
   const previous = new Map(doc.screens.map((s) => [s.id, s]))
   const dHash = dataHash(plan)
@@ -513,6 +520,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     ...storedSideFiles(doc.files ?? {}, (p) => SHELL_PATH.test(p)),
     ...missingDataLayer(doc.files ?? {}, data, client ?? "local", projectId, freshApp),
     ...upgradedHooks(doc.files ?? {}, data, client ?? "local", projectId),
+    ...settingsUpdate(doc.files ?? {}, doc.data, data, projectId),
   }
   // After the data layer: whether the app opens on sign-in depends on it having an account hook.
   const generated = traceSync("write navigation and types", () => compileManifest(manifest, { queryClientModule: client?.queryClientModule, features: backendFeatures(doc.backend), files: { ...platform, ...sideFiles } }))
@@ -633,6 +641,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         debugFail: verifyDebugFail(),
         projectKey: projectId,
         requiredFiles: [path],
+        extraGates: [await apis],
         onDelta: (delta) => {
           hb.touch()
           // A retry that rewrites the file replaces the live preview (the

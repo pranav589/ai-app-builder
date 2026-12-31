@@ -18,6 +18,7 @@ import {
 import type { FileMap } from "@app/shared/verify/types"
 import type { AppClient, HookShape } from "../app-backend/app-client"
 import { AUTH_DESCRIPTION, AUTH_HOOK, AUTH_STORE, LOCAL_OWNER, hasAccounts, localAuthHook, localAuthStore } from "./auth-layer"
+import { SETTINGS_HOOK, describeSettings } from "./settings-layer"
 
 /** Before a backend is connected the hooks wrap local stores; after, the connected client writes them. */
 export type DataLayerMode = "local" | AppClient
@@ -359,9 +360,28 @@ export function upgradedHooks(existing: FileMap, data: DataModel, mode: DataLaye
   return out
 }
 
+/**
+ * One line per hook the AI wrote itself (a public API, a calculation), with its own comment. An edit is shown only the
+ * hooks its screens import already, so without this it looked for a forecast in the past readings it could see.
+ */
+function describeOwnHooks(files: FileMap, data: DataModel): string {
+  const known = new Set([...data.collections.map(hookPath), AUTH_HOOK, SETTINGS_HOOK])
+  return Object.entries(files)
+    .filter(([p]) => /^hooks\/\w+\.tsx?$/.test(p) && !known.has(p))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .flatMap(([path, code]) => {
+      const name = /export (?:function|const) (use\w+)/.exec(code)?.[1]
+      if (!name) return []
+      const about = /\/\*\*((?:(?!\*\/)[\s\S])*)\*\/\s*export (?:function|const) use/.exec(code)?.[1].replace(/\s*\n\s*\*?\s*/g, " ").trim()
+      const returns = /\n {2}return (\{[^\n]*\})/.exec(code)?.[1]
+      return [`- import { ${name} } from "@/${path.replace(/\.tsx?$/, "")}"${returns ? ` -> ${returns}` : ""}${about ? `: ${about}` : ""}`]
+    })
+    .join("\n")
+}
+
 /** The hooks a request is told about: only collections that really have one in the app (an older app may have none). */
 export function describeExistingDataLayer(files: FileMap, data: DataModel): string {
-  return describeHooks(data, data.collections.filter((c) => files[hookPath(c)] !== undefined), files[AUTH_HOOK] !== undefined)
+  return [describeHooks(data, data.collections.filter((c) => files[hookPath(c)] !== undefined), files[AUTH_HOOK] !== undefined), describeSettings(files), describeOwnHooks(files, data)].filter(Boolean).join("\n")
 }
 
 /** What a screen is told about the layer: the hook names, and what each returns, for the prompt. */

@@ -8,7 +8,7 @@ import type { Diagnostic, Workspace } from "@app/shared/verify/types"
 import { isUiFile } from "./data-boundary"
 
 const SCHEDULES = /\b(useReminders|scheduleNotice)\s*\(/
-const OFFERS = [/\buseNotificationPermission\s*\(/, /<Toggle\b[^<]*?\blabel=\{?["'`][^"'`]*\bremind/i]
+const OFFERS = [/\buseNotificationPermission\s*\(/, /<Toggle\b[^<]*?\blabel=\{?["'`][^"'`]*\b(remind|alert|notif)/i]
 
 const offersReminders = (code: string) => OFFERS.some((re) => re.test(code))
 
@@ -39,7 +39,7 @@ export function reminderDiagnostics(file: string, code: string, scheduled: boole
       code: "reminder_not_scheduled",
       severity: "error",
       file,
-      message: `This offers reminders, but nothing in the app schedules any, so none would ever fire. If they are about a collection's records, give that collection a "reminder" rule in the manifest. If it is one setting for the whole app, call useReminders("daily", on ? [{ id: "daily", title: "...", when: { daily: time } }] : []) from "@/notifications" here. If the app shouldn't remind anyone, remove the control.`,
+      message: `This offers reminders, but nothing in the app schedules any, so none would ever fire. If they are about a collection's records, give that collection a "reminder" rule in the manifest. If they are alerts about live data, schedule them in the screen the app opens on, from the forecast already fetched: useReminders("alerts", on ? upcoming.map((h) => ({ id: h.time, title: "...", when: { at: h.time } })) : [], { loading: isLoading }). If it is one setting for the whole app, call useReminders("daily", on ? [{ id: "daily", title: "...", when: { daily: time } }] : []) from "@/notifications" here. If the app shouldn't remind anyone, remove the control.`,
     },
   ]
 }

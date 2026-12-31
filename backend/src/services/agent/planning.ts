@@ -1,4 +1,4 @@
-import { system } from "@openai/agents"
+import { assistant, system } from "@openai/agents"
 import { asc, eq } from "drizzle-orm"
 
 import { db, messages, projects } from "@/db"
@@ -7,7 +7,9 @@ import { describeToolCalls, type ToolCallLog } from "@/lib/verify/tools"
 import { getAgents, heartbeat, runWithTools, streamTextWithTools } from "./agents"
 import { designPicked } from "./design-pick"
 import { historyToInput } from "./history-to-input"
-import { isApiQuestion } from "./api-gate"
+import { agreedApis, apiQuestionOf, isApiQuestion, testSuggestedApis, type ApiQuestion } from "./api-gate"
+import { apiSamplesFor, urlsIn } from "../api-probe/sample"
+import { withUsageContext } from "../usage/context"
 import { id, latestPlan, loadProject, saveMessage, setPhase } from "./history"
 import { decodedPlan, describeUnparsed, planSchema, screenNamesInPlanJsonText } from "./protocol"
 import { planInProse, toolCallsToFixedPlan, toolCallsToPlannerReply } from "./tools"
@@ -108,7 +110,8 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
   const components = Object.keys(doc.files ?? {}).filter((p) => p.startsWith("components/"))
   const hadPlan = history.some((m) => m.plan)
   const prevPlan = await latestPlan(projectId)
-  const askedForApi = history.some((m) => m.sender === "assistant" && (m.pipelineData as { apiQuestion?: boolean } | null)?.apiQuestion)
+  const apiQuestions = history.flatMap((m) => (m.sender === "assistant" ? (apiQuestionOf(m.pipelineData) ?? []) : []))
+  const suggestedApis = apiQuestions.flatMap((q) => q.suggestedApis)
 
   await setPhase(projectId, "planning")
   run.emit({ type: "phase", phase: "planning" })
@@ -128,11 +131,12 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
   // content to hide from the visible stream any more; every delta is prose.
   let text = ""
   let toolCalls: ToolCallLog = []
+  const input = historyToInput(project, recent, screens, components, prevPlan)
   try {
-    const input = historyToInput(project, recent, screens, components, prevPlan)
     if (opts.nudge) input.push(system(opts.nudge))
     if (opts.apiSamples) input.push(system(opts.apiSamples))
-    if (askedForApi) input.push(system(API_ASKED_NUDGE))
+    if (apiQuestions.length) input.push(system(API_ASKED_NUDGE))
+    if (suggestedApis.length && !prevPlan) input.push(system(await apiSamplesFor("", { agreed: suggestedApis })))
     ;({ text, toolCalls } = await streamTextWithTools(
       planner,
       input,
@@ -188,6 +192,15 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
   // The planner asks about an API in prose, not through a tool (it never called one when tried), so the question is recognised by what
   // it says. Only an app with no plan yet gets one, and the nudge on later turns keeps it from asking twice.
   const askApi = !prevPlan && !reply.plan && !reply.planInvalid && !reply.edit && !reply.approved && isApiQuestion(text)
+  let apiQuestion: ApiQuestion | undefined
+  if (askApi) {
+    run.emit({ type: "status", text: "Testing the data sources" })
+    // The model's own bad guess, so the second try isn't billed.
+    const askAgain = (note: string) => withUsageContext({ repair: true }, () => streamTextWithTools(planner, [...input, assistant(text), system(note)], () => {})).then((r) => r.text)
+    const tested = await testSuggestedApis(text, askAgain)
+    text = tested.text
+    apiQuestion = { apiQuestion: true, suggestedApis: tested.working }
+  }
   let plan = reply.plan
   if (reply.planInvalid) {
     const raw = (toolCalls.find((c) => c.name === "propose_plan")?.args as { plan?: unknown } | undefined)?.plan
@@ -200,6 +213,12 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
     plan = toolCallsToFixedPlan(fixed.toolCalls)
     if (!plan) console.warn(`[planner ${projectId}] the plan fixer couldn't repair it either`)
     else if (!plan.flows?.length) console.warn(`[planner ${projectId}] the repaired plan has no user flows, so nothing will prove its features work`)
+  }
+
+  if (plan?.apis) {
+    const given = history.flatMap((m) => (m.sender === "user" ? urlsIn(m.text) : []))
+    const apis = agreedApis(plan.apis, [...suggestedApis, ...(prevPlan?.apis ?? []), ...given])
+    plan = { ...plan, apis: apis.length ? apis : undefined }
   }
 
   if (!text && plan) text = "Here's the plan for your app. Approve it to start building, or tell me what to change."
@@ -215,7 +234,7 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
     kind: plan ? "plan" : "standard",
     text,
     plan: plan ?? undefined,
-    meta: edit ? { edit } : askApi ? { apiQuestion: true } : undefined,
+    meta: edit ? { edit } : apiQuestion,
   })
   run.emit({ type: "message_done", message: saved })
 

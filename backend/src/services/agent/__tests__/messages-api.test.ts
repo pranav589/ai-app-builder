@@ -125,6 +125,9 @@ describe("chunkTranslator", () => {
   })
 })
 
+const START = '{"type":"message_start","message":{"id":"m","model":"x","usage":{"input_tokens":7}}}'
+const sse = (...events: string[]) => new Response(events.map((d) => `event: x\ndata: ${d}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } })
+
 describe("messagesFetch", () => {
   afterEach(() => {
     delete process.env.AI_MESSAGES_API
@@ -133,16 +136,45 @@ describe("messagesFetch", () => {
   const call = (model: string, stream = false) => ({ method: "POST", body: JSON.stringify({ model, stream, messages: [{ role: "user", content: "hi" }] }) })
 
   it("sends Claude chat calls to /messages and leaves other models alone", async () => {
-    const base = vi.fn(async (url: string | URL | Request) =>
-      String(url).endsWith("/messages") ? Response.json({ id: "m", model: "x", stop_reason: "end_turn", content: [{ type: "text", text: "yo" }], usage: {} }) : Response.json({ passthrough: true })
+    const base = vi.fn(async (url: string | URL | Request, _init?: RequestInit) =>
+      String(url).endsWith("/messages") ? sse(START, '{"type":"content_block_start","index":0,"content_block":{"type":"text"}}', '{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"yo"}}', '{"type":"message_stop"}') : Response.json({ passthrough: true })
     )
     const f = messagesFetch(base)
     const claude = await (await f("https://gw/v1/chat/completions", call("anthropic/claude-haiku-5.5"))).json()
     expect(base.mock.calls[0][0]).toBe("https://gw/v1/messages")
     expect(claude.choices[0].message.content).toBe("yo")
+    // Never without streaming: the gateway kills such a request at about 30 s.
+    expect(JSON.parse(base.mock.calls[0][1]!.body as string).stream).toBe(true)
     expect(await (await f("https://gw/v1/chat/completions", call("@cf/qwen/x"))).json()).toEqual({ passthrough: true })
     process.env.AI_MESSAGES_API = "off"
     expect(usesMessagesApi("anthropic/claude-haiku-5.5")).toBe(false)
+  })
+
+  it("puts a streamed reply back together for a caller that wants it whole", async () => {
+    const f = messagesFetch(async () =>
+      sse(
+        START,
+        '{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}',
+        '{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm"}}',
+        '{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"write_file"}}',
+        '{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\\"path\\":"}}',
+        '{"type":"ping"}',
+        '{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"\\"a.tsx\\"}"}}',
+        '{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":9,"cost":0.5}}',
+        '{"type":"message_stop"}'
+      )
+    )
+    const reply = await (await f("https://gw/v1/chat/completions", call("anthropic/claude-haiku-5.5"))).json()
+    expect(reply.choices[0]).toMatchObject({ finish_reason: "tool_calls", message: { content: null, tool_calls: [{ id: "t1", function: { name: "write_file", arguments: '{"path":"a.tsx"}' } }] } })
+    expect(reply.usage).toMatchObject({ prompt_tokens: 7, completion_tokens: 9, cost: 0.5 })
+  })
+
+  it("answers 502, which is retried, when the stream reports an error or stops early", async () => {
+    for (const events of [[START, '{"type":"error","error":{"message":"Overloaded"}}'], [START]]) {
+      const res = await messagesFetch(async () => sse(...events))("https://gw/v1/chat/completions", call("anthropic/claude-haiku-5.5"))
+      expect(res.status).toBe(502)
+      expect((await res.json()).error.message).toMatch(/Overloaded|stopped before/)
+    }
   })
 
   it("passes an error response through unchanged", async () => {

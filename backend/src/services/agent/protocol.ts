@@ -70,6 +70,8 @@ export const MAX_SCREENS = 20
 const MAX_FLOWS = 4
 /** Packages one plan or edit may add; each is an install on this server. */
 export const MAX_PACKAGES = 5
+/** Public APIs one plan may read. */
+export const MAX_PLAN_APIS = 4
 
 export const planSchema = z.object({
   appName: z.string().min(1).max(60),
@@ -105,6 +107,7 @@ export const planSchema = z.object({
   drawer: z.boolean().optional().catch(undefined),
   screens: z.array(screenSchema).min(1),
   packages: z.array(z.string()).max(MAX_PACKAGES).optional().catch(undefined),
+  apis: z.array(z.string().url().startsWith("https://")).max(MAX_PLAN_APIS).optional().catch(undefined),
   flows: z.array(z.unknown()).optional().catch(undefined),
   server: z.preprocess(decodedPlan, serverSchema).optional().catch(undefined),
 })

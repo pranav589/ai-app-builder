@@ -226,6 +226,22 @@ export default function Home() {
     expect((await typecheckGate(wrong, undefined, "kit-test-signature-wrong")).diagnostics.some((d) => d.severity === "error")).toBe(true)
   }, 30000)
 
+  it("draws a screen's backdrop behind its content, the kit's glow or the app's own", async () => {
+    const code = (backdrop: string) => `import { View } from "react-native"
+import { Screen, Text } from "@/kit"
+export default function Home() {
+  return <Screen backdrop=${backdrop} header={<Text>Tonight</Text>}><Text>Hi</Text></Screen>
+}
+`
+    for (const backdrop of [`"glow"`, `{<View style={{ flex: 1 }} />}`]) {
+      const ws = baseWorkspace(code(backdrop))
+      expect((await typecheckGate(ws, ["app/home.tsx"], "kit-backdrop")).diagnostics).toEqual([])
+      expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
+    }
+    const wrong = await typecheckGate(baseWorkspace(code(`"stars"`)), ["app/home.tsx"], "kit-backdrop")
+    expect(wrong.ok).toBe(false)
+  })
+
   it("type-checks and mounts a full-bleed ListScreen with sections", async () => {
     const code = `import { ListScreen, Text } from "@/kit"
 

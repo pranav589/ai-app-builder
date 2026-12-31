@@ -74,6 +74,7 @@ describe("canvas inspector eid through a @/kit component", () => {
       "react-native": RNW,
       "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
       "@expo/vector-icons": { Ionicons: () => null },
+      "expo-linear-gradient": { LinearGradient: () => null },
       "expo-glass-effect": { GlassView: () => null, isLiquidGlassAvailable: () => false },
       "@/theme": theme.exports,
       // Only Text renders here; Sucrase reads named imports lazily, so the animated components' imports can be empty.

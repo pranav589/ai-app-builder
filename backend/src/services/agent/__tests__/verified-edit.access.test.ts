@@ -25,6 +25,7 @@ vi.mock("@/lib/verify/gates/render", async (original) => ({ ...(await original<o
 vi.mock("@/lib/verify/loss-review", async (original) => ({ ...(await original<object>()), reviewLosses: h.reviewLosses }))
 
 import { runVerifiedEdit } from "../verified-edit"
+import { describeScreenLayout } from "@/lib/verify/gates/render"
 
 const fixture = JSON.parse(readFileSync(path.join(process.cwd(), "eval/fixtures/bugs/books.json"), "utf8")) as { doc: { manifest: { collections: Record<string, { access: unknown }> }; data: { collections: { name: string; access: unknown }[] } } }
 const SENDER_ONLY = { read: { party: "book" }, create: "signedIn", update: "owner", delete: "owner" }
@@ -91,6 +92,35 @@ describe("an edit that only changes access rules", () => {
     patches({ party: "book" })
     await runVerifiedEdit(run, "p", edit)
     expect(h.commitSnapshot).toHaveBeenCalledTimes(1)
+  }, 60_000)
+})
+
+describe("a request about looks that leaves the first screen as it was", () => {
+  const FIRST = edit.targets[0]
+  const doc = readAppDoc(fixture.doc)
+  const OTHER = doc.screens.find((s) => s.path && s.path !== FIRST && s.code)!.path!
+  const looks = { targets: [FIRST, OTHER], instruction: "make the title bigger" }
+  const comment = (path: string) => ({ name: "edit_file", args: { path, hunks: [{ search: "export default function", replace: "// touched\nexport default function" }] } })
+  // Shows one of the app's records: an outline without any is not judged at all.
+  const LAYOUT = '"Requests" left 16 (app/x.tsx:1)\n"Would love to borrow this this weekend." left 16 (app/x.tsx:2)'
+
+  beforeEach(() => {
+    h.model.mockResolvedValue({ text: "", modelMs: 1, toolCalls: [comment(FIRST), comment(OTHER), { name: "report_change", args: { outcome: "done", summary: "The titles are bigger." } }] })
+  })
+
+  it("is not called unseen, or tried again, when another screen it changed does look different", async () => {
+    let shots = 0
+    vi.mocked(describeScreenLayout).mockImplementation(async (_ws, path) => (path === FIRST ? LAYOUT : `"Title" size ${20 + shots++} (app/y.tsx:1)`))
+    await runVerifiedEdit(run, "p", looks)
+    expect(h.model).toHaveBeenCalledTimes(1)
+    expect(lastMessage().text).toBe("The titles are bigger.")
+  }, 60_000)
+
+  it("is still tried again and said when no screen looks different", async () => {
+    vi.mocked(describeScreenLayout).mockResolvedValue(LAYOUT)
+    await runVerifiedEdit(run, "p", looks)
+    expect(h.model).toHaveBeenCalledTimes(2)
+    expect(lastMessage().text).toContain("can't see any difference")
   }, 60_000)
 })
 

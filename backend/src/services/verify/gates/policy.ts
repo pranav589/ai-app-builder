@@ -8,6 +8,7 @@ import { isAppOwned } from "@app/shared/verify/ownership"
 import type { Diagnostic, GateResult, Workspace } from "@app/shared/verify/types"
 import { clientColumnDiagnostics } from "./client-columns"
 import { dataBoundaryDiagnostics, dataLayerOf } from "./data-boundary"
+import { deadControlDiagnostics } from "./dead-control"
 import { layoutDiagnostics } from "./layout"
 import { loadingStateDiagnostics } from "./loading-state"
 import { secretDiagnostics } from "./secrets"
@@ -159,6 +160,7 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
     diagnostics.push(...layoutDiagnostics(file, code, base?.files[file]))
     diagnostics.push(...secretDiagnostics(file, code))
     diagnostics.push(...parityDiagnostics(file, code))
+    diagnostics.push(...deadControlDiagnostics(file, code, base?.files[file]))
     diagnostics.push(...reminderDiagnostics(file, code, scheduled, base?.files[file]))
 
     if (file.startsWith("app/") && !/export\s+default\b/.test(code))
