@@ -18,6 +18,7 @@ import { checkRequestedApis } from "./api-gate"
 import { logTiming } from "../timing"
 import { traceSpan, traceTurn, type SpanHandle } from "../tracing/context"
 import { reportError } from "../ops/monitoring"
+import { ChangeTooLongError } from "../verify/retry"
 import { nothingWaived, withUsageContext } from "../usage/context"
 import { updatePhones } from "../device/device.service"
 import { chargeRun, freeRepairCount } from "../credits/credits.service"
@@ -26,10 +27,13 @@ import { gatewayRendersFirst } from "../imagekit/generate"
 
 export function friendlyError(e: unknown) {
   if (e instanceof AgentConfigError) return "The AI agent isn't configured on the server yet."
+  if (e instanceof ChangeTooLongError) return "That change is too big to make in one go. Please ask for it in smaller parts, for example one or two screens at a time."
   const msg = e instanceof Error ? e.message : String(e)
   if (/model not found|not deployed|inaccessible/i.test(msg))
     return "The configured AI model isn't available on the AI provider. Check AI_MODEL."
   if (/timeout|timed out|ETIMEDOUT/i.test(msg)) return "The AI provider took too long to respond. Please try again."
+  // Our own wallet at the provider is empty: trying again changes nothing until it is topped up.
+  if (/\b402\b|insufficient balance/i.test(msg)) return "The AI service is unavailable right now. Please try again later."
   if (/rate limit|429/i.test(msg)) return "The AI provider is busy right now. Please try again in a minute."
   if (/401|403|api key|unauthorized/i.test(msg)) return "The AI provider rejected our credentials."
   return "Something went wrong while the agent was working. Please try again."

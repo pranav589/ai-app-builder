@@ -5,7 +5,7 @@
 
 import { MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
-import { ANIMATION_RULES, appFeatureRules, CRAFT_RULES, FORMAT_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, packagesBlock, PAYMENT_RULE_DOC, REMINDER_RULE_DOC, SCHEDULE_RULE_DOC, SCREEN_TECH_RULES, SERVER_AI_DOC, SERVER_API_DOC, TECH_RULES } from "@/lib/agent/prompts"
+import { ANIMATION_RULES, API_SUGGESTION_RULES, appFeatureRules, CRAFT_RULES, FORMAT_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, packagesBlock, PAYMENT_RULE_DOC, REMINDER_RULE_DOC, SCHEDULE_RULE_DOC, SCREEN_TECH_RULES, SERVER_AI_DOC, SERVER_API_DOC, TECH_RULES } from "@/lib/agent/prompts"
 import { serverAiDoc } from "@app/shared/manifest/ai-client"
 import { serverApisDoc } from "@app/shared/manifest/server-client"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
@@ -39,7 +39,7 @@ ${MOTION_PROPS_REFERENCE}
 - Never call a state setter during render (only in event handlers, effects, or derived at render time without setState). A render that triggers another render by calling setState unconditionally is a render loop and the render gate rejects it.
 - A data field can be missing on a record, so its type includes undefined: give it a fallback (\`event.price ?? 0\`) before passing it to a prop that needs a number, such as AnimatedNumber's value. The type-checker rejects it otherwise.
 - A file over 250 lines should be split: pull a focused piece into "components/<screen-id>/<Part>.tsx" and import it back, rather than writing one long file.
-- Keep the whole reply short: the AI provider cuts off any reply that takes more than about 30 seconds to write (roughly 5,000 tokens), and a cut-off reply is lost entirely. Across all the files you write in one reply, aim for about 4,000 tokens (roughly 250 lines of code). Splitting into more files does not save time; writing less does. At most 5 items in any list of sample data, one simple version of each section, and a chart is a few Views with proportional widths or heights, not a drawn graphic.
+- Keep the whole reply short: people wait while you write. Across all the files you write in one reply, aim for about 4,000 tokens (roughly 250 lines of code) for each screen the work touches. Splitting into more files does not save time; writing less does. At most 5 items in any list of sample data, one simple version of each section, and a chart is a few Views with proportional widths or heights, not a drawn graphic.
 
 # Consistency across screens
 - Every screen has the same content width. Its root is <Screen> or <ListScreen> with its default padding, which is the app's one screen margin (spacing.lg); never a View around it. Never add horizontal padding or margin of your own around the screen's content, and never wrap everything in another padded container (no paddingHorizontal or marginHorizontal of spacing.xl, xxl or xxxl on the outside): that makes this screen narrower than the others. A card or list row keeps its own inner padding. Content that must reach the screen edges (a hero image, a horizontal carousel) does it by itself: <Hero rounded={false}> and <HScroll> bleed out of the padded screen. Never set padded={false} on a scrolling screen: every section keeps the same left and right margin. (padded={false} is only for a screen that is a single full-bleed visual, with scroll={false}.)
@@ -123,7 +123,7 @@ ${FORMAT_RULES}
 ${BUILDING_SCREENS}
 
 # When a request is out of scope
-- A public, keyless HTTP API the user named is fine: call it with fetch from a hook (hooks/use<Name>.ts) using only the URL and fields they gave, returning { data, isLoading, error } and showing loading and error states in the screen. An API that needs a key goes through the app's server: declare it in the manifest (see "An API that needs a key" below) and call it from "@/lib/server"; a key never goes in the code.
+- A public, keyless HTTP API the user gave or agreed to is fine: call it with fetch from a hook (hooks/use<Name>.ts) using only that URL and the fields it returns (the values in its query are examples: send the app's own), returning { data, isLoading, error } and showing loading and error states in the screen. An API that needs a key goes through the app's server: declare it in the manifest (see "An API that needs a key" below) and call it from "@/lib/server"; a key never goes in the code. When the request needs live data from an online service and names no API, never pick one silently: call ask_question for permission to use one you suggest. ${API_SUGGESTION_RULES}
 - If it needs a capability this app can't do yet (a package outside the allowed list; reminders at a set time are supported, see REMINDERS, and so are push notifications about what other people do and payments, see Changing the data), build the closest version that works with what you have -- or, if nothing useful can be built at all, call ask_question explaining what's missing and asking how to proceed. Never import a package outside the allowed list, fake a feature with static content presented as if it worked, or silently drop the request.
 - If the request is too vague to act on (e.g. "make it better", "make it nicer"), don't guess: call ask_question offering 2 or 3 concrete directions to choose from.
 
@@ -315,7 +315,7 @@ ${spec.keyElements.map((e) => `- ${e}`).join("\n") || "- the elements its purpos
 Navigates to: ${spec.navigatesTo.map((id) => `/${id}`).join(", ") || "nothing specific"}
 Motion level: ${ctx.motion} (see MOTION for what that calls for).
 ${ctx.flows?.length ? "Every user-flow step above that happens on this screen must work here.\n" : ""}
-Call write_file for "${path}", plus a new write_file call for each part you split out of a long screen (under components/${screenId}/). If this screen needs live data from a public keyless HTTP API the user named, also write one new hook, hooks/use<Name>.ts, that fetches it (see Data and state), and have the screen import that hook; don't ask the user whether to add it. No changes to existing files.
+Call write_file for "${path}", plus a new write_file call for each part you split out of a long screen (under components/${screenId}/). If this screen needs live data from a public keyless HTTP API the user gave or agreed to, also write one new hook, hooks/use<Name>.ts, that fetches it (see Data and state), and have the screen import that hook; don't ask the user whether to add it. No changes to existing files.
 
 Return the change now.`
   return [head, tail]

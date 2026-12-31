@@ -57,7 +57,7 @@ export default function Home() {
         <SegmentedTabs options={["Day", "Week", "Month"]} value={tab} onChange={setTab} />
         <Stagger gap="sm">
           <Text>Streak</Text>
-          <AnimatedNumber value={1234.5} decimals={1} prefix="$" />
+          <AnimatedNumber value={tab === "Day" ? 1234.5 : 8641.5} decimals={1} prefix="$" />
         </Stagger>
         <Skeleton height={20} />
         {ROWS.map((item, index) => (

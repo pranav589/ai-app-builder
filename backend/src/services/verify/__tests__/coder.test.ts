@@ -12,7 +12,7 @@ vi.mock("@/lib/agent/config", () => ({
 }))
 
 const { coderAdapter, screenCoderAdapter } = await import("@/lib/verify/coder")
-const { compactNudge } = await import("@/lib/verify/retry")
+const { ChangeTooLongError, compactNudge } = await import("@/lib/verify/retry")
 
 const ok = { finalOutput: "done", rawResponses: [] }
 const cutoff = () => {
@@ -62,6 +62,19 @@ describe("coderAdapter cutoff handling", () => {
     expect(runAgent).toHaveBeenCalledTimes(2)
     expect(lastUserText(0)).not.toContain("cut off")
     expect(lastUserText(1)).toContain(compactNudge(1).slice(0, 40))
+  })
+
+  it("throws away a reply that was cut short, whose finished files are only half the change", async () => {
+    const full = { finalOutput: "half", rawResponses: [{ providerData: { choices: [{ finish_reason: "length" }] } }] }
+    runAgent.mockResolvedValueOnce(full).mockResolvedValueOnce(ok)
+    expect((await coderAdapter([{ role: "user", content: "restyle every screen" }])).text).toBe("done")
+    expect(lastUserText(1)).toContain("12,000 tokens")
+
+    runAgent.mockResolvedValue(full)
+    const result = coderAdapter([{ role: "user", content: "x" }]).catch((e: Error) => e)
+    expect(await result).toBeInstanceOf(ChangeTooLongError)
+    // 2 for the first change, then 1 original + 2 smaller rewrites, and no plain retry of a request known to be too long.
+    expect(runAgent).toHaveBeenCalledTimes(5)
   })
 
   it("asks for a smaller budget the second time", () => {

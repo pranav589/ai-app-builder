@@ -32,6 +32,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context"
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated"
 import { Ionicons } from "@expo/vector-icons"
 import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect"
+import { LinearGradient } from "expo-linear-gradient"
 import { useTheme, type Theme } from "@/theme"
 import { PressableScale, Skeleton, useMotion } from "@/motion"
 import { STYLE } from "./style"
@@ -48,9 +49,11 @@ export type IconName = React.ComponentProps<typeof Ionicons>["name"]
 export type Tone = "default" | "muted" | "primary" | "onPrimary" | "success" | "warning" | "danger"
 export type Space = keyof Theme["spacing"]
 
-/** Page container. Put one at the root of every screen that is not a list of records. Scrolls by default. Screen anatomy: header = the fixed top (back button, title, search field, filter chips), it never scrolls; the content below it is the one scrolling body, filling the remaining height; footer = the fixed bottom bar (a StickyCTA, a submit Button, a message composer), it rises with the keyboard and clears the home indicator, so never position it yourself. fab: the screen's one floating action (add, compose), drawn bottom-right on a primary circle (give text for an extended pill, e.g. "Sell"); the content gets bottom padding so nothing ends up under it, so never position a floating button yourself. dock: a persistent bar shared by the main screens (a mini audio player, a now-playing or cart bar); Screen docks it just above the tab bar with the screen margin on both sides and pads the content so nothing hides under it, so pass the element here and never position it yourself: the element is laid out in normal flow, so it has no position, left, right or bottom of its own (remove them if the component had any). scroll={false}: for a body that does not scroll (onboarding pages) or scrolls by itself; with padded={false} too the body is full-bleed, with no padding at all, under the status bar (a ParallaxScroll, a map). Never put a FlatList or SectionList inside a Screen: a list of records is a ListScreen. */
-export type ScreenProps = { children?: React.ReactNode; scroll?: boolean; padded?: boolean; fab?: { icon: IconName; label: string; onPress: () => void; text?: string }; dock?: React.ReactNode; header?: React.ReactNode; footer?: React.ReactNode }
-/** A screen whose body is a list of records (a collection from a data hook, messages, search results, a feed). The list is the only thing that scrolls and fills the height under header, so a title, SearchField and filter chips stay put while rows scroll under the fab, dock and footer (all work as in Screen). Pass data, or sections for rows grouped under sticky headings ({ title, data }); renderItem draws one row; keyExtractor returns the record id. empty: shown centred in the body when there are no rows. loading: skeleton rows in the body instead of rows (pass the data hook's isLoading). numColumns: a grid, a number of columns or "auto" to fit as many tiles of at least minTileWidth (default 160) as the phone is wide, so a grid is 1 column on a small phone and 2 on a big one. inverted: a chat, newest at the bottom (data newest first). ListHeaderComponent: content that should scroll away with the rows (a hero, a stat strip, a profile block). itemGap: space between rows. onRefresh with refreshing: pull to refresh. */
+/** What is drawn behind a whole screen: edge to edge, up under the status bar, still while the content scrolls over it, and it takes no space and no touches. "glow": soft light in the theme's accent and primary colors falling from the top and fading into the background. Or your own element that fills its parent (a photo, a pattern). */
+export type ScreenBackdrop = "glow" | React.ReactElement
+/** Page container. Put one at the root of every screen that is not a list of records. Scrolls by default. Screen anatomy: header = the fixed top (back button, title, search field, filter chips), it never scrolls; the content below it is the one scrolling body, filling the remaining height; footer = the fixed bottom bar (a StickyCTA, a submit Button, a message composer), it rises with the keyboard and clears the home indicator, so never position it yourself. fab: the screen's one floating action (add, compose), drawn bottom-right on a primary circle (give text for an extended pill, e.g. "Sell"); the content gets bottom padding so nothing ends up under it, so never position a floating button yourself. dock: a persistent bar shared by the main screens (a mini audio player, a now-playing or cart bar); Screen docks it just above the tab bar with the screen margin on both sides and pads the content so nothing hides under it, so pass the element here and never position it yourself: the element is laid out in normal flow, so it has no position, left, right or bottom of its own (remove them if the component had any). scroll={false}: for a body that does not scroll (onboarding pages) or scrolls by itself; with padded={false} too the body is full-bleed, with no padding at all, under the status bar (a ParallaxScroll, a map). backdrop: the glow, gradient or picture behind the screen; never put one among the children, where it takes up room and gets the side margins. Never put a FlatList or SectionList inside a Screen: a list of records is a ListScreen. */
+export type ScreenProps = { children?: React.ReactNode; scroll?: boolean; padded?: boolean; fab?: { icon: IconName; label: string; onPress: () => void; text?: string }; dock?: React.ReactNode; header?: React.ReactNode; footer?: React.ReactNode; backdrop?: ScreenBackdrop }
+/** A screen whose body is a list of records (a collection from a data hook, messages, search results, a feed). The list is the only thing that scrolls and fills the height under header, so a title, SearchField and filter chips stay put while rows scroll under the fab, dock and footer (all work as in Screen, and so does backdrop). Pass data, or sections for rows grouped under sticky headings ({ title, data }); renderItem draws one row; keyExtractor returns the record id. empty: shown centred in the body when there are no rows. loading: skeleton rows in the body instead of rows (pass the data hook's isLoading). numColumns: a grid, a number of columns or "auto" to fit as many tiles of at least minTileWidth (default 160) as the phone is wide, so a grid is 1 column on a small phone and 2 on a big one. inverted: a chat, newest at the bottom (data newest first). ListHeaderComponent: content that should scroll away with the rows (a hero, a stat strip, a profile block). itemGap: space between rows. onRefresh with refreshing: pull to refresh. */
 export type ListScreenProps<T> = {
   data?: T[]
   sections?: { title: string; data: T[] }[]
@@ -60,6 +63,7 @@ export type ListScreenProps<T> = {
   footer?: React.ReactNode
   fab?: ScreenProps["fab"]
   dock?: React.ReactNode
+  backdrop?: ScreenBackdrop
   padded?: boolean
   empty?: EmptyStateProps
   loading?: boolean
@@ -114,7 +118,25 @@ function toneColor(tone: Tone | undefined, c: Theme["colors"]) {
   }
 }
 
-type FrameOptions = Pick<ScreenProps, "fab" | "dock" | "header" | "footer"> & { padded: boolean; fullBleed?: boolean }
+const FILL = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const
+
+// The color at an opacity. Fading to "transparent" instead would pass through grey on a phone: that is black at zero opacity.
+const faded = (color: string, opacity: number) => (/^#[0-9a-f]{6}$/i.test(color) ? color + Math.round(opacity * 255).toString(16).padStart(2, "0") : "rgba(0,0,0,0)")
+
+// Two washes that both run out inside the screen, so neither leaves an edge. Any stronger and muted text over them is hard to read. A light theme takes less, or it looks stained.
+function Glow() {
+  const t = useTheme()
+  const { accent, primary } = t.colors
+  const strength = t.dark ? 1 : 0.55
+  return (
+    <>
+      <LinearGradient colors={[faded(accent, 0.3 * strength), faded(accent, 0.12 * strength), faded(accent, 0)]} locations={[0, 0.25, 0.6]} style={FILL} />
+      <LinearGradient colors={[faded(primary, 0.24 * strength), faded(primary, 0)]} start={{ x: 1, y: 0 }} end={{ x: 0.3, y: 0.6 }} style={FILL} />
+    </>
+  )
+}
+
+type FrameOptions = Pick<ScreenProps, "fab" | "dock" | "header" | "footer" | "backdrop"> & { padded: boolean; fullBleed?: boolean }
 
 // Lifts the screen by how far the keyboard covers it. Driven by the keyboard events, not by reanimated's keyboard hook: on Android it rewrites the activity's window insets and resets them whenever a screen unmounts, which doubled the native tab bar after a tab change.
 // iOS never resizes the window, so the lift is the keyboard's height less how far the screen already ends above the bottom edge (floor). Not less the safe-area inset too: the footer gives that up while the keyboard is open, and taking it off twice left the footer under the keyboard. Android may resize the window (the tab bar then rides above the keyboard), so there the lift is measured: how far the screen's bottom edge still sits below the keyboard's top. Lifting by the height there double-counts and squeezes the screen to a sliver.
@@ -157,7 +179,7 @@ function KeyboardLift({ floor, navInset, onOpen, children }: { floor: number; na
 }
 
 // The frame every screen shares: a fixed header and footer around one body, with the floating action and dock laid over it. It hands back the padding the body's content needs so nothing ends up under them.
-function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: FrameOptions) {
+function useFrame({ padded, fullBleed = false, fab, dock, header, footer, backdrop }: FrameOptions) {
   const t = useTheme()
   const k = useTokens()
   const insets = useSafeAreaInsets()
@@ -189,7 +211,7 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
 
   const wrap = (body: React.ReactNode) => {
     const frame = (
-      <View style={{ flex: 1, backgroundColor: t.colors.background }}>
+      <View style={{ flex: 1, backgroundColor: backdrop ? undefined : t.colors.background }}>
         {header ? <View style={{ paddingTop: t.spacing.lg + insets.top, paddingHorizontal: margin, paddingBottom: t.spacing.sm, gap: t.spacing.md }}>{header}</View> : null}
         {body}
         {footer ? (
@@ -225,6 +247,8 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
         <ScreenTopContext.Provider value={pad.top}>
           {/* Measured on a view the keyboard never resizes: measured on the lifted one, the clearance flips while the keyboard opens and the footer jumps. Android draws edge-to-edge and does not resize the window for the keyboard, so every native platform lifts the screen itself. */}
           <View ref={rootRef} onLayout={measureBelow} style={{ flex: 1 }}>
+            {/* Outside the keyboard lift, so the light does not move while someone types. */}
+            {backdrop ? <View testID="kit-backdrop" pointerEvents="none" style={{ ...FILL, overflow: "hidden", backgroundColor: t.colors.background }}>{backdrop === "glow" ? <Glow /> : backdrop}</View> : null}
             {Platform.OS === "web" ? frame : <KeyboardLift floor={below} navInset={navInset} onOpen={setKeyboardOpen}>{frame}</KeyboardLift>}
           </View>
         </ScreenTopContext.Provider>
@@ -237,9 +261,9 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer }: Fram
 // On a window wider than a phone the content stays phone-width and centred.
 const CENTERED = { width: "100%", maxWidth: MAX_CONTENT_WIDTH, alignSelf: "center" } as const
 
-export function Screen({ children, scroll = true, padded = true, fab, dock, header, footer, ...rest }: ScreenProps) {
+export function Screen({ children, scroll = true, padded = true, fab, dock, header, footer, backdrop, ...rest }: ScreenProps) {
   const t = useTheme()
-  const f = useFrame({ padded, fullBleed: !scroll && !padded, fab, dock, header, footer })
+  const f = useFrame({ padded, fullBleed: !scroll && !padded, fab, dock, header, footer, backdrop })
   // Hold the content back until the app's fonts are in, so no text flashes in the system font.
   if (!f.ready) return <View style={{ flex: 1, backgroundColor: t.colors.background }} />
   const content = { ...CENTERED, paddingTop: f.pad.top, paddingBottom: f.pad.bottom, paddingHorizontal: f.base, gap: t.spacing.lg }
@@ -254,9 +278,9 @@ export function Screen({ children, scroll = true, padded = true, fab, dock, head
   )
 }
 
-export function ListScreen<T>({ data, sections, renderItem, keyExtractor, header, footer, fab, dock, padded = true, empty, loading = false, numColumns = 1, minTileWidth = 160, inverted = false, ListHeaderComponent, itemGap = "md", onRefresh, refreshing = false }: ListScreenProps<T>) {
+export function ListScreen<T>({ data, sections, renderItem, keyExtractor, header, footer, fab, dock, backdrop, padded = true, empty, loading = false, numColumns = 1, minTileWidth = 160, inverted = false, ListHeaderComponent, itemGap = "md", onRefresh, refreshing = false }: ListScreenProps<T>) {
   const t = useTheme()
-  const f = useFrame({ padded, fab, dock, header, footer })
+  const f = useFrame({ padded, fab, dock, header, footer, backdrop })
   const { width: windowWidth } = useWindowDimensions()
   if (!f.ready) return <View style={{ flex: 1, backgroundColor: t.colors.background }} />
   const gap = t.spacing[itemGap]
@@ -293,11 +317,13 @@ export function ListScreen<T>({ data, sections, renderItem, keyExtractor, header
       <SectionList
         {...common}
         sections={loading ? [] : sections}
+        // A pinned heading needs a solid band to hide the rows behind it, which would cut a bar out of the backdrop.
+        stickySectionHeadersEnabled={!backdrop}
         keyExtractor={keyExtractor}
         renderItem={({ item, index }) => renderItem(item, index)}
         renderSectionHeader={({ section }) => (
           // With padded={false} the rows are full-bleed and the screen pads its own; the heading is the kit's, so it keeps the screen margin itself.
-          <View style={{ backgroundColor: t.colors.background, paddingTop: t.spacing.sm, paddingBottom: t.spacing.xs, paddingHorizontal: padded ? 0 : f.margin }}>
+          <View style={{ backgroundColor: backdrop ? undefined : t.colors.background, paddingTop: t.spacing.sm, paddingBottom: t.spacing.xs, paddingHorizontal: padded ? 0 : f.margin }}>
             <RNText style={[TYPE.heading, { color: t.colors.text }]}>{section.title}</RNText>
           </View>
         )}

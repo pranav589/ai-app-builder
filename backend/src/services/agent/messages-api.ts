@@ -4,6 +4,10 @@
 // does: a repeated prefix costs ~0.1x (measured 2026-12-24). Every agent still speaks chat-completions
 // through @openai/agents; this module only translates at the HTTP layer (a custom `fetch` for the
 // OpenAI client), so the agents, the streamed tool-call accumulator and usage recording are unchanged.
+//
+// The gateway is always asked to stream, also for a caller that wants the whole reply at once: it answers a request
+// that isn't streamed with an empty 500 once it has been generating for about 30 s (3 of 3 at ~31 s), while the same
+// reply streamed arrives whole (24,000 tokens over 97 s; both measured 2026-12-31).
 
 import type {
   ChatCompletion,
@@ -35,7 +39,7 @@ export type MessagesRequest = {
   tool_choice?: { type: "auto" | "any" | "none" | "tool"; name?: string; disable_parallel_tool_use?: boolean }
   thinking?: { type: "disabled" }
   output_config?: { effort: "low" | "medium" | "high" }
-  stream?: boolean
+  stream: true
 }
 
 type Usage = {
@@ -150,7 +154,7 @@ export function toMessagesRequest(body: ChatCompletionCreateParams): MessagesReq
     messages,
     ...(system.length && { system }),
     ...(tools.length && { tools }),
-    ...(body.stream && { stream: true }),
+    stream: true,
   }
   const choice = toToolChoice(body.tool_choice, body.parallel_tool_calls ?? undefined)
   if (choice && tools.length) req.tool_choice = choice
@@ -266,19 +270,47 @@ export function chunkTranslator() {
   }
 }
 
+/** The event on one line of a /messages stream, if it holds one. */
+function eventOn(line: string): StreamEvent | undefined {
+  if (!line.startsWith("data:")) return undefined
+  try {
+    return JSON.parse(line.slice(5).trim()) as StreamEvent
+  } catch {
+    return undefined
+  }
+}
+
+/** Puts a streamed reply back together, for a caller that asked for it whole. An error, or a stream that stopped early, is `{ error }`. */
+export function collectStream(sse: string): MessagesResponse | { error: unknown } {
+  let reply: MessagesResponse | undefined
+  const blocks = new Map<number, { type: string; id: string; name: string; body: string }>()
+  for (const line of sse.split("\n")) {
+    const ev = eventOn(line)
+    if (ev?.type === "error") return { error: ev.error }
+    if (ev?.type === "message_start") reply = { id: ev.message.id, model: ev.message.model, content: [], stop_reason: null, usage: ev.message.usage }
+    else if (ev?.type === "content_block_start") blocks.set(ev.index, { type: ev.content_block.type, id: ev.content_block.id ?? "", name: ev.content_block.name ?? "", body: "" })
+    else if (ev?.type === "content_block_delta") {
+      const block = blocks.get(ev.index)
+      if (block) block.body += ev.delta.text ?? ev.delta.partial_json ?? ""
+    } else if (ev?.type === "message_delta" && reply) {
+      reply.stop_reason = ev.delta.stop_reason
+      reply.usage = { ...reply.usage, ...ev.usage }
+    } else if (ev?.type === "message_stop" && reply) {
+      reply.content = [...blocks.values()].map((b) => (b.type === "tool_use" ? { type: "tool_use", id: b.id, name: b.name, input: parseArgs(b.body) } : { type: b.type, text: b.body }))
+      return reply
+    }
+  }
+  return { error: { message: "The AI provider stopped before the reply was finished" } }
+}
+
 function translateStream(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
   const translate = chunkTranslator()
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
   let buffer = ""
   const emit = (controller: TransformStreamDefaultController<Uint8Array>, line: string) => {
-    if (!line.startsWith("data:")) return
-    let ev: StreamEvent
-    try {
-      ev = JSON.parse(line.slice(5).trim())
-    } catch {
-      return
-    }
+    const ev = eventOn(line)
+    if (!ev) return
     for (const out of translate(ev)) controller.enqueue(encoder.encode(`data: ${JSON.stringify(out)}\n\n`))
   }
   return body.pipeThrough(
@@ -314,6 +346,7 @@ export function messagesFetch(base: Fetch = fetch): Fetch {
     const res = await base(url.replace(/\/chat\/completions$/, "/messages"), { ...init, headers, body: JSON.stringify(toMessagesRequest(body)) })
     if (!res.ok || !res.body) return res
     if (body.stream) return new Response(translateStream(res.body), { status: res.status, headers: { "content-type": "text/event-stream" } })
-    return Response.json(toChatCompletion((await res.json()) as MessagesResponse), { status: res.status })
+    const reply = collectStream(await res.text())
+    return "error" in reply ? Response.json(reply, { status: 502 }) : Response.json(toChatCompletion(reply))
   }
 }

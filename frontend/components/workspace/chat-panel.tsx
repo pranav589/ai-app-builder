@@ -69,7 +69,7 @@ function RichText({ text, caret }: { text: string; caret?: boolean }) {
           return (
             <List key={bi} className={cn("space-y-1 pl-5", ordered ? "list-decimal" : "list-disc")}>
               {lines.map((l, li) => (
-                <li key={li} className="pl-0.5 marker:text-muted-foreground">
+                <li key={li} className="pl-0.5 break-words marker:text-muted-foreground">
                   <Inline text={l.replace(/^\s*([-*•]|\d+[.)])\s+/, "")} />
                   {caret && last && li === lines.length - 1 && <Caret />}
                 </li>
@@ -153,7 +153,7 @@ function PlanCard({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold">{plan.appName}</span>
           <span className="block text-xs text-muted-foreground">
-            {plan.screens.length} screens · {current ? (approved ? "Approved" : "Proposed plan") : "Earlier version"}
+            {plan.screens.length} {plan.screens.length === 1 ? "screen" : "screens"} · {current ? (approved ? "Approved" : "Proposed plan") : "Earlier version"}
           </span>
         </span>
         {approved && (
@@ -215,6 +215,19 @@ function PlanCard({
             <p className="text-sm text-muted-foreground">{d.style}</p>
             {d.fontPairing && <PlanFont id={d.fontPairing} />}
           </section>
+
+          {!!plan.apis?.length && (
+            <section>
+              <h4 className="mb-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Live data</h4>
+              <ul className="space-y-0.5 text-sm text-muted-foreground">
+                {plan.apis.map((url) => (
+                  <li key={url} title={url} className="truncate">
+                    {new URL(url).hostname}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {plan.navigation && (
             <section>

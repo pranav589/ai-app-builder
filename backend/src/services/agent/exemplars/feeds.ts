@@ -3,34 +3,36 @@
 export const HERO_FEED = `import { useState } from "react"
 import { Chip, Hero, HScroll, ListScreen, MediaCard, Rating, Section, Stack, Text } from "@/kit"
 
-type Place = { id: string; name: string; area: string; photo: string; rating: number; reviews: number; price: string }
+type Place = { id: string; name: string; kind: string; area: string; photo: string; rating: number; reviews: number; price: string }
 const PLACES: Place[] = [
-  { id: "p1", name: "Casa Lumen", area: "Lisbon · Alfama", photo: "", rating: 4.9, reviews: 212, price: "$140" },
-  { id: "p2", name: "The Reed House", area: "Copenhagen · Nyhavn", photo: "", rating: 4.7, reviews: 98, price: "$185" },
-  { id: "p3", name: "Olive Terrace", area: "Kyoto · Gion", photo: "", rating: 4.8, reviews: 164, price: "$120" },
+  { id: "p1", name: "Casa Lumen", kind: "City", area: "Lisbon · Alfama", photo: "", rating: 4.9, reviews: 212, price: "$140" },
+  { id: "p2", name: "The Reed House", kind: "Cabins", area: "Copenhagen · Nyhavn", photo: "", rating: 4.7, reviews: 98, price: "$185" },
+  { id: "p3", name: "Olive Terrace", kind: "Countryside", area: "Kyoto · Gion", photo: "", rating: 4.8, reviews: 164, price: "$120" },
 ]
 const KINDS = ["All", "Cabins", "City", "Beach", "Countryside"]
 
 export default function Explore() {
   const [kind, setKind] = useState("All")
-  const [featured, ...rest] = PLACES
+  const [featured] = PLACES
+  const near = PLACES.filter((p) => kind === "All" || p.kind === kind)
   return (
     <ListScreen
-      data={rest}
+      data={near}
       keyExtractor={(p: Place) => p.id}
       itemGap="xl"
       renderItem={(p: Place) => <MediaCard title={p.name} subtitle={p.area} image={p.photo} overlay={p.price} meta={<Rating value={p.rating} count={p.reviews} />} onPress={() => {}} />}
       ListHeaderComponent={
         <Stack gap="lg">
           <Text variant="largeTitle">Explore</Text>
-          <HScroll>{KINDS.map((k) => <Chip key={k} label={k} selected={k === kind} onPress={() => setKind(k)} />)}</HScroll>
           <Hero title={featured.name} subtitle={featured.area} image={featured.photo} onPress={() => {}}><Rating value={featured.rating} count={featured.reviews} /></Hero>
           <Section title="Weekend escapes" action={{ label: "See all", onPress: () => {} }}>
             <HScroll>{PLACES.map((p) => <MediaCard key={p.id} width="70%" title={p.name} subtitle={p.area} image={p.photo} meta={<Rating value={p.rating} />} onPress={() => {}} />)}</HScroll>
           </Section>
           <Text variant="title">Near you</Text>
+          <HScroll>{KINDS.map((k) => <Chip key={k} label={k} selected={k === kind} onPress={() => setKind(k)} />)}</HScroll>
         </Stack>
       }
+      empty={{ title: "None near you", message: "Try another kind of place.", icon: "map-outline" }}
     />
   )
 }
@@ -39,12 +41,12 @@ export default function Explore() {
 export const PHOTO_GRID = `import { useState } from "react"
 import { Chip, HScroll, ListScreen, MediaCard, SearchField, Text } from "@/kit"
 
-type Listing = { id: string; title: string; condition: string; price: number; photo: string; saved: boolean }
+type Listing = { id: string; title: string; category: string; condition: string; price: number; photo: string; saved: boolean }
 const LISTINGS: Listing[] = [
-  { id: "l1", title: "Oak three-seat sofa", condition: "Good · 2.1 km", price: 420, photo: "", saved: false },
-  { id: "l2", title: "Walnut dining table", condition: "Like new · 0.8 km", price: 310, photo: "", saved: true },
-  { id: "l3", title: "Rattan lounge chair", condition: "Fair · 3.4 km", price: 85, photo: "", saved: false },
-  { id: "l4", title: "Brass floor lamp", condition: "Good · 1.2 km", price: 60, photo: "", saved: false },
+  { id: "l1", title: "Oak three-seat sofa", category: "Sofas", condition: "Good · 2.1 km", price: 420, photo: "", saved: false },
+  { id: "l2", title: "Walnut dining table", category: "Tables", condition: "Like new · 0.8 km", price: 310, photo: "", saved: true },
+  { id: "l3", title: "Rattan lounge chair", category: "Chairs", condition: "Fair · 3.4 km", price: 85, photo: "", saved: false },
+  { id: "l4", title: "Brass floor lamp", category: "Lighting", condition: "Good · 1.2 km", price: 60, photo: "", saved: false },
 ]
 const CATEGORIES = ["All", "Sofas", "Tables", "Chairs", "Lighting"]
 
@@ -55,7 +57,7 @@ export default function Browse() {
     <ListScreen
       numColumns="auto"
       minTileWidth={150}
-      data={LISTINGS.filter((l) => l.title.toLowerCase().includes(q.toLowerCase()))}
+      data={LISTINGS.filter((l) => (cat === "All" || l.category === cat) && l.title.toLowerCase().includes(q.toLowerCase()))}
       keyExtractor={(l: Listing) => l.id}
       header={
         <>

@@ -92,10 +92,14 @@ export function weight(role: Role, w: Weight): Pick<TypeStyle, "fontFamily" | "f
   return family ? { fontFamily: family } : { fontWeight: w }
 }
 
+// Android cuts text off at its line height, so under a tight heading the tail of a "g" lost its end. This is the least that
+// shows it whole; it holds on iOS too, so a heading takes the same room on every phone and in the preview.
+const MIN_HEADING_LINE = 1.25
+
 // includeFontPadding off: Android adds the font's own ascent/descent padding by default, which pushes text off-centre in a fixed-height button or row; iOS never does.
 const style = (role: Role, { size, lineHeight, weight: w, letterSpacing }: TypeSpec): TypeStyle => ({
   fontSize: size,
-  lineHeight,
+  lineHeight: role === "heading" ? Math.max(lineHeight, Math.ceil(size * MIN_HEADING_LINE)) : lineHeight,
   includeFontPadding: false,
   ...(letterSpacing === undefined ? {} : { letterSpacing }),
   ...weight(role, w),

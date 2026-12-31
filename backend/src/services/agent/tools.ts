@@ -11,7 +11,7 @@ import { record, type ToolCallLog } from "@/lib/verify/tools"
 import { ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS } from "@app/shared/agent/design"
 import { DESIGN_PRESETS, getDesignPreset } from "@app/shared/agent/design-presets"
 import { FONT_PAIRING_IDS } from "@app/shared/app-project/fonts"
-import { MAX_PACKAGES, normalizePlan, type EditRequest } from "./protocol"
+import { MAX_PACKAGES, MAX_PLAN_APIS, normalizePlan, type EditRequest } from "./protocol"
 import type { AppPlan } from "@app/shared/agent/types"
 
 /**
@@ -69,6 +69,7 @@ const planInputSchema = z.object({
     )
     .min(1),
   packages: z.array(z.string()).max(MAX_PACKAGES).optional().describe(`npm packages the app needs beyond the built-in ones, as "name" or "name@1.2.3". Only when the person asked for one or no built-in does the job.`),
+  apis: z.array(z.string()).max(MAX_PLAN_APIS).optional().describe("The public, keyless API URLs the app reads live, exactly as the person gave them or agreed to. Never one they weren't asked about."),
   flows: z
     .array(
       z.object({

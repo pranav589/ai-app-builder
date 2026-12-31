@@ -9,7 +9,7 @@ import { ensureManifest } from "@app/shared/manifest/migrate"
 import { appClientFor } from "@/lib/app-backend/clients"
 import { describeExistingDataLayer, missingAuthLayer, upgradedHooks } from "@/lib/app-project/data-layer"
 import { coderAdapter } from "@/lib/verify/coder"
-import { asksAboutLook, changeEvidence, describeStores, filesAskedFor, kitPartsBehind, recordsHidden, sameLayout, selectFiles, writersBehind } from "@/lib/verify/context"
+import { asksAboutLook, changeEvidence, describeStores, filesAskedFor, kitPartsBehind, liveDataHidden, recordsHidden, sameLayout, selectFiles, writersBehind } from "@/lib/verify/context"
 import { removedCode, reviewLosses } from "@/lib/verify/loss-review"
 import { groundReply } from "@/lib/verify/reply-check"
 import { reviewLook, screenshotScreens } from "@/lib/verify/visual-review"
@@ -28,7 +28,9 @@ import { loadRecentChat, type RecentChat } from "./recent-chat"
 import type { EditRequest } from "./protocol"
 import type { LiveRun } from "./registry"
 import { emitAttempts, verifyDebugFail, withCurrentPlatform } from "./verify-glue"
-import { apiSamplesFor } from "../api-probe/sample"
+import { apiSamplesFor, urlsIn } from "../api-probe/sample"
+import { agreedApisGate } from "@/lib/verify/gates/agreed-apis"
+import { isApiQuestion, testSuggestedApis } from "./api-gate"
 import { logTiming } from "../timing"
 import { markEdit, waiveRun, withUsageContext } from "../usage/context"
 import { noteSpan, traceSpan } from "../tracing/context"
@@ -129,9 +131,12 @@ async function changeApp(run: LiveRun, projectId: string, edit: EditRequest, opt
 
   logTiming(projectId, "edit-context", Date.now() - t0, `targets=${label} prompt_chars=${prompt.length}`)
   const tChange = Date.now()
+  // Read from the whole request: a resumed one holds the question that named the API and the person's answer.
+  const apis = agreedApisGate([...(plan?.apis ?? []), ...urlsIn(edit.instruction)])
   const attempt = (w: typeof ws, p: string, why = "write the change") =>
     traceSpan("step", why, () => runChange(w, p, coderAdapter, {
       strong: opts.strong,
+      extraGates: [apis],
       debugFail: verifyDebugFail(),
       projectKey: projectId,
       onState: (state) => {
@@ -168,16 +173,22 @@ async function changeApp(run: LiveRun, projectId: string, edit: EditRequest, opt
   const layoutTells = !!layout && !!layoutPath && !recordsHidden(ws, layoutPath, layout)
   // A change that touched nothing but explained why (the request can't be done) is the answer, not a miss.
   if (result.state === "committed" && !settled && layoutPath && layout && !result.declined) {
-    const sameAsBefore = async (w: typeof ws) => sameLayout(await describeScreenLayout(w, layoutPath), layout)
-    looksSame = layoutTells && (await sameAsBefore(result.ws))
+    // Every screen the change touched, not only the first one named: units chosen in Settings show on the other screens.
+    const sameAsBefore = async (r: Committed) => {
+      if (!layoutTells || liveDataHidden(ws, r.ws, r.changed, layoutPath) || !sameLayout(await describeScreenLayout(r.ws, layoutPath), layout)) return false
+      for (const path of r.changed.filter((p) => p !== layoutPath && ready.some((s) => s.path === p)))
+        if (!sameLayout(await describeScreenLayout(r.ws, path), await describeScreenLayout(ws, path))) return false
+      return true
+    }
+    looksSame = await sameAsBefore(result)
     // An edit that isn't about looks ("save it when I tap") legitimately leaves the layout alone, so only a no-op is retried then.
     if ((looksSame && result.changed.length && asksAboutLook(edit.instruction)) || changedNothing(result)) {
-      const note = `\n\nYour previous attempt left the screen looking exactly as before${result.changed.length ? "" : " (it changed nothing)"}. Look at the layout again: find the item the request means, and change what actually produces it. If the request was not about how the screen looks, make the change it does ask for.`
+      const note = `\n\nYour previous attempt left the screen looking exactly as before${result.changed.length ? "" : " (it changed nothing)"}. Look at the layout again: find the item the request means, and change what actually produces it. If the request was not about how the screen looks, make the change it does ask for. In report_change, describe the whole change the person asked for, not this correction.`
       const retry = await withUsageContext({ repair: true }, () => attempt(result.state === "committed" ? result.ws : ws, buildPrompt(result.state === "committed" ? result.ws : ws, layout) + note, "again: nothing looked different"))
       emitAttempts(run, retry.attempts)
       if (retry.state === "committed") {
         result = onTop(ws, result, retry)
-        looksSame = layoutTells && (await sameAsBefore(result.ws))
+        looksSame = await sameAsBefore(result)
       }
     }
   }
@@ -188,7 +199,7 @@ async function changeApp(run: LiveRun, projectId: string, edit: EditRequest, opt
     const shots = await screenshotScreens(styled, screensToCheck(styled, result.changed))
     const problem = await withUsageContext({ repair: true }, () => reviewLook(edit.instruction, shots))
     if (problem) {
-      const note = `\n\nYour previous attempt is in the files above. Looking at the screens after it: ${problem}\nFix that and keep everything the request asked for.`
+      const note = `\n\nYour previous attempt is in the files above. Looking at the screens after it: ${problem}\nFix that and keep everything the request asked for. In report_change, describe the whole change the person asked for, not this correction.`
       const retry = await withUsageContext({ repair: true }, () => attempt(styled, buildPrompt(styled, layout) + note, "fix what the look review found"))
       emitAttempts(run, retry.attempts)
       if (retry.state === "committed" && retry.changed.length) result = onTop(ws, result, retry)
@@ -217,6 +228,15 @@ async function changeApp(run: LiveRun, projectId: string, edit: EditRequest, opt
         }
       }
     }
+  }
+  // An API it asks to use is tested before the person is asked to agree to it.
+  if (result.state === "needs_user" && result.reason === "question" && isApiQuestion(result.message)) {
+    const question = result
+    const askAgain = async (note: string) => {
+      const again = await withUsageContext({ repair: true }, () => attempt(ws, `${prompt}\n\nYou asked:\n${question.message}\n\n${note} Call ask_question with it.`, "suggest an API that works"))
+      return again.state === "needs_user" && again.reason === "question" ? again.message : ""
+    }
+    result = { ...question, message: (await testSuggestedApis(question.message, askAgain, edit.instruction)).text }
   }
   logTiming(projectId, "edit-change", Date.now() - tChange, `attempts=${result.attempts.length} state=${result.state}`)
 

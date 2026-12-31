@@ -172,6 +172,34 @@ describe("policyGate", () => {
     })
   })
 
+  describe("an alert about live data the settings promise", () => {
+    const base = {
+      "app/index.tsx": 'export default function Index() {\n  return <Redirect href="/home" />\n}',
+      "hooks/useSettings.ts": 'const DEFAULTS = {\n  "rainAlert": false\n}\n',
+      "hooks/useWeather.ts": "export const useWeather = () => fetch(URL)",
+    }
+    const HOME = "export default function Home() { return null }"
+    const SETTINGS = `import { Toggle } from "@/kit"\nexport default function Settings() { return <Toggle label="Rain alert" value={settings.rainAlert} onValueChange={(rainAlert) => set({ rainAlert })} /> }`
+    const codes = (files: Record<string, string>, changed: string, before?: Workspace) =>
+      policyGate(ws({ ...base, ...files }), [changed], undefined, before).diagnostics.map((d) => d.code).filter((c) => /alert_not|reminder_not/.test(c))
+
+    it("is owed by the screen the app opens on, and only there", () => {
+      expect(codes({ "app/home.tsx": HOME }, "app/home.tsx")).toEqual(["alert_not_scheduled"])
+      expect(codes({ "app/home.tsx": `${HOME}\nuseReminders("rain", [])` }, "app/home.tsx")).toEqual([])
+      expect(codes({ "app/other.tsx": HOME }, "app/other.tsx")).toEqual([])
+    })
+
+    it("leaves the switch alone while that screen isn't built, and holds it to the rule once it is", () => {
+      expect(codes({ "app/settings.tsx": SETTINGS }, "app/settings.tsx")).toEqual([])
+      expect(codes({ "app/home.tsx": HOME, "app/settings.tsx": SETTINGS }, "app/settings.tsx")).toEqual(["reminder_not_scheduled"])
+    })
+
+    it("doesn't block an edit to an app built before it, or an app with no live data", () => {
+      expect(codes({ "app/home.tsx": HOME }, "app/home.tsx", ws({ ...base, "app/home.tsx": HOME }))).toEqual([])
+      expect(codes({ "app/home.tsx": HOME, "hooks/useWeather.ts": "" }, "app/home.tsx")).toEqual([])
+    })
+  })
+
   describe("reminders that are always on", () => {
     const fixed = 'useReminders("daily", [{ id: "daily", title: "Log your spends", when: { daily: "21:00" } }])'
     const flagged = (code: string, before?: string) =>

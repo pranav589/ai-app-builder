@@ -52,6 +52,7 @@ export async function repairFlows(run: LiveRun, projectId: string, failed: FlowR
   const flows = new Map((plan?.flows ?? []).map((f) => [f.name, f]))
   const opened = (r: FlowResult) => (flows.get(r.flow)?.steps ?? []).flatMap((s) => ("open" in s ? [s.open] : []))
   let still = failed
+  const works = new Set<string>()
   for (let round = 0; round < MAX_REPAIR_ROUNDS && still.length; round++) {
     const targets = [...new Set(still.flatMap((r) => (r.screens?.length ? r.screens : opened(r))))]
     if (!targets.length) break
@@ -62,10 +63,13 @@ export async function repairFlows(run: LiveRun, projectId: string, failed: FlowR
     if (!again) return
     const before = still
     still = again.filter((r) => !r.ok)
+    for (const r of again) if (r.ok) works.add(r.flow)
     // A round that left every flow failing exactly as before would most likely be repeated by the next one, at the same cost.
     if (sameFailures(before, still)) break
   }
-  const fixed = failed.filter((f) => !still.some((s) => s.flow === f.flow)).map((f) => `"${f.flow}"`)
+  const fixed = failed.filter((f) => works.has(f.flow)).map((f) => `"${f.flow}"`)
+  // Left out of the replay (a public API didn't answer): nothing is known, so nothing is said.
+  if (!still.length && !fixed.length) return
   const text = still.length
     ? `I tried the app the way a person would, and ${still.length === 1 ? "this still doesn't" : "these still don't"} work:\n${still.map((r) => `- **${r.flow}**: ${r.problem ?? "it failed"}`).join("\n")}\n${fixed.length ? `(${fixed.join(", ")} work now.) ` : ""}Tell me what should happen there and I'll fix it.`
     : `I tried the app the way a person would and fixed what didn't work: ${fixed.join(", ")} work now.`

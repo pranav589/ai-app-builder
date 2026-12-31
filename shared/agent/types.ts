@@ -66,6 +66,8 @@ export type AppPlan = {
   packages?: string[]
   /** What a person does with the app, step by step, played in the preview after a build to prove the features work. */
   flows?: UserFlow[]
+  /** Public APIs without a key that the app reads live: full URLs the person gave or agreed to. */
+  apis?: string[]
   /** APIs that need a key, called through the app's own server (the manifest's `server` section). */
   server?: ServerConfig
 }
