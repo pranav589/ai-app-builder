@@ -15,20 +15,21 @@ import { PUSH_SOURCE } from "@/lib/app-project/push"
 import { platformFiles } from "@/lib/app-project/templates"
 import { typecheckGate } from "@/lib/verify/gates/typecheck"
 
-type Options = { rpc: (name: string, args: Record<string, string | null>) => Promise<unknown>; onSaved: (listener: () => void) => () => void; open: Record<string, (id: string) => void> }
+type Options = { rpc: (name: string, args: Record<string, string | null>) => Promise<unknown>; onSaved: (listener: () => void) => () => void; open: Record<string, (id: string) => void>; live: string[] }
 
 /** The module's own code over a fake phone: effects run as soon as they're declared, so calling the hook is one render. */
 function phone({ path = "/feed", expoProject = "expo-1" as string | null, status = "granted", store = new Map<string, string>() } = {}) {
   const calls: string[] = []
   const opened: string[] = []
-  const state = { path, status, asked: 0, offline: false, saved: () => {}, tap: (_: unknown) => {} }
+  const state = { path, params: {} as Record<string, string>, showing: async (_: unknown): Promise<{ shouldShowBanner: boolean }> => ({ shouldShowBanner: true }), status, asked: 0, offline: false, saved: () => {}, tap: (_: unknown) => {} }
   const modules: Record<string, unknown> = {
     react: { useEffect: (fn: () => unknown) => void fn(), useRef: (current: unknown) => ({ current }) },
     "react-native": { Platform: { OS: "android" } },
-    "expo-router": { usePathname: () => state.path },
+    "expo-router": { usePathname: () => state.path, useGlobalSearchParams: () => state.params },
     "expo-constants": { __esModule: true, default: { expoConfig: { slug: "photos", extra: { deviceProject: "proj-1", eas: { projectId: expoProject ?? undefined } } } } },
     "@react-native-async-storage/async-storage": { __esModule: true, default: { getItem: async (k: string) => store.get(k) ?? null, setItem: async (k: string, v: string) => void store.set(k, v), removeItem: async (k: string) => void store.delete(k) } },
     "expo-notifications": {
+      setNotificationHandler: (h: { handleNotification: typeof state.showing }) => void (state.showing = h.handleNotification),
       getExpoPushTokenAsync: async () => ({ data: "ExponentPushToken[me]" }),
       getLastNotificationResponseAsync: async () => null,
       addNotificationResponseReceivedListener: (listener: (r: unknown) => void) => ((state.tap = listener), { remove() {} }),
@@ -43,7 +44,8 @@ function phone({ path = "/feed", expoProject = "expo-1" as string | null, status
       calls.push([name, ...Object.values(args)].join(" "))
     },
     onSaved: (listener) => ((state.saved = listener), () => {}),
-    open: { "photo-detail": (id) => opened.push(id) },
+    open: { "photo-detail": (id) => opened.push(id), conversation: (id) => opened.push(id) },
+    live: ["conversation"],
   }
   const render = async (user: string | null | undefined) => {
     exports.usePush(user, options)
@@ -99,6 +101,21 @@ describe("usePush", () => {
     await p.render("alice")
     await p.render(null)
     expect(p.calls).toEqual([])
+  })
+
+  it("shows no banner for a chat that is on the screen, and one for everything else", async () => {
+    const p = phone()
+    const shows = async (opens: string, id: string, project = "proj-1") => (await p.state.showing({ request: { content: { data: { project, opens, id } } } })).shouldShowBanner
+    p.state.path = "/conversation"
+    p.state.params = { id: "g1" }
+    await p.render("alice")
+    expect(await shows("conversation", "g1")).toBe(false)
+    expect(await shows("conversation", "g2")).toBe(true)
+    expect(await shows("conversation", "g1", "proj-2")).toBe(true)
+    p.state.path = "/photo-detail"
+    await p.render("alice")
+    expect(await shows("photo-detail", "g1")).toBe(true)
+    expect(await shows("conversation", "g1")).toBe(true)
   })
 
   it("opens a tapped push once, if it is this project's and names a screen the app's rules open", async () => {
@@ -183,10 +200,19 @@ describe("an app with notify rules", () => {
     expect(files["app/_layout.tsx"]).toContain(`from "${BACKEND_CALLS_MODULE}"`)
     expect(files["app/_layout.tsx"]).toContain('"photo-detail": (id) => go("photo-detail", { id })')
     expect(files["app/_layout.tsx"]).toContain('"feed": () => go("feed")')
+    expect(files["app/_layout.tsx"]).toContain("live: []")
     expect((await typecheckGate({ files }, undefined, "push-layout-test")).diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect(needsTendrilApp(files)).toBe(true)
     expect(Object.keys(pruneProject(files))).toEqual(expect.arrayContaining([NOTIFICATIONS_PATH, PUSH_PATH]))
   }, 30_000)
+
+  it("names the screens that show a push's news by themselves, unless something else is told there too", () => {
+    const live = { ...manifest, collections: { ...manifest.collections, likes: { ...manifest.collections.likes, live: true as const } } }
+    const layout = (m: typeof manifest) => compileManifest(m, { files: base, queryClientModule: client.queryClientModule, features: providerInfo("supabase").features })["app/_layout.tsx"]
+    expect(layout(live)).toContain('live: ["feed","photo-detail"]')
+    const comments = { ...manifest.collections.likes, label: "Comments", notify: manifest.collections.likes.notify!.slice(0, 1) }
+    expect(layout({ ...live, collections: { ...live.collections, comments } })).toContain('live: ["feed"]')
+  })
 
   it("registers the phone for scheduled pushes alone", () => {
     const { notify: _notify, ...likes } = manifest.collections.likes

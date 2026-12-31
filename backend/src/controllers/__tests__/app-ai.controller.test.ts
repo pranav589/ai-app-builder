@@ -87,7 +87,7 @@ describe("Tendril's AI for an app's server", () => {
     const res = await ask({ ...CHAT, json: true, maxTokens: 400 })
     expect(res.status).toBe(200)
     expect(res.body).toEqual({ text: "Run 5 km easy." })
-    expect(m.create).toHaveBeenCalledWith({ model: "fast-model", messages: CHAT.messages, max_tokens: 400, response_format: { type: "json_object" } })
+    expect(m.create).toHaveBeenCalledWith({ model: "fast-model", messages: CHAT.messages, max_tokens: 400, reasoning_effort: "low", response_format: { type: "json_object" } })
     expect(m.writes).toContainEqual(["insert", "llm_usage", expect.objectContaining({ agent: "app-ai", projectId: "p1", step: "app-ai", costInr: 0.02 })])
     expect(m.charge).toHaveBeenCalledWith("p1", "u1", 0.02, today)
   })
@@ -122,6 +122,47 @@ describe("Tendril's AI for an app's server", () => {
     m.create.mockRejectedValueOnce(new Error("gateway down"))
     expect(await ask(CHAT).then((r) => [r.status, r.body.error])).toEqual([502, "upstream"])
     expect(m.charge).not.toHaveBeenCalled()
+  })
+})
+
+describe("a streamed answer", () => {
+  const chunk = (content?: string, usage?: object) => ({ choices: content === undefined ? [] : [{ delta: { content } }], ...(usage ? { usage } : {}) })
+  const events = (text: string) => text.trim().split("\n\n").map((e) => JSON.parse(e.slice(6)) as Record<string, unknown>)
+  const USAGE = { prompt_tokens: 20, completion_tokens: 8, cost: 0.03 }
+
+  it("arrives in pieces as server-sent events, and is billed by the usage that comes last", async () => {
+    m.create.mockResolvedValue((async function* () { yield chunk("Run "); yield chunk(""); yield chunk("easy."); yield chunk(undefined, USAGE) })())
+    const res = await ask({ ...CHAT, stream: true })
+    expect(res.headers["content-type"]).toContain("text/event-stream")
+    expect(events(res.text)).toEqual([{ text: "Run " }, { text: "easy." }, { done: true }])
+    expect(m.create).toHaveBeenCalledWith(expect.objectContaining({ stream: true, stream_options: { include_usage: true } }))
+    expect(m.charge).toHaveBeenCalledWith("p1", "u1", 0.03, today)
+  })
+
+  it("is read to the end and billed also when the app has gone", async () => {
+    let go = () => {}
+    const left = new Promise<void>((r) => (go = r))
+    m.create.mockResolvedValue((async function* () { yield chunk("Run "); await left; yield chunk("easy."); yield chunk(undefined, USAGE) })())
+    const server = app.listen(0)
+    const abort = new AbortController()
+    const res = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/app-ai/p1`, { method: "POST", signal: abort.signal, headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ ...CHAT, stream: true }) })
+    await res.body!.getReader().read()
+    abort.abort()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(m.charge).not.toHaveBeenCalled()
+    go()
+    await vi.waitFor(() => expect(m.charge).toHaveBeenCalledWith("p1", "u1", 0.03, today))
+    server.close()
+  })
+
+  it("says so when it breaks off, and a refusal still comes as an ordinary answer", async () => {
+    m.create.mockResolvedValue((async function* () { yield chunk("Run "); throw new Error("cut") })())
+    expect(events((await ask({ ...CHAT, stream: true })).text)).toEqual([{ text: "Run " }, { error: "upstream", message: expect.any(String) }])
+    expect(m.charge).not.toHaveBeenCalled()
+    m.create.mockRejectedValueOnce(new Error("down"))
+    expect(await ask({ ...CHAT, stream: true }).then((r) => [r.status, r.body.error])).toEqual([502, "upstream"])
+    m.rows.app_ai_access = [access({ credits: 0 })]
+    expect(await ask({ ...CHAT, stream: true }).then((r) => [r.status, r.body.error])).toEqual([402, "no_credits"])
   })
 })
 

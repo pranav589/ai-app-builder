@@ -5,7 +5,7 @@
 export const PUSH_SOURCE = `// Platform module: push notifications. The root layout uses it; screens never need to.
 import AsyncStorage from "@react-native-async-storage/async-storage"
 import Constants from "expo-constants"
-import { usePathname } from "expo-router"
+import { useGlobalSearchParams, usePathname } from "expo-router"
 import * as Notifications from "expo-notifications"
 import { useEffect, useRef } from "react"
 import { Platform } from "react-native"
@@ -18,6 +18,8 @@ type Options = {
   onSaved: (listener: () => void) => () => void
   /** The screens a push may open, by id. */
   open: Record<string, (id: string) => void>
+  /** Those of them that show the news of a push by themselves, as it happens (a chat). Missing in a root layout from before it existed. */
+  live?: string[]
 }
 
 const config = Constants.expoConfig
@@ -71,17 +73,36 @@ function keepTap(tap: string, screen: string, id: string) {
   setTimeout(() => void AsyncStorage.removeItem(KEPT_TAP), KEEP_TAP_MS)
 }
 
+/** The live screen in front of the person, with the record it is about: a push about just that says nothing new. */
+let watching: string | null = null
+const isWatched = (data: Record<string, unknown> | null | undefined) => watching !== null && (data?.project ?? null) === project && watching === data?.opens + "/" + data?.id
+
+// Replaces the handler of "@/notifications", which shows everything.
+Notifications.setNotificationHandler({
+  handleNotification: async ({ request }) => {
+    const show = !isWatched(request.content.data)
+    return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false }
+  },
+})
+
 /** userId: who is signed in; null for nobody, undefined while that isn't known yet. */
 export function usePush(userId: string | null | undefined, options: Options): void {
   const { status, request } = useNotificationPermission()
   const foreground = useForegroundCount()
   const latest = useRef(options)
-  const started = usePathname() !== "/"
+  const path = usePathname()
+  const { id } = useGlobalSearchParams()
+  const started = path !== "/"
   const startedRef = useRef(started)
 
   useEffect(() => {
     latest.current = options
   })
+
+  useEffect(() => {
+    const screen = path.slice(1)
+    watching = userId && typeof id === "string" && latest.current.live?.includes(screen) ? screen + "/" + id : null
+  }, [userId, path, id])
 
   // Also on coming back to the app, for what failed without a connection.
   useEffect(() => {

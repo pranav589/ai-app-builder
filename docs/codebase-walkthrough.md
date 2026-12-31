@@ -632,14 +632,16 @@ the planner (whose context says `Backend: connected.` or not, `history-to-input.
 gateway (`ai_needs_backend` in `verify/workspace.ts`) all hold to that. Until its AI is chosen, the calls answer with
 the samples. With a direct Supabase backend, a generated Edge Function (`app-ai`) runs the declared
 task or chat with the instructions baked in. It uses the creator's own OpenAI-compatible key, or Tendril AI paid from
-the creator's credits with a daily cap. The workspace Integrations panel's **AI** row picks which.
+the creator's credits with a daily cap. The workspace Integrations panel's **AI** row picks which. Chat replies stream
+(SSE) and grow on screen as they arrive; `streamFunction` in the generated `lib/backend-calls.ts`
+(`supabase/client/files.ts`) reads them.
 
 | File | Role |
 |---|---|
 | `shared/manifest/server.ts` (`ai`, `AI_KEYS`, `usesAi`) | The section, its limits, and the AI's key names, which `secrets` may not use |
 | `shared/manifest/ai-client.ts` | `lib/ai.ts` (result types from samples, hooks, photo reading, sample fallback) and `serverAiDoc` for the coder |
 | `backend/src/services/app-backend/supabase/ai-function.ts`, `function-common.ts`, `server-functions.ts` | The `app-ai` Edge Function source (own key through `npm:openai`, or Tendril AI), the prelude it shares with `app-api`, and deploying both |
-| `backend/src/services/app-ai/tendril-ai.ts`, `controllers/app-ai.controller.ts`, `routes/app-ai.routes.ts` | `POST /api/app-ai/:projectId`: token check, daily cap, the gateway call, usage row and charge |
+| `backend/src/services/app-ai/tendril-ai.ts`, `controllers/app-ai.controller.ts`, `routes/app-ai.routes.ts` | `POST /api/app-ai/:projectId`: token check, daily cap, the gateway call (streamed for chats), usage row and charge |
 | `backend/src/services/app-ai/ai-settings.ts` | The AI row's view and changes: issuing a Tendril token (only its hash is kept), or setting the creator's own key, through `BackendProvider.server.keys` |
 | `backend/src/services/credits/credits.service.ts` (`chargeAppAi`) | Fractions of a credit collect in `app_ai_access.owed`; whole credits go to the ledger as `app_ai` |
 | `frontend/components/workspace/app-ai-setup.tsx`, `project-integrations.tsx` (`AiRow`), `hooks/use-app-ai.ts` | The AI row and its form |

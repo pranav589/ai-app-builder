@@ -8,6 +8,8 @@
  * compiler never knows which provider an app uses. Every provider with server features writes its own version of it
  * (AppClient.calls on the server) exporting:
  *   callFunction(name: string, body: unknown): Promise<{ data?: unknown; error?: { code?: string; message: string } }>
+ *   streamFunction(name: string, body: Record<string, unknown>, onText: (piece: string) => void): the same promise; the
+ *     answer's text goes to onText as it is written, or comes back as data from a function that answers in one go
  *   watchCollections(names: string[], onChange: (name: string) => void, onReady: () => void): () => void
  *     (tells of changes to records the person may read; onReady each time it starts listening, also after a lost connection)
  *   callProcedure(name: string, args: Record<string, unknown>): Promise<unknown>  (throws a message fit to show)

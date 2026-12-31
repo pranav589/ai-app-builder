@@ -41,7 +41,7 @@ export function aiClientSource(server: ServerConfig, features: BackendFeatures |
   const chatSamples = Object.fromEntries(Object.entries(server.ai.chats).map(([name, c]) => [name, c.sample]))
 
   return `${HEADER}import { useCallback, useRef, useState } from "react"
-${direct ? `import { callFunction } from "${BACKEND_CALLS_MODULE}"\n` : ""}
+${direct ? `import { callFunction, streamFunction } from "${BACKEND_CALLS_MODULE}"\n` : ""}
 ${types}
 export type Tasks = {
 ${table || "  [task: string]: never"}
@@ -84,17 +84,64 @@ const PREVIEW = typeof __DEV__ === "undefined" || __DEV__
 async function ask<T>(body: Record<string, unknown>, sample: T): Promise<T> {
   const { data, error } = await callFunction(${JSON.stringify(AI_FUNCTION)}, body)
   if (!error) return data as T
-  if (PREVIEW && (error.code === "ai_missing" || !error.code)) {
-    console.warn(\`[AI] \${error.message} Showing sample data.\`)
-    return sample
-  }
-  throw new AIError(error.message)
+  if (!showsSample(error)) throw new AIError(error.message)
+  return sample
+}
+
+function showsSample(error: { code?: string; message: string }): boolean {
+  if (!PREVIEW || (error.code && error.code !== "ai_missing")) return false
+  console.warn(\`[AI] \${error.message} Showing sample data.\`)
+  return true
+}
+
+/** Asks an assistant and passes its reply on as it is written. */
+async function converse(chat: Chat, messages: unknown[], onText: (piece: string) => void): Promise<void> {
+  let started = false
+  const { data, error } = await streamFunction(${JSON.stringify(AI_FUNCTION)}, { chat, messages }, (piece) => {
+    started = true
+    onText(piece)
+  })
+  if (!error) onText((data as { reply?: string } | undefined)?.reply ?? "")
+  else if (!started && showsSample(error)) onText(CHAT_SAMPLES[chat])
+  else throw new AIError(error.message)
 }`
     : `/** This app has no backend running its AI yet, so it answers with the samples. */
 async function ask<T>(_body: Record<string, unknown>, sample: T): Promise<T> {
   await new Promise((resolve) => setTimeout(resolve, 600))
   return sample
+}
+
+async function converse(chat: Chat, _messages: unknown[], onText: (piece: string) => void): Promise<void> {
+  onText((await ask({}, { reply: CHAT_SAMPLES[chat] })).reply)
 }`
+}
+
+const TYPE_EVERY_MS = 40
+/**
+ * Writes a reply onto the screen a few letters at a time, faster the more is waiting: it can arrive word by word, in
+ * lumps or all at once. finish() resolves with the whole text once all of it shows.
+ */
+function typewriter(show: (text: string) => void) {
+  let text = ""
+  let shown = 0
+  let finished: ((text: string) => void) | undefined
+  const timer = setInterval(() => {
+    if (shown < text.length) {
+      shown = Math.min(text.length, shown + Math.max(3, Math.ceil((text.length - shown) / 10)))
+      // Never half an emoji.
+      if (/[\\uD800-\\uDBFF]/.test(text[shown - 1])) shown++
+      show(text.slice(0, shown))
+    } else if (finished) {
+      clearInterval(timer)
+      finished(text)
+    }
+  }, TYPE_EVERY_MS)
+  return {
+    add: (piece: string) => {
+      text = (text + piece).trimStart()
+    },
+    finish: () => new Promise<string>((resolve) => (finished = resolve)),
+  }
 }
 
 /** Runs one of the app's AI tasks and resolves to its typed result. */
@@ -136,13 +183,18 @@ export function useAITask<T extends Task>(task: T) {
   return { ...state, run, reset }
 }
 
-/** A conversation with one of the app's assistants: send(text, image?) adds the person's message and then the reply. */
+/**
+ * A conversation with one of the app's assistants: send(text, image?) adds the person's message, then the reply, whose
+ * text grows as it is written until isSending is false again. A reply that breaks off keeps what came, with an error.
+ */
 export function useAIChat(chat: Chat, options: { initial?: ChatMessage[] } = {}) {
   const [messages, setMessages] = useState<ChatMessage[]>(options.initial ?? [])
   const [isSending, setSending] = useState(false)
   const [error, setError] = useState<AIError>()
   const current = useRef(messages)
   current.current = messages
+  // reset() starts a new conversation: a reply still on its way belongs to the old one.
+  const conversation = useRef(0)
   const send = useCallback(
     async (text: string, image?: string | null) => {
       const words = text.trim()
@@ -152,22 +204,33 @@ export function useAIChat(chat: Chat, options: { initial?: ChatMessage[] } = {})
       const next = [...current.current, mine]
       setMessages(next)
       setSending(true)
+      const asked = conversation.current
+      const now = (run: () => void) => {
+        if (asked === conversation.current) run()
+      }
+      const reply = typewriter((text) => now(() => setMessages([...next, { role: "assistant", text }])))
+      let failed: unknown
       try {
         const photo = image ? await readImage(image) : undefined
         // Only the newest photo travels: earlier ones would make every turn heavier.
         const sent = next.slice(-${MAX_CHAT_TURNS}).map((m, i, all) => ({ role: m.role, text: m.text, ...(photo && i === all.length - 1 ? { image: photo } : {}) }))
-        const { reply } = await ask({ chat, messages: sent }, { reply: CHAT_SAMPLES[chat] })
-        setMessages((all) => [...all, { role: "assistant", text: reply }])
+        await converse(chat, sent, reply.add)
       } catch (e) {
-        setError(e instanceof AIError ? e : new AIError(String((e as Error)?.message ?? e)))
-      } finally {
-        setSending(false)
+        failed = e
       }
+      const whole = await reply.finish()
+      if (!failed && !whole) failed = new AIError("The AI didn't answer. Try again.")
+      now(() => {
+        if (failed) setError(failed instanceof AIError ? failed : new AIError(String((failed as Error)?.message ?? failed)))
+        setSending(false)
+      })
     },
     [chat, isSending]
   )
   const reset = useCallback(() => {
+    conversation.current++
     setMessages(options.initial ?? [])
+    setSending(false)
     setError(undefined)
   }, [options.initial])
   return { messages, send, isSending, error, reset }
@@ -185,7 +248,7 @@ import { useAITask, runAITask, useAIChat, AIError, type ChatMessage, type <Task>
 - A task on a screen: const { run, data, isRunning, error, reset } = useAITask(task). Call run(input) from a button (or once its input is ready), show a loading state while isRunning, data's fields when it is there, and error.message with a retry when it fails. Outside a screen: await runAITask(task, input) in try/catch.
 - An image input takes the uri of a photo the person picked; leave it out when there is none.
 - A result is the AI's answer: read its fields with ?. and fallbacks, never trust a number to be in range, and save it into a collection only when the person chooses to keep it.
-- A chat screen: const { messages, send, isSending, error } = useAIChat(chat). Show messages in a list (user on one side, assistant on the other), a typing state while isSending, and an input with a send button calling send(text, photoUri?).
+- A chat screen: const { messages, send, isSending, error } = useAIChat(chat). Each message is { role: "user" | "assistant", text, image? }: read those fields directly, no casts. Show messages in a list (user on one side, assistant on the other), and an input with a send button calling send(text, photoUri?). The reply is written on screen as it arrives: the last message is the assistant's and its text grows until isSending is false. So show the typing state only while isSending and the last message is still the person's, never copy messages into state, and to keep a conversation in a collection, save a reply only once isSending is false again. Never build streaming, EventSource or a socket yourself, and an AI chat is never a "live" collection.
 - Never call an AI provider with fetch, never write a key or a model name anywhere: the creator chooses the AI in Tendril.
 ${[...tasks, ...chats].join("\n")}
 `

@@ -123,17 +123,58 @@ export async function withUploads<T extends Record<string, unknown>>(row: T): Pr
 export const callsSource = (prefix: string) => `// Platform module: how the app's compiled code reaches its server side on Supabase. Import it, never rewrite it.
 import { check, supabase } from "./supabase"
 
-/** Calls one of the app's server functions. A refusal comes back as the function's own { code, message }. */
-export async function callFunction(name: string, body: unknown): Promise<{ data?: unknown; error?: { code?: string; message: string } }> {
-  const { data, error } = await supabase.functions.invoke(name, { body })
-  if (!error) return { data }
+type Refusal = { code?: string; message: string }
+const UNREACHABLE = "Couldn't reach the server. Check your connection and try again."
+
+// Phones have both, but React Native's types know neither.
+type StreamedAnswer = { body?: { getReader?: () => { read(): Promise<{ done: boolean; value?: Uint8Array }> } } }
+declare const TextDecoder: new () => { decode(bytes?: Uint8Array, options?: { stream?: boolean }): string }
+
+async function refusal(error: unknown): Promise<Refusal> {
   // Not "instanceof Response": on a phone Expo's fetch answers with a class of its own.
   const response = (error as { context?: Partial<Response> }).context
   if (typeof response?.json === "function") {
     const answer = (await response.json().catch(() => null)) as { error?: string; message?: string } | null
-    if (answer?.message) return { error: { code: answer.error, message: answer.message } }
+    if (answer?.message) return { code: answer.error, message: answer.message }
   }
-  return { error: { message: "Couldn't reach the server. Check your connection and try again." } }
+  return { message: UNREACHABLE }
+}
+
+/** Calls one of the app's server functions. A refusal comes back as the function's own { code, message }. */
+export async function callFunction(name: string, body: unknown): Promise<{ data?: unknown; error?: Refusal }> {
+  const { data, error } = await supabase.functions.invoke(name, { body })
+  return error ? { error: await refusal(error) } : { data }
+}
+
+/**
+ * Calls a server function that writes its answer bit by bit (server-sent events) and passes each piece of text on as it
+ * arrives. One that answers in one go resolves with that as data. An error can come after some text already has.
+ */
+export async function streamFunction(name: string, body: Record<string, unknown>, onText: (piece: string) => void): Promise<{ data?: unknown; error?: Refusal }> {
+  const { data, error } = await supabase.functions.invoke(name, { body: { ...body, stream: true } })
+  if (error) return { error: await refusal(error) }
+  const reader = (data as StreamedAnswer | null)?.body?.getReader?.()
+  if (!reader) return { data }
+  const decoder = new TextDecoder()
+  let buffer = ""
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return { error: { message: UNREACHABLE } }
+      buffer += decoder.decode(value, { stream: true })
+      const events = buffer.split("\\n\\n")
+      buffer = events.pop() ?? ""
+      for (const line of events) {
+        if (!line.startsWith("data: ")) continue
+        const event = JSON.parse(line.slice(6)) as { text?: string; done?: boolean; error?: string; message?: string }
+        if (event.text) onText(event.text)
+        if (event.message) return { error: { code: event.error, message: event.message } }
+        if (event.done) return {}
+      }
+    }
+  } catch {
+    return { error: { message: UNREACHABLE } }
+  }
 }
 
 /** Runs one of the app's database procedures; throws a message fit to show. */

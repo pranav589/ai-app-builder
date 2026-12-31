@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import type { AppPlan } from "@app/shared/agent/types"
 import type { FlowResult } from "@/lib/verify/flows"
 
@@ -14,9 +15,10 @@ const plan = {
 const runFlows = vi.hoisted(() => vi.fn<() => Promise<FlowResult[] | null>>())
 const playableFlows = vi.hoisted(() => vi.fn((flows: unknown[]) => flows))
 const runVerifiedEdit = vi.hoisted(() => vi.fn(async () => ({ needsPlan: false })))
+const loadProject = vi.hoisted(() => vi.fn(async (): Promise<{ previewScreens: unknown }> => ({ previewScreens: null })))
 const saveMessage = vi.hoisted(() => vi.fn(async (_id: string, m: { text: string }) => m))
 
-vi.mock("../history", () => ({ latestPlan: async () => plan, loadProject: async () => ({ previewScreens: null }), saveMessage }))
+vi.mock("../history", () => ({ latestPlan: async () => plan, loadProject, saveMessage }))
 vi.mock("../verified-edit", () => ({ runVerifiedEdit }))
 vi.mock("../verify-glue", () => ({ withCurrentPlatform: (ws: unknown) => ws }))
 vi.mock("@app/shared/manifest/migrate", () => ({ ensureManifest: () => ({}) }))
@@ -24,11 +26,29 @@ vi.mock("@/lib/verify/workspace", () => ({ workspaceFromDoc: () => ({ files: {} 
 vi.mock("@/lib/verify/flows", () => ({ runFlows, playableFlows, routesOf: () => ({}) }))
 vi.mock("../../timing", () => ({ logTiming: () => {} }))
 
-const { repairFlows, reportFlowRegressions } = await import("../flow-check")
+const { playFlows, repairFlows, reportFlowRegressions } = await import("../flow-check")
 
 const run = { projectId: "p1", emit: vi.fn() }
 const fail = (flow: string, screens = ["today", "habit-editor"]): FlowResult => ({ flow, ok: false, problem: `Step 2 broke in ${flow}`, screen: '"Add habit"', screens })
 const lastMessage = () => (saveMessage.mock.calls.at(-1)?.[1] as { text: string }).text
+
+describe("playFlows", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("plays an app that keeps its data on the phone", async () => {
+    runFlows.mockResolvedValueOnce([{ flow: "Add a habit", ok: true }])
+    expect(await playFlows("p1")).toHaveLength(1)
+  })
+
+  it("never calls a flow broken in an app that talks to its own backend, which can't be reached from here", async () => {
+    const doc = readAppDoc(null)
+    loadProject.mockResolvedValueOnce({ previewScreens: { ...doc, backend: { ...doc.backend, provider: "supabase", direct: true } } })
+    expect(await playFlows("p1")).toBeNull()
+    expect(runFlows).not.toHaveBeenCalled()
+  })
+})
 
 describe("repairFlows", () => {
   beforeEach(() => {

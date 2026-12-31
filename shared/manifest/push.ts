@@ -57,12 +57,15 @@ export const withFittedNotify = (data: DataModel, screens: AppManifest["screens"
  * the backend that sends them.
  */
 export function pushSource(m: AppManifest, files: FileMap, features: BackendFeatures | undefined): { imports: string; components: string; elements: string } | undefined {
-  const rules = Object.entries(m.collections).flatMap(([name, c]) =>
-    fitNotifyToScreens([...(c.notify ?? []), ...(c.schedule ?? []).flatMap((rule) => rule.notify ?? [])], Object.entries(c.fields).map(([field, f]) => ({ name: field, ...f })), name, m.screens),
-  )
+  const rules = Object.entries(m.collections).flatMap(([name, c]) => {
+    const fit = (list: PushMessage[]) => fitNotifyToScreens(list, Object.entries(c.fields).map(([field, f]) => ({ name: field, ...f })), name, m.screens)
+    // A moment that comes changes no record, so a screen doesn't show it by itself.
+    return [...fit(c.notify ?? []).map((r) => ({ ...r, live: !!c.live })), ...fit((c.schedule ?? []).flatMap((rule) => rule.notify ?? [])).map((r) => ({ ...r, live: false }))]
+  })
   if (!rules.length || !features?.push || files[PUSH_PATH] === undefined || files["hooks/useAuth.ts"] === undefined) return undefined
   const screens = [...new Set(rules.flatMap((r) => r.opens ?? []))].filter((id) => m.screens[id]).sort()
   const open = screens.map((id) => `      ${JSON.stringify(id)}: ${Object.keys(m.screens[id].params ?? {}).length ? `(id) => go(${JSON.stringify(id)}, { id })` : `() => go(${JSON.stringify(id)})`},\n`).join("")
+  const live = screens.filter((id) => rules.every((r) => r.opens !== id || r.live))
   return {
     imports: `import { useAuth } from "@/hooks/useAuth"
 ${screens.length ? `import { go } from "@/lib/nav"\n` : ""}import { callProcedure } from "${BACKEND_CALLS_MODULE}"
@@ -78,6 +81,7 @@ function PushNotifications() {
         if (e.type === "updated" && e.action.type === "success") listener()
       }),
     open: {${open ? `\n${open}    ` : ""}},
+    live: ${JSON.stringify(live)},
   })
   return null
 }

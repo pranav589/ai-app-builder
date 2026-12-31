@@ -6,6 +6,9 @@ import { FUNCTION_PRELUDE } from "./function-common"
 // nothing else. The instructions are baked into the source, so the app can't change what the model is told. Two
 // sources, the creator's own first: their OpenAI-compatible provider (AI_BASE_URL, AI_API_KEY, AI_MODEL), or Tendril's
 // AI through the app's token (TENDRIL_AI_URL, TENDRIL_AI_TOKEN), which bills the creator's credits.
+//
+// A chat's reply is streamed when the app asks for it, as server-sent events: { text } for each piece, then { done }, or
+// { error, message } when it broke off. Tendril's endpoint sends the same events, so they are passed on untouched.
 
 /** AI calls one person (or, signed out, one address) may make a minute: each one costs the creator. */
 export const AI_CALLS_PER_MINUTE = 10
@@ -83,9 +86,21 @@ function chatMessages(chat: (typeof AI.chats)[string], raw: unknown): Message[] 
 }
 
 /** The creator's own OpenAI-compatible provider. */
+const ownClient = (key: string) => new OpenAI({ apiKey: key, baseURL: Deno.env.get("${AI_KEYS.baseUrl}") || undefined, timeout: ${TIMEOUT_MS}, maxRetries: 1 })
+const ownModel = () => Deno.env.get("${AI_KEYS.model}") || "${DEFAULT_OWN_MODEL}"
+
+/** Why the creator's provider didn't answer, in words fit for the app. */
+function ownRefusal(e: unknown): Refused {
+  const status = (e as { status?: number }).status
+  if (status === 401 || status === 403) return new Refused(502, "key_rejected", "The AI provider turned the app's key down. Check it in Tendril.")
+  if (status === 404) return new Refused(502, "model", "The AI provider doesn't know the app's model. Check it in Tendril.")
+  if (status === 429) return new Refused(429, "busy", "The AI is busy. Try again in a minute.")
+  return new Refused(502, "upstream", "The AI didn't answer. Try again.")
+}
+
 async function ownAnswer(key: string, messages: Message[], json: boolean): Promise<string> {
-  const client = new OpenAI({ apiKey: key, baseURL: Deno.env.get("${AI_KEYS.baseUrl}") || undefined, timeout: ${TIMEOUT_MS}, maxRetries: 1 })
-  const model = Deno.env.get("${AI_KEYS.model}") || "${DEFAULT_OWN_MODEL}"
+  const client = ownClient(key)
+  const model = ownModel()
   const ask = (format: boolean) =>
     client.chat.completions.create({ model, messages, max_tokens: ${AI_MAX_TOKENS}, ...(format ? { response_format: { type: "json_object" as const } } : {}) })
   try {
@@ -99,28 +114,55 @@ async function ownAnswer(key: string, messages: Message[], json: boolean): Promi
     }
     return answer.choices[0]?.message?.content ?? ""
   } catch (e) {
-    const status = (e as { status?: number }).status
-    if (status === 401 || status === 403) throw new Refused(502, "key_rejected", "The AI provider turned the app's key down. Check it in Tendril.")
-    if (status === 404) throw new Refused(502, "model", "The AI provider doesn't know the app's model. Check it in Tendril.")
-    if (status === 429) throw new Refused(429, "busy", "The AI is busy. Try again in a minute.")
-    throw new Refused(502, "upstream", "The AI didn't answer. Try again.")
+    throw ownRefusal(e)
   }
 }
 
+const streamed = (body: ReadableStream<Uint8Array> | null) => new Response(body, { status: 200, headers: { ...headers, "content-type": "text/event-stream", "cache-control": "no-store" } })
+
+async function ownStream(key: string, messages: Message[]): Promise<Response> {
+  const chunks = await ownClient(key).chat.completions.create({ model: ownModel(), messages, max_tokens: ${AI_MAX_TOKENS}, stream: true }).catch((e: unknown) => Promise.reject(ownRefusal(e)))
+  const encoder = new TextEncoder()
+  const event = (value: unknown) => encoder.encode("data: " + JSON.stringify(value) + "\\n\\n")
+  const pieces = chunks[Symbol.asyncIterator]()
+  return streamed(new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        for (;;) {
+          const next = await pieces.next()
+          const text = next.done ? undefined : next.value.choices[0]?.delta?.content
+          if (!next.done && !text) continue
+          controller.enqueue(event(next.done ? { done: true } : { text }))
+          if (next.done) controller.close()
+          return
+        }
+      } catch (e) {
+        const { code, message } = ownRefusal(e)
+        controller.enqueue(event({ error: code, message }))
+        controller.close()
+      }
+    },
+    // The person left: stop paying for the rest.
+    cancel: () => chunks.controller.abort(),
+  }))
+}
+
 /** Tendril's AI, paid with the creator's credits. */
-async function tendrilAnswer(url: string, token: string, messages: Message[], json: boolean): Promise<string> {
-  let res: Response
+async function askTendril(url: string, token: string, messages: Message[], json: boolean, stream: boolean): Promise<Response> {
   try {
-    res = await fetch(url, {
+    return await fetch(url, {
       method: "POST",
       headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-      body: JSON.stringify({ messages, json, maxTokens: ${AI_MAX_TOKENS} }),
+      body: JSON.stringify({ messages, json, stream, maxTokens: ${AI_MAX_TOKENS} }),
       redirect: "error",
       signal: AbortSignal.timeout(${TIMEOUT_MS}),
     })
   } catch {
     throw new Refused(502, "upstream", "The AI didn't answer. Try again.")
   }
+}
+
+async function tendrilText(res: Response): Promise<string> {
   const body = (await res.json().catch(() => null)) as { text?: string; error?: string; message?: string } | null
   if (res.ok && typeof body?.text === "string") return body.text
   throw new Refused(res.status === 429 ? 429 : 503, body?.error ?? "upstream", body?.message ?? "The AI didn't answer. Try again.")
@@ -144,7 +186,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers })
   if (req.method !== "POST") return fail(405, "method", "Use POST.")
 
-  const input = (await req.json().catch(() => null)) as { task?: unknown; chat?: unknown; input?: unknown; messages?: unknown } | null
+  const input = (await req.json().catch(() => null)) as { task?: unknown; chat?: unknown; input?: unknown; messages?: unknown; stream?: unknown } | null
   const task = typeof input?.task === "string" && Object.hasOwn(AI.tasks, input.task) ? AI.tasks[input.task] : undefined
   const chat = !task && typeof input?.chat === "string" && Object.hasOwn(AI.chats, input.chat) ? AI.chats[input.chat] : undefined
   if (!task && !chat) return fail(404, "unknown", "This app has no such AI task.")
@@ -160,7 +202,11 @@ Deno.serve(async (req) => {
 
   try {
     const messages = task ? taskMessages(task, input?.input && typeof input.input === "object" ? (input.input as Record<string, unknown>) : {}) : chatMessages(chat!, input?.messages)
-    const answer = own ? await ownAnswer(own, messages, !!task) : await tendrilAnswer(tendrilUrl!, tendrilToken!, messages, !!task)
+    const stream = !!chat && input?.stream === true
+    if (own && stream) return await ownStream(own, messages)
+    const tendril = own ? undefined : await askTendril(tendrilUrl!, tendrilToken!, messages, !!task, stream)
+    if (tendril?.ok && tendril.headers.get("content-type")?.startsWith("text/event-stream")) return streamed(tendril.body)
+    const answer = tendril ? await tendrilText(tendril) : await ownAnswer(own!, messages, !!task)
     return task ? reply(200, { result: parsed(answer) }) : reply(200, { reply: answer.trim() })
   } catch (e) {
     if (e instanceof Refused) return fail(e.status, e.code, e.message)
