@@ -10,12 +10,20 @@ import type { FileMap } from "@app/shared/verify/types"
 
 export const SETTINGS_HOOK = "hooks/useSettings.ts"
 
+/** The alert switches among the stored settings ("rainAlert"). */
+export const alertSettings = (files: FileMap): string[] => [...(DEFAULTS.exec(files[SETTINGS_HOOK] ?? "")?.[1] ?? "").matchAll(/^\s*"?(\w*alert\w*)"?: (?:true|false)/gim)].map((m) => m[1])
+
 /** The defaults as written in the hook: what an edit may have added to, so what is there is read from the code. */
 const DEFAULTS = /^const DEFAULTS = (\{\n[\s\S]*?\n\})/m
 
 /** The hook, or none for an app that plans no settings or has a "settings" collection, whose own hook has this name. */
 export function settingsLayer(data: DataModel, appSlug: string): FileMap {
-  const defaults = Object.fromEntries(Object.entries(data.settings).filter(([, v]) => ["string", "number", "boolean"].includes(typeof v)))
+  // An alert switch starts off, whatever the plan says: turning it on is what asks the phone for permission.
+  const defaults = Object.fromEntries(
+    Object.entries(data.settings)
+      .filter(([, v]) => ["string", "number", "boolean"].includes(typeof v))
+      .map(([k, v]) => [k, v === true && /alert|remind|notif/i.test(k) ? false : v])
+  )
   if (!Object.keys(defaults).length || data.collections.some((c) => c.name.toLowerCase() === "settings")) return {}
   return {
     [SETTINGS_HOOK]: `import AsyncStorage from "@react-native-async-storage/async-storage"

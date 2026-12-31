@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import { pickTargets } from "@/lib/agent/backend-conversion"
 import { describeExistingDataLayer } from "@/lib/app-project/data-layer"
-import { SETTINGS_HOOK, describeSettings, settingsLayer, settingsUpdate } from "@/lib/app-project/settings-layer"
+import { SETTINGS_HOOK, alertSettings, describeSettings, settingsLayer, settingsUpdate } from "@/lib/app-project/settings-layer"
 import { renderGate } from "@/lib/verify/gates/render"
 import { typecheckGate } from "@/lib/verify/gates/typecheck"
 import { baseWorkspace } from "./test-workspace"
@@ -32,6 +32,13 @@ describe("settings hook", () => {
     expect((await typecheckGate(ws, undefined, "settings-hook")).diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
   }, 30000)
+
+  it("starts an alert switch off even when the plan has it on, since turning it on is what asks for permission", () => {
+    const code = settingsLayer(model({ rainAlert: true, showDone: true, alertThreshold: 5 }), "p1")[SETTINGS_HOOK]
+    expect(code).toContain('"rainAlert": false')
+    expect(code).toContain('"showDone": true')
+    expect(alertSettings({ [SETTINGS_HOOK]: code })).toEqual(["rainAlert"])
+  })
 
   it("is left out without settings, and when a collection named settings owns the file", () => {
     expect(settingsLayer(model({}), "p1")).toEqual({})

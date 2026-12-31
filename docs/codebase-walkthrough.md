@@ -1566,7 +1566,9 @@ A fixed rule list, in order:
    **Dead controls** (`dead-control.ts`, `dead_control`) — a `Toggle`, `SegmentedTabs`, `Chip` or field whose
    `useState` value is read by nothing but the control that sets it (°C/°F that converts nothing). State that is
    saved, passed on or read anywhere else is not judged. `reminders.ts` likewise rejects a switch labelled as a
-   reminder, alert or notification in an app that schedules none.
+   reminder, alert or notification in an app that schedules none. When the settings hold an alert switch and the app
+   reads live data, a build holds the screen the app opens on to scheduling it (`alert_not_scheduled`), and the
+   settings screen may keep its switch while that screen isn't built yet.
 10. **Screen layout** (`layout.ts`, `layout_*`) — a TypeScript-AST check that a screen follows the
    kit's anatomy (fixed `header`, one scrolling body, fixed `footer`, floating `fab`/`dock`),
    which type checking and the jsdom render gate (no layout) can't see. Rules:

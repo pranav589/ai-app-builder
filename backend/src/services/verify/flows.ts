@@ -1,7 +1,7 @@
 // Plays a plan's user flows in the preview, as a person would: open a screen, tap a button, type into a field, look
 // for the result. The other gates prove each screen renders and fits; this proves the features work ("add to cart"
 // adds to the cart). It drives the same Chromium page as the responsive gate (openPhone), so the app runs on its
-// in-memory backend, seeded from the app's data, with no network.
+// in-memory backend, seeded from the app's data, with no network but the public APIs it reads (live-answers.ts).
 //
 // Steps find things the way a person does, by a label or visible text, so a flow written before the screens (by the
 // planner) still applies to whatever code the coder wrote, as long as the labels it was told to use are there.
@@ -14,6 +14,7 @@ import type { FlowStep, UserFlow } from "@app/shared/agent/types"
 import type { Workspace } from "@app/shared/verify/types"
 import { getBrowser, openPhone, phoneSlot, type Phone } from "./gates/responsive"
 import { pathnameOf } from "./gates/render-host"
+import { liveAnswers } from "./live-answers"
 import { traceSpan } from "../tracing/context"
 
 export type FlowResult = {
@@ -243,7 +244,8 @@ export const routesOf = (screens: { id: string; path?: string }[]): Record<strin
 
 /**
  * Plays each flow from a fresh copy of the app and its seed data. `routes` maps screen ids to their paths ("/cart").
- * Null when there is no browser: like the responsive gate, a missing browser never fails a build.
+ * Null when there is no browser: like the responsive gate, a missing browser never fails a build. A flow that failed
+ * while a public API it reads didn't answer is left out: that proves nothing about the app.
  */
 export async function runFlows(ws: Workspace, flows: UserFlow[], routes: Record<string, string>): Promise<FlowResult[] | null> {
   return traceSpan("step", "play flows", async (span) => {
@@ -252,18 +254,23 @@ export async function runFlows(ws: Workspace, flows: UserFlow[], routes: Record<
     if (!browser) return null
     const deadline = Date.now() + BUDGET_MS
     const results: FlowResult[] = []
+    const goLive = liveAnswers(ws)
     for (const flow of flows) {
       if (Date.now() > deadline) break
-      results.push(
-        await traceSpan("browser", `flow: ${flow.name}`, (flowSpan) => {
+      const played = await traceSpan("browser", `flow: ${flow.name}`, (flowSpan) => {
           const asked = Date.now()
-          return phoneSlot(async () => {
+          return phoneSlot(async (): Promise<FlowResult | null> => {
             flowSpan.set({ queueMs: Date.now() - asked })
             let phone: Phone | undefined
             let result: FlowResult
             try {
               phone = await openPhone(browser, ws, PROFILE, false)
+              const unanswered = await goLive(phone)
               result = await runFlow(phone, flow, routes)
+              if (!result.ok && unanswered.count) {
+                flowSpan.set({ output: "left out: a public API didn't answer" })
+                return null
+              }
             } catch (e) {
               result = { flow: flow.name, ok: false, problem: `The app didn't start: ${e instanceof Error ? e.message : String(e)}` }
             } finally {
@@ -273,7 +280,7 @@ export async function runFlows(ws: Workspace, flows: UserFlow[], routes: Record<
             return result
           })
         })
-      )
+      if (played) results.push(played)
     }
     return results
   })

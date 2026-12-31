@@ -87,7 +87,7 @@ async function probe(url: string): Promise<Probe> {
 export const probeUrls = (urls: string[]): Promise<Probe[]> => Promise.all(urls.map(probe))
 
 /** What the samples can't show by themselves. Each line is a mistake a build made with them. */
-const READING_RULES = `The values in a URL's query are examples. The hook takes the ones that belong to the app as arguments (the person's latitude and longitude, a date, a search) and fetches again when they change; never leave the example's place or date in the code. Times are often UTC: turn them into Date objects and pick "now", "tonight" or "today" by comparing times, never by position in the array, and don't show past readings as a forecast.`
+const READING_RULES = `The values in a URL's query are examples. The hook takes the ones that belong to the app as arguments (the person's latitude and longitude, a date, a search) and fetches again when they change; never leave the example's place or date in the code. A time with no zone in it ("2026-12-31T14:00") is UTC, or the place's own time when the URL asks for local time (then the answer gives its UTC offset), never the phone's: turn it into a real moment with that before comparing or scheduling, and pick "now", "tonight" or "today" by comparing times, never by position in the array, and don't show past readings as a forecast.`
 
 /** The prompt block for the working probes' real responses, or "" when none worked. */
 export function samplesBlock(probes: Probe[]): string {
