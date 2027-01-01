@@ -1,7 +1,7 @@
 import { groupField, isMemberRule, isPartyRule, memberLink, partyLink, resolveAccess, type MemberLink } from "@app/shared/app-runtime/access"
 import type { AccessRule, DataCollection, DataModel, DerivedField } from "@app/shared/app-runtime/data-model-types"
 import { hasAccounts } from "../../app-project/auth-layer"
-import { effectiveFields, PG_TYPE, type EffectiveField } from "../postgres-data/data"
+import { columnDdl, effectiveFields, repairLocationDdl, type EffectiveField } from "../postgres-data/data"
 import { MAX_UPLOAD, UPLOAD_TYPES } from "../uploads"
 import { liveSql } from "./live-sql"
 import { roomSql } from "./room-sql"
@@ -57,7 +57,8 @@ begin
 end $$;`,
     `alter table ${t} alter column id set default gen_random_uuid()::text;`,
     `alter table ${t} alter column owner_id set default auth.uid();`,
-    ...fields.map((f) => `alter table ${t} add column if not exists "${f.column}" ${PG_TYPE[f.type]};`),
+    ...fields.map((f) => columnDdl(t, f, c.unique)),
+    ...fields.filter((f) => f.type === "location").map((f) => repairLocationDdl(t, f)),
     // NOT VALID on both keys: rows from before them can't block the sync, and every new write is checked.
     constraint(t, limit(`fk_${bare}_owner_id`), "foreign key (owner_id) references auth.users(id) on delete cascade not valid"),
     `create index if not exists "${limit(`${bare}_created_idx`)}" on ${t} (created_at desc);`,

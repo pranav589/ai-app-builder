@@ -605,13 +605,22 @@ connected through this server, `tablePrefix: "app_c_"`.
 `app-backend/supabase/schema-sql.ts` turns the data model into SQL. It is never written by the AI, and the same text is
 run by schema sync and shipped in exports.
 
+- **A field added to a collection in use** reaches everything that lists fields. The database gives older records an empty
+  value, the sample records get the same one, and `hooksForModel` (`app-project/data-layer.ts`) adds the field to the
+  collection's hook, also in a hook the AI edited: a hook names every column it reads and saves. Without a backend, the
+  store fills the field in when it loads what the phone had saved.
+- **Currency** is decided once, in the plan (`currency`), and kept in the manifest (`app.currency`); payments use the
+  provider's. The sample amounts are written in it, and `verify/currency.ts` puts it in every screen a build writes. An edit
+  that changes it changes every screen, but not the stored amounts.
+
 - Grants are revoked, then `select`/`delete` and column-level `insert`/`update` are granted, so a client can never set a
   record's `id`, `owner_id` or dates.
 - One policy per action from the collection's access rules (`public`, `signedIn`, `owner`, members-only, party; `none` means no policy).
 - **Members-only rules** (`{ "member": "memberships.group" }`, for group chats and teams): a membership record belongs to
   whoever created it, so people only add themselves to a group. A `security definer` function per membership
   collection (`app_member_<table>_<column>(group)`) answers "has the caller joined this group?", because a policy on the
-  memberships table that queried that same table would recurse. Policies are emitted after every table and these
+  memberships table that queried that same table would recurse. So memberships can be members-only themselves, which
+  the prompts ask for when a screen shows who is in the group (an opponent); otherwise they are `private`. Policies are emitted after every table and these
   functions. Reading, changing and deleting are also open to the record's creator, so a group's creator can read it back
   before joining; creating always takes membership. The column tying a record to its group gets no `update` grant, so
   nothing can be moved into a group its author hasn't joined. The hosted backend (`app-ops.ts`) applies the same rule
@@ -767,6 +776,10 @@ stays the default: the prompts (`LIVE_RULE_DOC`) ask for it only when someone el
 watching, and seeing it late would feel broken. `shared/app-runtime/live-rule.ts` drops or refuses it where nobody else
 can change the records, and past 4 per app. The AI only declares it; it never writes a timer or a socket (policy gate).
 
+- **Plan** (`together` in the `AppPlan`): what people see each other do, one sentence each. The data model step is told
+  to make each one work; when none came back `live` or in a `room`, it is asked once more (`buildData` in
+  `agent/generation.ts`), so a screen can't be left acting out someone else's moves. Where a group is followed live and its
+  members can see each other, the memberships become live by themselves (`withLiveMembers`), so arrivals show.
 - **Database** (`app-backend/supabase/live-sql.ts`): adds the table to the `supabase_realtime` publication. Realtime
   checks the table's read policy for each listener. A deletion is announced to everyone listening, with the id alone.
   An app with nothing live gets no extra SQL, so its schema hash doesn't change.
@@ -789,7 +802,8 @@ record, often a `live` one (`ROOM_RULE_DOC`). At most 2 per app, and none where 
 - **App** (`shared/manifest/rooms.ts`): the compiler writes `lib/rooms.ts` with `useRoom` and, with `typing`,
   `useTyping`, which owns its timers. The hooks of a screen share one connection. An event another phone sends is dropped
   unless its fields fit the rule, and one event is sent at most every 100 ms, the newest winning. People leave when the
-  screen closes or the app goes to the background.
+  screen closes or the app goes to the background. `send` stays the same function, so an effect that watches the
+  phone's position and sends it isn't started over by every render.
 - **Backend** (`joinRoom` in `lib/backend-calls.ts`): on Supabase, a private Realtime channel
   `room:<table>:<record id>`. `app-backend/supabase/room-sql.ts` adds two policies on `realtime.messages` that call
   `app_room_open`, which runs as the caller, so the table's own read policy decides who gets in. Someone signed out may
@@ -859,7 +873,9 @@ import the client, with one that points at nothing), so none of them can reach t
 
 ### Launch and sign-in
 
-The compiled `app/index.tsx` is the one place that sends people in the right direction. When the app has the account
+The compiled `app/index.tsx` is the one place that sends people in the right direction. In an app without tabs, where a
+signed-in person lands is written down as `navigation.home` while the plan's order is known (`withHome`): the database
+doesn't keep the order of the manifest's screens. When the app has the account
 hook (`hooks/useAuth.ts`) and a sign-in screen, a signed-out person is redirected to sign-in (or to the welcome screen,
 if the app opens on one) and a signed-in one to the app, in local and connected apps alike; a local app also waits for
 the saved sign-in to be read from storage. Screens are not guarded one by one, so the canvas and the render gate still
@@ -919,10 +935,15 @@ date on the app's next build or edit (`upgradedHooks`), and is swapped with no m
 and still rejects `XMLHttpRequest`/`WebSocket`/`EventSource` everywhere. The render gate's JSDOM `fetch` never resolves, so such a
 screen is checked in its loading state without touching the network.
 
+**The app's name.** Android calls every app "okhttp", and some services refuse that with a 403 (Wikipedia,
+OpenStreetMap's place search), though the preview works. `kit/net.ts` (`app-project/kit-net.ts`) adds a name to each
+`fetch` on Android. Photos don't need it.
+
 **Public live feeds.** Something that changes every second (a crypto price, trades, edits as they happen) is read with
-`useLiveFeed(url, { initial, on, subscribe? })` from the platform module `@/live-feed`, in a hook like any other request.
+`useLiveFeed(url, { initial, on, subscribe?, pace? })` from the platform module `@/live-feed`, in a hook like any other request.
 A `wss://` address opens a WebSocket, an `https://` one a stream of server-sent events. The module parses each message,
-redraws at most four times a second, reconnects after a loss (1 to 30 seconds, spread out) or a long silence (a phone isn't told that its network went away), and is connected only while
+redraws at most four times a second (a list of a busy feed sets `pace`, which takes one message in that time and skips
+the rest, or its rows change too fast to read), reconnects after a loss (1 to 30 seconds, spread out) or a long silence (a phone isn't told that its network went away), and is connected only while
 the app is open; `isLive` is false when what is shown is only the last known value. The model gets the module's
 reference (`FEED_RULES` in `api-probe/sample.ts`) only when a probed address turned out to be a feed. The app connects by
 itself, so a feed that wants a key is refused: the key would be readable in the app. What changes by the minute or slower
@@ -1040,7 +1061,9 @@ becomes a string, a dangling seed reference is cleared).
 `relation`, `list` (several short texts: tags, weekdays, ingredients), `json` and `location` (`{ lat, lng }`). The
 type list lives once, `FIELD_TYPES` in `shared/app-runtime/data-model.ts` (the manifest schema reuses it). In the
 database `date`/`datetime` are `timestamptz`, `list` is `text[]`, `json` and `location` are `jsonb`; the proxied
-server sends those as text that Postgres reads as the column's type (`toColumnValue`), and a direct Supabase app's
+server and the sample records of every connected app send those as text (`toColumnValue`), JSON with a
+`::text::jsonb` cast, since for a bare `jsonb` parameter the driver encodes the text again and the app reads back a
+string. Locations stored that way before the cast are repaired at the next schema sync (`repairLocationDdl`). A direct Supabase app's
 client sends them as JSON. Generated types: `string[]`, `Json` and `GeoPoint | null`. `shared/app-runtime/field-values.ts`
 (copied into a self-host export) shapes values the AI writes loosely ("1,3,5" becomes a list, `latitude`/`longitude`
 becomes a point). Queries sort and filter a `datetime` like a `date`; a list, JSON or location field takes only

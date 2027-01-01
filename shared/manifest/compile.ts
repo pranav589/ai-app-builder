@@ -15,6 +15,7 @@
 import { ICONS } from "@app/shared/app-project/icons"
 import { screenHref } from "@app/shared/app-project/project"
 import { generateDataTypes, repairRelations, type DataCollection, type DataModel } from "@app/shared/app-runtime/data-model"
+import { emptyValues } from "@app/shared/app-runtime/field-values"
 import type { FileMap } from "@app/shared/verify/types"
 import { pushSource, withFittedNotify } from "./push"
 import { LIVE_PATH, liveSource } from "./live"
@@ -460,22 +461,29 @@ const SIGN_UP = /\b(sign[- ]?up|register|create[- ](an[- ])?account)\b/i
 const WELCOME = /\b(welcome|onboarding|get[- ]started|landing|splash)\b/i
 const DETAIL = /\b(details?|edit|view)\b/i
 
-/** Where the app opens for someone signed out and for someone signed in; undefined when it has no sign-in to choose between. */
-function sessionScreens(m: AppManifest): { signedOut: string; home: string } | undefined {
+/** Where the app opens for someone signed out and for someone signed in; undefined when it has no sign-in to choose between. `order`: the screens as planned. */
+function sessionScreens(m: AppManifest, order = Object.keys(m.screens)): { signedOut: string; home: string } | undefined {
   const is = (pattern: RegExp) => (id: string) => pattern.test(`${id} ${m.screens[id].title}`)
   // A tab is part of the signed-in app even when its name mentions signing in (an "Account" tab with "Log in" on it).
   // Sign-in is looked for among all of these, params or not: a generated one sometimes declares a param it never needs.
-  const outside = Object.keys(m.screens).filter((id) => m.screens[id].presentation !== "tab")
+  const outside = order.filter((id) => m.screens[id] && m.screens[id].presentation !== "tab")
   const signIn = outside.find(is(SIGN_IN)) ?? outside.find(is(SIGN_UP))
   if (!signIn) return undefined
   const entry = (id: string) => is(SIGN_IN)(id) || is(SIGN_UP)(id) || is(WELCOME)(id)
-  const { initial, tabs } = m.navigation
+  const { initial, tabs, home: named = "" } = m.navigation
   // Any screen something navigates to is given an `id` param, the main list included, so params alone don't rule one out.
   const needsRecord = (id: string) => Object.keys(m.screens[id].params ?? {}).length > 0 && is(DETAIL)(id)
-  const home = [initial, ...tabs, ...outside.filter((id) => m.screens[id].presentation !== "modal")].find((id) => m.screens[id] && !entry(id) && !needsRecord(id))
+  const home = [initial, ...tabs, named, ...outside.filter((id) => m.screens[id].presentation !== "modal")].find((id) => m.screens[id] && !entry(id) && !needsRecord(id))
   if (!home) return undefined
   // A welcome screen the app already opens on stays the front door; it leads to sign-in itself.
   return { signedOut: is(WELCOME)(initial) ? initial : signIn, home }
+}
+
+/** The manifest with the signed-in home written down while the plan's order is still known; tabs already say it. */
+export function withHome(m: AppManifest, order: string[]): AppManifest {
+  if (m.navigation.tabs.length || m.screens[m.navigation.home ?? ""]) return m
+  const home = sessionScreens(m, order)?.home
+  return home ? { ...m, navigation: { ...m.navigation, home } } : m
 }
 
 /** The first screen someone new to the app sees: the way in when it has sign-in, so there is nothing to go back to from it. */
@@ -561,7 +569,8 @@ export function dataFromManifest(prev: DataModel | undefined, m: AppManifest): D
   const collections = Object.entries(m.collections).map(([name, c]) => {
     const old = before.get(name)
     const col = toCollection(name, c, Object.entries(c.fields))
-    return { ...col, seed: old ? old.seed : col.seed, ...(old?.category ? { category: old.category } : {}) }
+    const empty = emptyValues(col.fields)
+    return { ...col, seed: (old ?? col).seed.map((r) => ({ ...empty, ...r })), ...(old?.category ? { category: old.category } : {}) }
   })
   // An edit's rule may name no tap: the database sends what the root layout opens (pushSource fits them the same way).
   return withFittedNotify({ collections: repairRelations(collections), settings: prev?.settings ?? {}, user: prev?.user ?? { name: "", email: "" }, hash: prev?.hash ?? "" }, m.screens)

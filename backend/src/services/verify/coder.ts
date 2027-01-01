@@ -1,6 +1,7 @@
 import { Agent, assistant, run as runAgent, user } from "@openai/agents"
 
 import { getCoderModel, getStrongModel, reasoningEffort, reasoningProviderData, toolCallingMode, type ToolCallingMode } from "@/lib/agent/config"
+import { retryWithMoreRoom } from "@/lib/agent/more-room"
 import { SCREEN_CODER_INSTRUCTIONS, VERIFIED_CODER_INSTRUCTIONS } from "./prompts"
 import type { ModelAdapter, Turn } from "./run"
 import { logTiming } from "../timing"
@@ -58,7 +59,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const MAX_COMPACT_RETRIES = 2
 
 const adapterFor = (job: CoderJob): ModelAdapter => async (turns, onDelta, opts) => {
-  const coder = agent(job, opts?.strong)
+  let coder = agent(job, opts?.strong)
+  let roomier = false
   const t0 = Date.now()
   let compact = 0
   let why: "time" | "length" = "time"
@@ -92,6 +94,13 @@ const adapterFor = (job: CoderJob): ModelAdapter => async (turns, onDelta, opts)
       return { text, toolCalls: context, modelMs: Date.now() - t0, tokens: usage ? { prompt: usage.inputTokens, completion: usage.outputTokens } : undefined }
     } catch (e) {
       if (e instanceof ChangeTooLongError) throw e
+      const withRoom = roomier ? null : retryWithMoreRoom(coder, e instanceof Error ? e.message : String(e))
+      if (withRoom) {
+        coder = withRoom
+        roomier = true
+        console.warn("verified coder spent its whole reply thinking, asking again with thinking off and more room")
+        continue
+      }
       if (compact < MAX_COMPACT_RETRIES && looksLikeCutoff(e, Date.now() - started)) {
         compact++
         why = "time"

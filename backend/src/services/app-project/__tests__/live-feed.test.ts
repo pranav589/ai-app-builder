@@ -6,7 +6,7 @@ import { LIVE_FEED_PATH, LIVE_FEED_SOURCE } from "../live-feed"
 import { baseWorkspace } from "./test-workspace"
 
 type Feed = { data: unknown; isLoading: boolean; isLive: boolean; error: Error | null }
-type Options = { initial: unknown; on: (data: never, message: never) => unknown; subscribe?: string | object }
+type Options = { initial: unknown; on: (data: never, message: never) => unknown; subscribe?: string | object; pace?: number }
 
 class FakeSocket {
   static all: FakeSocket[] = []
@@ -91,6 +91,20 @@ describe("useLiveFeed", () => {
     vi.advanceTimersByTime(300)
     expect(render(URL, price)).toEqual({ data: 3, isLoading: false, isLive: true, error: null })
     expect(FakeSocket.all).toHaveLength(1)
+  })
+
+  it("takes one message in each pace, and an unwanted one doesn't use it up", () => {
+    const { render } = mount()
+    const options: Options = { initial: [], on: ((list: number[], m: { p?: number }) => (m.p ? [m.p, ...list] : list)) as Options["on"], pace: 1500 }
+    render(URL, options)
+    const [socket] = FakeSocket.all
+    for (const m of [{}, { p: 1 }, { p: 2 }, { p: 3 }]) socket.says(m)
+    vi.advanceTimersByTime(1600)
+    socket.says({})
+    socket.says({ p: 4 })
+    socket.says({ p: 5 })
+    vi.advanceTimersByTime(300)
+    expect(render(URL, options).data).toEqual([4, 1])
   })
 
   it("subscribes each time it opens, and passes text that isn't JSON on as it is", () => {
@@ -214,7 +228,7 @@ describe("useLiveFeed", () => {
     render("https://feed.example.com/stream", options)
     await vi.waitFor(() => expect(render("https://feed.example.com/stream", options).data).toEqual([{ p: 1 }, { p: 2, n: "é🌍" }]), 3000)
     unmount()
-    expect(fetched).toHaveBeenCalledWith("https://feed.example.com/stream", expect.objectContaining({ headers: { Accept: "text/event-stream", "User-Agent": "MobileApp/1.0", Connection: "close" } }))
+    expect(fetched).toHaveBeenCalledWith("https://feed.example.com/stream", expect.objectContaining({ headers: { Accept: "text/event-stream", Connection: "close" } }))
     const inBrowser = vi.fn((_url: string, _init: object) => new Promise(() => {}))
     mount(inBrowser, "web").render("https://feed.example.com/stream", options)
     // One more header there would make the browser ask permission first, which few feeds answer.

@@ -11,6 +11,7 @@ import { FORMAT_PATH, FORMAT_SOURCE } from "./format"
 import { KIT_PATH, KIT_SOURCE } from "./kit"
 import { MEDIA_PATH, MEDIA_SOURCE } from "./kit-media"
 import { LIVE_FEED_PATH, LIVE_FEED_SOURCE } from "./live-feed"
+import { NET_PATH, NET_SOURCE } from "./kit-net"
 import { SIGNATURE_PATH, SIGNATURE_SOURCE } from "./kit-signature"
 import { STYLE_PATH, STYLE_SOURCE } from "./kit-style"
 import { TOKENS_PATH, TOKENS_SOURCE } from "./kit-tokens"
@@ -20,12 +21,13 @@ import { MOTION_LEVEL_PATH, MOTION_PATH, MOTION_SOURCE, motionLevelSource } from
 import { themeDevice } from "./templates"
 import { TOAST_PATH, TOAST_SOURCE } from "./toast"
 
-/** The kits' constant source files (the component kit is split across kit/index, kit/media, kit/signature and kit/tokens), by project path. */
+/** The kits' constant source files (the component kit is split across kit/index, kit/media, kit/signature, kit/tokens and kit/net), by project path. */
 export const PLATFORM_KIT_FILES: Record<string, string> = {
   [KIT_PATH]: KIT_SOURCE,
   [MEDIA_PATH]: MEDIA_SOURCE,
   [SIGNATURE_PATH]: SIGNATURE_SOURCE,
   [TOKENS_PATH]: TOKENS_SOURCE,
+  [NET_PATH]: NET_SOURCE,
   [MOTION_PATH]: MOTION_SOURCE,
   [ANIMATION_PATH]: ANIMATION_SOURCE,
   [TOAST_PATH]: TOAST_SOURCE,

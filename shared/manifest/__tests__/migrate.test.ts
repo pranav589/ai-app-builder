@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { addedScreensToPatch, ensureManifest, fromLegacy, syncManifest, upgradeManifest } from "@app/shared/manifest/migrate"
-import { compileManifest } from "@app/shared/manifest/compile"
+import { compileManifest, homeScreenId } from "@app/shared/manifest/compile"
 import { screenFile } from "@app/shared/manifest/routes"
 import { applyPatch, validateManifest } from "@app/shared/manifest/schema"
 import type { AppPlan } from "@app/shared/agent/types"
@@ -166,6 +166,35 @@ describe("addedScreensToPatch", () => {
   it("produces no ops when nothing was added", () => {
     const manifest = fromLegacy(plan, doc)
     expect(addedScreensToPatch(manifest, plan, plan)).toEqual([])
+  })
+})
+
+describe("the signed-in home of an app without tabs", () => {
+  const stack = (id: string, name: string) => ({ id, name, purpose: "", keyElements: [], navigatesTo: [], presentation: "stack" as const })
+  const game: AppPlan = { ...plan, screens: [stack("sign-in", "Sign in"), stack("my-games", "My games"), stack("game", "Game")] }
+  const built: AppDoc = { ...doc, screens: game.screens.map((s) => ({ id: s.id, name: s.name, state: "ready", code: "x" })) }
+  // Postgres keeps an object's keys by length, not in the order they were written.
+  const stored = <T extends { screens: object }>(m: T): T => ({ ...m, screens: Object.fromEntries(Object.entries(m.screens).sort(([a], [b]) => a.length - b.length)) })
+  const opensOn = (m: Parameters<typeof compileManifest>[0]) => homeScreenId(compileManifest(m, { files: { "hooks/useAuth.ts": "" } })["app/index.tsx"])
+
+  it("stays the plan's first screen after the manifest was stored", () => {
+    const m = stored(syncManifest({ ...built, screens: [] }, game))
+    expect(Object.keys(m.screens)[0]).toBe("game")
+    expect(opensOn(m)).toBe("my-games")
+    expect(validateManifest(m).diagnostics).toEqual([])
+  })
+
+  it("is found again for an app stored before it was written down, and when its screen is gone", () => {
+    const { home: _, ...navigation } = syncManifest({ ...built, screens: [] }, game).navigation
+    const old = stored({ ...syncManifest({ ...built, screens: [] }, game), navigation })
+    expect(opensOn(ensureManifest({ ...built, manifest: old }, game)!)).toBe("my-games")
+    const fewer: AppPlan = { ...game, screens: game.screens.filter((s) => s.id !== "my-games") }
+    expect(syncManifest({ ...built, manifest: stored(syncManifest(built, game)) }, fewer).navigation.home).toBe("game")
+  })
+
+  it("isn't written for an app with tabs or without sign-in", () => {
+    expect(syncManifest(doc, plan).navigation).not.toHaveProperty("home")
+    expect(syncManifest(built, { ...game, screens: game.screens.slice(1) }).navigation).not.toHaveProperty("home")
   })
 })
 
@@ -337,5 +366,22 @@ describe("syncManifest server", () => {
     const planned = { ...plan, server: { ...server, ai } }
     expect(syncManifest(doc, planned).server?.ai).toBeUndefined()
     expect(syncManifest({ ...doc, backend: { provider: "supabase", projectRef: "r" } }, planned).server?.ai).toEqual(ai)
+  })
+})
+
+describe("syncManifest currency", () => {
+  it("takes the plan's, and keeps one an edit changed", () => {
+    const m = syncManifest(doc, { ...plan, currency: "INR" })
+    expect(m.app.currency).toBe("INR")
+    expect(validateManifest(m).diagnostics).toEqual([])
+    expect(syncManifest({ ...doc, manifest: { ...m, app: { ...m.app, currency: "EUR" } } }, { ...plan, currency: "INR" }).app.currency).toBe("EUR")
+    expect(syncManifest(doc, plan).app.currency).toBeUndefined()
+  })
+
+  it("is the payment provider's in an app that takes payments", () => {
+    const m = syncManifest(doc, plan)
+    const field = { type: "datetime" as const }
+    const paid = { ...m, collections: { orders: { label: "Orders", fields: { paidAt: field }, seed: [], payment: { label: "Order", paid: "paidAt" } } } }
+    expect(syncManifest({ ...doc, data: undefined, manifest: paid as unknown as typeof m }, { ...plan, currency: "USD" }).app.currency).toBe("INR")
   })
 })

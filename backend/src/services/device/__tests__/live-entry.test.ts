@@ -102,6 +102,14 @@ describe("the phone's error reporter", () => {
     expect(sent()[0].device).toEqual({ width: 360, height: 800, fontScale: 1.3, osVersion: "34", model: "Pixel 7" })
   })
 
+  it("keeps the maps library's harmless message off the screen, and nothing else", () => {
+    const { fakeConsole, logError } = load()
+    fakeConsole.error("AnimatedRegion could not obtain AnimatedWithChildren base class")
+    expect(logError).not.toHaveBeenCalled()
+    fakeConsole.error("something else")
+    expect(logError).toHaveBeenCalledWith("something else")
+  })
+
   it("reports a promise rejection nobody handled, through React Native's own warning, which still prints", () => {
     const { fakeConsole, logWarn, sent } = load()
     const warning = "Possible Unhandled Promise Rejection (id: 3):\nTypeError: undefined is not an object\n    at load (app.js:1:1)"

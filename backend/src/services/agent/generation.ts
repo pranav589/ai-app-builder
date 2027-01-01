@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm"
 
 import { db, messages } from "@/db"
 import { readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
-import { settleLive } from "@app/shared/app-runtime/live-rule"
+import { settleLive, withLiveMembers } from "@app/shared/app-runtime/live-rule"
 import { settleRooms } from "@app/shared/app-runtime/room-rule"
 import { emptyDataModel, normalizeDataModel, seedsOf, withSeeds, type DataModel } from "@app/shared/app-runtime/data-model"
 import { blankImageDescriptions } from "@app/shared/app-runtime/image-fields"
@@ -75,12 +75,12 @@ import { adoptPrebuildUsage, foundationKey, hasPrebuild, keepPrebuild, takePrebu
 // ---------------------------------------------------------------- foundation
 
 /** One foundation call; never throws (a broken AI answer means the caller uses its fallback). */
-async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart, designDoc: string | null, existing?: DataModel) {
+async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart, designDoc: string | null, existing?: DataModel, missed?: string) {
   const { foundation } = getAgents()
   const hb = heartbeat(run, () => "Creating the theme package and app data")
   try {
     const base = fallbackThemes(plan)[0]
-    const { toolCalls } = await withUsageContext({ step: `foundation:${part}` }, () => traceSpan("step", `foundation ${part}`, () => runWithTools(foundation, foundationPrompt(plan, base, sampleClock(run.timeZone), part, existing, designDoc))))
+    const { toolCalls } = await withUsageContext({ step: `foundation:${part}` }, () => traceSpan("step", `foundation ${part}`, () => runWithTools(foundation, foundationPrompt(plan, base, sampleClock(run.timeZone), part, existing, designDoc, missed))))
     return toolCallsToFoundation(toolCalls)
   } catch (e) {
     console.warn(`foundation (${part}) generation failed, using fallbacks`, e instanceof Error ? e.message : e)
@@ -89,6 +89,9 @@ async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart,
     hb.stop()
   }
 }
+
+const isLive = (data: DataModel) => data.collections.some((c) => c.live || c.room)
+const NOTHING_LIVE = `Your last answer had no usable "live" or "room" on any collection, so nobody would see what the others do. A rule is dropped when the other people can't read the collection: check "access" too.`
 
 const hasCollections = (data: unknown) => Array.isArray((data as { collections?: unknown } | null | undefined)?.collections)
 
@@ -108,7 +111,7 @@ export async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, design
   if (doc.data?.hash === dHash) {
     data = doc.data
   } else {
-    const ask = () => foundationCall(run, plan, "schema", designDoc, doc.data)
+    const ask = (missed?: string) => foundationCall(run, plan, "schema", designDoc, doc.data, missed)
     let parsed = await ask()
     // JSON that doesn't parse comes back as a string. Taken as a model with no collections, it left every screen on made-up records of its own.
     if (parsed && !hasCollections(parsed.data)) {
@@ -117,7 +120,20 @@ export async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, design
     }
     const usable = hasCollections(parsed?.data)
     const hash = usable ? dHash : ""
-    const fresh = usable ? seedsToUtc(withAccountFeaturesIfSignIn(plan, normalizeDataModel(parsed?.data, hash)), run.timeZone) : emptyDataModel(hash)
+    const modelOf = (raw: unknown) => {
+      const model = withAccountFeaturesIfSignIn(plan, normalizeDataModel(raw, hash))
+      return seedsToUtc({ ...model, collections: withLiveMembers(model.collections) }, run.timeZone)
+    }
+    let fresh = usable ? modelOf(parsed?.data) : emptyDataModel(hash)
+    // Without this a parcel tracker kept each parcel to one person, and its screen moved the courier with a timer.
+    if (usable && plan.together?.length && !isLive(fresh)) {
+      console.warn("foundation (schema) made nothing live though people watch each other, asking again")
+      const again = await ask(NOTHING_LIVE)
+      if (hasCollections(again?.data)) {
+        const second = modelOf(again?.data)
+        if (isLive(second)) [fresh, parsed] = [second, again]
+      }
+    }
     data = doc.data ? mergeDataModels(doc.data, fresh, hash) : fresh
     motion = parsed?.motion ? asMotionLevel(parsed.motion) : undefined
   }
@@ -648,7 +664,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         allFiles["data/seed.json"] = files["data/seed.json"]
         return reply
       }
-      const result = await runChange({ files: allFiles, packages: doc.packages }, prompt, model, {
+      const result = await runChange({ files: allFiles, packages: doc.packages, currency: manifest.app.currency }, prompt, model, {
         debugFail: verifyDebugFail(),
         projectKey: projectId,
         requiredFiles: [path],

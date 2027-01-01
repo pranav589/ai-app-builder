@@ -510,6 +510,8 @@ To release a new Tendril app: raise `TENDRIL_APP.version`, run `npm run tendril-
 on Expo, from `.device/tendril-app`), download the APK, then `npm run tendril-app -- --upload <apk>`, and deploy the
 server last.
 
+Maps on Android need a Google Maps key inside the app. Set `GOOGLE_MAPS_ANDROID_API_KEY` (in `backend/.env`, and as a GitHub secret for the workflow) before building; it is read only at build time, so a new key needs a new version. Without it, opening a map closes the app; with one Google refuses (a demo key, a wrong restriction), the map is blank and `adb logcat` says "Authorization failure".
+
 Since version 3 the app's home screen is a JavaScript app, the **shell** (`backend/tendril-shell/`: recent projects, QR scanner with `expo-camera`, settings). `npm run tendril-app -- --publish-shell` exports it and stores it (`services/device/tendril-shell.ts`, export and upload code in `build.ts`), and `GET /api/device/tendril-shell/manifest` serves it, so changing it needs no new APK. The app opens it on every start: the patched launcher's native home (`TendrilHome` in `patches/`) loads the address in the `TENDRIL_SHELL_URL` manifest entry (set from `extra.tendrilShellUrl` in `app.json` by `plugin.js`; `TENDRIL_SHELL_URL` in the environment picks another server), and is what stays when it can't be reached (scan, recent projects). The shell reaches the native side only through the local module `TendrilHost` (`backend/tendril-app/modules/tendril-host/`: `open(url)`, `goHome()`, `recentApps()`, `clearRecentApps()`). In a project, the back button returns to the shell once the router has nowhere left to go back to (`tendrilAppSource` in `live-entry.ts`, which the runtime entry includes). A project link (`tendril://?__expo_url=…`) that starts the app opens the shell first, whose Expo Router would take the link as one of its pages ("Unmatched Route"): `tendril-shell/app/+native-intent.tsx` reads the project's address out of it, opens the project and stays on the home page.
 
 **Community libraries (version 5).** `COMMUNITY_PACKAGES` in `shared/app-project/native-catalog.ts` lists the popular libraries every Tendril app from version 5 carries (vision-camera and mmkv with the Nitro modules they need, ble-plx, image-crop-picker, react-native-vector-icons). They count as released packages (`native-releases/catalog.ts` merges them with the database's): a project that imports one asks for app 5, and an older app shows a stand-in. `react-native-ble-plx` has its config plugin in `tendrilAppConfig`; `plugin.js` adds vector-icons' font copy to the app's gradle file. Because vector-icons is in the app, `toastify-react-native` (whose only native dependency it is) classifies as plain JavaScript and needs no release. The phone runtime is built from the shared install (`device/export.ts` `sharedDepsPackageJson`, which lists them), so `npm run device:deps` and `npm run device:runtime` must be run again after this change; a release adds its packages there itself (`native-releases/shared-deps.ts`).
@@ -577,7 +579,7 @@ version. After that the app talks only to the creator's project.
 | `app-backend/client-config.ts` | The public values written into an app's client |
 | `app-backend/supabase/client/` | Supabase's `AppClient`: `lib/supabase.ts`, its config, the hook templates and `callsSource` (its `lib/backend-calls.ts`: Edge Functions, RPCs and live changes) |
 | `app-backend/supabase/push-tokens.ts`, `store/test-push.ts` | The test push: the provider's `push.tokensFor` reads the creator's phones from the app's database |
-| `app-backend/supabase/schema-sql.ts`, `sync.ts` | Data model -> tables, grants, policies, computed fields; applying it and seeding. Foreign keys come after every table and seeds link their relations in a second pass (`seedEmpty`), so a relation to its own collection (comment replies) or a cycle works |
+| `app-backend/supabase/schema-sql.ts`, `sync.ts` | Data model -> tables, grants, policies, computed fields; applying it and seeding. A field added later gives the records already there an empty value (`emptyValue` in `shared/app-runtime/field-values.ts`: no text, 0, false, an empty list, the first choice), since screens read it as its type says; dates, photos and links stay null, and so does a field that must be unique. Foreign keys come after every table and seeds link their relations in a second pass (`seedEmpty`), so a relation to its own collection (comment replies) or a cycle works |
 | `app-backend/supabase/push-sql.ts`, `shared/app-runtime/notify-rule.ts` | A collection's `notify` rules: checked, then compiled into triggers that send push notifications from the app's own database |
 | `app-backend/supabase/schedule-sql.ts`, `shared/app-runtime/schedule-rule.ts` | A collection's `schedule` rules (push, change fields or delete once a record's moment comes): checked, then compiled into `app_schedule_tick()`, which `pg_cron` runs every 5 minutes in the app's own database |
 | `app-backend/supabase/live-sql.ts`, `shared/app-runtime/live-rule.ts`, `shared/manifest/live.ts` | A collection's `live: true` (other people's changes show by themselves): checked, announced by Supabase Realtime, and compiled into `lib/live.ts`, which reads the lists that show the change again |
@@ -1542,7 +1544,7 @@ A fixed rule list, in order:
    `WebSocket` and `eval(`/`new Function(` are blocked everywhere (checked with comments
    stripped first). So is a count written before `pluralize` of the same value
    (`pluralize_count`): `pluralize` already includes the number, and an app showed "4 4 recipes".
-   A new screen must also have the testIDs the plan's flows use on it (`missing_control`, `gates/flow-controls.ts`).
+   A new screen must also have the testIDs the plan's flows use on it (`missing_control`, `gates/flow-controls.ts`); controls drawn in a loop may share a template testID (``testID={`cell-${i}`}``).
 5. **Reanimated dependency arrays** — `useAnimatedStyle`, `useDerivedValue`,
    `useAnimatedProps` and `useAnimatedReaction` must end with a dependency array
    (`reanimated_deps`). On device the worklets Babel plugin finds the shared values a
@@ -1648,7 +1650,8 @@ project's service through one `DocumentRegistry` (they never change at runtime),
 each project's own files go to a registry of that service's own, since every project
 uses the same virtual paths. Diagnostics are filtered: syntax errors always block; semantic
 errors only block if they're in a curated list (missing name/export, type
-mismatches, property-doesn't-exist, possibly-null, invalid JSX component) —
+mismatches, property-doesn't-exist, an unknown name in an object literal (a handler for an
+event that doesn't exist), possibly-null, invalid JSX component) —
 everything else downgrades to a non-blocking warning.
 A check reports errors in the files the change touched and in the files that import them
 (`importersOf` in `shared/app-project/project.ts`), so deleting a helper or renaming its export fails

@@ -10,6 +10,7 @@ export { LIVE_FEED_PATH }
 export const LIVE_FEED_SOURCE = `// Platform module: a public feed that keeps sending. Import, never rewrite.
 import { useEffect, useRef, useState } from "react"
 import { AppState, Platform } from "react-native"
+import "@/kit/net"
 
 // #region props
 export type LiveFeedOptions<Data, Message> = {
@@ -19,6 +20,8 @@ export type LiveFeedOptions<Data, Message> = {
   on: (data: Data, message: Message) => Data
   /** Sent each time the connection opens, for a feed that waits to be asked. */
   subscribe?: string | object
+  /** For a list: after a message that changed the data, skip the rest for this many ms, so people can read it. Never for a latest value, which should be the newest. */
+  pace?: number
 }
 export type LiveFeed<Data> = {
   data: Data
@@ -47,9 +50,9 @@ const STEADY = 30
 /** More than this without a whole event isn't a feed. */
 const MAX_BUFFER = 1_000_000
 
-// A browser sets these itself. On Android, its name for itself ("okhttp") is refused by some services, Wikipedia's for
-// one, and a connection that died with the network would be used again for every new try, unless it is kept for one request.
-const HEADERS: Record<string, string> = { Accept: "text/event-stream", ...(Platform.OS === "web" ? {} : { "User-Agent": "MobileApp/1.0", Connection: "close" }) }
+// On Android a connection that died with the network would be used again for every new try, unless it is kept for one
+// request. A browser sets this itself.
+const HEADERS: Record<string, string> = { Accept: "text/event-stream", ...(Platform.OS === "web" ? {} : { Connection: "close" }) }
 
 type Connection = { opened: () => void; heard: (text: string) => void; /** Anything came, also what isn't a message. */ alive: () => void; lost: () => void }
 
@@ -118,7 +121,7 @@ function parsed(text: string): unknown {
 type View<Data> = { source: string; data: Data; started: boolean; isLive: boolean; error: Error | null }
 
 /** Reads a public feed while the app is open. */
-export function useLiveFeed<Data, Message = unknown>(url: string | null, { initial, on, subscribe }: LiveFeedOptions<Data, Message>): LiveFeed<Data> {
+export function useLiveFeed<Data, Message = unknown>(url: string | null, { initial, on, subscribe, pace = 0 }: LiveFeedOptions<Data, Message>): LiveFeed<Data> {
   const hello = subscribe === undefined || typeof subscribe === "string" ? subscribe : JSON.stringify(subscribe)
   const source = url + " " + (hello ?? "")
   const [view, setView] = useState<View<Data> | null>(null)
@@ -141,6 +144,7 @@ export function useLiveFeed<Data, Message = unknown>(url: string | null, { initi
     let lastHeard = 0
     let patience = QUIET_MS
     let steady = 0
+    let taken = 0
 
     const show = () => {
       drawing ??= setTimeout(() => {
@@ -176,6 +180,7 @@ export function useLiveFeed<Data, Message = unknown>(url: string | null, { initi
         if (++steady >= STEADY) patience = QUIET_MS
       },
       heard: (text) => {
+        if (pace && Date.now() - taken < pace) return
         let next = data
         try {
           next = latest.current.on(data, parsed(text) as Message)
@@ -184,6 +189,7 @@ export function useLiveFeed<Data, Message = unknown>(url: string | null, { initi
           if (__DEV__) console.warn("live feed: a message couldn't be read", e)
         }
         if (next === data) return
+        taken = Date.now()
         data = next
         started = true
         error = null
@@ -227,7 +233,7 @@ export function useLiveFeed<Data, Message = unknown>(url: string | null, { initi
       stop()
       clearTimeout(drawing)
     }
-  }, [url, hello, source])
+  }, [url, hello, source, pace])
 
   // A feed that was just changed starts empty, not with the last one's data.
   const now = view?.source === source ? view : { data: initial, started: false, isLive: false, error: null }

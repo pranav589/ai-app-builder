@@ -177,6 +177,20 @@ export default function Home({ entries, trip }: { entries: Entry[]; trip: Trip }
     expect(r.diagnostics.some((d) => d.code === "TS2367" && d.severity === "error")).toBe(true)
   })
 
+  it("flags a handler for something that doesn't exist, which would never run", async () => {
+    const code = `import { Text } from "react-native"
+
+const listen = (on: { position?: (x: number) => void }) => Object.keys(on).length
+
+export default function Home() {
+  return <Text>{listen({ eventName: () => {} })}</Text>
+}
+`
+    const r = await typecheckGate(baseWorkspace(code), ["app/home.tsx"], PROJECT_KEY)
+    expect(r.ok).toBe(false)
+    expect(r.diagnostics.some((d) => d.code === "TS2353" && d.severity === "error")).toBe(true)
+  })
+
   it("passes when the lookup's undefined case is handled", async () => {
     const code = `import { Text } from "react-native"
 import { useHabit } from "@/stores/useHabitsStore"

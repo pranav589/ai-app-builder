@@ -66,6 +66,10 @@ export type AppPlan = {
   packages?: string[]
   /** What a person does with the app, step by step, played in the preview after a build to prove the features work. */
   flows?: UserFlow[]
+  /** What people see each other do while they watch ("The customer sees the courier's position move"); the data model has to make it live. */
+  together?: string[]
+  /** The one currency the app's amounts are in, as an ISO code; absent when it shows no money, or several currencies. */
+  currency?: string
   /** Public APIs without a key that the app reads live: full URLs the person gave or agreed to. */
   apis?: string[]
   /** APIs that need a key, called through the app's own server (the manifest's `server` section). */

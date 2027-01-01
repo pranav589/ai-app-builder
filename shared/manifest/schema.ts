@@ -160,13 +160,18 @@ export const manifestSchema = z
   .object({
     // 2 added drawer, within and group; a version 1 manifest is a valid version 2 one without them.
     schemaVersion: z.union([z.literal(1), z.literal(2)]),
-    app: z.object({ name: z.string().min(1).max(60), slug: z.string().regex(/^[a-z0-9-]+$/) }).strict(),
+    app: z.object({ name: z.string().min(1).max(60), slug: z.string().regex(/^[a-z0-9-]+$/),
+      /** The one currency every amount in the app is in (an ISO code); absent when it shows no money, or several currencies. */
+      currency: z.string().regex(/^[A-Z]{3}$/).optional(),
+    }).strict(),
     screens: z.record(screenId, manifestScreenSchema),
     navigation: z
       .object({
         /** The main destinations: tabs, or a drawer's items when `drawer` is set. */
         tabs: z.array(screenId).max(MAX_DRAWER),
         initial: screenId,
+        /** Where a signed-in person lands in an app without tabs. Named here because "the first screen" means nothing once stored: the database doesn't keep the order of an object's keys. */
+        home: screenId.optional(),
         drawer: z.boolean().optional(),
         /** The one platform the app's own tab bar (tab-bar.ts) is used on; both when absent. */
         tabBarOn: z.enum(["android", "ios"]).optional(),

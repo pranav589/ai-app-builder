@@ -26,6 +26,7 @@ jobs:
       RELEASES_ACCESS_KEY_ID: ${{ secrets.RELEASES_ACCESS_KEY_ID }}
       RELEASES_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_SECRET_ACCESS_KEY }}
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      GOOGLE_MAPS_ANDROID_API_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -1,7 +1,7 @@
 // How a field's value is shaped by its type. Imports only types: the exported self-host server copies this file as-is
 // beside data.ts (app-backend/self-host-files.ts).
 
-import type { FieldType } from "./data-model-types"
+import type { DataField, FieldType } from "./data-model-types"
 
 /** A field holding a point in time (stored, compared and sorted as one), whether it means a day or a moment. */
 export const holdsDate = (type: FieldType) => type === "date" || type === "datetime"
@@ -15,6 +15,28 @@ export const holdsDate = (type: FieldType) => type === "date" || type === "datet
 export function withZone(v: unknown): unknown {
   return typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(v) ? `${v}Z` : v
 }
+
+/**
+ * What a record saved before `field` was added holds for it: screens read a field as its type says, and a missing text
+ * or list crashed them. Null where any value would be made up (a date, a photo, a link, a place).
+ */
+export function emptyValue({ type, options }: Pick<DataField, "type" | "options">): string | number | boolean | string[] | null {
+  if (type === "string" || type === "text") return ""
+  if (type === "number") return 0
+  if (type === "boolean") return false
+  if (type === "list") return []
+  if (type === "enum") return options?.[0] ?? ""
+  return null
+}
+
+/** The empty values of every field that has one, in an order that doesn't depend on how the model was stored. */
+export const emptyValues = (fields: DataField[]): Record<string, unknown> =>
+  Object.fromEntries(
+    fields
+      .map((f) => [f.name, emptyValue(f)] as const)
+      .filter(([, v]) => v !== null)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+  )
 
 /** A "list" value as a list of texts: the AI writes "1,3,5" or one item per line about as often as a real list. */
 export function asList(v: unknown): string[] | null {

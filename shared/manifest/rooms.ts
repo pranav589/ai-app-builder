@@ -58,7 +58,7 @@ export function roomsSource({ collections }: Pick<AppManifest, "collections">, {
   const rooms = roomsOf(collections)
   if (!rooms.length) return undefined
   const accounts = files["hooks/useAuth.ts"] !== undefined
-  return `import { useEffect, useRef, useState } from "react"
+  return `import { useCallback, useEffect, useRef, useState } from "react"
 import { AppState } from "react-native"
 ${accounts ? `import { useAuth } from "@/hooks/useAuth"\n` : ""}${features?.rooms ? `import { joinRoom } from "${BACKEND_CALLS_MODULE}"\n` : ""}
 /** Each room and what is said in it. */
@@ -182,7 +182,9 @@ function useVisit(collection: RoomName, id: string | null | undefined, onEvent: 
       stop()
     }
   }, [collection, id, myId, myName])
-  return { people, send: (event: string, data: Fields) => visit.current?.room.send(event, data) }
+  // The same function for as long as the screen is open: an effect that sends (a position being watched) depends on it.
+  const send = useCallback((event: string, data: Fields) => visit.current?.room.send(event, data), [])
+  return { people, send }
 }
 
 /**
@@ -194,7 +196,7 @@ export function useRoom<R extends RoomName>(collection: R, id: string | null | u
     const handler = (on as Record<string, ((data: Fields, from: Person) => void) | undefined>)[event]
     if (event !== "typing") handler?.(data, from)
   })
-  return { people, send: <E extends keyof Events<R> & string>(event: E, data: Data<Events<R>[E]>) => send(event, data as Fields) }
+  return { people, send: send as <E extends keyof Events<R> & string>(event: E, data: Data<Events<R>[E]>) => void }
 }
 ${rooms.some(([, r]) => r.typing) ? TYPING : ""}`
 }
@@ -209,10 +211,13 @@ export function roomsDoc(collections: AppManifest["collections"]): string {
     const events = Object.entries(r.events ?? {}).map(([e, fields]) => `"${e}" { ${Object.entries(fields).map(([f, kind]) => `${f}: ${kind === "text" ? "string" : kind}`).join(", ")} }`)
     return `- room "${name}": ${[...(r.presence ? ["people"] : []), ...(r.typing ? ["typing"] : []), ...(events.length ? [`events ${events.join(", ")}`] : [])].join("; ")}`
   }
+  // The coder copies the example as it is, so it names a room and an event this app has.
+  const [spoken, rule] = rooms.find(([, r]) => r.events) ?? rooms[0]
+  const event = Object.keys(rule.events ?? {})[0]
   return `ROOMS (the manifest's "room" rules; "@/lib/rooms" is generated from them: what people looking at the same record tell each other, never saved)
 import { useRoom${typing ? ", useTyping" : ""}, type Person } from "@/lib/rooms"
-- const { people, send } = useRoom(collection, recordId, { eventName: (data, from) => ... }). Call it once on the screen of that record, with the id it already has. from and people are Person { id, name }.
-${some((r) => !!r.presence) ? `- people is everyone else on that record right now, never the person themselves: "Ana and Ben are here", a green dot, "2 watching" from people.length. Show nothing when it is empty.\n` : ""}${typing ? `- const { typing, onType } = useTyping(collection, recordId): onChangeText={(t) => { setText(t); onType(t) }}, and onType("") right after sending. typing is who else is writing: show one quiet line above the input ("Ana is typing…"), nothing when it is empty. Never write a typing timer yourself.\n` : ""}${some((r) => !!r.events) ? `- send(event, data) reaches the others who are there now, not the sender: change your own screen yourself. Someone who arrives later never gets it, and any phone can send anything, so whatever counts or must still be there tomorrow (a score, whose turn it is, a finished move, the last position) is also saved as a record, and the screen starts from the records.\n` : ""}- Until the app has a backend the person is always alone there. The screen must work and look complete with nobody else in it: never wait for others behind a spinner, never make up people.
+- const { people, send } = useRoom("${spoken}", recordId${event ? `, { ${event}: (data, from) => setShown(data) }` : ""}). Call it once on the screen of that record, with the id it already has. from and people are Person { id, name }.
+${some((r) => !!r.presence) ? `- people is everyone else on that record right now, never the person themselves: "Ana and Ben are here", a green dot, "2 watching" from people.length. Show nothing when it is empty.\n` : ""}${typing ? `- const { typing, onType } = useTyping(collection, recordId): onChangeText={(t) => { setText(t); onType(t) }}, and onType("") right after sending. typing is who else is writing: show one quiet line above the input ("Ana is typing…"), nothing when it is empty. Never write a typing timer yourself.\n` : ""}${some((r) => !!r.events) ? `- send(event, data) reaches the others who are there now, not the sender: change your own screen yourself. Someone who arrives later never gets it, and any phone can send anything, so whatever counts or must still be there tomorrow (a score, whose turn it is, a finished move, the last position) is also saved as a record, and the screen starts from the records. A position that moves is sent again and again while sharing is on: Location.watchPositionAsync({ accuracy: Location.Accuracy.High, timeInterval: 3000, distanceInterval: 5 }, (p) => send(...)) from expo-location in an effect that removes its subscription when sharing stops or the screen closes, never once.\n` : ""}- Until the app has a backend the person is always alone there. The screen must work and look complete with nobody else in it: never wait for others behind a spinner, never make up people.
 ${rooms.map(line).join("\n")}
 `
 }

@@ -39,6 +39,9 @@ describe("compiling rooms", () => {
     const typing = roomsDoc(app({ typing: true }).collections)
     expect(typing).toContain("useTyping(")
     expect(typing).not.toContain("send(event")
+    expect(typing).not.toContain("watchPositionAsync")
+    // An example is copied as it is, so it has to be this app's own.
+    expect(roomsDoc(app().collections)).toContain('useRoom("games", recordId, { move: (data, from) =>')
   })
 })
 
@@ -66,6 +69,8 @@ const { typing, onType } = useTyping("games", undefined); onType("a"); typing.ma
     expect(wrong(`useRoom("games", "a").send("jump", {})`)).toBeGreaterThan(0)
     expect(wrong(`useRoom("games", "a").send("move", { x: "1", note: "" })`)).toBeGreaterThan(0)
     expect(wrong(`useRoom("teams", "a")`)).toBeGreaterThan(0)
+    expect(wrong(`useRoom("games", "a", { jump: () => {} })`)).toBeGreaterThan(0)
+    expect(wrong(`useRoom("games", "a", { jump: (data: unknown) => { void data } })`)).toBeGreaterThan(0)
   }, 30_000)
 })
 
@@ -89,6 +94,12 @@ describe("lib/rooms.ts", () => {
         const i = at++
         if (!(i in cells)) cells[i] = init
         return [cells[i], (next: unknown) => void (cells[i] = typeof next === "function" ? next(cells[i]) : next)]
+      },
+      useCallback: (fn: unknown, deps: unknown[]) => {
+        const i = at++
+        const before = cells[i] as { fn: unknown; deps: unknown[] } | undefined
+        if (!before || !deps.every((d, n) => d === before.deps[n])) cells[i] = { fn, deps }
+        return (cells[i] as { fn: unknown }).fn
       },
       useRef: (init: unknown) => (cells[at] ??= { current: init }, cells[at++]),
       useEffect: (run: () => void | (() => void), deps: unknown[]) => {
@@ -122,7 +133,7 @@ describe("lib/rooms.ts", () => {
     joins = []
     appState = []
     const modules: Record<string, unknown> = {
-      react: { useState: (v: unknown) => (current.useState as (v: unknown) => unknown)(v), useRef: (v: unknown) => (current.useRef as (v: unknown) => unknown)(v), useEffect: (f: unknown, d: unknown) => (current.useEffect as (f: unknown, d: unknown) => unknown)(f, d) },
+      react: { useState: (v: unknown) => (current.useState as (v: unknown) => unknown)(v), useRef: (v: unknown) => (current.useRef as (v: unknown) => unknown)(v), useEffect: (f: unknown, d: unknown) => (current.useEffect as (f: unknown, d: unknown) => unknown)(f, d), useCallback: (f: unknown, d: unknown) => (current.useCallback as (f: unknown, d: unknown) => unknown)(f, d) },
       "react-native": { AppState: { currentState: "active", addEventListener: (_: string, fn: (s: string) => void) => (appState.push(fn), { remove() {} }) } },
       "@/hooks/useAuth": { useAuth: () => ({ user: ANA, isLoading: false }) },
       "@/lib/backend-calls": {
@@ -168,6 +179,13 @@ describe("lib/rooms.ts", () => {
     expect(joins[0].send.mock.calls.map(([e, d]) => [e, d.x])).toEqual([["move", 1], ["ready", undefined]])
     vi.advanceTimersByTime(150)
     expect(joins[0].send.mock.calls.at(-1)).toEqual(["move", { x: 3, note: "" }])
+  })
+
+  it("keeps the same send while others come and go, so an effect that sends doesn't start over", () => {
+    const screen = mount((h) => h.useRoom("games", "g1"))
+    const { send } = screen.again()
+    joins[0].onPeople([BEN])
+    expect(screen.again().send).toBe(send)
   })
 
   it("leaves in the background and comes back", () => {

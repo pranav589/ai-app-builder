@@ -32,5 +32,15 @@ export function flowControls(flows: UserFlow[] | undefined): FlowControl[] {
   return [...out.values()]
 }
 
-/** Whether code gives something this testID, as a prop or as a key of an object prop (Screen's fab). */
-export const namesControl = (code: string, id: string): boolean => new RegExp(`\\btestID\\s*(?:=\\s*\\{?|:)\\s*["'\`]${id.replace(/[^\w-]/g, "")}["'\`]`).test(code)
+/**
+ * Whether code gives something this testID, as a prop or as a key of an object prop (Screen's fab). Controls drawn in a
+ * loop share a template (`cell-${i}`), which names every id that fits its fixed text; one with no fixed text names none.
+ */
+export function namesControl(code: string, id: string): boolean {
+  for (const [, quote, value] of code.matchAll(/\btestID\s*(?:=\s*\{?|:)\s*(["'`])(.*?)\1/g)) {
+    if (value === id) return true
+    const fixed = quote === "`" ? value.split(/\$\{[^}]*\}/) : []
+    if (fixed.length > 1 && fixed.some(Boolean) && new RegExp(`^${fixed.map((part) => part.replace(/[^\w-]/g, "\\$&")).join("[\\w-]+")}$`).test(id)) return true
+  }
+  return false
+}
