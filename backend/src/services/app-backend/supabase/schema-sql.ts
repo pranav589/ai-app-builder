@@ -1,4 +1,4 @@
-import { groupField, isMemberRule, isPartyRule, memberLink, partyLink, resolveAccess, type MemberLink } from "@app/shared/app-runtime/access"
+import { groupField, isMemberRule, isPartyRule, isRoleRule, memberLink, partyLink, resolveAccess, ruleRoles, type MemberLink } from "@app/shared/app-runtime/access"
 import type { AccessRule, DataCollection, DataModel, DerivedField } from "@app/shared/app-runtime/data-model-types"
 import { hasAccounts } from "../../app-project/auth-layer"
 import { columnDdl, effectiveFields, repairLocationDdl, type EffectiveField } from "../postgres-data/data"
@@ -7,6 +7,7 @@ import { liveSql } from "./live-sql"
 import { roomSql } from "./room-sql"
 import { paymentSql } from "./payment-sql"
 import { pushSql } from "./push-sql"
+import { hasRole, roleSql } from "./role-sql"
 import { scheduleSql } from "./schedule-sql"
 import { directTableName, limit, table } from "./table-names"
 
@@ -179,6 +180,8 @@ const OWNER_CONDITION = "(select auth.uid()) = owner_id"
 
 /** A rule as a row condition. A members-only or party rule that doesn't resolve is owner-only, as the data model treats it. */
 function ruleCondition(rule: Exclude<AccessRule, "none">, action: (typeof ACTIONS)[number], c: DataCollection, model: DataModel, prefix: string): string {
+  // On insert the owner is always the caller, so "or the creator" would let everyone in.
+  if (isRoleRule(rule)) return rule.owner && action !== "create" ? `(${hasRole(ruleRoles(rule))} or ${OWNER_CONDITION})` : hasRole(ruleRoles(rule))
   if (isPartyRule(rule)) {
     const link = partyLink(rule, action, c.name, model.collections)
     const column = "problem" in link ? undefined : effectiveFields(c.fields).find((f) => f.name === link.field)?.column
@@ -219,7 +222,7 @@ begin
   return new;
 end $$;`
 
-/** The tables, keys, grants, policies, computed columns, push notifications, schedules, payment guards, live updates and rooms for an app's data model. */
+/** The tables, keys, grants, roles, policies, computed columns, push notifications, schedules, payment guards, live updates and rooms for an app's data model. */
 export function schemaSql(model: DataModel, prefix = ""): string {
   const collections = model.collections
   // Keys come after every table exists, so a relation to its own collection, or two collections pointing at each other, works.
@@ -234,7 +237,7 @@ export function schemaSql(model: DataModel, prefix = ""): string {
   const members = [...[...links.values()].flatMap((link) => memberFunctionSql(link, model, prefix)), ...[...partyParents(model)].flatMap((p) => ownsFunctionSql(p, prefix))]
   const policies = collections.map((c) => policySql(table(c.name, prefix), c, model, prefix).join("\n"))
   const schedules = scheduleSql(model, prefix)
-  return [TOUCH, ...collections.map((c) => tableSql(c, model, prefix)), ...relations, ...members, ...policies, ...derived, ...pushSql(model, prefix, schedules.sends), ...schedules.sql, ...paymentSql(model, prefix), ...liveSql(model, prefix), ...roomSql(model, prefix), "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
+  return [TOUCH, ...collections.map((c) => tableSql(c, model, prefix)), ...relations, ...roleSql(model), ...members, ...policies, ...derived, ...pushSql(model, prefix, schedules.sends), ...schedules.sql, ...paymentSql(model, prefix), ...liveSql(model, prefix), ...roomSql(model, prefix), "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
 }
 
 /**

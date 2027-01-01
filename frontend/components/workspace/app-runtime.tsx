@@ -54,6 +54,9 @@ type RuntimeContextValue = {
   /** Latest values, sent to a frame when it starts. */
   latest: React.RefObject<{ modules: Record<string, string>; planned: PlannedRoute[]; snapshot: RuntimeSnapshot; theme: AppTheme | null; themes: AppTheme[] }>
   resetData: () => Promise<void>
+  /** The role the preview runs the app as, of an app that has no backend to give roles. */
+  viewedRole: string | null
+  viewAs: (role: string | null) => void
 }
 
 const RuntimeContext = React.createContext<RuntimeContextValue | null>(null)
@@ -70,6 +73,18 @@ export function useAppTheme() {
 }
 
 const EMPTY_SNAPSHOT: RuntimeSnapshot = { collections: {}, settings: {}, user: null, signedIn: false }
+
+/** The role lib/roles.ts last kept on this "phone" (its store persists like any other of the app's). */
+function heldRole(settings: Record<string, unknown>): string | null {
+  const key = Object.keys(settings).find((k) => /^asyncStorage:[^:]+:roles$/.test(k))
+  if (!key) return null
+  try {
+    const held: unknown = JSON.parse(String(settings[key])).state?.held
+    return Array.isArray(held) && typeof held[0] === "string" ? held[0] : null
+  } catch {
+    return null
+  }
+}
 
 const str = (v: unknown) => (typeof v === "string" ? v : "")
 const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
@@ -191,6 +206,14 @@ export function AppRuntimeProvider({
     [post]
   )
 
+  const [viewedRole, setViewedRole] = React.useState<string | null>(null)
+  const viewAs = React.useCallback(
+    (role: string | null) => {
+      for (const [win, { mode }] of frames.current) if (mode === "interactive") post(win, { kind: "view-as", role })
+    },
+    [post]
+  )
+
   const load = React.useCallback(async () => {
     const names = new Set([...model.collections.map((c) => c.name), ...collections.current])
     // A remote backend loads everything in one request; the local one reads each part.
@@ -204,6 +227,7 @@ export function AppRuntimeProvider({
         ])
     const next: RuntimeSnapshot = { collections: Object.fromEntries(lists), settings, user: user ?? model.user, signedIn: !!user }
     latest.current.snapshot = next
+    setViewedRole(heldRole(settings))
     broadcast({ kind: "data", data: next })
   }, [backend, model, broadcast])
 
@@ -437,7 +461,7 @@ export function AppRuntimeProvider({
     return backend.reset()
   }, [backend, appId])
 
-  const value = React.useMemo<RuntimeContextValue>(() => ({ appId, theme, register, post, latest, resetData }), [appId, theme, register, post, resetData])
+  const value = React.useMemo<RuntimeContextValue>(() => ({ appId, theme, register, post, latest, resetData, viewedRole, viewAs }), [appId, theme, register, post, resetData, viewedRole, viewAs])
   return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>
 }
 

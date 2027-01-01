@@ -1,7 +1,9 @@
 import type { DataCollection, DataModel, NotifyRule } from "@app/shared/app-runtime/data-model-types"
 import { MEMBERS, membersLink, notifyTextParts, parseNotifyRules, recipientPath } from "@app/shared/app-runtime/notify-rule"
+import { recipientRole } from "@app/shared/app-runtime/roles"
 import { effectiveFields } from "../postgres-data/data"
-import { directTableName, limit, table } from "./table-names"
+import { peopleWithRole } from "./role-sql"
+import { directTableName, limit, literal, table } from "./table-names"
 
 // Push notifications for an app that talks to its Supabase project directly: a trigger per collection works out who
 // to tell and hands the messages to Expo's push service with pg_net, which sends them once the save is committed.
@@ -18,9 +20,6 @@ const MAX_MEMBERS = 100
 /** A push that failed is sent again only while it is still news. */
 const RETRY_WITHIN = "15 minutes"
 const SEND = (body: string) => `net.http_post(url := '${EXPO_PUSH}', body := ${body}, headers := '{"Content-Type": "application/json", "Accept": "application/json"}'::jsonb)`
-
-/** An escaped literal that is also safe inside a dollar-quoted function body. */
-export const literal = (s: string) => `E'${s.replace(/\\/g, "\\\\").replace(/'/g, "''").replace(/\$/g, "\\x24")}'`
 
 const internal = (signature: string) => `revoke all on function public.${signature} from public, anon, authenticated;`
 const forClients = (signature: string, roles: string) => `${internal(signature)}\ngrant execute on function public.${signature} to ${roles};`
@@ -175,6 +174,8 @@ function personSql(path: string, row: string, c: DataCollection, model: DataMode
 /** Everyone a push is for, as a uuid[], from the row called `row`; undefined when a field on the way has no column. */
 export function peopleSql(to: string[], row: string, c: DataCollection, model: DataModel, prefix: string): string | undefined {
   const lists = to.map((path) => {
+    const role = recipientRole(path)
+    if (role) return peopleWithRole(role, MAX_MEMBERS)
     if (path !== MEMBERS) {
       const person = personSql(path, row, c, model, prefix)
       return person && `array[${person}]::uuid[]`

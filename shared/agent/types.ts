@@ -5,6 +5,7 @@ import type { Elevation, LayoutArchetype } from "@app/shared/agent/design"
 import type { FontPairingId } from "@app/shared/app-project/fonts"
 import type { BackendProviderId } from "@app/shared/app-backend/providers"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
+import type { AppRole } from "@app/shared/app-runtime/data-model-types"
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
 import type { ElementRef } from "@app/shared/preview/protocol"
 import type { ServerConfig } from "@app/shared/manifest/server"
@@ -33,6 +34,18 @@ export type PlanScreen = {
   topLabel?: string
   /** A later step of a flow (pick a time, confirm): the names of what the steps before it chose, passed to it as params instead of a record's id. */
   carries?: string[]
+  /** Only people with one of these roles (AppPlan.roles) see it; everyone when absent. */
+  roles?: string[]
+  /** The one screen of an app with sign-in where people sign out and delete their account (normalizePlan always names one). */
+  account?: true
+}
+
+/** A kind of person who sees or does what others don't, as the planner names it for this app. */
+export type PlanRole = AppRole & {
+  /** camelCase, e.g. "cook": what screens and the data model refer to. */
+  id: string
+  /** What they see and do that others don't, in a sentence. */
+  does: string
 }
 
 export type DesignDirection = {
@@ -68,6 +81,8 @@ export type AppPlan = {
   flows?: UserFlow[]
   /** What people see each other do while they watch ("The customer sees the courier's position move"); the data model has to make it live. */
   together?: string[]
+  /** The kinds of people with screens or rights of their own; the ordinary user is not one of them. */
+  roles?: PlanRole[]
   /** The one currency the app's amounts are in, as an ISO code; absent when it shows no money, or several currencies. */
   currency?: string
   /** Public APIs without a key that the app reads live: full URLs the person gave or agreed to. */

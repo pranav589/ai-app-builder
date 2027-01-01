@@ -291,6 +291,16 @@ export interface ServerKeysView {
 }
 
 /**
+ * GET /api/projects/:id/people: the app's roles and who has each, kept in its backend. `backend` is "none" until the
+ * app has a ready backend of its own that keeps roles; `joining` says how someone gets the role; `self`: they took it.
+ */
+export interface PeopleView {
+  backend: "none" | "ready"
+  provider: string | null
+  roles: { name: string; label: string; joining: string; people: { id: string; name: string; email: string; self: boolean }[] }[]
+}
+
+/**
  * GET /api/projects/:id/ai: the AI behind the app's `server.ai`. `source` is which AI its server uses: Tendril's
  * (paid with the creator's credits, at most `dailyCap` a day) or the creator's own OpenAI-compatible provider. Keys
  * never leave the backend. `tendrilAvailable` is false when this Tendril server can't be reached by app servers.

@@ -8,6 +8,7 @@ import * as agentController from "../controllers/agent.controller"
 import * as versionsController from "../controllers/versions.controller"
 import * as backendController from "../controllers/backend.controller"
 import * as serverKeysController from "../controllers/server-keys.controller"
+import * as peopleController from "../controllers/people.controller"
 import * as appAiController from "../controllers/app-ai.controller"
 import * as deviceController from "../controllers/device.controller"
 import * as githubController from "../controllers/github.controller"
@@ -62,6 +63,10 @@ projectsRouter.post("/:projectId/backend/data", requireUser, requireTrustedOrigi
 projectsRouter.get("/:projectId/server-keys", requireUser, requireProjectOwner, serverKeysController.list)
 projectsRouter.put("/:projectId/server-keys/:name", requireUser, requireTrustedOriginJson, requireProjectOwner, serverKeysController.put)
 projectsRouter.delete("/:projectId/server-keys/:name", requireUser, requireTrustedOrigin, requireProjectOwner, serverKeysController.remove)
+// Who has which of the app's roles, kept in its backend (data model roles)
+projectsRouter.get("/:projectId/people", requireUser, requireProjectOwner, peopleController.list)
+projectsRouter.post("/:projectId/people/:role", requireUser, requireTrustedOriginJson, requireProjectOwner, peopleController.give)
+projectsRouter.delete("/:projectId/people/:role/:personId", requireUser, requireTrustedOrigin, requireProjectOwner, peopleController.take)
 projectsRouter.get("/:projectId/ai", requireUser, requireProjectOwner, appAiController.get)
 projectsRouter.put("/:projectId/ai", requireUser, requireTrustedOriginJson, requireProjectOwner, appAiController.put)
 projectsRouter.delete("/:projectId/ai", requireUser, requireTrustedOrigin, requireProjectOwner, appAiController.remove)

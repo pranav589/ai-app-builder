@@ -5,7 +5,10 @@ import * as React from "react"
 import * as RN from "react-native-web"
 import { ExpoRoot } from "expo-router"
 
+import { ROLES_MODULE } from "@app/shared/manifest/roles"
+
 import { config, createStore, handlers, moduleStore } from "../bridge"
+import { requireModule } from "../modules"
 import { SimulatedKeyboard } from "../shims/keyboard"
 import { useTheme } from "../shims/theme"
 import { routeContext } from "./context"
@@ -29,6 +32,12 @@ function hrefToUrl(href: string) {
 
 const opened = createStore({ href: config.route, n: 0 })
 handlers.reset = (route) => opened.set({ href: route, n: opened.get().n + 1 })
+handlers.viewAs = (role) => {
+  const roles = requireModule(ROLES_MODULE) as { viewAs?: (role: string | null) => void }
+  roles.viewAs?.(role)
+  // From the start, where the app decides what someone with this role sees first.
+  handlers.reset?.("/")
+}
 
 const LINKING = {}
 

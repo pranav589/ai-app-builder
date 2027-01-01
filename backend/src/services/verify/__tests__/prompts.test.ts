@@ -181,3 +181,13 @@ describe("conversion prompts", () => {
     expect(CONVERSION_INSTRUCTIONS).toContain("EXACT SAME JSX structure")
   })
 })
+
+describe("the account screen", () => {
+  it("is told to have sign out and delete account, and no other screen is", () => {
+    const ctx = { manifest, data, hooks: HOOKS, components: {}, motion: "subtle" as const, designDoc: "" }
+    const menu = { id: "menu", name: "Menu", purpose: "p", keyElements: [], navigatesTo: [], presentation: "tab" as const }
+    const tail = (spec: Parameters<typeof newScreen>[0]) => verifiedNewScreenPrompt(spec, "menu", "app/(tabs)/menu.tsx", ctx)[1]
+    expect(tail({ ...menu, account: true })).toContain("await deleteAccount()")
+    expect(tail(menu)).not.toContain("await deleteAccount()")
+  })
+})

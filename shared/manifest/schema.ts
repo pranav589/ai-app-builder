@@ -14,7 +14,7 @@ import { z } from "zod"
 
 import { ICONS } from "@app/shared/app-project/icons"
 import { ALLOWED_PACKAGES } from "@app/shared/app-project/project"
-import { isPartyRule, ruleProblem } from "@app/shared/app-runtime/access"
+import { isPartyRule, isRoleRule, ruleProblem } from "@app/shared/app-runtime/access"
 import { FIELD_TYPES } from "@app/shared/app-runtime/data-model"
 import { liveProblem, MAX_LIVE } from "@app/shared/app-runtime/live-rule"
 import { MAX_ROOMS, ROOM_VALUES, roomProblem } from "@app/shared/app-runtime/room-rule"
@@ -22,6 +22,7 @@ import { MAX_NOTIFY, notifyRuleProblems, type PushMessage } from "@app/shared/ap
 import { paymentRuleProblems } from "@app/shared/app-runtime/payment-rule"
 import { MAX_SCHEDULE, scheduleRuleProblems } from "@app/shared/app-runtime/schedule-rule"
 import { reminderRuleProblems } from "@app/shared/app-runtime/reminder-rule"
+import { roleProblems, rolesNamed } from "@app/shared/app-runtime/roles"
 import { serverProblems, serverSchema } from "./server"
 import type { Diagnostic, JsonPatchOp } from "@app/shared/verify/types"
 
@@ -33,6 +34,7 @@ const RESERVED_GROUPS = new Set(["tabs", "drawer"])
 const ICON_NAMES = new Set(ICONS.map((i) => i.ion))
 
 const screenId = z.string().regex(SCREEN_ID, "must be kebab-case, starting with a lowercase letter")
+const roleName = z.string().max(30)
 const paramType = z.enum(["string", "number"])
 const fieldType = z.enum(FIELD_TYPES)
 
@@ -53,6 +55,8 @@ export const manifestScreenSchema = z
     topLabel: z.string().min(1).max(24).optional(),
     /** A "stack" screen in this route group, with a stack of its own: a sign-in or onboarding flow kept apart from the app. */
     group: screenId.optional(),
+    /** Only people with one of these roles see the screen (and its tab); everyone when absent. */
+    roles: z.array(roleName).min(1).optional(),
   })
   .strict()
 
@@ -69,7 +73,8 @@ export const manifestFieldSchema = z
 
 const derivedField = z.union([z.object({ count: z.string() }).strict(), z.object({ exists: z.string(), by: z.literal("owner") }).strict()])
 
-const accessRule = z.union([z.enum(["public", "signedIn", "owner", "none"]), z.object({ member: z.string().max(80) }).strict(), z.object({ party: z.string().max(40) }).strict()])
+const roleRule = z.object({ role: z.union([roleName, z.array(roleName).min(1)]), owner: z.literal(true).optional() }).strict()
+const accessRule = z.union([z.enum(["public", "signedIn", "owner", "none"]), z.object({ member: z.string().max(80) }).strict(), z.object({ party: z.string().max(40) }).strict(), roleRule])
 const accessSetting = z.union([
   z.enum(["open", "shared", "private"]),
   z.object({ read: accessRule, create: accessRule, update: accessRule, delete: accessRule }).strict(),
@@ -156,6 +161,8 @@ export const manifestCollectionSchema = z
   })
   .strict()
 
+const appRole = z.object({ label: z.string().min(1).max(30), join: z.enum(["self", "given"]), grantedBy: z.array(roleName).optional() }).strict()
+
 export const manifestSchema = z
   .object({
     // 2 added drawer, within and group; a version 1 manifest is a valid version 2 one without them.
@@ -178,6 +185,8 @@ export const manifestSchema = z
       })
       .strict(),
     collections: z.record(z.string(), manifestCollectionSchema).default({}),
+    /** The kinds of people who see or may do what others can't. */
+    roles: z.record(roleName, appRole).optional(),
     allowedPackages: z.array(z.string()).default([...ALLOWED_PACKAGES]),
     server: serverSchema.optional(),
   })
@@ -241,7 +250,7 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
       }
     })
   }
-  out.push(...relationIssues(m), ...notifyIssues(m), ...scheduleIssues(m), ...paymentIssues(m), ...liveIssues(m), ...roomIssues(m), ...memberIssues(m))
+  out.push(...relationIssues(m), ...notifyIssues(m), ...scheduleIssues(m), ...paymentIssues(m), ...liveIssues(m), ...roomIssues(m), ...memberIssues(m), ...roleIssues(m))
   if (m.server) out.push(...serverProblems(m.server).map((p) => issue(p.path, "server_secret", p.message)))
   return { manifest: out.length ? undefined : m, diagnostics: out }
 }
@@ -279,9 +288,24 @@ function memberIssues(m: AppManifest): Diagnostic[] {
     (["read", "create", "update", "delete"] as const).flatMap((action) => {
       const rule = typeof c.access === "object" ? c.access[action] : undefined
       const problem = rule && ruleProblem(rule, action, c.name, all)
-      return rule && problem ? [issue(`/collections/${c.name}/access/${action}`, isPartyRule(rule) ? "party_rule" : "member_rule", problem)] : []
+      return rule && problem ? [issue(`/collections/${c.name}/access/${action}`, isRoleRule(rule) ? "role_rule" : isPartyRule(rule) ? "party_rule" : "member_rule", problem)] : []
     })
   )
+}
+
+/** Roles: how each is given must hold, and every role a collection names must exist. */
+function roleIssues(m: AppManifest): Diagnostic[] {
+  const roles = m.roles ?? {}
+  const unknown = Object.entries(m.collections).flatMap(([name, c]) =>
+    rolesNamed({ name, ...c }).filter((role) => !roles[role]).map((role) => issue(`/collections/${name}`, "unknown_role", `"${name}" names the role "${role}", which does not exist. Add it under "roles", or use one of: ${Object.keys(roles).join(", ") || "none yet"}.`))
+  )
+  const screens = Object.entries(m.screens).flatMap(([id, s]) => (s.roles ?? []).filter((role) => !roles[role]).map((role) => issue(`/screens/${id}/roles`, "unknown_role", `Screen "${id}" is for the role "${role}", which does not exist. Roles: ${Object.keys(roles).join(", ") || "none yet"}.`)))
+  const top = Object.entries(m.screens).flatMap(([id, s]) => (s.top && s.roles ? [issue(`/screens/${id}/roles`, "role_screen", `"${id}" is a top tab, which shows to everyone who sees its section. Give "roles" to the section's own screen instead.`)] : []))
+  // Someone with no role, or one still waiting for theirs, needs somewhere to be.
+  const mains = m.navigation.tabs.length ? m.navigation.tabs : [m.navigation.home ?? m.navigation.initial]
+  const closed = mains.every((id) => m.screens[id]?.roles) ? [issue("/navigation", "role_screen", `Every main screen (${mains.join(", ")}) is only for some roles, so someone without one would have nowhere to go. Leave "roles" off at least one, such as the profile.`)] : []
+  const accounts = Object.keys(roles).length && !Object.values(m.collections).some((c) => c.access) ? [issue("/roles", "role", `Roles belong to people who sign in, and no collection has "access" rules. Give the collections their access first.`)] : []
+  return [...screens, ...top, ...closed, ...accounts, ...roleProblems(roles).map(({ role, problem }) => issue(`/roles/${role}`, "role", problem)), ...unknown]
 }
 
 const issueCollections = (m: AppManifest) => Object.entries(m.collections).map(([name, c]) => ({ name, access: c.access, fields: Object.entries(c.fields).map(([f, d]) => ({ name: f, ...d })) }))

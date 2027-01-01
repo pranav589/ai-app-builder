@@ -2,7 +2,7 @@
 // dispatcher (backend/src/services/app-backend/app-ops.ts, copied into self-host exports) and the
 // manifest validator share one definition.
 
-import type { AccessRule, AccessSetting, CollectionAccess, DataCollection, MemberRule, PartyRule } from "./data-model-types"
+import type { AccessRule, AccessSetting, CollectionAccess, DataCollection, MemberRule, PartyRule, RoleRule } from "./data-model-types"
 
 const OPEN: CollectionAccess = { read: "public", create: "public", update: "public", delete: "public" }
 
@@ -43,11 +43,19 @@ function parseRule(raw: unknown): AccessRule | undefined {
   if (typeof raw === "string") return RULES.includes(raw) ? (raw as AccessRule) : undefined
   const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {}
   if (typeof r.member === "string" && /^[A-Za-z][\w-]*\.[A-Za-z]\w*$/.test(r.member)) return { member: r.member }
-  return typeof r.party === "string" && /^[A-Za-z]\w*$/.test(r.party) ? { party: r.party } : undefined
+  if (typeof r.party === "string" && /^[A-Za-z]\w*$/.test(r.party)) return { party: r.party }
+  const names = (Array.isArray(r.role) ? r.role : [r.role]).filter(isRoleName)
+  return names.length ? { role: names, ...(r.owner === true ? { owner: true } : {}) } : undefined
 }
+
+/** A role's name as rules, pushes and screens write it: camelCase. */
+export const isRoleName = (v: unknown): v is string => typeof v === "string" && /^[a-z][A-Za-z0-9]{0,29}$/.test(v)
 
 export const isMemberRule = (rule: AccessRule): rule is MemberRule => typeof rule === "object" && "member" in rule
 export const isPartyRule = (rule: AccessRule): rule is PartyRule => typeof rule === "object" && "party" in rule
+export const isRoleRule = (rule: AccessRule): rule is RoleRule => typeof rule === "object" && "role" in rule
+/** The roles a rule lets in. */
+export const ruleRoles = (rule: AccessRule): string[] => (isRoleRule(rule) ? [rule.role].flat() : [])
 
 type Shape = Pick<DataCollection, "name" | "fields" | "access">
 
@@ -82,7 +90,11 @@ export function partyLink(rule: PartyRule, action: keyof CollectionAccess, colle
 }
 
 /** A rule as words, for the Publish dialog's access table. */
-export const describeRule = (rule: AccessRule) => (isMemberRule(rule) ? `members (${rule.member})` : isPartyRule(rule) ? `creator or ${rule.party}'s owner` : rule)
+export function describeRule(rule: AccessRule): string {
+  if (isMemberRule(rule)) return `members (${rule.member})`
+  if (isPartyRule(rule)) return `creator or ${rule.party}'s owner`
+  return isRoleRule(rule) ? `${rule.owner ? "creator or " : ""}role ${ruleRoles(rule).join(" or ")}` : rule
+}
 
 const ACTIONS = ["read", "create", "update", "delete"] as const
 
@@ -92,7 +104,7 @@ export function describeAccess(collections: Shape[]): string {
   return collections.map((c) => `- "${c.name}": ${ACTIONS.map((a) => `${a}: ${describeRule(resolveAccess(c.access)[a])}`).join(", ")}`).join("\n")
 }
 
-/** How many people a rule lets in, fewest first. Members and parties are different people, so moving between them counts as opening up. */
+/** How many people a rule lets in, fewest first. Members, parties and roles are different people, so moving between them counts as opening up. */
 const reachOf = (rule: AccessRule): number => (typeof rule === "object" ? 2 : { none: 0, owner: 1, signedIn: 3, public: 4 }[rule])
 const sameRule = (a: AccessRule, b: AccessRule) => describeRule(a) === describeRule(b)
 
@@ -101,6 +113,7 @@ const VERBS = { read: "see", create: "add", update: "change", delete: "delete" }
 function peopleOf(rule: AccessRule): string {
   if (isPartyRule(rule)) return `the person who added them, and the owner of the ${rule.party}`
   if (isMemberRule(rule)) return "members of the group"
+  if (isRoleRule(rule)) return `${rule.owner ? "the person who added them, and " : ""}people with the role ${ruleRoles(rule).join(" or ")}`
   return { none: "nobody", owner: "only the person who added them", signedIn: "everyone who is signed in", public: "anyone, even without signing in" }[rule]
 }
 
@@ -118,18 +131,23 @@ export function openedAccess(before: (Shape & { label: string })[], after: Shape
   })
 }
 
-/** Why an object rule (members, party) doesn't resolve, if it doesn't. */
+/** Why an object rule (members, party, role) doesn't resolve, if it doesn't. */
 export function ruleProblem(rule: AccessRule, action: keyof CollectionAccess, collection: string, all: Shape[]): string | undefined {
+  // On create everyone is the owner of what they add, so "owner" would let everyone in.
+  if (isRoleRule(rule)) return action === "create" && rule.owner ? `"create" of "${collection}" has "owner": true, which lets in everyone who is signed in. Leave "owner" out, or use "signedIn".` : undefined
   const link = isMemberRule(rule) ? memberLink(rule, action, collection, all) : isPartyRule(rule) ? partyLink(rule, action, collection, all) : null
   return link && "problem" in link ? link.problem : undefined
 }
 
-/** An AI-written members or party rule that doesn't resolve becomes "owner": the closest rule that still works and exposes nothing. */
+/** An AI-written members or party rule that doesn't resolve becomes "owner": the closest rule that still works and exposes nothing. A role rule keeps its roles alone. */
 export function settleRules<T extends Shape>(all: T[]): T[] {
   return all.map((c) => {
     if (!c.access || typeof c.access === "string") return c
     const access = { ...c.access }
-    for (const k of ["read", "create", "update", "delete"] as const) if (ruleProblem(access[k], k, c.name, all)) access[k] = "owner"
+    for (const k of ["read", "create", "update", "delete"] as const) {
+      const rule = access[k]
+      if (ruleProblem(rule, k, c.name, all)) access[k] = isRoleRule(rule) ? { role: rule.role } : "owner"
+    }
     return { ...c, access }
   })
 }

@@ -9,7 +9,7 @@ import type { Diagnostic, Workspace } from "@app/shared/verify/types"
 import type { Gate } from "../pipeline"
 
 /** A screen's code and that of the app's own files it is built from, directly or through one another. */
-function codeOf(ws: Workspace, path: string): string {
+export function codeOf(ws: Workspace, path: string): string {
   const seen = new Set([path])
   for (const file of seen)
     for (const spec of importsOf(ws.files[file] ?? "")) {

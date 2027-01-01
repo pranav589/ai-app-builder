@@ -22,6 +22,9 @@ export class ConnectError extends Error {
   }
 }
 
+/** Someone with a role in the app. `self`: they took it themselves. */
+export type RoleHolder = { role: string; id: string; name: string; email: string; self: boolean }
+
 export interface BackendProvider {
   id: BackendProviderId
 
@@ -76,6 +79,18 @@ export interface BackendProvider {
   push?: {
     /** The push tokens of the app account with `email` on phones running the build of `easProjectId`. An AppBackendError (409) says what to do while push isn't set up. */
     tokensFor(projectId: string, row: BackendRow, easProjectId: string, email: string): Promise<string[]>
+  }
+
+  /**
+   * Who has which role, for a provider whose BACKEND_PROVIDERS features include roles: the creator gives and takes them
+   * here, whatever the app's own rules about giving say. Failures the creator can act on are AppBackendErrors.
+   */
+  roles?: {
+    /** Everyone with a role, whoever has had it longest first. */
+    people(projectId: string, row: BackendRow): Promise<RoleHolder[]>
+    /** Gives `role` to the app account with `email`. */
+    give(projectId: string, row: BackendRow, role: string, email: string): Promise<void>
+    take(projectId: string, row: BackendRow, role: string, personId: string): Promise<void>
   }
 
   /** What a built app is configured with, for this provider's AppClient: only values that are public by design. */

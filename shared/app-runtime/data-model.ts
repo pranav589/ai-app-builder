@@ -15,6 +15,7 @@ import { parseNotifyRules } from "./notify-rule"
 import { parseReminderRule } from "./reminder-rule"
 import { parsePaymentRule } from "./payment-rule"
 import { parseScheduleRules } from "./schedule-rule"
+import { parseRoles, withNamedRoles } from "./roles"
 
 import type { DataCollection, DataField, DataModel, DerivedField, FieldType, NotifyRule, OnDelete, PaymentRule, ReminderRule, ScheduleRule } from "./data-model-types"
 
@@ -214,8 +215,10 @@ export function normalizeDataModel(raw: unknown, hash: string): DataModel {
   const settings = m.settings && typeof m.settings === "object" && !Array.isArray(m.settings) ? (m.settings as Record<string, unknown>) : {}
   const u = (m.user && typeof m.user === "object" ? m.user : {}) as Record<string, unknown>
   const fallback = emptyDataModel(hash).user
+  const roles = withNamedRoles(parseRoles(m.roles), collections)
   return {
     collections,
+    ...(roles ? { roles } : {}),
     settings,
     user: {
       name: typeof u.name === "string" && u.name.trim() ? u.name.trim().slice(0, 60) : fallback.name,

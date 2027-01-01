@@ -1,6 +1,6 @@
 import { proposePlanParams } from "../tools"
 import { describe, expect, it } from "vitest"
-import { MAX_SCREENS, TagStreamFilter, componentsHash, decodedPlan, describeUnparsed, normalizePlan, parseEditTag, parsePlannerReply, planSchema, serverIssues, screenBuildHash, shellHash, themeHash } from "@/lib/agent/protocol"
+import { MAX_SCREENS, TagStreamFilter, componentsHash, decodedPlan, describeUnparsed, normalizePlan, parseEditTag, parsePlannerReply, planSchema, rolesWithoutSignIn, serverIssues, screenBuildHash, shellHash, themeHash } from "@/lib/agent/protocol"
 import type { AppPlan, PlanScreen } from "@app/shared/agent/types"
 
 describe("parsePlannerReply", () => {
@@ -376,5 +376,77 @@ describe("normalizePlan server", () => {
     expect(broken?.server).toBeUndefined()
     expect(broken?.screens).toHaveLength(1)
     expect(normalizePlan({ ...base, server: { secrets: { TMDB_KEY: { label: "TMDB key" } } } })?.server).toBeUndefined()
+  })
+})
+
+describe("normalizePlan roles", () => {
+  const screen = (id: string, over: object = {}) => ({ id, name: id, purpose: "p", keyElements: [], navigatesTo: [], presentation: "tab", ...over })
+  const planWith = (screens: object[]) => ({
+    appName: "Canteen",
+    summary: "s",
+    targetUsers: "t",
+    coreFeatures: ["f"],
+    navigation: "n",
+    design: { style: "s", primaryColor: "#111111", accentColor: "#222222", backgroundColor: "#ffffff", surfaceColor: "#ffffff", textColor: "#000000", cornerRadius: "soft", typography: "System" },
+    screens,
+    roles: [{ id: "cook", label: "Cook", does: "Changes the menu", join: "given" }, { id: "driver", label: "Driver", does: "Delivers", join: "self" }],
+  })
+  const signIn = screen("sign-in", { presentation: "stack" })
+
+  it("keeps the roles and the screens that are for them", () => {
+    const plan = normalizePlan(planWith([signIn, screen("menu"), screen("kitchen", { roles: ["cook", "chef"] })]))
+    expect(plan?.roles?.map((r) => [r.id, r.join, r.does])).toEqual([["cook", "given", "Changes the menu"], ["driver", "self", "Delivers"]])
+    expect(plan?.screens.map((s) => s.roles)).toEqual([undefined, undefined, ["cook"]])
+  })
+
+  it("leaves one main screen for people without a role", () => {
+    const plan = normalizePlan(planWith([signIn, screen("menu", { roles: ["driver"] }), screen("kitchen", { roles: ["cook"] })]))
+    expect(plan?.screens.map((s) => s.roles)).toEqual([undefined, undefined, ["cook"]])
+  })
+
+  it("drops them, and says so, when nobody can sign in", () => {
+    const raw = planWith([screen("menu"), screen("kitchen", { roles: ["cook"] })])
+    expect(normalizePlan(raw)?.roles).toBeUndefined()
+    expect(rolesWithoutSignIn(raw)).toBe(true)
+    expect(rolesWithoutSignIn(planWith([signIn, screen("menu")]))).toBe(false)
+    expect(rolesWithoutSignIn({ ...raw, roles: [] })).toBe(false)
+  })
+})
+
+describe("normalizePlan account screen", () => {
+  const screen = (id: string, over: object = {}) => ({ id, name: id, purpose: "p", keyElements: [], navigatesTo: [], presentation: "tab", ...over })
+  const signIn = screen("sign-in", { presentation: "stack", group: "auth" })
+  const plan = (screens: object[]) =>
+    normalizePlan({
+      appName: "Canteen",
+      summary: "s",
+      targetUsers: "t",
+      coreFeatures: ["f"],
+      navigation: "n",
+      design: { style: "s", primaryColor: "#111111", accentColor: "#222222", backgroundColor: "#ffffff", surfaceColor: "#ffffff", textColor: "#000000", cornerRadius: "soft", typography: "System" },
+      screens,
+      roles: [{ id: "cook", label: "Cook", does: "Cooks", join: "given" }],
+    })!
+  const chosen = (screens: object[]) => plan(screens).screens.filter((s) => s.account).map((s) => s.id)
+
+  it("keeps the planner's choice, and only one", () => {
+    expect(chosen([signIn, screen("profile", { account: true }), screen("menu", { account: true }), screen("orders")])).toEqual(["profile"])
+  })
+
+  it("picks the last main screen everyone sees when the choice is missing or can't be reached by all", () => {
+    expect(chosen([signIn, screen("menu"), screen("orders"), screen("kitchen", { roles: ["cook"] })])).toEqual(["orders"])
+    expect(chosen([{ ...signIn, account: true }, screen("menu"), screen("kitchen", { roles: ["cook"], account: true })])).toEqual(["menu"])
+  })
+
+  it("names one in an app without tabs, and none in an app without sign-in", () => {
+    expect(chosen([signIn, screen("list", { presentation: "stack" })])).toEqual(["list"])
+    expect(chosen([screen("menu", { account: true })])).toEqual([])
+  })
+
+  it("doesn't make an app planned before it rebuild the screen", () => {
+    const p = plan([signIn, screen("menu")])
+    const { account, ...before } = p.screens[1]
+    expect(account).toBe(true)
+    expect(screenBuildHash(p, p.screens[1])).toBe(screenBuildHash(p, before))
   })
 })

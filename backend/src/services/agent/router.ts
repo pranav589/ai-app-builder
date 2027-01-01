@@ -21,6 +21,10 @@ import { activeThemeOf } from "@app/shared/app-runtime/theme"
 export const NEW_SCREEN_NUDGE =
   "The person's latest request may need a new screen, which request_edit cannot do (the editor can only change files that already exist). If it does, reply again: one short sentence saying you are adding it now, then call propose_plan with the full updated plan, every existing screen unchanged and the new screen added, and do not call request_edit. If it really is only a change to existing screens, call request_edit as before."
 
+/** Sent when a plan gives people roles in an app nobody can sign in to. */
+export const ROLES_NEED_SIGN_IN_NUDGE =
+  "That plan has roles, but no screen where people sign in, so nobody could have one. Write your whole reply again with a sign-in screen in the plan (email and password, and creating an account). Do not mention this note."
+
 /** Sent to the planner once it has asked about an API: the question is not asked twice, whatever the answer was. */
 export const API_ASKED_NUDGE =
   "You already asked this person about an API, so do not ask it again. If they agreed to the APIs you suggested, or to some of them, plan the app around the real responses shown to you and list exactly those URLs in the plan's \"apis\". If they gave their own, use that. If they declined, asked for sample data, or did not answer the question, leave \"apis\" out, plan the app now with realistic sample data and say so in your assumptions."

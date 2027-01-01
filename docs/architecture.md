@@ -575,11 +575,11 @@ flowchart LR
 
 | Seam | Interface | Listed in | Holds |
 |---|---|---|---|
-| Server side | `BackendProvider` (`app-backend/types.ts`): `connect`, `provision`, `syncSchema`, `schemaHash`, `publicConfig`, `exportFiles`, optional `server` (deploy the server side, keep its keys), `push` (test-push tokens) and `proxy` | `app-backend/registry.ts` | Accounts, projects, the database |
+| Server side | `BackendProvider` (`app-backend/types.ts`): `connect`, `provision`, `syncSchema`, `schemaHash`, `publicConfig`, `exportFiles`, optional `server` (deploy the server side, keep its keys), `push` (test-push tokens), `roles` (who has which role) and `proxy` | `app-backend/registry.ts` | Accounts, projects, the database |
 | App code | `AppClient` (`app-backend/app-client.ts`): client module and config files, dependencies, hook templates, account hook, conversion guide, and `calls` (its `lib/backend-calls.ts`) | `app-backend/clients.ts` | Everything about the code a built app contains. Pure |
 
 The hook generator, conversion, prompts and gates use only `AppClient`. What a provider can do beyond data, auth and
-files is declared once, as `features` in `shared/app-backend/providers.ts` (`push`, `serverApis`, `ai`, `live`, `rooms`), next to its
+files is declared once, as `features` in `shared/app-backend/providers.ts` (`push`, `serverApis`, `ai`, `live`, `rooms`, `roles`), next to its
 reserved key prefixes and client file paths. Everything else asks `backendFeatures(doc.backend)`, never a provider's
 name: the manifest compiler (whether to write push registration and a live API client), the store checklist, the
 test push and the Integrations panels. Only an app that talks to its provider directly has features.
@@ -616,7 +616,7 @@ run by schema sync and shipped in exports.
 
 - Grants are revoked, then `select`/`delete` and column-level `insert`/`update` are granted, so a client can never set a
   record's `id`, `owner_id` or dates.
-- One policy per action from the collection's access rules (`public`, `signedIn`, `owner`, members-only, party; `none` means no policy).
+- One policy per action from the collection's access rules (`public`, `signedIn`, `owner`, members-only, party, role; `none` means no policy).
 - **Members-only rules** (`{ "member": "memberships.group" }`, for group chats and teams): a membership record belongs to
   whoever created it, so people only add themselves to a group. A `security definer` function per membership
   collection (`app_member_<table>_<column>(group)`) answers "has the caller joined this group?", because a policy on the
@@ -769,6 +769,34 @@ or deletes the record. `app-backend/supabase/schedule-sql.ts` compiles every rul
 - Apps without sign-in keep `set` and `delete` rules but not pushes (`withAccountFeaturesIfSignIn`). Scheduled pushes
   register the phone and count as pushes for Publish and the Integrations page, like notify rules.
 - Nothing runs in the preview or on the local backend.
+
+### Roles
+
+Kinds of people who see or may do what others can't: a cook, a teacher, a guard. The platform knows none of them. The
+planner names the ones an app needs (`AppPlan.roles`), and they are kept in the data model and the manifest as
+`roles: { cook: { label, join, grantedBy? } }` (at most 6; rules in `shared/app-runtime/roles.ts`). Roles are app-wide;
+a group's members use a member rule, the two sides of a request a party rule.
+
+- **What a role may do**: an access rule `{ "role": "cook", "owner"?: true }` (with `owner`, the record's creator too), a
+  push recipient `"role:cook"`, and `roles: ["cook"]` on a screen. At least one main screen stays for everyone.
+- **How someone gets one** (`join`): `"self"`, anyone may choose it in the app, or `"given"`, by the creator in the
+  workspace's People panel, and in the app by people with a role in `grantedBy`. `grantedBy` may name only given roles, or
+  anyone could take the giving role first. A rule about an undeclared role adds it as a given one (`withNamedRoles`).
+- **Database** (`app-backend/supabase/role-sql.ts`): `app_roles`, which no client can read or write. The app goes through
+  functions that hold the rules (`app_role_mine`, `_join`, `_leave`, `_give`, `_take`, `_people`), and policies ask
+  `app_has_role`. This is the protection; everything in the app only decides what is shown. When a role stops being
+  `"self"`, those who took it themselves lose it.
+- **App** (`shared/manifest/roles.ts`): the compiler writes `lib/roles.ts` (`useRoles`, `useRolePeople`), hides the tabs
+  of screens that aren't for the person in every kind of main navigation, opens the app on their first screen, and sends
+  them back from a link to one that isn't theirs (`<RoleGate />`).
+- **Creator** (`app-backend/people.ts`, `BackendProvider.roles`): lists, gives and takes any role with the database's own
+  credentials. Tendril stores none of it.
+- **Without a backend** nobody can be given a role, so the workspace preview has a "View as" menu: a `view-as` message
+  makes the frame call the app's `viewAs`, which exists only in such an app. A phone has no such menu. The canvas and the
+  build's checks look at every screen, so there the person has every role (`EVERY_ROLE_FLAG`).
+- **Plan and edits**: a plan with roles and no sign-in is asked for again, and so is a data model that gives a planned
+  role no rule. An edit that lets more people become something asks the creator first (`openedRoles`). The publish security
+  report points out a role anyone may choose that can change other people's records.
 
 ### Live collections
 
