@@ -21,6 +21,7 @@
 // false negative that breaks the build, so they're left alone.
 
 import { ANIMATION_MODULE, ANIMATION_PACKAGES, ANIMATION_PATH } from "@app/shared/animation/catalog"
+import { LIVE_FEED_MODULE, LIVE_FEED_PATH } from "./live-feed"
 import { NOTIFICATIONS_MODULE, NOTIFICATIONS_PATH, PUSH_MODULE, PUSH_PATH } from "./notifications"
 import { ALLOWED_PACKAGES, importsOf, isCodeFile, packageRoot, type ProjectFiles } from "./project"
 import { CATALOG_SINCE, EXPO_GO_PACKAGES, type ReleasedPackages } from "./native-catalog"
@@ -85,6 +86,7 @@ const OPTIONAL_MODULES = [
   { module: ANIMATION_MODULE, path: ANIMATION_PATH, packages: Object.keys(ANIMATION_PACKAGES) },
   { module: NOTIFICATIONS_MODULE, path: NOTIFICATIONS_PATH, packages: ["expo-notifications"] },
   { module: PUSH_MODULE, path: PUSH_PATH, packages: ["expo-notifications"] },
+  { module: LIVE_FEED_MODULE, path: LIVE_FEED_PATH, packages: [] },
 ]
 
 /** Native packages every preview app has whatever a project adds: the platform itself. */

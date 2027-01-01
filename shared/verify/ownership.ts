@@ -21,7 +21,7 @@ export const changesEveryScreen = (path: string) => path === PROJECT_KIT_PATH
 
 export function isPlatformOwned(path: string): boolean {
   if (path === PROJECT_KIT_PATH) return false
-  return PLATFORM_PATHS.has(path) || path.startsWith("kit/") || path.startsWith("motion/") || path.startsWith("animation/") || path.startsWith("fonts/") || path.startsWith("toast/") || path.startsWith("format/") || path.startsWith("notifications/")
+  return PLATFORM_PATHS.has(path) || path.startsWith("kit/") || path.startsWith("motion/") || path.startsWith("animation/") || path.startsWith("fonts/") || path.startsWith("toast/") || path.startsWith("format/") || path.startsWith("notifications/") || path.startsWith("live-feed/")
 }
 
 export function isCompilerOwned(path: string): boolean {

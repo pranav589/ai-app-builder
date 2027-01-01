@@ -291,3 +291,12 @@ describe("released packages", () => {
     expect(tendrilAppNeeded(files, packages, released)).toBe(6)
   })
 })
+
+describe("pruneProject: live feed module", () => {
+  const module = { "package.json": JSON.stringify({ dependencies: {} }), "live-feed/index.ts": `import { AppState } from "react-native"\n` }
+
+  it("ships only with an app that reads a feed", () => {
+    expect(pruneProject({ ...module, "hooks/usePrice.ts": `import { usePrice } from "@/hooks/other"\n` })["live-feed/index.ts"]).toBeUndefined()
+    expect(pruneProject({ ...module, "hooks/usePrice.ts": `import { useLiveFeed } from "@/live-feed"\n` })["live-feed/index.ts"]).toBeDefined()
+  })
+})

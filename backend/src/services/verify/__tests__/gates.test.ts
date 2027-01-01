@@ -68,6 +68,14 @@ describe("policyGate", () => {
     expect(r.diagnostics.some((d) => d.code === "network")).toBe(true)
   })
 
+  it("has a live feed read in a hook, with the platform's own connection", () => {
+    const flagged = (files: Record<string, string>) => policyGate(ws(files)).diagnostics.some((d) => d.code === "network")
+    const read = `import { useLiveFeed } from "@/live-feed"\nexport const usePrice = () => useLiveFeed("wss://x.dev/a", { initial: null, on: (d) => d })`
+    expect(flagged({ "hooks/usePrice.ts": read })).toBe(false)
+    expect(flagged({ "components/Price.tsx": read })).toBe(true)
+    expect(flagged({ "hooks/usePrice.ts": `export const usePrice = () => new EventSource("https://x.dev/a")` })).toBe(true)
+  })
+
   it("allows fetch in a hook but still flags XMLHttpRequest there", () => {
     const hook = `export function useWeather() {\n  fetch("https://api.open-meteo.com/v1/forecast")\n  return null\n}`
     expect(policyGate(ws({ "hooks/useWeather.ts": hook })).diagnostics.some((d) => d.code === "network")).toBe(false)

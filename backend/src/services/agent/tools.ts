@@ -69,7 +69,7 @@ const planInputSchema = z.object({
     )
     .min(1),
   packages: z.array(z.string()).max(MAX_PACKAGES).optional().describe(`npm packages the app needs beyond the built-in ones, as "name" or "name@1.2.3". Only when the person asked for one or no built-in does the job.`),
-  apis: z.array(z.string()).max(MAX_PLAN_APIS).optional().describe("The public, keyless API URLs the app reads live, exactly as the person gave them or agreed to. Never one they weren't asked about."),
+  apis: z.array(z.string()).max(MAX_PLAN_APIS).optional().describe("The public, keyless API and live feed (wss://) URLs the app reads, exactly as the person gave them or agreed to. Never one they weren't asked about."),
   flows: z
     .array(
       z.object({

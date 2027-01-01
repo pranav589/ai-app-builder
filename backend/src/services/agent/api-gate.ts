@@ -9,7 +9,7 @@ import { id, saveMessage } from "./history"
 import type { LiveRun } from "./registry"
 
 /** The planner's question about an API: a reply with no plan that mentions one and asks something. */
-export const isApiQuestion = (text: string) => /\bAPIs?\b/.test(text) && text.includes("?")
+export const isApiQuestion = (text: string) => /\b(APIs?|live feeds?)\b/.test(text) && text.includes("?")
 
 /** What an assistant message that asked about an API keeps in its `pipelineData`: the URLs it suggested that answered. */
 export type ApiQuestion = { apiQuestion: true; suggestedApis: string[] }

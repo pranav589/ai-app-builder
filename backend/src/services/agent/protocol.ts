@@ -106,7 +106,7 @@ export const planSchema = z.object({
   drawer: z.boolean().optional().catch(undefined),
   screens: z.array(screenSchema).min(1),
   packages: z.array(z.string()).max(MAX_PACKAGES).optional().catch(undefined),
-  apis: z.array(z.string().url().startsWith("https://")).max(MAX_PLAN_APIS).optional().catch(undefined),
+  apis: z.array(z.string().url().regex(/^(https|wss):\/\//)).max(MAX_PLAN_APIS).optional().catch(undefined),
   flows: z.array(z.unknown()).optional().catch(undefined),
   server: z.preprocess(decodedPlan, serverSchema).optional().catch(undefined),
 })
