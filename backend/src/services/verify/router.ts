@@ -8,6 +8,7 @@ import { z } from "zod"
 import type { AppManifest } from "@app/shared/manifest/schema"
 import type { AppTheme, ThemeChange } from "@app/shared/app-runtime/theme"
 import type { ChangeSet } from "@app/shared/verify/types"
+import { CONNECT_BACKEND_STEPS } from "@/lib/agent/ai-needs-backend"
 
 export const ROUTES = ["question", "edit", "theme", "design_system", "tab_bar", "add_screen", "structure", "integration", "unsupported"] as const
 export type Route = (typeof ROUTES)[number]
@@ -34,7 +35,7 @@ When you are not confident between "edit" and "structure", or not confident at a
 // Without this, "real accounts" or "save it to the database" reads as a live network integration the builder can't do.
 const BACKEND_LINE = {
   local:
-    "Backend: none connected yet. Data lives on the device and sign-in is local until the user connects one (the Connect Backend button); building sign-in, accounts or saved data is an ordinary edit, not an integration. AI features in the app (a smart tip, a summary, a chat assistant, reading a photo) run on the backend, so they can't be added yet: route them to integration and say in answer that AI can be added once the app is connected with the Connect Backend button, never that the person needs a key of their own.",
+    `Backend: none connected yet. Data lives on the device and sign-in is local until the user connects one (the Connect Backend button); building sign-in, accounts or saved data is an ordinary edit, not an integration. AI features in the app (a smart tip, a summary, a chat assistant, reading a photo) run on the backend, so they can't be added yet: route them to integration and tell them in answer to connect the backend first: ${CONNECT_BACKEND_STEPS}, then ask again for the AI feature, named. Never say that the person needs a key of their own.`,
   connected: "Backend: connected (database, sign-in and file storage are live). Real accounts and synced data are built in, so asking for them is an ordinary edit, not an integration, and so are AI features in the app (a smart tip, a summary, a chat assistant, reading a photo).",
 }
 

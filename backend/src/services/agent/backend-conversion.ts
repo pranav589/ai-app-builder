@@ -70,7 +70,7 @@ export function convertBackend(run: LiveRun | null, projectId: string, previous:
 async function convert(run: LiveRun | null, projectId: string, previous: BackendConfig): Promise<{ converted: boolean; message?: string; doc?: AppDoc }> {
   const project = await loadProject(projectId)
   const doc = readAppDoc(project.previewScreens)
-  if (!doc.manifest) return { converted: false, message: "This project isn't built yet." }
+  if (!doc.manifest) return { converted: false, message: "Your app isn't built yet: write here to go on with it, and its AI and accounts will be part of it." }
 
   let files: Record<string, string> = { ...(doc.files ?? {}) }
   for (const s of doc.screens) if (s.path && s.code !== undefined) files[s.path] = s.code

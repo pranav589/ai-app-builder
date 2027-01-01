@@ -6,7 +6,7 @@
 // it never calls. A later edit can start using one that was pruned earlier, so
 // whatever is used and missing is put back.
 //
-// Platform modules that are optional (@/animation, @/notifications) are decided by
+// Platform modules that are optional (@/animation, @/notifications, @/map) are decided by
 // an import of the module rather than of its packages, since the module itself
 // imports them: an unused module's file is dropped along with its packages.
 //
@@ -22,16 +22,17 @@
 
 import { ANIMATION_MODULE, ANIMATION_PACKAGES, ANIMATION_PATH } from "@app/shared/animation/catalog"
 import { LIVE_FEED_MODULE, LIVE_FEED_PATH } from "./live-feed"
+import { APPLE_MAPS_PACKAGE, MAP_MODULE, MAP_PATH, MAPLIBRE_PACKAGE } from "./map"
 import { NOTIFICATIONS_MODULE, NOTIFICATIONS_PATH, PUSH_MODULE, PUSH_PATH } from "./notifications"
 import { ALLOWED_PACKAGES, importsOf, isCodeFile, packageRoot, type ProjectFiles } from "./project"
 import { CATALOG_SINCE, EXPO_GO_PACKAGES, type ReleasedPackages } from "./native-catalog"
 
 /**
  * Packages generated screens opt into individually, each tied to one capability. `version` is what a new use adds.
- * `needsTendrilApp`: doesn't (fully) work in Expo Go, so a phone preview opens in the Tendril app, which has every
- * package and plugin here built in. Adding or updating a native one means a new Tendril app (services/device/tendril-app.ts).
+ * `tendrilApp`: doesn't (fully) work in Expo Go, so a phone preview opens in the Tendril app, from this version on, which
+ * has every package and plugin here built in. Adding or updating a native one means a new Tendril app (services/device/tendril-app.ts).
  */
-const OPTIONAL_PACKAGES: Record<string, { version?: string; plugin?: string; needsTendrilApp?: boolean }> = {
+const OPTIONAL_PACKAGES: Record<string, { version?: string; plugin?: string; tendrilApp?: number }> = {
   // Versions from Expo SDK 58's bundledNativeModules.json.
   "expo-symbols": { version: "~58.0.5" },
   "expo-glass-effect": { version: "~58.0.5" },
@@ -44,11 +45,12 @@ const OPTIONAL_PACKAGES: Record<string, { version?: string; plugin?: string; nee
   "expo-local-authentication": { version: "~58.0.3", plugin: "expo-local-authentication" },
   "expo-notifications": { version: "~58.1.9", plugin: "expo-notifications" },
   // Playing on in the background needs a service Expo Go doesn't have.
-  "expo-audio": { version: "~58.0.12", plugin: "expo-audio", needsTendrilApp: true },
+  "expo-audio": { version: "~58.0.12", plugin: "expo-audio", tendrilApp: 1 },
   "expo-camera": { version: "~58.0.14", plugin: "expo-camera" },
   "expo-video": { version: "~58.0.14", plugin: "expo-video" },
-  // Expo Go ships the map view; a store build on Android also needs a Google Maps key in app.json.
-  "react-native-maps": { version: "1.29.11" },
+  // The two behind @/map (map.ts).
+  [APPLE_MAPS_PACKAGE]: { version: "1.29.11" },
+  [MAPLIBRE_PACKAGE]: { version: "11.5.3", plugin: MAPLIBRE_PACKAGE, tendrilApp: 6 },
   // Top tabs (expo-router/js-top-tabs) swipe with these; usedPackageRoots infers them from that import.
   "react-native-tab-view": { version: "4.3.6" },
   "react-native-pager-view": { version: EXPO_GO_PACKAGES["react-native-pager-view"] },
@@ -87,6 +89,7 @@ const OPTIONAL_MODULES = [
   { module: NOTIFICATIONS_MODULE, path: NOTIFICATIONS_PATH, packages: ["expo-notifications"] },
   { module: PUSH_MODULE, path: PUSH_PATH, packages: ["expo-notifications"] },
   { module: LIVE_FEED_MODULE, path: LIVE_FEED_PATH, packages: [] },
+  { module: MAP_MODULE, path: MAP_PATH, packages: [APPLE_MAPS_PACKAGE, MAPLIBRE_PACKAGE] },
 ]
 
 /** Native packages every preview app has whatever a project adds: the platform itself. */
@@ -162,20 +165,26 @@ export function usedPackageRoots(files: ProjectFiles): Set<string> {
   return out
 }
 
-/** Whether an Android phone must open the app in the Tendril app instead of Expo Go. */
-export function needsTendrilApp(files: ProjectFiles): boolean {
+/** The oldest Tendril app with the built-in packages an Android phone needs for the app; 0 when Expo Go has them all. */
+function builtInNeeded(files: ProjectFiles): number {
+  // A stored project can still hold the map module after its last map went.
+  const own = usesModule(files, MAP_MODULE) ? files : { ...files, [MAP_PATH]: "" }
   // Expo Go has expo-notifications, but on Android it can't receive a push.
-  return usesModule(files, PUSH_MODULE) || [...usedPackageRoots(files)].some((name) => OPTIONAL_PACKAGES[name]?.needsTendrilApp)
+  return Math.max(usesModule(files, PUSH_MODULE) ? 1 : 0, ...[...usedPackageRoots(own)].map((name) => OPTIONAL_PACKAGES[name]?.tendrilApp ?? 0))
 }
+
+/** Whether an Android phone must open the app in the Tendril app instead of Expo Go. */
+export const needsTendrilApp = (files: ProjectFiles): boolean => builtInNeeded(files) > 0
 
 /** The oldest Tendril app that can run the project, or 0 when it opens in Expo Go. */
 export function tendrilAppNeeded(files: ProjectFiles, packages: Record<string, string> = {}, released: ReleasedPackages = {}): number {
   const imports = addedImports(files, packages)
   // Expo Go never has a released package, so using one needs the app that was built for it even when nothing else does.
   const releasedSince = Math.max(0, ...imports.map(({ name }) => released[name]?.since ?? 0))
-  if (!needsTendrilApp(files)) return releasedSince
+  const builtIn = builtInNeeded(files)
+  if (!builtIn) return releasedSince
   // addedImports leaves out what every Tendril app has, so a catalog package that remains needs the newer one.
-  return Math.max(releasedSince, imports.some(({ name }) => name in EXPO_GO_PACKAGES) ? CATALOG_SINCE : 1)
+  return Math.max(releasedSince, builtIn, imports.some(({ name }) => name in EXPO_GO_PACKAGES) ? CATALOG_SINCE : 0)
 }
 
 type PackageJsonShape = { dependencies?: Record<string, string>; [key: string]: unknown }

@@ -101,6 +101,7 @@ The architecture is cleanly separated into three npm workspaces:
 | Agent plumbing | `agent/config.ts`, `agent/agents.ts`, `agent/tool-call-stream.ts`, `agent/protocol.ts` | Three model tiers from env, per-call retry, the tool-call stream accumulator, and the tagged-text parsers kept only as a fallback |
 | API probe | `backend/src/services/api-probe/` | `safeGet` (SSRF-safe GET), `safeFeed` (the same for a WebSocket) and response sampling for the "use this public API" flow (§6) |
 | Live feed module | `backend/src/services/app-project/live-feed.ts` | `@/live-feed`: `useLiveFeed` reads a public feed that keeps sending (WebSocket or server-sent events) |
+| Map module | `backend/src/services/app-project/map.ts` | `@/map`: `MapView` with markers and a route, without a key: MapLibre on Android and in the preview, Apple Maps on iPhone |
 | Design language | `shared/agent/default-design.ts`, `shared/agent/design-presets/`, `agent/design-pick.ts` | Default `design.md`, ten presets, and the one-shot preset picker run at project creation (§11) |
 | Images | `backend/src/services/image-library/`, `backend/src/services/imagekit/`, `agent/seed-images.ts`, `/api/imagekit/*` | Curated seed-image library (Postgres full-text search over photos hosted on ImageKit) used when a build fills data, plus AI image generation, URL transforms and uploads for the canvas image editor (§9a) |
 | Credits | `backend/src/services/credits/` | Prepaid credits: a minimum balance is checked before a run starts, and a successful run is charged its `llm_usage` cost × `CREDIT_MARGIN` (default 4), with repair calls and failed work (a screen that didn't build, an edit that never passed the checks) free, and a chat edit not billed for our own instructions having left the prompt cache. AI photos the gateway renders are charged too, a flat 1 credit each (`CREDITS_PER_IMAGE`): a build's seed photos as one `images` entry once none is left to render (the image worker adds them up), an editor image when it is made; Cloudflare's free allowance costs nothing. A generated app's Tendril AI is charged per call by cost × margin, whole credits at a time (`app_ai` entries, §Server side). Every change is a `credit_ledger` row; `users.credits` is the running balance (§9). Top-ups: `services/payments/` (Razorpay order, signed confirmation or webhook, one credit per payment id) |
@@ -199,8 +200,8 @@ Every model-backed step is an `@openai/agents` `Agent` configured in `backend/sr
 | Agent | Tier, max tokens | Tools (what each does) | Job, and where it runs |
 |---|---|---|---|
 | **Router** | fast, 800 | `classify` (picks one route: `question`, `edit`, `theme`, `add_screen`, `structure`, `integration`, `unsupported`) | First step of a `plan` run, only when the app already has built screens. A selected screen/element or an answer to a pending edit question skips it. `edit` runs one verified edit (a change to who may see or change records is one too: the planner has nothing to add to it and costs more), `theme` applies tokens with no screen rebuilt, `question`/`integration`/`unsupported` answer in chat, `add_screen`/`structure`/unsure fall through to the planner. `router.ts` |
-| **Planner** | main, 6000 | `propose_plan` (the `AppPlan`: screens, nav, data, design direction, user flows), `request_edit` (`targets` + `instruction`, for a small change), `approve_build` | Talks with the user, streaming prose and tool calls together (via `ToolCallStreamAccumulator`). May ask once whether the person has a public API. `planning.ts` |
-| **Plan fixer** | fast, 6000 | `submit_fix` (the corrected plan) | Only when the Planner's plan fails validation. Hands a corrected `AppPlan` back to the planning flow. It gets the planner's flow rules (`FLOW_RULES`), so it keeps the plan's user flows, or writes them when they were cut off. `planning.ts` |
+| **Planner** | main, 16000 | `propose_plan` (the `AppPlan`: screens, nav, data, design direction, user flows), `request_edit` (`targets` + `instruction`, for a small change), `approve_build` | Talks with the user, streaming prose and tool calls together (via `ToolCallStreamAccumulator`). May ask once whether the person has a public API. `planning.ts` |
+| **Plan fixer** | fast, 16000 | `submit_fix` (the corrected plan) | Only when the Planner's plan fails validation, or its `server` part (AI, keyed APIs) is malformed beyond unclosed brackets (`serverIssues`), which used to be dropped in silence. Hands a corrected `AppPlan` back to the planning flow. It gets the planner's flow rules (`FLOW_RULES`), so it keeps the plan's user flows, or writes them when they were cut off. `planning.ts` |
 | **Design picker** | fast, 300 | `pick_design` (one of ten presets) | Once, at project creation (`projects/create-project.ts`), not inside a run. Skipped when the creator uploaded a `design.md`. A failed call falls back to the default design. |
 | **Design system (foundation)** | fast, 12000 | `set_foundation` (themes, motion level, data model) | For a new app, as soon as its plan card is shown (the prebuild, below); otherwise after approval. In three calls (`themes`, `schema`, `seeds`) that run in parallel with the shell. Images for seed records are then filled from the image library. `generation.ts` |
 | **App shell** | main, 24000 | `write_file` | After approval, in parallel with foundation: the app's shared components only. Layouts are compiled from the manifest, so a navigation change with the same design makes no shell call. `generation.ts` |
@@ -463,7 +464,7 @@ Supporting pieces:
   by nearly every app) are left alone rather than pruned per-screen-import, since that
   would rarely fire for a real app and risks a false removal that breaks the build.
   The `@/animation` module and its two Lottie packages are pruned (or added) by whether any
-  app file imports `@/animation`; `@/notifications` and `expo-notifications` work the same way, and so does `@/live-feed`, which has no package.
+  app file imports `@/animation`; `@/notifications` and `expo-notifications` work the same way, and so do `@/map` and `@/live-feed`, which has no package.
   A package that an earlier save dropped is added back when an edit first imports it.
 - **Reanimated in the preview** — device builds get the worklets Babel plugin from
   `babel-preset-expo` automatically; the preview compiles with Sucrase instead, where
@@ -962,7 +963,7 @@ An API is tested before anything is planned or built (`services/api-probe`, `ser
 - **Suggesting and asking.** When an app's core is live online data (weather, currency, Pokémon, news...) and the person
   gave no URL, the planner asks once, in a short reply with no plan, for permission to use one to three free, keyless APIs
   it names with full URLs (`API_SUGGESTION_RULES`). The person can also send their own or choose sample data. The reply is
-  recognised by its text (`isApiQuestion`; the planner never called a tool for it when tried), and `testSuggestedApis`
+  recognised by its text (`isApiQuestion`: it asks something and gives an address, or names an API; the planner never called a tool for it when tried), and `testSuggestedApis`
   probes its URLs before the question is saved: a dead one gets one unbilled rewrite, and one that is still dead is named
   as unusable. The URLs that answered are kept in the message's `pipelineData` (`{ apiQuestion, suggestedApis }`), which
   phase `draft` follows. Later turns carry `API_ASKED_NUDGE` and the suggested APIs' real responses, so it is not asked
@@ -1085,6 +1086,18 @@ reads) and the backend's tables all read `doc.data`, not the manifest. `docFromW
 user and the hash so local data isn't reseeded) and rewrites the two data files. The backend's schema sync is
 keyed on the provider's `schemaHash` (for a direct app, the generated SQL), not on the plan hash, so an edit that adds
 a field syncs and a re-seed doesn't. Without this an edit changed `data/types.ts` and nothing else.
+
+
+### Maps
+
+`MapView` from the platform module `@/map` takes `markers`, a `route`, `me`, `center` and `zoom`, in the shape of a `location` field.
+Android draws it with MapLibre (`@maplibre/maplibre-react-native`) from OpenFreeMap's styles, iPhone with Apple Maps
+(`react-native-maps`); neither needs a key. The module loads only its own platform's package, because MapLibre's code throws in
+Expo Go. The browser preview runs the same module over MapLibre's browser build (`frontend/preview-runtime/shims/map.tsx`), a script of its own
+(`public/preview/maps.js`) that only a screen with a map loads; the frame's policy allows its worker (`worker-src blob:`). The
+headless checks never load it: they get the pins as buttons. `prune.ts` adds both packages and the build plugin with the first
+import of `@/map`, and asks Android phones for Tendril app 6. App code that imports a map package itself is refused by the policy gate.
+What is left to test: [maps-in-published-apps.md](maps-in-published-apps.md).
 
 ### Pluggable providers
 

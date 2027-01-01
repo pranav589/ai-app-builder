@@ -92,9 +92,22 @@ const options = {
   logLevel: "info",
 }
 
+// Not lowered to an older target: MapLibre starts its worker from its own source text, which must stay as it was published.
+const mapOptions = {
+  entryPoints: [join(root, "preview-runtime/maps.ts")],
+  outfile: join(out, "maps.js"),
+  bundle: true,
+  format: "iife",
+  platform: "browser",
+  target: ["esnext"],
+  minify: true,
+  legalComments: "none",
+  loader: { ".css": "text" },
+  logLevel: "info",
+}
+
 if (process.argv.includes("--watch")) {
-  const ctx = await context(options)
-  await ctx.watch()
+  for (const o of [options, mapOptions]) await (await context(o)).watch()
 } else {
-  await build(options)
+  await Promise.all([options, mapOptions].map((o) => build(o)))
 }

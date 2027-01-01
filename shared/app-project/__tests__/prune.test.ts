@@ -292,6 +292,24 @@ describe("released packages", () => {
   })
 })
 
+describe("pruneProject: map module", () => {
+  const files = { "package.json": JSON.stringify({ dependencies: {} }), "app.json": JSON.stringify({ expo: { plugins: [] } }), "map/index.tsx": `const a = require("@maplibre/maplibre-react-native")\nconst b = require("react-native-maps")\n` }
+  const using = { ...files, "app/home.tsx": `import { MapView } from "@/map"\n` }
+
+  it("brings both maps and the build plugin with an app that shows one", () => {
+    const out = pruneProject(using)
+    expect(Object.keys(JSON.parse(out["package.json"]).dependencies).sort()).toEqual(["@maplibre/maplibre-react-native", "react-native-maps"])
+    expect(JSON.parse(out["app.json"]).expo.plugins).toEqual(["@maplibre/maplibre-react-native"])
+    expect(pruneProject(files)["map/index.tsx"]).toBeUndefined()
+  })
+
+  it("needs the Tendril app that first had it, and none once the last map is gone", () => {
+    expect(tendrilAppNeeded(using)).toBe(6)
+    expect(tendrilAppNeeded({ ...using, "app/play.tsx": `import { useAudioPlayer } from "expo-audio"\n` })).toBe(6)
+    expect(tendrilAppNeeded({ ...files, "app/home.tsx": "" })).toBe(0)
+  })
+})
+
 describe("pruneProject: live feed module", () => {
   const module = { "package.json": JSON.stringify({ dependencies: {} }), "live-feed/index.ts": `import { AppState } from "react-native"\n` }
 

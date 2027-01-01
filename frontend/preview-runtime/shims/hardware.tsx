@@ -55,7 +55,7 @@ export const Video = {
   VideoView: ({ style }: { style?: Style }) => <Placeholder label="Video: available on your phone" style={style} />,
 }
 
-// ---------------------------------------------------------------- react-native-maps
+// ---------------------------------------------------------------- react-native-maps (apps made before @/map)
 
 const MapView = ({ style, children }: { style?: Style; children?: React.ReactNode }) => <Placeholder label="Map: available on your phone" style={style}>{children}</Placeholder>
 const Nothing = () => null

@@ -8,8 +8,8 @@ import { probeUrls, samplesBlock, urlsIn, type Probe } from "../api-probe/sample
 import { id, saveMessage } from "./history"
 import type { LiveRun } from "./registry"
 
-/** The planner's question about an API: a reply with no plan that mentions one and asks something. */
-export const isApiQuestion = (text: string) => /\b(APIs?|live feeds?)\b/.test(text) && text.includes("?")
+/** The planner's question about an API: a reply with no plan that asks something and gives an address, whatever it calls it ("a public market feed"), or mentions one without. */
+export const isApiQuestion = (text: string) => text.includes("?") && (urlsIn(text).length > 0 || /\b(APIs?|live feeds?)\b/.test(text))
 
 /** What an assistant message that asked about an API keeps in its `pipelineData`: the URLs it suggested that answered. */
 export type ApiQuestion = { apiQuestion: true; suggestedApis: string[] }
