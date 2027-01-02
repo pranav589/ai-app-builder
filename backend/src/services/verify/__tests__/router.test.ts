@@ -1,3 +1,4 @@
+import { CONNECT_BACKEND_STEPS } from "@/lib/agent/ai-needs-backend"
 import { describe, expect, it } from "vitest"
 import { parseRouterReply, pendingEditOf, plainAnswer, resumedInstruction, ROUTER_INSTRUCTIONS, routerPrompt } from "@/lib/verify/router"
 import type { AppManifest } from "@app/shared/manifest/schema"
@@ -55,6 +56,7 @@ describe("routerPrompt", () => {
 
   it("says whether a backend is connected, so asking for real accounts isn't routed as an integration", () => {
     expect(routerPrompt(manifest, "x")).toContain("Backend: none connected yet")
+    expect(routerPrompt(manifest, "x")).toContain(CONNECT_BACKEND_STEPS)
     expect(routerPrompt(manifest, "x", null, "connected")).toContain("Backend: connected")
   })
 })

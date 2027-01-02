@@ -110,7 +110,7 @@ export const planSchema = z.object({
   together: z.array(z.string().trim().min(1)).max(6).optional().catch(undefined),
   currency: z.string().trim().toUpperCase().refine((code) => Intl.supportedValuesOf("currency").includes(code)).optional().catch(undefined),
   flows: z.array(z.unknown()).optional().catch(undefined),
-  server: z.preprocess(decodedPlan, serverSchema).optional().catch(undefined),
+  server: z.preprocess(decodedServer, serverSchema).optional().catch(undefined),
 })
 
 /**
@@ -166,6 +166,38 @@ export function decodedPlan(raw: unknown): unknown {
     }
   }
   return value
+}
+
+/** The text with the brackets it left open closed, in order. */
+function withClosedBrackets(text: string): string {
+  const open: string[] = []
+  let inString = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (inString) {
+      if (c === "\\") i++
+      else if (c === '"') inString = false
+    } else if (c === '"') inString = true
+    else if (c === "{") open.push("}")
+    else if (c === "[") open.push("]")
+    else if (c === "}" || c === "]") open.pop()
+  }
+  return inString ? text : text + open.reverse().join("")
+}
+
+/** The plan's "server", a JSON string inside the plan's own JSON: the planner has left its last bracket off (seen 2027-01-01). */
+function decodedServer(raw: unknown): unknown {
+  const value = decodedPlan(raw)
+  return typeof value === "string" ? decodedPlan(withClosedBrackets(value)) : value
+}
+
+/** What is wrong with the "server" a plan came with, when normalizePlan leaves it out for that; empty when it is fine or there is none. */
+export function serverIssues(raw: unknown): string[] {
+  const server = decodedServer((decodedPlan(raw) as { server?: unknown } | null)?.server)
+  if (!server) return []
+  const parsed = serverSchema.safeParse(server)
+  if (!parsed.success) return parsed.error.issues.slice(0, 5).map((i) => `server.${i.path.join(".")}: ${i.message}`)
+  return serverProblems(parsed.data).slice(0, 5).map((p) => `${p.path}: ${p.message}`)
 }
 
 /** For the log, a plan string that wouldn't decode: its length, why it didn't parse, and both ends. */

@@ -3,15 +3,17 @@ import { asc, eq } from "drizzle-orm"
 
 import { db, messages, projects } from "@/db"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
+import { usesAi } from "@app/shared/manifest/server"
 import { describeToolCalls, type ToolCallLog } from "@/lib/verify/tools"
 import { getAgents, heartbeat, runWithTools, streamTextWithTools } from "./agents"
+import { AI_BEFORE_BACKEND_NUDGE } from "./ai-needs-backend"
 import { designPicked } from "./design-pick"
 import { historyToInput } from "./history-to-input"
 import { agreedApis, apiQuestionOf, isApiQuestion, testSuggestedApis, type ApiQuestion } from "./api-gate"
 import { apiSamplesFor, urlsIn } from "../api-probe/sample"
 import { withUsageContext } from "../usage/context"
 import { id, latestPlan, loadProject, saveMessage, setPhase } from "./history"
-import { decodedPlan, describeUnparsed, planSchema, screenNamesInPlanJsonText } from "./protocol"
+import { decodedPlan, describeUnparsed, planSchema, screenNamesInPlanJsonText, serverIssues } from "./protocol"
 import { planInProse, toolCallsToFixedPlan, toolCallsToPlannerReply } from "./tools"
 import type { LiveRun } from "./registry"
 import { API_ASKED_NUDGE, NEW_SCREEN_NUDGE } from "./router"
@@ -190,6 +192,17 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
     const retried = toolCallsToPlannerReply(again.toolCalls)
     if (retried.plan || retried.planInvalid) reply = retried
   }
+  // Without a backend the manifest leaves the AI out, and the screens planned around it would fake it.
+  if (doc.backend.provider === "local" && reply.plan?.server && usesAi(reply.plan.server)) {
+    console.warn(`[planner ${projectId}] planned AI for an app with no backend, asking again`)
+    const again = await withUsageContext({ repair: true }, () => streamTextWithTools(planner, [...input, assistant(text), system(AI_BEFORE_BACKEND_NUDGE)], () => {})).catch(() => null)
+    const replied = again && toolCallsToPlannerReply(again.toolCalls)
+    if (again && replied && (again.text || replied.plan)) {
+      text = again.text
+      toolCalls = again.toolCalls
+      reply = replied
+    }
+  }
   // The planner asks about an API in prose, not through a tool (it never called one when tried), so the question is recognised by what
   // it says. Only an app with no plan yet gets one, and the nudge on later turns keeps it from asking twice.
   const askApi = !prevPlan && !reply.plan && !reply.planInvalid && !reply.edit && !reply.approved && isApiQuestion(text)
@@ -213,6 +226,15 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
     const fixed = await runWithTools(planFixer, describeToolCalls(toolCalls)).catch(() => ({ text: "", toolCalls: [] as ToolCallLog }))
     plan = toolCallsToFixedPlan(fixed.toolCalls)
     if (!plan) console.warn(`[planner ${projectId}] the plan fixer couldn't repair it either`)
+  }
+  // The server part (AI, keyed APIs) is left out of the plan when it is malformed; the person asked for it and was told it is there.
+  const planned = (toolCalls.find((c) => c.name === "propose_plan")?.args as { plan?: unknown } | undefined)?.plan
+  const serverFaults = plan && !plan.server ? serverIssues(planned) : []
+  if (serverFaults.length) {
+    console.warn(`[planner ${projectId}] the plan's server part was rejected: ${serverFaults.join("; ")}`)
+    const fixed = await runWithTools(planFixer, `${describeToolCalls(toolCalls)}\n\nOnly "server" is wrong:\n${serverFaults.join("\n")}`).catch(() => null)
+    const server = fixed && toolCallsToFixedPlan(fixed.toolCalls)?.server
+    if (plan && server) plan = { ...plan, server }
   }
   if (plan && !plan.flows?.length) console.warn(`[planner ${projectId}] the plan has no playable user flows, so nothing will prove its features work`)
 
@@ -250,7 +272,8 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
   const additive = !!plan && prevPlan !== null && screens.some((s) => s.state === "ready") && onlyAddsScreens(prevPlan, plan)
   const approved = additive || (reply.approved && !plan && (hadPlan || !!prevPlan))
   if (!approved) {
-    const nextPhase: AgentPhase = askApi ? "draft" : !plan && screens.some((s) => s.state === "ready") ? "ready" : "awaiting_approval"
+    // A reply with no plan (a question, "connect the backend first") leaves nothing to approve.
+    const nextPhase: AgentPhase = askApi || (!plan && !prevPlan && !screens.length) ? "draft" : !plan && screens.some((s) => s.state === "ready") ? "ready" : "awaiting_approval"
     await setPhase(projectId, nextPhase)
     run.emit({ type: "phase", phase: nextPhase })
   }

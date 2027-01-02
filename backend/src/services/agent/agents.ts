@@ -17,6 +17,7 @@ import { approveBuildTool, pickDesignTool, proposePlanTool, requestEditTool, set
 import { ToolCallStreamAccumulator } from "./tool-call-stream"
 import { logTiming } from "../timing"
 import { traceAgent, traceSpan } from "../tracing/context"
+import { withUsageContext } from "../usage/context"
 import { rawUsageOf, recordModelCall, type RawUsage } from "../usage/record"
 
 let agentsByMode: Map<ToolCallingMode, ReturnType<typeof buildAgents>> | null = null
@@ -58,7 +59,8 @@ function buildAgents(mode: ToolCallingMode) {
     name: "Planner",
     instructions: PLANNER_INSTRUCTIONS,
     model,
-    modelSettings: { maxTokens: 6000, reasoning: { effort: reasoningEffort("planner") }, providerData: reasoningProviderData("planner") },
+    // A plan for a rich app (8 screens, shared data) runs past 6,000 tokens with its reasoning.
+    modelSettings: { maxTokens: 16000, reasoning: { effort: reasoningEffort("planner") }, providerData: reasoningProviderData("planner") },
     ...withTools({ tools: [proposePlanTool, requestEditTool, approveBuildTool], toolUseBehavior: stopAfterToolCalls }),
   })
   const shell = new Agent({
@@ -80,7 +82,7 @@ function buildAgents(mode: ToolCallingMode) {
     name: "Plan fixer",
     instructions: PLAN_FIXER_INSTRUCTIONS,
     model: fast,
-    modelSettings: { maxTokens: 6000, reasoning, providerData },
+    modelSettings: { maxTokens: 16000, reasoning, providerData },
     ...withTools({ tools: [submitFixTool], toolUseBehavior: stopAfterToolCalls }),
   })
   const foundation = new Agent({
@@ -248,6 +250,8 @@ export async function streamTextWithTools(
   let current = agent
   const t0 = Date.now()
   let firstTokenMs: number | undefined
+  /** An earlier reply's prose is already on screen, so the retry's isn't streamed after it. */
+  let shown = false
   const done = (attempt: number) =>
     logTiming("agent", JSON.stringify(agent.name), Date.now() - t0, `attempts=${attempt} first_token=${firstTokenMs ?? "none"}ms stream=true`)
   for (let attempt = 1; ; attempt++) {
@@ -264,7 +268,7 @@ export async function streamTextWithTools(
         firstTokenMs ??= Date.now() - t0
         if (ev.data.type === "output_text_delta") {
           text += ev.data.delta
-          onDelta(ev.data.delta)
+          if (!shown) onDelta(ev.data.delta)
         } else if (ev.data.type === "model") {
           acc.push(ev.data.event)
           usage = (ev.data.event as { usage?: RawUsage })?.usage ?? usage
@@ -291,9 +295,19 @@ export async function streamTextWithTools(
       // this happens, so once it has at least one call, this is not a
       // real failure.
       if (acc.size) {
+        const toolCalls = acc.toToolCallLog()
+        // A call was cut off midway. Returning without it would show prose like "the plan is below" with no plan.
+        const roomier = toolCalls.length < acc.size && attempt < MAX_ATTEMPTS ? retryWithMoreRoom(current, "finish_reason=length") : null
+        if (roomier) {
+          withUsageContext({ repair: true }, record)
+          shown = text !== ""
+          current = roomier
+          onRetry?.(attempt)
+          continue
+        }
         record()
         done(attempt)
-        return { text, toolCalls: acc.toToolCallLog() }
+        return { text, toolCalls }
       }
       if (text || attempt >= MAX_ATTEMPTS) throw e
       const msg = e instanceof Error ? e.message : String(e)

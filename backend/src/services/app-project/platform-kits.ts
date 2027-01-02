@@ -11,6 +11,7 @@ import { FORMAT_PATH, FORMAT_SOURCE } from "./format"
 import { KIT_PATH, KIT_SOURCE } from "./kit"
 import { MEDIA_PATH, MEDIA_SOURCE } from "./kit-media"
 import { LIVE_FEED_PATH, LIVE_FEED_SOURCE } from "./live-feed"
+import { MAP_PATH, MAP_SOURCE } from "./map"
 import { NET_PATH, NET_SOURCE } from "./kit-net"
 import { SIGNATURE_PATH, SIGNATURE_SOURCE } from "./kit-signature"
 import { STYLE_PATH, STYLE_SOURCE } from "./kit-style"
@@ -35,6 +36,7 @@ export const PLATFORM_KIT_FILES: Record<string, string> = {
   [NOTIFICATIONS_PATH]: NOTIFICATIONS_SOURCE,
   [PUSH_PATH]: PUSH_SOURCE,
   [LIVE_FEED_PATH]: LIVE_FEED_SOURCE,
+  [MAP_PATH]: MAP_SOURCE,
 }
 
 const THEME_PATH = "theme/index.tsx"
@@ -79,6 +81,7 @@ export const ANIMATION_PROPS_REFERENCE = propsReference(ANIMATION_SOURCE)
 export const ANIMATION_EXPORTS = exportsOf(ANIMATION_SOURCE)
 export const NOTIFICATIONS_PROPS_REFERENCE = propsReference(NOTIFICATIONS_SOURCE)
 export const LIVE_FEED_REFERENCE = propsReference(LIVE_FEED_SOURCE)
+export const MAP_PROPS_REFERENCE = propsReference(MAP_SOURCE)
 export const NOTIFICATIONS_EXPORTS = exportsOf(NOTIFICATIONS_SOURCE)
 // Its props region holds the helpers' bodies too: the coder gets their doc comments and signatures only.
 export const FORMAT_REFERENCE = propsReference(FORMAT_SOURCE)

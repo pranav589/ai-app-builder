@@ -53,7 +53,7 @@ const json = (v: unknown) => JSON.stringify(v, null, 2) + "\n"
 
 /** The Tendril app's package.json, app.json and eas.json; its other files are in backend/tendril-app/. */
 export function tendrilAppConfig(): Record<string, string> {
-  // Google's map throws on Android without a key, which closes the app: Expo Go brings its own, this app needs ours.
+  // For apps made before @/map, which draw with Google's map: on Android it throws without a key, which closes the app.
   const mapsKey = process.env.GOOGLE_MAPS_ANDROID_API_KEY?.trim()
   const base = JSON.parse(packageJson("tendril-preview"))
   return {

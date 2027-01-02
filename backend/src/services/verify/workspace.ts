@@ -9,6 +9,7 @@ import { autoImport, fixLibImports, fixSeedAccess, projectExports } from "@app/s
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { DataModel } from "@app/shared/app-runtime/data-model"
 import { compileManifest, dataFromManifest } from "@app/shared/manifest/compile"
+import { CONNECT_BACKEND_STEPS } from "@/lib/agent/ai-needs-backend"
 import { appClientFor } from "@/lib/app-backend/clients"
 import { screenFile } from "@app/shared/manifest/routes"
 import { TAB_BAR_PATH } from "@app/shared/manifest/tab-bar"
@@ -107,7 +108,7 @@ const addsAi = (before: AppManifest, after: AppManifest) => {
 }
 
 const AI_NEEDS_BACKEND =
-  "AI features need the app to be connected to a backend, and this one isn't. Change no AI and make report_change say that AI can be added once the app is connected (the Connect Backend button); do the rest of the request, if any."
+  `AI features need the app to be connected to a backend, and this one isn't. Change no AI and make report_change tell the person to connect the backend first: ${CONNECT_BACKEND_STEPS}, then ask again for the AI feature; do the rest of the request, if any.`
 
 /**
  * Applies a ChangeSet to a copy of the workspace: file writes, edits and

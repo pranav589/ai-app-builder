@@ -460,6 +460,8 @@ function frameDocument(config: FrameConfig) {
     // wss: is how a connected app hears about other people's changes.
     "connect-src https: wss: data: blob:",
     "media-src data: blob:",
+    // MapLibre reads its map tiles in a worker it starts from a blob.
+    "worker-src blob:",
   ].join("; ")
   const cfg = JSON.stringify(config).replace(/</g, "\\u003c")
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>@font-face{font-family:Ionicons;src:url(${origin}/preview/Ionicons.ttf) format("truetype");font-display:block}${previewFontCss(`${origin}/preview/fonts`)}${previewSystemFontCss(`${origin}/preview/fonts`)}</style></head><body><div id="root"></div><script>window.__PREVIEW_CFG__=${cfg}</script><script src="${origin}/preview/runtime.js"></script></body></html>`

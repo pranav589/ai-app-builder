@@ -110,7 +110,10 @@ export async function handleAgentAction(
     task = "backend"
     extra = { provider: provider.id, services: parseServices(provider.id, body.services), userId }
   } else if (action === "start" || action === "resume") {
-    if (status === "draft" || status === "planning") task = "plan"
+    // The workspace sends "start" each time a draft is opened. One whose last message is ours (a question, "connect the
+    // backend first") waits for the person: planning again would answer for them and be charged.
+    if (status === "draft") task = (await getLastMessageSender(projectId)) === "assistant" ? null : "plan"
+    else if (status === "planning") task = "plan"
     else if (status === "generating") task = "generate"
     else {
       const lastSender = await getLastMessageSender(projectId)

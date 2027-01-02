@@ -49,6 +49,7 @@ describe("what a new screen is told", () => {
   it("gets a feature's rules when the app has it, from its data or from what the plan says", () => {
     expect(appFeatureRules(plain, "A list of tasks")).toBe("")
     expect(appFeatureRules(plain, "Remind me of each task")).toContain("REMINDERS (")
+    expect(appFeatureRules({ tasks: { ...plain.tasks, fields: { ...plain.tasks.fields, code: { type: "string" } } } }, "")).toContain("Joining by a code (")
     expect(appFeatureRules(plain, "Today's weather")).toContain("ANIMATIONS (")
     expect(appFeatureRules({ tasks: { ...plain.tasks, payment: { amount: "price", paidField: "paidAt" } as never } }, "")).toContain("usePay()")
     expect(appFeatureRules({ tasks: { ...plain.tasks, access: { read: { member: "memberships.group" }, create: "signedIn", update: "owner", delete: "owner" } } }, "")).toContain("never create a group from a code")

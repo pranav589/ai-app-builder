@@ -1,6 +1,6 @@
 import { proposePlanParams } from "../tools"
 import { describe, expect, it } from "vitest"
-import { MAX_SCREENS, TagStreamFilter, componentsHash, decodedPlan, describeUnparsed, normalizePlan, parseEditTag, parsePlannerReply, planSchema, screenBuildHash, shellHash, themeHash } from "@/lib/agent/protocol"
+import { MAX_SCREENS, TagStreamFilter, componentsHash, decodedPlan, describeUnparsed, normalizePlan, parseEditTag, parsePlannerReply, planSchema, serverIssues, screenBuildHash, shellHash, themeHash } from "@/lib/agent/protocol"
 import type { AppPlan, PlanScreen } from "@app/shared/agent/types"
 
 describe("parsePlannerReply", () => {
@@ -353,6 +353,18 @@ describe("normalizePlan server", () => {
     secrets: { TMDB_KEY: { label: "TMDB key" } },
     apis: { movieDb: { label: "TMDB", baseUrl: "https://api.themoviedb.org/3", key: "TMDB_KEY", auth: { in: "header", name: "Authorization", prefix: "Bearer " }, endpoints: { search: { path: "/search/movie", params: ["query"], sample: { results: [] } } } } },
   }
+
+  it("keeps a server section whose text lacks its last brackets", () => {
+    const text = JSON.stringify(server)
+    expect(normalizePlan({ ...base, server: text.slice(0, -1) })?.server?.secrets.TMDB_KEY.label).toBe("TMDB key")
+    expect(serverIssues({ ...base, server: text.slice(0, -1) })).toEqual([])
+  })
+
+  it("says what is wrong with a server section it leaves out", () => {
+    expect(serverIssues(base)).toEqual([])
+    expect(serverIssues({ ...base, server: { ...server, secrets: {} } })[0]).toContain("TMDB_KEY")
+    expect(serverIssues({ ...base, server: "not json" })).toHaveLength(1)
+  })
 
   it("keeps a valid server section, also when it comes as a JSON string", () => {
     expect(normalizePlan({ ...base, server })?.server?.apis.movieDb.endpoints.search.method).toBe("GET")
