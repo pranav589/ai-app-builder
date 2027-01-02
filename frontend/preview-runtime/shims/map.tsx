@@ -7,6 +7,7 @@ import * as React from "react"
 import { createPortal } from "react-dom"
 import * as RN from "react-native-web"
 import type * as MapLibre from "maplibre-gl"
+import { WAITING_PIN_TEST_ID } from "@app/shared/preview/protocol"
 
 type LngLat = [number, number]
 type Bounds = [number, number, number, number]
@@ -154,7 +155,7 @@ function Marker({ lngLat: [lng, lat], anchor = "center", style, accessibilityLab
   ) : (
     children
   )
-  return map ? createPortal(content, element) : <RN.View style={{ position: "absolute", opacity: 0 }}>{content}</RN.View>
+  return map ? createPortal(content, element) : <RN.View testID={WAITING_PIN_TEST_ID} style={{ position: "absolute", opacity: 0 }}>{content}</RN.View>
 }
 
 const SourceContext = React.createContext("")

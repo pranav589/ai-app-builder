@@ -12,6 +12,7 @@
 //   tab_bar    a tab of the app's own tab bar that is off screen, too small to tap, or covered.
 
 import { TAB_BAR_TEST_ID } from "@app/shared/manifest/tab-bar"
+import { WAITING_PIN_TEST_ID } from "@app/shared/preview/protocol"
 
 export const MEASURE_SCRIPT = `({ width, height, top, bottom }) => {
   const body = document.querySelector('[data-testid="pv-screen-body"]')
@@ -29,7 +30,9 @@ export const MEASURE_SCRIPT = `({ width, height, top, bottom }) => {
     }
     return false
   }
-  const visible = (el, cs, r) => r.width > 0 && r.height > 0 && cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0" && !onHiddenPage(el)
+  // No map loads in this page, so its pins wait unseen in the corner, often under the status bar: on a phone they are on the map.
+  const waitingPin = (el) => !!el.closest('[data-testid="${WAITING_PIN_TEST_ID}"]')
+  const visible = (el, cs, r) => r.width > 0 && r.height > 0 && cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0" && !waitingPin(el) && !onHiddenPage(el)
   const inHScroller = (el) => {
     for (let p = el.parentElement; p && p !== body; p = p.parentElement) {
       const o = getComputedStyle(p).overflowX
@@ -154,7 +157,7 @@ export const MEASURE_SCRIPT = `({ width, height, top, bottom }) => {
       if (x < 0 || x >= width) continue
       valid++
       const hit = document.elementFromPoint(x, y)
-      if (!hit || el.contains(hit)) continue
+      if (!hit || el.contains(hit) || waitingPin(hit)) continue
       const box = coverOf(hit, el)
       if (!box || scrollerOf(box) !== home || getComputedStyle(box).position === "fixed") continue
       covered++
