@@ -13,6 +13,8 @@ type Format = {
   sameDay: (a: unknown, b: unknown) => boolean
   daysBetween: (a: unknown, b: unknown) => number
   timeAgo: (d: unknown, now?: unknown) => string
+  formatDate: (d: unknown) => string
+  formatTime: (d: unknown) => string
   formatMoney: (amount: number, currency: string) => string
   formatNumber: (value: number, compact?: boolean) => string
   pluralize: (n: number, singular: string, plural: string) => string
@@ -88,4 +90,11 @@ describe("the formatting module (@/format)", () => {
     expect((await typecheckGate(ws, undefined, "format-screen")).diagnostics.filter((d) => d.severity === "error")).toEqual([])
     expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
   }, 60000)
+})
+
+describe("a date a record doesn't have", () => {
+  it("shows as nothing, not as 1 January 1970", () => {
+    const f = load()
+    for (const missing of [null, undefined, ""]) expect([f.formatDate(missing), f.formatTime(missing), f.timeAgo(missing)]).toEqual(["", "", ""])
+  })
 })

@@ -12,11 +12,23 @@ import { traceSpan } from "../tracing/context"
 const TIMEOUT_MS = 8000
 const MAX_BYTES = 64 * 1024
 const MAX_REDIRECTS = 3
+/** A stream of server-sent events never ends by itself: this many say what it sends. */
+const STREAM_EVENTS = 3
+const ACCEPT = "application/json, text/*;q=0.8"
+export const ACCEPT_EVENTS = "text/event-stream"
+
+export const isEventStream = (contentType: string) => /^text\/event-stream/i.test(contentType)
+/** The data of each whole event in a piece of a stream. */
+export const eventData = (body: string): string[] =>
+  body.split(/\r?\n\r?\n/).slice(0, -1).flatMap((event) => {
+    const lines = event.split(/\r?\n/).filter((l) => l.startsWith("data:"))
+    return lines.length ? [lines.map((l) => l.slice(5).trim()).join("\n")] : []
+  })
 
 /** Safe to show to the model and the user; never carries anything but our own wording. */
 export class ProbeError extends Error {}
 /** No answer from the address, as opposed to one we refuse to call: worth one more try. */
-class NoAnswerError extends ProbeError {}
+export class NoAnswerError extends ProbeError {}
 
 export type SafeResponse = { status: number; contentType: string; body: string; truncated: boolean }
 
@@ -45,20 +57,24 @@ export function isPublicAddress(address: string): boolean {
 type Answer = { status: number; headers: http.IncomingHttpHeaders; body: string; truncated: boolean }
 
 /** One stalled connection must not make a working API look dead: a second try goes to the host's next address, if it has one. */
-async function once(url: URL): Promise<Answer> {
+async function once(url: URL, accept: string): Promise<Answer> {
   const addresses = await resolveHost(url)
   try {
-    return await request(url, addresses[0])
+    return await request(url, addresses[0], accept)
   } catch (e) {
     if (!(e instanceof NoAnswerError)) throw e
-    return request(url, addresses[1] ?? addresses[0])
+    return request(url, addresses[1] ?? addresses[0], accept)
   }
 }
 
-function request(url: URL, target: LookupAddress): Promise<Answer> {
+function request(url: URL, target: LookupAddress, accept: string): Promise<Answer> {
   return new Promise((resolveOnce, rejectOnce) => {
     // A total deadline, not an idle one: a server that trickles bytes must not hold the request open.
-    const timer = setTimeout(() => req.destroy(new NoAnswerError("The request timed out.")), TIMEOUT_MS)
+    let heard: (() => void) | undefined
+    const timer = setTimeout(() => {
+      heard?.()
+      req.destroy(new NoAnswerError("The request timed out."))
+    }, TIMEOUT_MS)
     const resolve: typeof resolveOnce = (v) => (clearTimeout(timer), resolveOnce(v))
     const reject = (e: unknown) => (clearTimeout(timer), rejectOnce(e))
     const secure = url.protocol === "https:"
@@ -69,7 +85,7 @@ function request(url: URL, target: LookupAddress): Promise<Answer> {
       path: `${url.pathname}${url.search}`,
       method: "GET",
       // Compressed bodies would be cut mid-stream at the size cap.
-      headers: { Host: url.host, Accept: "application/json, text/*;q=0.8", "Accept-Encoding": "identity", "User-Agent": "app-builder-api-probe" },
+      headers: { Host: url.host, Accept: accept, "Accept-Encoding": "identity", "User-Agent": "app-builder-api-probe" },
       servername: net.isIP(url.hostname) ? undefined : url.hostname,
     }
     const req = (secure ? https : http).request(options, (res) => {
@@ -77,9 +93,17 @@ function request(url: URL, target: LookupAddress): Promise<Answer> {
       let size = 0
       let truncated = false
       const finish = () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8"), truncated })
+      const stream = isEventStream(String(res.headers["content-type"] ?? ""))
+      // What a slow stream said until now is an answer.
+      if (stream) heard = finish
       res.on("data", (chunk: Buffer) => {
         size += chunk.length
         chunks.push(chunk)
+        if (stream && eventData(Buffer.concat(chunks).toString("utf8")).length >= STREAM_EVENTS) {
+          finish()
+          req.destroy()
+          return
+        }
         if (size > MAX_BYTES) {
           truncated = true
           req.destroy()
@@ -94,7 +118,7 @@ function request(url: URL, target: LookupAddress): Promise<Answer> {
   })
 }
 
-async function resolveHost(url: URL): Promise<LookupAddress[]> {
+export async function resolveHost(url: URL): Promise<LookupAddress[]> {
   const hostname = url.hostname.replace(/^\[|\]$/g, "")
   let addresses: LookupAddress[]
   try {
@@ -106,7 +130,7 @@ async function resolveHost(url: URL): Promise<LookupAddress[]> {
   return addresses
 }
 
-export async function safeGet(rawUrl: string): Promise<SafeResponse> {
+export async function safeGet(rawUrl: string, accept = ACCEPT): Promise<SafeResponse> {
   let url: URL
   try {
     url = new URL(rawUrl)
@@ -119,7 +143,7 @@ export async function safeGet(rawUrl: string): Promise<SafeResponse> {
     // Without the query: that is where API keys go.
     const target = url
     const res = await traceSpan("step", `GET ${target.host}${target.pathname}`, async (span) => {
-      const answer = await once(target)
+      const answer = await once(target, accept)
       span.set({ output: { status: answer.status, bytes: answer.body.length } })
       return answer
     })

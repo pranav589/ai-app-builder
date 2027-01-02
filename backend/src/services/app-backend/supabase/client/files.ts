@@ -3,6 +3,7 @@
 // the data, so nothing here is secret.
 
 import { BACKEND_PROVIDERS } from "@app/shared/app-backend/providers"
+import { ROOM_TOPIC } from "../room-sql"
 import { BUCKET } from "../schema-sql"
 
 export const [SUPABASE_PATH, SUPABASE_CONFIG_PATH] = BACKEND_PROVIDERS.supabase.clientPaths
@@ -51,7 +52,9 @@ export function check<R extends { data: unknown; error: { message: string; code?
   const { data, error } = result
   if (!error) return data
   if (error.code === "23505") throw new Error("That already exists.")
-  if (error.code === "23503" || error.code === "23001") throw new Error("Other items still use this, or it refers to one that no longer exists.")
+  // The same code both ways round: adding a record that points at nothing (a wrong invite code), or deleting one still in use.
+  if (error.code === "23503" && error.message.startsWith("insert or update")) throw new Error("That no longer exists.")
+  if (error.code === "23503" || error.code === "23001") throw new Error("Other items still use this.")
   if (error.code === "42501") throw new Error("You can't do that.")
   throw new Error(error.message)
 }
@@ -117,25 +120,144 @@ export async function withUploads<T extends Record<string, unknown>>(row: T): Pr
 }
 `
 
-/** lib/backend-calls.ts (shared/app-backend/providers.ts) on Supabase: functions are Edge Functions, procedures are RPCs. */
-export const CALLS_SOURCE = `// Platform module: how the app's compiled code reaches its server side on Supabase. Import it, never rewrite it.
+/** lib/backend-calls.ts (shared/app-backend/providers.ts) on Supabase: functions are Edge Functions, procedures are RPCs, live changes come from Realtime. */
+export const callsSource = (prefix: string) => `// Platform module: how the app's compiled code reaches its server side on Supabase. Import it, never rewrite it.
 import { check, supabase } from "./supabase"
 
-/** Calls one of the app's server functions. A refusal comes back as the function's own { code, message }. */
-export async function callFunction(name: string, body: unknown): Promise<{ data?: unknown; error?: { code?: string; message: string } }> {
-  const { data, error } = await supabase.functions.invoke(name, { body })
-  if (!error) return { data }
+type Refusal = { code?: string; message: string }
+const UNREACHABLE = "Couldn't reach the server. Check your connection and try again."
+
+// Phones have both, but React Native's types know neither.
+type StreamedAnswer = { body?: { getReader?: () => { read(): Promise<{ done: boolean; value?: Uint8Array }> } } }
+declare const TextDecoder: new () => { decode(bytes?: Uint8Array, options?: { stream?: boolean }): string }
+
+async function refusal(error: unknown): Promise<Refusal> {
   // Not "instanceof Response": on a phone Expo's fetch answers with a class of its own.
   const response = (error as { context?: Partial<Response> }).context
   if (typeof response?.json === "function") {
     const answer = (await response.json().catch(() => null)) as { error?: string; message?: string } | null
-    if (answer?.message) return { error: { code: answer.error, message: answer.message } }
+    if (answer?.message) return { code: answer.error, message: answer.message }
   }
-  return { error: { message: "Couldn't reach the server. Check your connection and try again." } }
+  return { message: UNREACHABLE }
+}
+
+/** Calls one of the app's server functions. A refusal comes back as the function's own { code, message }. */
+export async function callFunction(name: string, body: unknown): Promise<{ data?: unknown; error?: Refusal }> {
+  const { data, error } = await supabase.functions.invoke(name, { body })
+  return error ? { error: await refusal(error) } : { data }
+}
+
+/**
+ * Calls a server function that writes its answer bit by bit (server-sent events) and passes each piece of text on as it
+ * arrives. One that answers in one go resolves with that as data. An error can come after some text already has.
+ */
+export async function streamFunction(name: string, body: Record<string, unknown>, onText: (piece: string) => void): Promise<{ data?: unknown; error?: Refusal }> {
+  const { data, error } = await supabase.functions.invoke(name, { body: { ...body, stream: true } })
+  if (error) return { error: await refusal(error) }
+  const reader = (data as StreamedAnswer | null)?.body?.getReader?.()
+  if (!reader) return { data }
+  const decoder = new TextDecoder()
+  let buffer = ""
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return { error: { message: UNREACHABLE } }
+      buffer += decoder.decode(value, { stream: true })
+      const events = buffer.split("\\n\\n")
+      buffer = events.pop() ?? ""
+      for (const line of events) {
+        if (!line.startsWith("data: ")) continue
+        const event = JSON.parse(line.slice(6)) as { text?: string; done?: boolean; error?: string; message?: string }
+        if (event.text) onText(event.text)
+        if (event.message) return { error: { code: event.error, message: event.message } }
+        if (event.done) return {}
+      }
+    }
+  } catch {
+    return { error: { message: UNREACHABLE } }
+  }
 }
 
 /** Runs one of the app's database procedures; throws a message fit to show. */
 export async function callProcedure(name: string, args: Record<string, unknown>): Promise<unknown> {
   return check(await supabase.rpc(name, args))
+}
+
+const tableOf = (collection: string) => ${JSON.stringify(prefix)} + collection.toLowerCase().replace(/[^a-z0-9]+/g, "_")
+let listeners = 0
+
+/**
+ * Tells which of the collections changed, for records the signed-in person may read. onReady runs each time it starts
+ * listening, also after a lost connection. Returns how to stop.
+ */
+export function watchCollections(names: string[], onChange: (name: string) => void, onReady: () => void): () => void {
+  // A name of its own: the last person's channel may still be closing.
+  const channel = supabase.channel("live-" + ++listeners)
+  for (const name of names) channel.on("postgres_changes", { event: "*", schema: "public", table: tableOf(name) }, () => onChange(name))
+  let stopped = false
+  const start = () => {
+    if (!stopped) channel.subscribe((status) => { if (status === "SUBSCRIBED" && !stopped) onReady() })
+  }
+  // The session first: it decides which changes the person hears about.
+  supabase.realtime.setAuth().then(start, start)
+  return () => {
+    stopped = true
+    void supabase.removeChannel(channel)
+  }
+}
+
+type Person = { id: string; name: string }
+type RoomOptions = { presence: boolean; onPeople: (list: Person[]) => void; onEvent: (event: string, data: unknown, from: Person) => void }
+/** Channels still closing: the client hands out the old one again until it is gone. */
+const closing = new Map<string, Promise<unknown>>()
+
+/**
+ * Joins the people looking at one record. The database lets in only those who may read it. What they send isn't checked:
+ * a name or an id here is what that phone says it is.
+ */
+export function joinRoom(collection: string, id: string, me: Person, { presence, onPeople, onEvent }: RoomOptions): { send: (event: string, data: unknown) => void; leave: () => void } {
+  const topic = "${ROOM_TOPIC}" + tableOf(collection) + ":" + id
+  let channel: ReturnType<typeof supabase.channel> | undefined
+  let ready = false
+  let left = false
+  const start = async () => {
+    // The session decides which rooms the person may enter.
+    await supabase.realtime.setAuth().catch(() => {})
+    await closing.get(topic)
+    if (left) return
+    const joined = supabase.channel(topic, { config: { private: true, presence: { key: me.id, enabled: presence } } })
+    channel = joined
+    joined.on("broadcast", { event: "*" }, ({ event, payload }) => {
+      const from = payload?.from as Partial<Person> | undefined
+      if (typeof from?.id === "string" && from.id !== me.id) onEvent(event, payload.data, { id: from.id, name: String(from.name ?? "").slice(0, 60) })
+    })
+    if (presence)
+      joined.on("presence", { event: "sync" }, () => {
+        const here = Object.entries(joined.presenceState<{ name?: unknown }>())
+        onPeople(here.map(([key, [first]]) => ({ id: key, name: String(first?.name ?? "").slice(0, 60) })))
+      })
+    joined.subscribe((status) => {
+      ready = status === "SUBSCRIBED"
+      if (left) return
+      if (ready && presence) void joined.track({ name: me.name })
+      // Out of touch, nobody can be said to be there.
+      if (!ready) onPeople([])
+    })
+  }
+  void start()
+  return {
+    send: (event, data) => {
+      if (ready) void channel?.send({ type: "broadcast", event, payload: { from: me, data } })
+    },
+    leave: () => {
+      left = true
+      ready = false
+      if (!channel) return
+      const gone: Promise<unknown> = supabase.removeChannel(channel).finally(() => {
+        if (closing.get(topic) === gone) closing.delete(topic)
+      })
+      closing.set(topic, gone)
+    },
+  }
 }
 `

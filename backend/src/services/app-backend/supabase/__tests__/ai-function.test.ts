@@ -43,8 +43,9 @@ function load(): Handler {
   return handler!
 }
 
+const request = (body: unknown) => load()(new Request("https://ref.supabase.co/functions/v1/app-ai", { method: "POST", body: JSON.stringify(body), headers: { "x-forwarded-for": "1.2.3.4" } }))
 const call = async (body: unknown) => {
-  const res = await load()(new Request("https://ref.supabase.co/functions/v1/app-ai", { method: "POST", body: JSON.stringify(body), headers: { "x-forwarded-for": "1.2.3.4" } }))
+  const res = await request(body)
   return { status: res.status, body: await res.json() }
 }
 const answer = (content: string) => ({ choices: [{ message: { content } }] })
@@ -108,6 +109,47 @@ describe("the app-ai Edge Function", () => {
     expect(sent.messages[0].content).toBe("You are a friendly running coach.\n\nReply in plain text, without Markdown.")
     expect((await call({ chat: "coach", messages: [{ role: "user", text: "Look", image: PHOTO }] })).status).toBe(400)
     expect((await call({ chat: "tutor", messages: [{ role: "user", text: "Solve", image: PHOTO }] })).status).toBe(200)
+  })
+
+  describe("streaming a chat's reply", () => {
+    const HI = { chat: "coach", messages: [{ role: "user", text: "Hi" }], stream: true }
+    const reading = (pieces: string[], fail = false) => {
+      const controller = new AbortController()
+      return { controller, async *[Symbol.asyncIterator]() { for (const content of pieces) yield { choices: [{ delta: { content } }] }; if (fail) throw Object.assign(new Error("slow down"), { status: 429 }) } }
+    }
+    const events = async (res: Response) => (await res.text()).trim().split("\n\n").map((e) => JSON.parse(e.slice(6)))
+
+    it("passes on each piece from the creator's own provider, and why it broke off", async () => {
+      env.AI_API_KEY = "own-key"
+      create.mockResolvedValueOnce(reading(["Go ", "", "easy."]))
+      const res = await request(HI)
+      expect(res.headers.get("content-type")).toBe("text/event-stream")
+      expect(await events(res)).toEqual([{ text: "Go " }, { text: "easy." }, { done: true }])
+      expect(create.mock.calls[0][0]).toMatchObject({ stream: true })
+      create.mockResolvedValueOnce(reading(["Go "], true))
+      expect(await events(await request(HI))).toEqual([{ text: "Go " }, { error: "busy", message: expect.any(String) }])
+      create.mockRejectedValueOnce(Object.assign(new Error("no"), { status: 401 }))
+      expect(await call(HI)).toEqual({ status: 502, body: { error: "key_rejected", message: expect.any(String) } })
+    })
+
+    it("stops the creator's provider when the person leaves", async () => {
+      env.AI_API_KEY = "own-key"
+      const answer = reading(["Go ", "easy."])
+      create.mockResolvedValueOnce(answer)
+      const reader = (await request(HI)).body!.getReader()
+      await reader.read()
+      await reader.cancel()
+      expect(answer.controller.signal.aborted).toBe(true)
+    })
+
+    it("passes Tendril's stream on as it is, also from one that answers in one go", async () => {
+      Object.assign(env, { TENDRIL_AI_URL: "https://api.tendril.test/api/app-ai/p1", TENDRIL_AI_TOKEN: "tok" })
+      upstream.mockResolvedValueOnce(new Response('data: {"text":"Go easy."}\n\ndata: {"done":true}\n\n', { headers: { "content-type": "text/event-stream; charset=utf-8" } }))
+      expect(await events(await request(HI))).toEqual([{ text: "Go easy." }, { done: true }])
+      expect(JSON.parse(String(upstream.mock.calls[0][1].body))).toMatchObject({ stream: true })
+      upstream.mockResolvedValueOnce(new Response(JSON.stringify({ text: " Go easy. " })))
+      expect(await call(HI)).toEqual({ status: 200, body: { reply: "Go easy." } })
+    })
   })
 
   it("passes on Tendril's refusal (out of credits, daily cap) and the call limit", async () => {

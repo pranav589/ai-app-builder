@@ -339,6 +339,14 @@ describe("screenBuildHash and navigation", () => {
   })
 })
 
+describe("normalizePlan apis", () => {
+  const apis = (urls: string[]) => normalizePlan({ appName: "Prices", screens: [{ name: "Home", presentation: "tab" }], apis: urls })?.apis
+  it("takes an API and a live feed, and neither when it isn't secure", () => {
+    expect(apis(["https://api.example.com/a", "wss://feed.example.com/b"])).toEqual(["https://api.example.com/a", "wss://feed.example.com/b"])
+    expect(apis(["ws://feed.example.com/b"])).toBeUndefined()
+  })
+})
+
 describe("normalizePlan server", () => {
   const base = { appName: "Movies", screens: [{ name: "Browse", presentation: "tab" }] }
   const server = {

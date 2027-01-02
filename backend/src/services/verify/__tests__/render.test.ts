@@ -1,4 +1,6 @@
 import { restClient } from "../../app-project/rest-client"
+import { NO_BACKEND_FEATURES } from "@app/shared/app-backend/providers"
+import { LIVE_PATH, liveSource } from "@app/shared/manifest/live"
 import { supabaseClient } from "../../app-backend/supabase/client"
 import { execFileSync, type ChildProcess } from "node:child_process"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -585,6 +587,23 @@ export default function Home() {
 `)
     const layout = files["app/_layout.tsx"].replace('"@/lib/api"', JSON.stringify(client.queryClientModule))
     const r = await renderGate({ files: { ...files, "app/_layout.tsx": layout, ...client.files({ appSlug: "p1", config }), ...platformKitUpdates(files), ...dataLayerFiles(withAccounts, client, "p1") } }, ["app/home.tsx"])
+    expect(r.diagnostics.map((d) => d.message)).toEqual([])
+    expect(r.ok).toBe(true)
+  }, 60000)
+
+  it("supabase: a live app renders without connecting to its owner's backend", async () => {
+    const client = supabaseClient("")
+    const { files } = connectedFiles(`import { Text } from "react-native"
+import { useLiveData } from "@/lib/live"
+export default function Home() {
+  useLiveData(null)
+  return <Text>Chat</Text>
+}
+`)
+    const data = { ...social, collections: social.collections.map((c) => (c.name === "posts" ? { ...c, live: true as const } : c)) }
+    const live = liveSource(data, { queryClientModule: client.queryClientModule, features: { ...NO_BACKEND_FEATURES, live: true }, files })!
+    const layout = files["app/_layout.tsx"].replace('"@/lib/api"', JSON.stringify(client.queryClientModule))
+    const r = await renderGate({ files: { ...files, "app/_layout.tsx": layout, [LIVE_PATH]: live.file, ...client.files({ appSlug: "p1", config: client.nowhere }), ...platformKitUpdates(files), ...dataLayerFiles(data, client, "p1") } }, ["app/home.tsx"])
     expect(r.diagnostics.map((d) => d.message)).toEqual([])
     expect(r.ok).toBe(true)
   }, 60000)

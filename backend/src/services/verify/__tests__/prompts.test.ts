@@ -51,6 +51,7 @@ describe("what a new screen is told", () => {
     expect(appFeatureRules(plain, "Remind me of each task")).toContain("REMINDERS (")
     expect(appFeatureRules(plain, "Today's weather")).toContain("ANIMATIONS (")
     expect(appFeatureRules({ tasks: { ...plain.tasks, payment: { amount: "price", paidField: "paidAt" } as never } }, "")).toContain("usePay()")
+    expect(appFeatureRules({ tasks: { ...plain.tasks, access: { read: { member: "memberships.group" }, create: "signedIn", update: "owner", delete: "owner" } } }, "")).toContain("never create a group from a code")
   })
 })
 

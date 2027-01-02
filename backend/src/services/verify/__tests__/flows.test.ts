@@ -10,6 +10,8 @@ import { baseWorkspace } from "../../app-project/__tests__/test-workspace"
 
 const safeGet = vi.hoisted(() => vi.fn())
 vi.mock("../../api-probe/safe-get", async (original) => ({ ...(await original<object>()), safeGet }))
+const safeFeed = vi.hoisted(() => vi.fn())
+vi.mock("../../api-probe/safe-feed", () => ({ safeFeed }))
 
 // A real Chromium, as in responsive.test.ts; skipped without one.
 let available = false
@@ -90,6 +92,44 @@ export function useCity(q: string) {
     if (!available) return ctx.skip()
     safeGet.mockRejectedValue(new Error("no answer"))
     expect(await search("France")).toEqual([])
+  }, 60000)
+})
+
+describe("user flows in an app that reads a live feed", () => {
+  const PRICE = `import { Screen, Text } from "@/kit"
+import { usePrice } from "@/hooks/usePrice"
+export default function Home() {
+  const { data, isLoading } = usePrice()
+  return <Screen><Text>{isLoading ? "Waiting" : "Price " + data}</Text></Screen>
+}
+`
+  const hook = (url: string, subscribe = "") => `import { useLiveFeed } from "@/live-feed"
+export function usePrice() {
+  return useLiveFeed("${url}", { initial: 0, on: (last, m: { p?: number }) => m.p ?? last${subscribe} })
+}
+`
+  const watch = (code: string) => runFlows({ files: { ...app().files, "app/home.tsx": PRICE, "hooks/usePrice.ts": code } }, [{ name: "f", steps: [{ open: "home" }, { see: "Price 42" }] }], { home: "/home" })
+
+  it("hear what the real one says, by itself or when asked", async (ctx) => {
+    if (!available) return ctx.skip()
+    safeFeed.mockResolvedValue(['{"status":"hi"}', '{"p":42}'])
+    expect(await watch(hook("wss://feed.example.com/btc"))).toEqual([{ flow: "f", ok: true }])
+    expect(safeFeed).toHaveBeenLastCalledWith("wss://feed.example.com/btc", undefined)
+    expect(await watch(hook("wss://feed.example.com/btc", ', subscribe: { method: "subscribe" }'))).toEqual([{ flow: "f", ok: true }])
+    expect(safeFeed).toHaveBeenLastCalledWith("wss://feed.example.com/btc", '{"method":"subscribe"}')
+  }, 60000)
+
+  it("hear server-sent events", async (ctx) => {
+    if (!available) return ctx.skip()
+    safeGet.mockResolvedValue({ status: 200, contentType: "text/event-stream", body: 'data: {"p":42}\n\n', truncated: false })
+    expect(await watch(hook("https://feed.example.com/stream"))).toEqual([{ flow: "f", ok: true }])
+    expect(safeGet).toHaveBeenLastCalledWith("https://feed.example.com/stream", "text/event-stream")
+  }, 60000)
+
+  it("are left out when it says nothing", async (ctx) => {
+    if (!available) return ctx.skip()
+    safeFeed.mockResolvedValue([])
+    expect(await watch(hook("wss://feed.example.com/btc"))).toEqual([])
   }, 60000)
 })
 

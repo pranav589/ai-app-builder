@@ -1,5 +1,5 @@
 import type { DataCollection, DataModel, NotifyRule } from "@app/shared/app-runtime/data-model-types"
-import { notifyTextParts, parseNotifyRules, recipientPath } from "@app/shared/app-runtime/notify-rule"
+import { MEMBERS, membersLink, notifyTextParts, parseNotifyRules, recipientPath } from "@app/shared/app-runtime/notify-rule"
 import { effectiveFields } from "../postgres-data/data"
 import { directTableName, limit, table } from "./table-names"
 
@@ -9,10 +9,12 @@ import { directTableName, limit, table } from "./table-names"
 // warning in the database log and never fails the save that caused it.
 
 const EXPO_PUSH = "https://exp.host/--/api/v2/push/send"
-/** Pushes an hour one person can receive, and one person's actions can cause: room for a busy chat, not for spam. */
+/** Pushes an hour one person can receive, and things one person can do in an hour that send any: room for a busy chat, not for spam. */
 const MAX_RECEIVED = 100
 const MAX_CAUSED = 200
 const PHONES_PER_PERSON = 10
+/** Each person told is a request of its own, made while the record is saved. */
+const MAX_MEMBERS = 100
 /** A push that failed is sent again only while it is still news. */
 const RETRY_WITHIN = "15 minutes"
 const SEND = (body: string) => `net.http_post(url := '${EXPO_PUSH}', body := ${body}, headers := '{"Content-Type": "application/json", "Accept": "application/json"}'::jsonb)`
@@ -135,7 +137,7 @@ begin
       select 1 from public.app_push_log l
       where l.recipient = person and l.rule = rule_name and l.actor is not distinct from who and l.target = about and l.sent_at > now() - interval '1 hour');
     continue when (select count(*) from public.app_push_log l where l.recipient = person and l.sent_at > now() - interval '1 hour') >= ${MAX_RECEIVED};
-    continue when (select count(*) from public.app_push_log l where l.actor = who and l.sent_at > now() - interval '1 hour') >= ${MAX_CAUSED};
+    continue when (select count(distinct l.target) from public.app_push_log l where l.actor = who and l.target <> about and l.sent_at > now() - interval '1 hour') >= ${MAX_CAUSED};
     -- Expo refuses a request that mixes its projects, and a person can have both the preview and the published app.
     for batch in
       select t.expo_project, jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
@@ -160,7 +162,7 @@ ${internal("app_push_send(text, uuid, uuid[], text, text, text, text, text)")}`
 export const columnOf = (c: DataCollection, field: string) => effectiveFields(c.fields).find((f) => f.name === field)?.column
 
 /** The user id a recipient path leads to from the row called `row`; undefined when a field on it has no column. */
-export function personSql(path: string, row: string, c: DataCollection, model: DataModel, prefix: string): string | undefined {
+function personSql(path: string, row: string, c: DataCollection, model: DataModel, prefix: string): string | undefined {
   const steps = recipientPath(path, c, model.collections) ?? []
   if (!steps.length) return `${row}.owner_id`
   const [first, second] = steps
@@ -168,6 +170,21 @@ export function personSql(path: string, row: string, c: DataCollection, model: D
   if (!second) return firstColumn && `(select a.owner_id from ${table(first.to!, prefix)} a where a.id = ${row}."${firstColumn}")`
   const secondColumn = columnOf(model.collections.find((x) => x.name === first.to)!, second.name)
   return firstColumn && secondColumn && `(select b.owner_id from ${table(first.to!, prefix)} a join ${table(second.to!, prefix)} b on b.id = a."${secondColumn}" where a.id = ${row}."${firstColumn}")`
+}
+
+/** Everyone a push is for, as a uuid[], from the row called `row`; undefined when a field on the way has no column. */
+export function peopleSql(to: string[], row: string, c: DataCollection, model: DataModel, prefix: string): string | undefined {
+  const lists = to.map((path) => {
+    if (path !== MEMBERS) {
+      const person = personSql(path, row, c, model, prefix)
+      return person && `array[${person}]::uuid[]`
+    }
+    const link = membersLink(c, model.collections)
+    const group = link && columnOf(model.collections.find((x) => x.name === link.memberships)!, link.group)
+    const field = link && (link.field === "id" ? "id" : columnOf(c, link.field))
+    return group && field && `array(select m.owner_id from ${table(link.memberships, prefix)} m where m."${group}" = ${row}."${field}" limit ${MAX_MEMBERS})`
+  })
+  return lists.every(Boolean) ? lists.join(" || ") : undefined
 }
 
 /** The trigger's variable for whoever is acting; named so that no field of an app clashes with it. */
@@ -195,8 +212,8 @@ function aboutSql(rule: NotifyRule, c: DataCollection, changed: string | undefin
 function ruleSql(rule: NotifyRule, name: string, c: DataCollection, model: DataModel, prefix: string): string | undefined {
   const { field, becomes, mutual } = rule.when ?? {}
   const named = [...(field ? [field] : []), ...(rule.openId && rule.openId !== "id" ? [rule.openId] : []), ...notifyTextParts(`${rule.title}${rule.body ?? ""}`).flatMap((p) => (p.name && p.name !== "actor" ? [p.name] : []))]
-  const people = rule.to.map((path) => personSql(path, "new", c, model, prefix))
-  if (people.some((p) => !p) || named.some((n) => !columnOf(c, n))) return undefined
+  const people = peopleSql(rule.to, "new", c, model, prefix)
+  if (!people || named.some((n) => !columnOf(c, n))) return undefined
 
   const column = field && columnOf(c, field)
   const value = typeof becomes === "string" ? literal(becomes) : becomes
@@ -205,11 +222,11 @@ function ruleSql(rule: NotifyRule, name: string, c: DataCollection, model: DataM
     `tg_op = '${rule.on === "create" ? "INSERT" : "UPDATE"}'`,
     ...(rule.on === "update" ? [`old."${column}" is distinct from new."${column}"`] : []),
     ...has("new"),
-    ...(mutual ? [`exists (select 1 from ${table(c.name, prefix)} r where ${[`r.owner_id = ${people[0]}`, `${personSql(rule.to[0], "r", c, model, prefix)} = ${ACTOR}`, ...has("r")].join(" and ")})`] : []),
+    ...(mutual ? [`exists (select 1 from ${table(c.name, prefix)} r where ${[`r.owner_id = ${personSql(rule.to[0], "new", c, model, prefix)}`, `${personSql(rule.to[0], "r", c, model, prefix)} = ${ACTOR}`, ...has("r")].join(" and ")})`] : []),
   ]
   const openId = rule.opens ? `new."${rule.openId && rule.openId !== "id" ? columnOf(c, rule.openId) : "id"}"` : "null"
   return `  if ${conditions.join("\n    and ")} then
-    perform public.app_push_send(${literal(name)}, ${ACTOR}, array[${people.join(", ")}]::uuid[], ${aboutSql(rule, c, column)},
+    perform public.app_push_send(${literal(name)}, ${ACTOR}, ${people}, ${aboutSql(rule, c, column)},
       ${textSql(rule.title, c)}, ${rule.body ? textSql(rule.body, c) : "null"}, ${rule.opens ? literal(rule.opens) : "null"}, ${openId});
   end if;`
 }

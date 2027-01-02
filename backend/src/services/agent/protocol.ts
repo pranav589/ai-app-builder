@@ -106,7 +106,9 @@ export const planSchema = z.object({
   drawer: z.boolean().optional().catch(undefined),
   screens: z.array(screenSchema).min(1),
   packages: z.array(z.string()).max(MAX_PACKAGES).optional().catch(undefined),
-  apis: z.array(z.string().url().startsWith("https://")).max(MAX_PLAN_APIS).optional().catch(undefined),
+  apis: z.array(z.string().url().regex(/^(https|wss):\/\//)).max(MAX_PLAN_APIS).optional().catch(undefined),
+  together: z.array(z.string().trim().min(1)).max(6).optional().catch(undefined),
+  currency: z.string().trim().toUpperCase().refine((code) => Intl.supportedValuesOf("currency").includes(code)).optional().catch(undefined),
   flows: z.array(z.unknown()).optional().catch(undefined),
   server: z.preprocess(decodedPlan, serverSchema).optional().catch(undefined),
 })
@@ -476,6 +478,7 @@ export const dataHash = (plan: AppPlan) =>
   hash({
     f: plan.coreFeatures,
     s: plan.screens.map((s) => s.id).sort(),
+    ...(plan.together?.length ? { t: plan.together } : {}),
   })
 
 export function parseFoundationJson(raw: string): { themes?: unknown; motion?: unknown; data?: unknown } | null {

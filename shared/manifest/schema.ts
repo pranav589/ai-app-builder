@@ -16,6 +16,8 @@ import { ICONS } from "@app/shared/app-project/icons"
 import { ALLOWED_PACKAGES } from "@app/shared/app-project/project"
 import { isPartyRule, ruleProblem } from "@app/shared/app-runtime/access"
 import { FIELD_TYPES } from "@app/shared/app-runtime/data-model"
+import { liveProblem, MAX_LIVE } from "@app/shared/app-runtime/live-rule"
+import { MAX_ROOMS, ROOM_VALUES, roomProblem } from "@app/shared/app-runtime/room-rule"
 import { MAX_NOTIFY, notifyRuleProblems, type PushMessage } from "@app/shared/app-runtime/notify-rule"
 import { paymentRuleProblems } from "@app/shared/app-runtime/payment-rule"
 import { MAX_SCHEDULE, scheduleRuleProblems } from "@app/shared/app-runtime/schedule-rule"
@@ -129,6 +131,14 @@ const paymentRule = z
   })
   .strict()
 
+const roomRule = z
+  .object({
+    presence: z.literal(true).optional(),
+    typing: z.literal(true).optional(),
+    events: z.record(z.string(), z.record(z.string(), z.enum(ROOM_VALUES))).optional(),
+  })
+  .strict()
+
 export const manifestCollectionSchema = z
   .object({
     label: z.string().min(1).max(40),
@@ -141,6 +151,8 @@ export const manifestCollectionSchema = z
     notify: z.array(notifyRule).max(MAX_NOTIFY).optional(),
     schedule: z.array(scheduleRule).max(MAX_SCHEDULE).optional(),
     payment: paymentRule.optional(),
+    live: z.literal(true).optional(),
+    room: roomRule.optional(),
   })
   .strict()
 
@@ -148,13 +160,18 @@ export const manifestSchema = z
   .object({
     // 2 added drawer, within and group; a version 1 manifest is a valid version 2 one without them.
     schemaVersion: z.union([z.literal(1), z.literal(2)]),
-    app: z.object({ name: z.string().min(1).max(60), slug: z.string().regex(/^[a-z0-9-]+$/) }).strict(),
+    app: z.object({ name: z.string().min(1).max(60), slug: z.string().regex(/^[a-z0-9-]+$/),
+      /** The one currency every amount in the app is in (an ISO code); absent when it shows no money, or several currencies. */
+      currency: z.string().regex(/^[A-Z]{3}$/).optional(),
+    }).strict(),
     screens: z.record(screenId, manifestScreenSchema),
     navigation: z
       .object({
         /** The main destinations: tabs, or a drawer's items when `drawer` is set. */
         tabs: z.array(screenId).max(MAX_DRAWER),
         initial: screenId,
+        /** Where a signed-in person lands in an app without tabs. Named here because "the first screen" means nothing once stored: the database doesn't keep the order of an object's keys. */
+        home: screenId.optional(),
         drawer: z.boolean().optional(),
         /** The one platform the app's own tab bar (tab-bar.ts) is used on; both when absent. */
         tabBarOn: z.enum(["android", "ios"]).optional(),
@@ -224,7 +241,7 @@ export function validateManifest(raw: unknown): { manifest?: AppManifest; diagno
       }
     })
   }
-  out.push(...relationIssues(m), ...notifyIssues(m), ...scheduleIssues(m), ...paymentIssues(m), ...memberIssues(m))
+  out.push(...relationIssues(m), ...notifyIssues(m), ...scheduleIssues(m), ...paymentIssues(m), ...liveIssues(m), ...roomIssues(m), ...memberIssues(m))
   if (m.server) out.push(...serverProblems(m.server).map((p) => issue(p.path, "server_secret", p.message)))
   return { manifest: out.length ? undefined : m, diagnostics: out }
 }
@@ -312,6 +329,28 @@ function paymentIssues(m: AppManifest): Diagnostic[] {
     const rule = m.collections[c.name].payment
     return rule ? paymentRuleProblems(rule, c, all).map((problem) => issue(`/collections/${c.name}/payment`, "payment_rule", problem)) : []
   })
+}
+
+/** Live collections: few, and only ones other people (or the app's server) change. */
+function liveIssues(m: AppManifest): Diagnostic[] {
+  const live = Object.entries(m.collections).filter(([, c]) => c.live)
+  const out = live.flatMap(([name, c]) => {
+    const problem = liveProblem({ name, ...c })
+    return problem ? [issue(`/collections/${name}/live`, "live_rule", problem)] : []
+  })
+  if (live.length > MAX_LIVE) out.push(issue("/collections", "live_rule", `At most ${MAX_LIVE} collections can be "live", not ${live.length} (${live.map(([name]) => name).join(", ")}). Keep it on the ones people watch.`))
+  return out
+}
+
+/** Rooms: few, on records people share, with usable event names. */
+function roomIssues(m: AppManifest): Diagnostic[] {
+  const rooms = Object.entries(m.collections).filter(([, c]) => c.room)
+  const out = rooms.flatMap(([name, c]) => {
+    const problem = roomProblem({ name, ...c })
+    return problem ? [issue(`/collections/${name}/room`, "room_rule", problem)] : []
+  })
+  if (rooms.length > MAX_ROOMS) out.push(issue("/collections", "room_rule", `At most ${MAX_ROOMS} collections can have a "room", not ${rooms.length} (${rooms.map(([name]) => name).join(", ")}).`))
+  return out
 }
 
 /** Relations, unique sets and derived fields: every reference must resolve, with messages the AI can act on. */

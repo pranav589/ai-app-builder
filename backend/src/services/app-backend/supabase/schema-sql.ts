@@ -1,8 +1,10 @@
 import { groupField, isMemberRule, isPartyRule, memberLink, partyLink, resolveAccess, type MemberLink } from "@app/shared/app-runtime/access"
 import type { AccessRule, DataCollection, DataModel, DerivedField } from "@app/shared/app-runtime/data-model-types"
 import { hasAccounts } from "../../app-project/auth-layer"
-import { effectiveFields, PG_TYPE, type EffectiveField } from "../postgres-data/data"
+import { columnDdl, effectiveFields, repairLocationDdl, type EffectiveField } from "../postgres-data/data"
 import { MAX_UPLOAD, UPLOAD_TYPES } from "../uploads"
+import { liveSql } from "./live-sql"
+import { roomSql } from "./room-sql"
 import { paymentSql } from "./payment-sql"
 import { pushSql } from "./push-sql"
 import { scheduleSql } from "./schedule-sql"
@@ -55,7 +57,8 @@ begin
 end $$;`,
     `alter table ${t} alter column id set default gen_random_uuid()::text;`,
     `alter table ${t} alter column owner_id set default auth.uid();`,
-    ...fields.map((f) => `alter table ${t} add column if not exists "${f.column}" ${PG_TYPE[f.type]};`),
+    ...fields.map((f) => columnDdl(t, f, c.unique)),
+    ...fields.filter((f) => f.type === "location").map((f) => repairLocationDdl(t, f)),
     // NOT VALID on both keys: rows from before them can't block the sync, and every new write is checked.
     constraint(t, limit(`fk_${bare}_owner_id`), "foreign key (owner_id) references auth.users(id) on delete cascade not valid"),
     `create index if not exists "${limit(`${bare}_created_idx`)}" on ${t} (created_at desc);`,
@@ -216,7 +219,7 @@ begin
   return new;
 end $$;`
 
-/** The tables, keys, grants, policies, computed columns, push notifications, schedules and payment guards for an app's data model. */
+/** The tables, keys, grants, policies, computed columns, push notifications, schedules, payment guards, live updates and rooms for an app's data model. */
 export function schemaSql(model: DataModel, prefix = ""): string {
   const collections = model.collections
   // Keys come after every table exists, so a relation to its own collection, or two collections pointing at each other, works.
@@ -231,7 +234,7 @@ export function schemaSql(model: DataModel, prefix = ""): string {
   const members = [...[...links.values()].flatMap((link) => memberFunctionSql(link, model, prefix)), ...[...partyParents(model)].flatMap((p) => ownsFunctionSql(p, prefix))]
   const policies = collections.map((c) => policySql(table(c.name, prefix), c, model, prefix).join("\n"))
   const schedules = scheduleSql(model, prefix)
-  return [TOUCH, ...collections.map((c) => tableSql(c, model, prefix)), ...relations, ...members, ...policies, ...derived, ...pushSql(model, prefix, schedules.sends), ...schedules.sql, ...paymentSql(model, prefix), "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
+  return [TOUCH, ...collections.map((c) => tableSql(c, model, prefix)), ...relations, ...members, ...policies, ...derived, ...pushSql(model, prefix, schedules.sends), ...schedules.sql, ...paymentSql(model, prefix), ...liveSql(model, prefix), ...roomSql(model, prefix), "notify pgrst, 'reload schema';"].join("\n\n") + "\n"
 }
 
 /**

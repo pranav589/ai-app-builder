@@ -8,6 +8,13 @@
  * compiler never knows which provider an app uses. Every provider with server features writes its own version of it
  * (AppClient.calls on the server) exporting:
  *   callFunction(name: string, body: unknown): Promise<{ data?: unknown; error?: { code?: string; message: string } }>
+ *   streamFunction(name: string, body: Record<string, unknown>, onText: (piece: string) => void): the same promise; the
+ *     answer's text goes to onText as it is written, or comes back as data from a function that answers in one go
+ *   watchCollections(names: string[], onChange: (name: string) => void, onReady: () => void): () => void
+ *     (tells of changes to records the person may read; onReady each time it starts listening, also after a lost connection)
+ *   joinRoom(collection: string, id: string, me: Person, room: { presence: boolean; onPeople: (list: Person[]) => void;
+ *     onEvent: (event: string, data: unknown, from: Person) => void }): { send(event, data): void; leave(): void }
+ *     (Person is { id, name }; lets in only people who may read that record, and joins again by itself after a lost connection)
  *   callProcedure(name: string, args: Record<string, unknown>): Promise<unknown>  (throws a message fit to show)
  */
 export const BACKEND_CALLS_PATH = "lib/backend-calls.ts"
@@ -39,9 +46,13 @@ export type BackendFeatures = {
   serverApis: boolean
   /** Runs the app's AI tasks and chats (server.ai) with the creator's AI: their own OpenAI-compatible key, or Tendril's. */
   ai: boolean
+  /** Tells an open app when records of a "live" collection change. */
+  live: boolean
+  /** Passes on what people looking at the same record tell each other ("room"): who is there, typing, a game's moves. */
+  rooms: boolean
 }
 
-export const NO_BACKEND_FEATURES: BackendFeatures = { push: false, serverApis: false, ai: false }
+export const NO_BACKEND_FEATURES: BackendFeatures = { push: false, serverApis: false, ai: false, live: false, rooms: false }
 
 type ProviderInfo = {
   label: string;
@@ -71,7 +82,7 @@ export const BACKEND_PROVIDERS = {
       "Usage is billed to your Supabase organization. A free organization can only keep two active projects.",
     services: ["postgres", "auth", "storage"],
     required: ["postgres", "auth", "storage"],
-    features: { push: true, serverApis: true, ai: true },
+    features: { push: true, serverApis: true, ai: true, live: true, rooms: true },
     reservedKeyPrefixes: ["SUPABASE_"],
     clientPaths: ["lib/supabase.ts", "lib/supabase-config.ts"],
   },

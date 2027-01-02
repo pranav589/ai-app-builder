@@ -46,6 +46,36 @@ describe("a build that adds a screen or feature", () => {
   })
 })
 
+describe("what people see each other do", () => {
+  const tracked: AppPlan = { ...plan, together: ["The customer sees the courier's position move"] }
+  const parcels = (rules: object) => answer({ data: { ...habits.data, collections: [{ name: "parcels", label: "Parcels", fields: [{ name: "code", type: "string" }], seed: [{ code: "A" }, { code: "B" }], ...rules }] } })
+  const live = parcels({ access: { read: "signedIn", create: "signedIn", update: "owner", delete: "owner" }, room: { events: { position: { latitude: "number", longitude: "number" } } } })
+  const schemaCalls = () => runWithTools.mock.calls.map((c) => String(c[1]))
+
+  it("is asked for again when nothing in the data model is live", async () => {
+    runWithTools.mockReset().mockResolvedValueOnce(parcels({ access: "private" })).mockResolvedValue(live)
+    const { data } = await buildData(run, tracked, doc(), null)
+    expect(data.collections[0].room).toBeDefined()
+    expect(schemaCalls()[0]).toContain("The customer sees the courier's position move")
+    expect(schemaCalls()[1]).toContain('no usable "live" or "room"')
+  })
+
+  it("is asked for once when it is there, and not at all in an app without it", async () => {
+    runWithTools.mockReset().mockResolvedValue(live)
+    await buildData(run, tracked, doc(), null)
+    expect(runWithTools).toHaveBeenCalledTimes(1)
+    runWithTools.mockReset().mockResolvedValue(parcels({}))
+    await buildData(run, plan, doc(), null)
+    expect(runWithTools).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps the first answer when the second is no better", async () => {
+    runWithTools.mockReset().mockResolvedValue(parcels({ access: "private" }))
+    expect((await buildData(run, tracked, doc(), null)).data.collections.map((c) => c.name)).toEqual(["parcels"])
+    expect(runWithTools).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe("a failed foundation call", () => {
   beforeEach(() => runWithTools.mockReset())
 

@@ -13,7 +13,8 @@ import { appClientFor } from "@/lib/app-backend/clients"
 import { screenFile } from "@app/shared/manifest/routes"
 import { TAB_BAR_PATH } from "@app/shared/manifest/tab-bar"
 import { applyPatch, validateManifest, type AppManifest } from "@app/shared/manifest/schema"
-import { connectedHooks } from "@/lib/app-project/data-layer"
+import { connectedHooks, hooksForModel } from "@/lib/app-project/data-layer"
+import { withCurrency } from "./currency"
 import { dataFiles } from "@/lib/app-project/templates"
 import { isAppOwned, isCompilerOwned, isPlatformOwned } from "@app/shared/verify/ownership"
 import type { ChangeSet, Diagnostic, FileMap, Workspace } from "@app/shared/verify/types"
@@ -191,9 +192,10 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
     const code = files[path]
     if (code === undefined) continue // deleted
     const imported = autoImport(fixSeedAccess(fixLibImports(path, code, files), files), exports)
-    const fixed = isUiFile(path) ? withListLoading(imported) : imported
+    const loading = isUiFile(path) ? withListLoading(imported) : imported
+    const fixed = base.currency ? withCurrency(loading, base.currency) : loading
     if (fixed !== code) {
-      console.info(`[verify] fixed imports or loading state in ${path}`)
+      console.info(`[verify] fixed imports, loading state or currency in ${path}`)
       files[path] = fixed
     }
   }
@@ -224,6 +226,24 @@ export function applyChangeSet(base: Workspace, cs: ChangeSet): { ws?: Workspace
       for (const [path, code] of Object.entries(connectedHooks(dataFromManifest(undefined, manifest), added, client))) {
         if (files[path] !== code) changed.add(path)
         files[path] = code
+      }
+    }
+    // A field the patch adds reaches the hooks of the collections that were there: they name every column they read and save.
+    if (before) {
+      for (const [path, code] of Object.entries(hooksForModel(files, dataFromManifest(undefined, before), dataFromManifest(undefined, manifest), client ?? "local"))) {
+        changed.add(path)
+        files[path] = code
+      }
+    }
+    const [was, now] = [before?.app.currency, manifest.app.currency]
+    // An app from before currencies were named has none to change from: all its amounts are in the one it names now.
+    if (now && was !== now) {
+      for (const [path, code] of Object.entries(files)) {
+        if (!isAppOwned(path) || !/\.tsx?$/.test(path)) continue
+        const priced = withCurrency(code, now, was)
+        if (priced === code) continue
+        changed.add(path)
+        files[path] = priced
       }
     }
     for (const id of Object.keys(manifest.screens)) {

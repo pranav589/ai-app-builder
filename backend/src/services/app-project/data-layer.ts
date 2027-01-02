@@ -11,10 +11,12 @@
 import {
   collectionPascalName,
   collectionTypeName,
+  dependents,
   derivedSource,
   type DataCollection,
   type DataModel,
 } from "@app/shared/app-runtime/data-model"
+import { emptyValues } from "@app/shared/app-runtime/field-values"
 import type { FileMap } from "@app/shared/verify/types"
 import type { AppClient, HookShape } from "../app-backend/app-client"
 import { AUTH_DESCRIPTION, AUTH_HOOK, AUTH_STORE, LOCAL_OWNER, hasAccounts, localAuthHook, localAuthStore } from "./auth-layer"
@@ -58,12 +60,6 @@ function toggleShape(c: DataCollection, version: HookVersion): HookShape["toggle
   return { field, param, entry: param === field ? field : `${field}: ${param}` }
 }
 
-/** Collections whose records embed or count this one, so a change here has to refetch them too. */
-const dependents = (c: DataCollection, data: DataModel) =>
-  data.collections.filter(
-    (d) => d.name !== c.name && (d.fields.some((f) => f.type === "relation" && f.to === c.name) || Object.values(d.derived ?? {}).some((x) => derivedSource(x).split(".")[0] === c.name))
-  )
-
 /** Everything a client needs to write one collection's hook. */
 function hookShape(c: DataCollection, data: DataModel, version: HookVersion): HookShape {
   const n = names(c)
@@ -104,6 +100,7 @@ function storeSource(c: DataCollection, appSlug: string, version: HookVersion): 
   const item = version >= 5 ? `const item = ${created} as ${n.type}` : `const item: ${n.type} = ${created}`
   // A "states" collection's own records are `State`.
   const state = version >= 6 && n.type === "State" ? "StoreState" : "State"
+  const upgrades = version >= 7
   const add = version >= 3
     ? `add: (values) => {
         ${item}
@@ -124,7 +121,10 @@ type ${state} = {
   update: (id: string, patch: ${n.patch}) => void
   remove: (id: string) => void
 }
-
+${upgrades ? `
+// What a record saved before a field was added holds for it.
+const EMPTY = ${JSON.stringify(emptyValues(c.fields))}
+` : ""}
 export const ${n.store} = create<${state}>()(
   persist(
     (set) => ({
@@ -133,7 +133,7 @@ export const ${n.store} = create<${state}>()(
       update: (id, patch) => set((s) => ({ items: s.items.map((x) => (x.id === id ? ({ ...x, ...patch, updatedAt: new Date().toISOString() } as ${n.type}) : x)) })),
       remove: (id) => set((s) => ({ items: s.items.filter((x) => x.id !== id) })),
     }),
-    { name: ${JSON.stringify(`${appSlug}:${c.name}`)}, storage: createJSONStorage(() => AsyncStorage) }
+    { name: ${JSON.stringify(`${appSlug}:${c.name}`)}, storage: createJSONStorage(() => AsyncStorage)${upgrades ? `, merge: (saved, now) => ({ ...now, items: ((saved as Partial<${state}> | undefined)?.items ?? now.items).map((x) => ({ ...EMPTY, ...x })) })` : ""} }
   )
 )
 `
@@ -263,11 +263,12 @@ const units = (data: DataModel) => [
  * Each change to what the hooks offer screens is a new version, and the earlier ones are kept so an app's untouched
  * hooks are still recognised (upgradedHooks, swapDataLayer). 1: before apps showed messages. 2: messages after every
  * write. 3: create() resolves to the new record. 4: locally, create() fails (undefined) when it points at a record that doesn't exist. 5: the local store's create
- * type-checks for a collection with photos (the hook is as in 4). 6: toggle's parameter is named `<field>Id`, and a "states" collection's store type-checks.
+ * type-checks for a collection with photos (the hook is as in 4). 6: toggle's parameter is named `<field>Id`, and a "states" collection's store type-checks. 7: the local
+ * store fills in the fields its saved records are older than.
  */
-export type HookVersion = 1 | 2 | 3 | 4 | 5 | 6
-const HOOK_VERSION: HookVersion = 6
-const EARLIER_VERSIONS: HookVersion[] = [1, 2, 3, 4, 5]
+export type HookVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7
+const HOOK_VERSION: HookVersion = 7
+const EARLIER_VERSIONS: HookVersion[] = [1, 2, 3, 4, 5, 6]
 
 /** The hook files (and, locally, the stores behind them) for every collection. `appSlug` namespaces the stored data per app, like the stored session. */
 export function dataLayerFiles(data: DataModel, mode: DataLayerMode, appSlug: string, version: HookVersion = HOOK_VERSION): FileMap {
@@ -358,6 +359,43 @@ export function upgradedHooks(existing: FileMap, data: DataModel, mode: DataLaye
     if (mode === "local") out[store] = now[store]
   }
   return out
+}
+
+// Field lists are compared whatever their order: a stored model comes back with its fields reordered.
+const sameWords = (line: string) => (line.match(/\w+/g) ?? []).sort().join(" ")
+
+/**
+ * The hooks and local stores that change with the data model (a field added, a collection that now points at another).
+ * One still as this module wrote it is written anew. In one the AI edited only the lines that list fields are, where
+ * they are still the platform's: a hook that doesn't name a new field's column neither reads nor saves it.
+ */
+export function hooksForModel(files: FileMap, before: DataModel, after: DataModel, mode: DataLayerMode): FileMap {
+  const out: FileMap = {}
+  for (const c of after.collections) {
+    const [hook, store] = [hookPath(c), storePath(c)]
+    if (files[hook] === undefined || !before.collections.some((x) => x.name === c.name)) continue
+    const slug = /name: "([^"]*):[^":]*", storage/.exec(files[store] ?? "")?.[1]
+    if (mode === "local" && slug === undefined) continue
+    const was = dataLayerFiles(before, mode, slug ?? "")
+    const now = dataLayerFiles(after, mode, slug ?? "")
+    for (const path of mode === "local" ? [hook, store] : [hook]) {
+      if (was[path] === now[path]) continue
+      const next = files[path] === was[path] ? now[path] : withChangedLines(files[path], was[path].split("\n"), now[path].split("\n"))
+      if (next !== files[path]) out[path] = next
+    }
+  }
+  return out
+}
+
+function withChangedLines(code: string, was: string[], now: string[]): string {
+  if (was.length !== now.length) return code
+  const lines = code.split("\n")
+  for (const [i, line] of was.entries()) {
+    if (line === now[i]) continue
+    const at = lines.findIndex((l) => sameWords(l) === sameWords(line))
+    if (at >= 0) lines[at] = now[i]
+  }
+  return lines.join("\n")
 }
 
 /**

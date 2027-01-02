@@ -26,4 +26,9 @@ describe("flows", () => {
     for (const code of ['<Button testID="add-habit" />', '<Button testID={"add-habit"} />', '{ icon: "add", testID: "add-habit" }']) expect(namesControl(code, "add-habit")).toBe(true)
     for (const code of ['<Button testID="add-habit-2" />', '<Button label="add-habit" />', ""]) expect(namesControl(code, "add-habit")).toBe(false)
   })
+
+  it("finds a control drawn in a loop, whose testID is a template", () => {
+    for (const code of ["<Cell testID={`board-cell-${i}`} />", "<Cell testID={`board-${kind}-${row * 3 + col}`} />"]) expect(namesControl(code, "board-cell-0")).toBe(true)
+    for (const code of ["<Cell testID={`row-cell-${i}`} />", "<Cell testID={`${id}`} />", "<Cell testID={`board-cell-${i}-x`} />", '<Cell testID="board-cell-${i}" />']) expect(namesControl(code, "board-cell-0")).toBe(false)
+  })
 })

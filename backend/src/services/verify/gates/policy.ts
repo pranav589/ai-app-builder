@@ -11,6 +11,7 @@ import { dataBoundaryDiagnostics, dataLayerOf } from "./data-boundary"
 import { deadControlDiagnostics } from "./dead-control"
 import { layoutDiagnostics } from "./layout"
 import { loadingStateDiagnostics } from "./loading-state"
+import { recordIdentityDiagnostics } from "./record-identity"
 import { secretDiagnostics } from "./secrets"
 import { parityDiagnostics } from "./parity"
 import { owedAlertDiagnostics, reminderDiagnostics, schedulesReminders } from "./reminders"
@@ -23,7 +24,8 @@ const isHook = (file: string) => file.startsWith("hooks/")
 
 const FORBIDDEN: { re: RegExp; code: string; message: string; allowed?: (file: string) => boolean }[] = [
   { re: /\bfetch\s*\(/, code: "network", allowed: isHook, message: `Network calls belong in a hook (hooks/use<Name>.ts), not in a screen or component: put the request in a hook and import it. Use local state (Zustand/useState) for the app's own data.` },
-  { re: /\bXMLHttpRequest\b|\bWebSocket\b/, code: "network", message: "Network APIs aren't allowed in app code." },
+  { re: /\buseLiveFeed\b/, code: "network", allowed: isHook, message: `A live feed is read in a hook (hooks/use<Name>.ts), not in a screen or component: call useLiveFeed there, return its { data, isLoading, isLive, error }, and import that hook.` },
+  { re: /\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b/, code: "network", message: `App code can't open connections itself. For other people's changes to show by themselves, set "live": true on the collection in the manifest: its hook then brings them. For who is there, typing or a game's moves, give the collection of the record they share a "room". For a public API, use fetch in a hook; for a public feed that keeps sending (wss:// or server-sent events), useLiveFeed from "@/live-feed" in a hook.` },
   // react-native-web still has it, so the preview looks right; on a phone the spread is undefined, the layer stays in the
   // layout flow and a decorative overlay can stretch its parent to the height of the screen.
   { re: /\babsoluteFillObject\b/, code: "removed_api", message: "StyleSheet.absoluteFillObject was removed from React Native: use StyleSheet.absoluteFill (or position: \"absolute\" with top/left/right/bottom: 0)." },
@@ -161,6 +163,7 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
     diagnostics.push(...secretDiagnostics(file, code))
     diagnostics.push(...parityDiagnostics(file, code))
     diagnostics.push(...deadControlDiagnostics(file, code, base?.files[file]))
+    diagnostics.push(...recordIdentityDiagnostics(file, code, base?.files[file]))
     diagnostics.push(...reminderDiagnostics(ws, file, code, scheduled, base?.files[file]), ...owedAlertDiagnostics(ws, file, scheduled, base?.files[file]))
 
     if (file.startsWith("app/") && !/export\s+default\b/.test(code))

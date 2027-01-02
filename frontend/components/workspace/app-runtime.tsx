@@ -457,7 +457,8 @@ function frameDocument(config: FrameConfig) {
     // Hooks of the app call the public HTTPS API the user named (the policy gate allows fetch only there). Same
     // reasoning as img-src: the frame is sandboxed, so these requests carry no cookies or credentials.
     // data: and blob: never leave the browser: an app reads a picked photo through them to upload it.
-    "connect-src https: data: blob:",
+    // wss: is how a connected app hears about other people's changes.
+    "connect-src https: wss: data: blob:",
     "media-src data: blob:",
   ].join("; ")
   const cfg = JSON.stringify(config).replace(/</g, "\\u003c")

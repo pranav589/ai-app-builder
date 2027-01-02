@@ -1,7 +1,7 @@
 import { BACKEND_CALLS_PATH } from "@app/shared/app-backend/providers"
 import type { AppClient } from "../../app-client"
 import { directTableName } from "../table-names"
-import { CALLS_SOURCE, CLIENT_SOURCE, configSource, SUPABASE_CONFIG_PATH, SUPABASE_MODULE, SUPABASE_PATH } from "./files"
+import { callsSource, CLIENT_SOURCE, configSource, SUPABASE_CONFIG_PATH, SUPABASE_MODULE, SUPABASE_PATH } from "./files"
 import { columnProblems } from "./columns"
 import { authHook, collectionHook } from "./hooks"
 
@@ -17,12 +17,12 @@ export const supabaseClient = (prefix: string): AppClient => ({
   modules: [SUPABASE_MODULE, "@supabase/supabase-js"],
   paths: [SUPABASE_PATH, SUPABASE_CONFIG_PATH, BACKEND_CALLS_PATH],
   dependencies: { "@supabase/supabase-js": "^2.120.1", "@tanstack/react-query": "^5.108.0" },
-  files: ({ config }) => ({ [SUPABASE_PATH]: CLIENT_SOURCE, [SUPABASE_CONFIG_PATH]: configSource(config.SUPABASE_URL, config.SUPABASE_PUBLISHABLE_KEY), [BACKEND_CALLS_PATH]: CALLS_SOURCE }),
+  files: ({ config }) => ({ [SUPABASE_PATH]: CLIENT_SOURCE, [SUPABASE_CONFIG_PATH]: configSource(config.SUPABASE_URL, config.SUPABASE_PUBLISHABLE_KEY), [BACKEND_CALLS_PATH]: callsSource(prefix) }),
   // ".invalid" never resolves.
   nowhere: { SUPABASE_URL: "https://backend.invalid", SUPABASE_PUBLISHABLE_KEY: "none" },
   collectionHook: (shape) => collectionHook(shape, prefix),
   authHook,
   guide: guide(prefix),
   columnProblems: (code, model) => columnProblems(code, model, prefix),
-  calls: CALLS_SOURCE,
+  calls: callsSource(prefix),
 })

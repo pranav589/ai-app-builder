@@ -53,6 +53,19 @@ describe("notify rules", () => {
     expect(problems({ on: "update", to: ["ownerId"], when: { field: "status" }, body: "{note}" }, secret, [photos, secret])).not.toContain("allowed")
   })
 
+  it("can tell a group's members, where only they read the collection", () => {
+    const access = { read: { member: "memberships.group" }, create: { member: "memberships.group" }, update: "owner", delete: "owner" } as const
+    const group: DataField = { name: "group", type: "relation", to: "groups" }
+    const messages = collection("messages", access, [group, { name: "text", type: "text" }])
+    const chat = [collection("groups", { ...access, create: "signedIn" }, []), collection("memberships", "private", [group]), messages]
+    const told = { to: ["members"], title: "{actor}", body: "{text}" }
+    expect(problems(told, messages, chat)).toBe("")
+    expect(problems({ ...told, to: ["group.ownerId"] }, messages, chat)).toContain("isn't allowed to read")
+    expect(problems({ ...told, when: { mutual: true } }, messages, chat)).toContain("exactly one")
+    expect(problems({ to: ["members"] })).toContain("not read by a group's members")
+    expect(describeNotifyRule({ ...rule, ...told }, "messages")).toBe("When someone adds to messages, everyone in the group gets “someone”.")
+  })
+
   it("from the AI are cleaned when they can work and dropped when they can't", () => {
     expect(parseNotifyRules([{ ...rule, junk: 1, body: " " }, { ...rule, to: ["nobody.ownerId"] }, "x", { ...rule, title: "a\u0000b" }], likes, all)).toEqual([rule, { ...rule, title: "a b" }])
     expect(parseNotifyRules(rule, likes, all)).toEqual([])

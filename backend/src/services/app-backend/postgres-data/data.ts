@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import type postgres from "postgres"
 
 import type { DataCollection, DataField, DataModel, DerivedField, FieldType, OnDelete } from "@app/shared/app-runtime/data-model-types"
-import { asList, asLocation, holdsDate } from "@app/shared/app-runtime/field-values"
+import { asList, asLocation, emptyValue, holdsDate } from "@app/shared/app-runtime/field-values"
 import { encodeCursor, type NormalizedQuery } from "@app/shared/app-runtime/query"
 import { AppBackendError, narrows, type AppDataApi, type AppEnv, type AppRecord, type Scope } from "../contract"
 import { appSql, withDirect } from "./pool"
@@ -52,7 +52,7 @@ begin
 end $$;`
 
 /** Field type -> the real Postgres column type it's given. */
-export const PG_TYPE: Record<FieldType, string> = {
+const PG_TYPE: Record<FieldType, string> = {
   string: "text",
   text: "text",
   number: "numeric",
@@ -73,7 +73,7 @@ export const PG_TYPE: Record<FieldType, string> = {
 const RESERVED_FIELD_NAMES = new Set(["id", "createdAt", "updatedAt", "ownerId", "extra"])
 const COLUMN = /^[A-Za-z][A-Za-z0-9_]{0,47}$/
 
-export type EffectiveField = { name: string; column: string; type: FieldType; to?: string; onDelete?: OnDelete }
+export type EffectiveField = { name: string; column: string; type: FieldType; to?: string; onDelete?: OnDelete; options?: string[] }
 
 /**
  * The data model's fields for one collection, as real (quoted, validated)
@@ -90,7 +90,7 @@ export function effectiveFields(fields: DataField[]): EffectiveField[] {
     const column = f.name.replace(/-/g, "_")
     if (!COLUMN.test(column) || seen.has(column)) continue
     seen.add(column)
-    out.push({ name: f.name, column, type: f.type, ...(f.to ? { to: f.to } : {}), ...(f.onDelete ? { onDelete: f.onDelete } : {}) })
+    out.push({ name: f.name, column, type: f.type, ...(f.to ? { to: f.to } : {}), ...(f.onDelete ? { onDelete: f.onDelete } : {}), ...(f.type === "enum" && f.options ? { options: f.options } : {}) })
   }
   return out
 }
@@ -111,7 +111,27 @@ const ownerDdl = (table: string) => `
 alter table ${table} add column if not exists owner_id text;
 create index if not exists ${table}_owner_idx on ${table} (owner_id);`
 
-const columnDdl = (table: string, f: EffectiveField) => `alter table ${table} add column if not exists "${f.column}" ${PG_TYPE[f.type]};`
+/** The column of a field, holding its empty value in the records already there. A field that must be unique gets none: they would all hold the same. */
+export function columnDdl(table: string, f: EffectiveField, unique?: string[][]) {
+  const empty = unique?.some((set) => set.includes(f.name)) ? null : emptyValue(f)
+  const value = Array.isArray(empty) ? "'{}'" : typeof empty === "string" ? `'${empty.replaceAll("'", "''")}'` : empty
+  return `alter table ${table} add column if not exists "${f.column}" ${PG_TYPE[f.type]}${value === null ? "" : ` default ${value}`};`
+}
+
+/**
+ * Until 2027-01 a location was stored as JSON text inside JSON (see placeholder()), which an app reads as a string with
+ * no coordinates: this makes those real points again. Triggers are off meanwhile, so nobody is notified of a change.
+ */
+export const repairLocationDdl = (table: string, { column }: EffectiveField) => `do $$
+begin
+  if (select atttypid = 'jsonb'::regtype from pg_attribute where attrelid = '${table}'::regclass and attname = '${column}') then
+    if exists (select 1 from ${table} where jsonb_typeof("${column}") = 'string') then
+      alter table ${table} disable trigger user;
+      update ${table} set "${column}" = ("${column}" #>> '{}')::jsonb where jsonb_typeof("${column}") = 'string' and "${column}" #>> '{}' like '{%}';
+      alter table ${table} enable trigger user;
+    end if;
+  end if;
+end $$;`
 
 const ON_DELETE_SQL = { cascade: "cascade", setNull: "set null", restrict: "restrict" } as const
 
@@ -171,11 +191,12 @@ end $$;`
 }
 
 /** Ensures a collection's table has every current field as a real column (new table or an older one). */
-async function ensureTable(sql: postgres.Sql, table: string, fields: EffectiveField[]) {
+async function ensureTable(sql: postgres.Sql, table: string, fields: EffectiveField[], unique?: string[][]) {
   await sql.unsafe(baseDdl(table))
   await sql.unsafe(ownerDdl(table))
-  for (const f of fields) await sql.unsafe(columnDdl(table, f))
+  for (const f of fields) await sql.unsafe(columnDdl(table, f, unique))
   await sql.unsafe(migrateLegacyDdl(table, fields))
+  for (const f of fields) if (f.type === "location") await sql.unsafe(repairLocationDdl(table, f))
 }
 
 /**
@@ -189,7 +210,7 @@ async function ensureCollection(sql: postgres.Sql, model: DataModel | null | und
   const table = tableName(collection)
   const fields = effectiveFields(c?.fields ?? [])
   const relations = fields.filter((f) => f.type === "relation" && f.to)
-  await ensureTable(sql, table, fields)
+  await ensureTable(sql, table, fields, c?.unique)
   for (const f of relations) await ensureCollection(sql, model, f.to!, done)
   for (const f of relations) await sql.unsafe(foreignKeyDdl(table, f, tableName(f.to!)))
   for (const set of c?.unique ?? []) {
@@ -240,9 +261,9 @@ async function insertUnlinked(sql: postgres.Sql | postgres.TransactionSql, table
   for (const [i, r] of seed.entries()) {
     const { id, createdAt, updatedAt: _u, ...rest } = r
     const created = typeof createdAt === "string" ? createdAt : new Date(stamp - i * 3_600_000).toISOString()
-    const { columns, values, extra } = splitRecord(fields, { ...rest, ...unlinked })
+    const { columns, types, values, extra } = splitRecord(fields, { ...rest, ...unlinked })
     const cols = ["id", "created_at", ...columns.map((col) => `"${col}"`), "extra"]
-    const placeholders = cols.map((_, idx) => (idx === cols.length - 1 ? `$${idx + 1}::jsonb` : `$${idx + 1}`))
+    const placeholders = ["$1", "$2", ...types.map((type, idx) => placeholder(type, idx + 3)), `$${cols.length}::jsonb`]
     await sql.unsafe(`insert into ${table} (${cols.join(", ")}) values (${placeholders.join(", ")}) on conflict (id) do nothing`, [
       String(id),
       created,
@@ -301,7 +322,7 @@ export function toColumnValue(type: FieldType, v: unknown): unknown {
   // one) throws RangeError mid-insert and aborts the whole provisioning
   // transaction. Checking it here turns that into a dropped value instead.
   if (holdsDate(type) && (typeof v !== "string" || Number.isNaN(new Date(v).getTime()))) return null
-  // Sent as text, which Postgres reads as the column's own type (text[] or jsonb), so no cast is needed in the SQL.
+  // Sent as text: a list as the text[] literal Postgres reads, the other two through placeholder()'s cast.
   if (type === "list") return pgTextArray(asList(v) ?? [])
   if (type === "location") {
     const point = asLocation(v)
@@ -311,32 +332,40 @@ export function toColumnValue(type: FieldType, v: unknown): unknown {
   return v
 }
 
+/**
+ * Where a value goes in the SQL. JSON says it is text first: for a bare jsonb parameter the driver encodes the value
+ * itself, so text that already is JSON would be stored as one string.
+ */
+const placeholder = (type: FieldType, n: number) => (type === "location" || type === "json" ? `$${n}::text::jsonb` : `$${n}`)
+
 /** A text[] literal: each item quoted, with backslashes and quotes escaped. */
 const pgTextArray = (items: string[]) => `{${items.map((x) => `"${x.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`).join(",")}}`
 
 /** Splits a full record's values into its declared columns (in the model's order) plus anything left over, for an insert. */
 function splitRecord(fields: EffectiveField[], values: Record<string, unknown>) {
   const columns: string[] = []
+  const types: FieldType[] = []
   const vals: unknown[] = []
   const used = new Set<string>()
   for (const f of fields) {
     used.add(f.name)
     columns.push(f.column)
+    types.push(f.type)
     vals.push(toColumnValue(f.type, values[f.name]))
   }
   const extra: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(values)) if (!used.has(k)) extra[k] = v
-  return { columns, values: vals, extra }
+  return { columns, types, values: vals, extra }
 }
 
 /** Same split, but for a partial patch: only the keys actually present move to their column (so an unset field is left alone, not nulled out). */
 function splitPatch(fields: EffectiveField[], patch: Record<string, unknown>) {
-  const sets: { column: string; value: unknown }[] = []
+  const sets: { column: string; type: FieldType; value: unknown }[] = []
   const used = new Set<string>()
   for (const f of fields) {
     if (!(f.name in patch)) continue
     used.add(f.name)
-    sets.push({ column: f.column, value: toColumnValue(f.type, patch[f.name]) })
+    sets.push({ column: f.column, type: f.type, value: toColumnValue(f.type, patch[f.name]) })
   }
   const extraPatch: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(patch)) if (!used.has(k)) extraPatch[k] = v
@@ -512,9 +541,9 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
     async insert(collection: string, values: Record<string, unknown>, ownerId?: string) {
       const table = tableName(collection)
       const fields = fieldsOf(collection)
-      const { columns, values: vals, extra } = splitRecord(fields, clean(values))
+      const { columns, types, values: vals, extra } = splitRecord(fields, clean(values))
       const cols = ["id", ...columns.map((c) => `"${c}"`), ...(ownerId ? ["owner_id"] : []), "extra"]
-      const placeholders = cols.map((_, i) => (i === cols.length - 1 ? `$${i + 1}::jsonb` : `$${i + 1}`))
+      const placeholders = ["$1", ...types.map((type, i) => placeholder(type, i + 2)), ...(ownerId ? [`$${types.length + 2}`] : []), `$${cols.length}::jsonb`]
       const insert = () =>
         run(`insert into ${table} (${cols.join(", ")}) values (${placeholders.join(", ")}) returning *`, [newId(), ...vals, ...(ownerId ? [ownerId] : []), sql.json(extra as postgres.JSONValue)])
       let rows: Row[]
@@ -532,7 +561,7 @@ export function dataApi(projectId: string, env: AppEnv, model?: DataModel | null
       const table = tableName(collection)
       const fields = fieldsOf(collection)
       const { sets, extraPatch } = splitPatch(fields, clean(patch))
-      const assigns = sets.map((s, i) => `"${s.column}" = $${i + 2}`)
+      const assigns = sets.map((s, i) => `"${s.column}" = ${placeholder(s.type, i + 2)}`)
       const params: unknown[] = [id, ...sets.map((s) => s.value)]
       if (Object.keys(extraPatch).length) {
         assigns.push(`extra = extra || $${params.length + 1}::jsonb`)

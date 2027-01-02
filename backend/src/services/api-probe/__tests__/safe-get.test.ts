@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events"
 import { beforeEach, expect, it, vi } from "vitest"
 
-import { safeGet } from "../safe-get"
+import { eventData, safeGet } from "../safe-get"
 
 const { lookup, request } = vi.hoisted(() => ({ lookup: vi.fn(), request: vi.fn() }))
 vi.mock("node:dns/promises", () => ({ default: { lookup } }))
@@ -46,4 +46,19 @@ it("makes no request at all when any address is private", async () => {
   lookup.mockResolvedValue([{ address: "8.8.8.8", family: 4 }, { address: "10.0.0.1", family: 4 }])
   await expect(safeGet(URL)).rejects.toThrow("Only public internet addresses")
   expect(request).not.toHaveBeenCalled()
+})
+
+it("stops listening to a stream of events after a few, and answers with them", async () => {
+  request.mockImplementation((_options: unknown, onResponse: (res: EventEmitter) => void) => {
+    const req = Object.assign(new EventEmitter(), { destroy: vi.fn(), end: vi.fn() })
+    queueMicrotask(() => {
+      const res = Object.assign(new EventEmitter(), { statusCode: 200, headers: { "content-type": "text/event-stream; charset=utf-8" } })
+      onResponse(res)
+      for (const chunk of [":ok\n\n", "event: message\nid: 1\ndata: {\"n\":", "1}\n\ndata: a\ndata: b\n\n", "data: 3\n\ndata: 4"]) res.emit("data", Buffer.from(chunk))
+    })
+    return req
+  })
+  const answer = await safeGet(URL)
+  expect(eventData(answer.body)).toEqual(['{"n":1}', "a\nb", "3"])
+  expect(request.mock.results[0].value.destroy).toHaveBeenCalled()
 })

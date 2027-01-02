@@ -2,11 +2,13 @@
 // model and compiled into the app's database (backend/src/services/app-backend/supabase/push-sql.ts), which is the
 // only thing that sends: app code can't, or anyone holding the app could message its users.
 
-import { resolveAccess } from "./access"
+import { isMemberRule, memberLink, resolveAccess, type MemberLink } from "./access"
 import type { DataCollection, DataField, NotifyRule } from "./data-model-types"
 
 export const MAX_NOTIFY = 3
 const OWNER = "ownerId"
+/** Everyone in the group a record belongs to, for a collection its members read. */
+export const MEMBERS = "members"
 /** Fields whose value reads well in a sentence. A date doesn't: the database doesn't know the reader's time zone. */
 const TEXT_TYPES = ["string", "text", "number", "enum"]
 
@@ -34,6 +36,13 @@ export function recipientPath(path: string, from: Collection, all: Collection[])
   return at ? steps : undefined
 }
 
+/** Where the members "members" stands for are recorded; undefined when the collection isn't read by a group's members. */
+export function membersLink(c: Collection, all: Collection[]): MemberLink | undefined {
+  const { read } = resolveAccess(c.access)
+  const link = isMemberRule(read) ? memberLink(read, "read", c.name, all) : undefined
+  return link && !("problem" in link) ? link : undefined
+}
+
 function whenProblems({ when, to }: NotifyRule, c: Collection): string[] {
   if (!when) return []
   const out: string[] = []
@@ -45,7 +54,7 @@ function whenProblems({ when, to }: NotifyRule, c: Collection): string[] {
     if (typeof when.becomes !== wanted) out.push(`"when.becomes" must be a ${wanted}, as "${field.name}" is a ${field.type} field.`)
     else if (field.type === "enum" && field.options?.length && !field.options.includes(String(when.becomes))) out.push(`"when.becomes" is "${when.becomes}", but "${field.name}" is one of: ${field.options.join(", ")}.`)
   }
-  if (when.mutual && (to.length !== 1 || to[0] === OWNER)) out.push(`"when.mutual" needs exactly one "to" that goes through a relation, e.g. "profile.ownerId".`)
+  if (when.mutual && (to.length !== 1 || [OWNER, MEMBERS].includes(to[0]))) out.push(`"when.mutual" needs exactly one "to" that goes through a relation, e.g. "profile.ownerId".`)
   return out
 }
 
@@ -58,10 +67,12 @@ export function messageProblems(message: PushMessage, c: Collection, all: Collec
   // Without accounts no record has an owner, so there is nobody to send to.
   if (!all.some((x) => x.access)) out.push(`Push notifications need an app people sign in to: give the collections "access" rules.`)
   for (const path of message.to) {
-    if (!recipientPath(path, c, all)) out.push(`"to" has "${path}". Use "ownerId", or a path over one or two relation fields that ends in it, e.g. "photo.ownerId".`)
+    if (path === MEMBERS) {
+      if (!membersLink(c, all)) out.push(`"to" has "${MEMBERS}", but "${c.name}" is not read by a group's members. That needs "read": { "member": "<memberships>.<group>" } in its access.`)
+    } else if (!recipientPath(path, c, all)) out.push(`"to" has "${path}". Use "ownerId", or a path over one or two relation fields that ends in it, e.g. "photo.ownerId".`)
   }
   const { read } = resolveAccess(c.access)
-  const readable = read === "public" || read === "signedIn" || (read === "owner" && message.to.every((path) => path === OWNER))
+  const readable = read === "public" || read === "signedIn" || (read === "owner" && message.to.every((path) => path === OWNER)) || (isMemberRule(read) && message.to.every((path) => path === OWNER || path === MEMBERS))
   for (const part of notifyTextParts(`${message.title}${message.body ?? ""}`)) {
     if (part.name === undefined || (actor && part.name === "actor")) continue
     const field = c.fields.find((f) => f.name === part.name)
@@ -124,6 +135,7 @@ export function parseNotifyRules(raw: unknown, c: Collection, all: Collection[])
 }
 
 export const whoReads = (path: string) => {
+  if (path === MEMBERS) return "everyone in the group"
   const via = path.split(".").slice(0, -1)
   return via.length ? `the ${via.join("'s ")}'s owner` : "its owner"
 }

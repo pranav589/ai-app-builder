@@ -132,6 +132,7 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
   let text = ""
   let toolCalls: ToolCallLog = []
   const input = historyToInput(project, recent, screens, components, prevPlan)
+  if (run.timeZone) input.push(system(`The person's time zone is ${run.timeZone}.`))
   try {
     if (opts.nudge) input.push(system(opts.nudge))
     if (opts.apiSamples) input.push(system(opts.apiSamples))

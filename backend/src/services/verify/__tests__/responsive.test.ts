@@ -1,6 +1,9 @@
+import { once } from "node:events"
 import { readFileSync } from "node:fs"
+import type { AddressInfo } from "node:net"
 import { join } from "node:path"
 import { beforeAll, describe, expect, it } from "vitest"
+import { WebSocketServer } from "ws"
 import { DEVICES } from "@app/shared/preview/devices"
 import { getBrowser, isMinor, openPhone, responsiveGate, type Phone } from "@/lib/verify/gates/responsive"
 import { baseWorkspace } from "../../app-project/__tests__/test-workspace"
@@ -210,4 +213,23 @@ describe("isMinor", () => {
     expect(isMinor({ code: "clipped", amount: 12, largeText: true })).toBe(false)
     expect(isMinor({ code: "overflow", amount: 5, largeText: true })).toBe(false)
   })
+})
+
+describe("a phone's network", () => {
+  it("never lets an app open a socket", async (ctx) => {
+    if (!available) return ctx.skip()
+    const server = new WebSocketServer({ port: 0 })
+    await once(server, "listening")
+    let reached = 0
+    server.on("connection", () => reached++)
+    const phone = await openPhone((await getBrowser())!, baseWorkspace(screen(row(100))), DEVICES[0], false)
+    try {
+      const { port } = server.address() as AddressInfo
+      await phone.page.evaluate((url) => new Promise((done) => { new WebSocket(url); setTimeout(done, 500) }), `ws://localhost:${port}`)
+      expect(reached).toBe(0)
+    } finally {
+      await phone.context.close()
+      server.close()
+    }
+  }, 60000)
 })

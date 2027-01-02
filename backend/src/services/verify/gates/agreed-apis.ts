@@ -11,11 +11,11 @@ type Address = { url: string; /** Part of it is filled in by the code, so it can
 
 /** The web addresses in a hook that makes requests (the only files that may, see policy.ts). */
 export function addressesIn(path: string, code: string): Address[] {
-  if (!path.startsWith("hooks/") || !isAppOwned(path) || !/\bfetch\s*\(/.test(code)) return []
-  return [...code.matchAll(/["'`](https?:\/\/[^\s"'`$]+)(\$\{)?/g)].map((m) => ({ url: m[1], partial: !!m[2] }))
+  if (!path.startsWith("hooks/") || !isAppOwned(path) || !/\bfetch\s*\(|\buseLiveFeed\b/.test(code)) return []
+  return [...code.matchAll(/["'`]((?:https?|wss?):\/\/[^\s"'`$]+)(\$\{)?/g)].map((m) => ({ url: m[1], partial: !!m[2] }))
 }
 
-export const hostOf = (url: string) => /^https?:\/\/([^/?#]+)/i.exec(url)?.[1].toLowerCase() ?? ""
+export const hostOf = (url: string) => /^(?:https?|wss?):\/\/([^/?#]+)/i.exec(url)?.[1].toLowerCase() ?? ""
 const pathOf = (url: string) => url.split(/[?#]/)[0].replace(/\/$/, "")
 
 /** `agreed` are the URLs the person gave or said yes to; what the app called before the change counts as well. */

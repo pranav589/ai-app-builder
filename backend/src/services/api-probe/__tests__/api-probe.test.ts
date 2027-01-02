@@ -6,6 +6,9 @@ import { ProbeError, isPublicAddress } from "../safe-get"
 const getMock = vi.hoisted(() => vi.fn())
 vi.mock("../safe-get", async (importOriginal) => ({ ...(await importOriginal<typeof import("../safe-get")>()), safeGet: getMock }))
 
+const feedMock = vi.hoisted(() => vi.fn())
+vi.mock("../safe-feed", () => ({ safeFeed: feedMock }))
+
 const json = (body: unknown, status = 200) => ({ status, contentType: "application/json; charset=utf-8", truncated: false, body: JSON.stringify(body) })
 
 describe("isPublicAddress", () => {
@@ -132,5 +135,57 @@ describe("samples for the model", () => {
 
   it("samplesBlock is empty when nothing worked", () => {
     expect(samplesBlock([{ url: "u", ok: false, reason: "r", block: "b" }])).toBe("")
+  })
+})
+
+describe("live feeds", () => {
+  const FEED = "wss://feed.example.com/btc"
+  beforeEach(() => {
+    getMock.mockReset()
+    feedMock.mockReset()
+  })
+
+  it("finds one in a message, whatever the message calls it", () => expect(urlsIn(`show the price from ${FEED}.`)).toEqual([FEED]))
+
+  it("shows its messages, and how to read a feed only when there is one", async () => {
+    feedMock.mockResolvedValue(['{"s":"BTCUSDT","c":"1"}', "hello"])
+    const block = await apiSamplesFor(FEED)
+    expect(block).toContain(`<live-feed url="${FEED}" kind="WebSocket">\n{"s":"BTCUSDT","c":"1"}\nhello\n</live-feed>`)
+    expect(block).toContain("useLiveFeed<Data, Message>")
+    getMock.mockResolvedValue(json({ a: 1 }))
+    expect(await apiSamplesFor("https://api.example.com/latest")).not.toContain("useLiveFeed")
+  })
+
+  it("takes server-sent events for a feed", async () => {
+    getMock.mockResolvedValue({ status: 200, contentType: "text/event-stream", truncated: false, body: ':ok\n\ndata: {"title":"Cat"}\n\n' })
+    expect((await probeUrls(["https://stream.example.com/changes"]))[0]).toMatchObject({ ok: true, feed: true, block: expect.stringContaining('kind="server-sent events">\n{"title":"Cat"}\n') })
+  })
+
+  it("asks for events when an answer has no end", async () => {
+    getMock.mockImplementation(async (_url: string, accept?: string) => (accept ? { status: 200, contentType: "text/event-stream", truncated: false, body: "data: 1\n\n" } : { status: 200, contentType: "application/json", truncated: true, body: '{"n":1}\n{"n":2}' }))
+    expect((await probeUrls(["https://stream.example.com/changes"]))[0]).toMatchObject({ ok: true, feed: true })
+    getMock.mockImplementation(async (_url: string, accept?: string) => ({ ...json([1]), ...(accept ? { status: 406 } : { truncated: true }) }))
+    const [large] = await probeUrls(["https://api.example.com/large"])
+    expect(large).toMatchObject({ ok: true })
+    expect(large.feed).toBeUndefined()
+  })
+
+  it("says that a silent one waits to be asked", async () => {
+    feedMock.mockResolvedValue([])
+    expect((await probeUrls([FEED]))[0]).toMatchObject({ ok: true, block: expect.stringContaining("subscribe message") })
+  })
+
+  it("refuses one that needs a key, which would ship in the app, and one that isn't secure", async () => {
+    feedMock.mockResolvedValue(['{"error":"Unauthorized: API key is required"}'])
+    const probes = await probeUrls([FEED, `${FEED}?token=abc`, "ws://feed.example.com/btc"])
+    expect(probes.map((p) => p.ok)).toEqual([false, false, false])
+    expect(probes[0].reason).toContain("needs a key")
+    expect(probes[1].reason).toContain("needs a key")
+    expect(feedMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("passes on why one can't be reached", async () => {
+    feedMock.mockRejectedValue(new ProbeError("Couldn't reach that address."))
+    expect((await probeUrls([FEED]))[0]).toMatchObject({ ok: false, reason: "Couldn't reach that address." })
   })
 })

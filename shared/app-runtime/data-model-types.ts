@@ -56,7 +56,7 @@ export type ReminderRule = {
  */
 export type NotifyRule = {
   on: "create" | "update"
-  /** Who: "ownerId" (the record's creator), or a path over one or two relations that ends in it ("photo.ownerId"). */
+  /** Who: "ownerId" (the record's creator), a path over one or two relations that ends in it ("photo.ownerId"), or "members": everyone in the group, when the collection is read by a group's members. */
   to: string[]
   /**
    * Only when `field` changes (to `becomes`, if given; on create, has that value), and only when it is `mutual`: the
@@ -130,6 +130,17 @@ export type CollectionAccess = { read: AccessRule; create: AccessRule; update: A
 /** A preset name, or the four rules spelled out. A collection without one is "open" (everyone may do everything), which is how every app behaved before access rules existed. */
 export type AccessSetting = "open" | "shared" | "private" | CollectionAccess
 
+export type RoomValue = "text" | "number" | "boolean"
+
+export type RoomRule = {
+  /** Shows who else is looking at the record. */
+  presence?: true
+  /** Shows who is writing. */
+  typing?: true
+  /** What a screen tells the others, each with its fields: { "move": { "x": "number", "y": "number" } }. */
+  events?: Record<string, Record<string, RoomValue>>
+}
+
 export type DataCollection = {
   /** camelCase or kebab identifier used in data-list="..." etc. */
   name: string
@@ -144,6 +155,10 @@ export type DataCollection = {
   notify?: NotifyRule[]
   schedule?: ScheduleRule[]
   payment?: PaymentRule
+  /** Other people's changes show by themselves while someone is looking (a chat, an order's status), once the app has a backend. */
+  live?: true
+  /** What people looking at the same record tell each other without saving it (who is there, typing, a game's moves), once the app has a backend. */
+  room?: RoomRule
   /** Closest match from IMAGE_LIBRARY_CATEGORIES, when this collection has an "image" field; hard-filters its seed image lookup. Omitted when nothing fits. */
   category?: string
 }

@@ -64,6 +64,15 @@ describe("coderAdapter cutoff handling", () => {
     expect(lastUserText(1)).toContain(compactNudge(1).slice(0, 40))
   })
 
+  it("asks once more with thinking off and more room when thinking used up the whole reply", async () => {
+    const empty = new Error("Chat Completions response terminated with finish_reason='length' but produced no assistant text, tool call, or refusal.")
+    runAgent.mockRejectedValueOnce(empty).mockResolvedValueOnce(ok)
+    expect((await screenCoderAdapter([{ role: "user", content: "the game screen" }])).text).toBe("done")
+    expect(runAgent).toHaveBeenCalledTimes(2)
+    expect(runAgent.mock.calls[1][0].modelSettings).toMatchObject({ maxTokens: 18_000, reasoning: { effort: "none" } })
+    expect(lastUserText(1)).toBe(lastUserText(0))
+  })
+
   it("throws away a reply that was cut short, whose finished files are only half the change", async () => {
     const full = { finalOutput: "half", rawResponses: [{ providerData: { choices: [{ finish_reason: "length" }] } }] }
     runAgent.mockResolvedValueOnce(full).mockResolvedValueOnce(ok)

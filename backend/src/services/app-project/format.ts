@@ -41,6 +41,7 @@ export function daysBetween(a: DateInput, b: DateInput): number {
 
 /** "just now", "5m ago", "3h ago", "yesterday", "4d ago", then the date ("Dec 2"): for posts, comments and activity. */
 export function timeAgo(date: DateInput, now: DateInput = new Date()): string {
+  if (isMissing(date)) return ""
   const seconds = Math.round((toDate(now).getTime() - toDate(date).getTime()) / 1000)
   if (seconds < 60) return "just now"
   if (seconds < 3600) return \`\${Math.floor(seconds / 60)}m ago\`
@@ -53,6 +54,7 @@ export function timeAgo(date: DateInput, now: DateInput = new Date()): string {
 
 /** "Dec 26" ("Dec 26, 2025" in another year), "Fri, Dec 26" with style "weekday", "Friday, December 26, 2026" with style "long". */
 export function formatDate(date: DateInput, style: "short" | "weekday" | "long" = "short"): string {
+  if (isMissing(date)) return ""
   const d = toDate(date)
   const otherYear = d.getFullYear() !== new Date().getFullYear()
   const options: Intl.DateTimeFormatOptions =
@@ -64,6 +66,7 @@ export function formatDate(date: DateInput, style: "short" | "weekday" | "long" 
 
 /** "9:30 AM" (or "09:30", as the phone is set). */
 export function formatTime(date: DateInput): string {
+  if (isMissing(date)) return ""
   return toDate(date).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
 }
 
@@ -94,6 +97,11 @@ export function initialsOf(name: string): string {
   return ((words[0]?.[0] ?? "") + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase()
 }
 // #endregion props
+
+// A date cleared, or never given to a record older than the field, is null whatever its type says: 1 January 1970 otherwise.
+function isMissing(date: unknown): boolean {
+  return date === null || date === undefined || date === ""
+}
 
 function toDate(date: DateInput): Date {
   if (date instanceof Date) return date

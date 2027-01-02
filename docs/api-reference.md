@@ -659,9 +659,9 @@ Either choice clears the other's keys; `"own"` also revokes the Tendril token. *
 ### `POST /api/app-ai/[projectId]`
 **Auth**: `Authorization: Bearer <the app's Tendril AI token>`. Called by the app's own `app-ai` Edge Function, not by browsers. Runs one call on the platform's fast model and charges the project's owner its cost times the credit margin; fractions of a credit build up and are charged as whole credits (ledger kind `app_ai`).
 
-**Request**: `{ "messages": [{ "role": "system", "content": "…" }, { "role": "user", "content": "…" | [{ "type": "text", "text": "…" }, { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,…" } }] }], "json": true, "maxTokens": 1500 }`. At most 21 messages, 2 photos (data URLs or https) and 1500 tokens.
+**Request**: `{ "messages": [{ "role": "system", "content": "…" }, { "role": "user", "content": "…" | [{ "type": "text", "text": "…" }, { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,…" } }] }], "json": true, "stream": false, "maxTokens": 1500 }`. At most 21 messages, 2 photos (data URLs or https) and 1500 tokens.
 
-**Response 200**: `{ "text": "…" }`.
+**Response 200**: `{ "text": "…" }`. With `"stream": true`, server-sent events instead: `data: { "text": "…" }` for each piece, then `data: { "done": true }`, or `data: { "error": code, "message" }` when the answer broke off (nothing is charged). The errors below still come as JSON, before the first event. The owner is charged for the whole answer even if the app disconnects.
 
 **Errors** (`{ "error": code, "message" }`, the message fit to show in the app):
 - **400** `input`: invalid request.
