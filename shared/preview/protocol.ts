@@ -8,6 +8,9 @@
 
 import type { AppTheme } from "@app/shared/app-runtime/theme"
 
+/** On a pin with no map to stand on yet: unseen in the map's corner, so a layout check skips it. */
+export const WAITING_PIN_TEST_ID = "pv-waiting-pin"
+
 export const BRIDGE_TAG = "anything-preview/1"
 
 /** A global the frame sets where every screen has to be seen, whoever it is for (read by the app's lib/roles.ts). */

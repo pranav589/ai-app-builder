@@ -121,6 +121,28 @@ export default function Home() {
     expect((await codes(list(` onPress={() => {}}`))).codes).not.toContain("responsive_under_fab")
   }, 60000)
 
+  it("doesn't measure a full-screen map's pins, which wait unseen in its corner here, but still a button over the map under the status bar", async (ctx) => {
+    // Found live: no map loads in this page, so every full-screen map failed on pins the screen can't move.
+    if (!available) return ctx.skip()
+    const map = (over = "") => `import { View } from "react-native"
+import { Button } from "@/kit"
+import { MapView } from "@/map"
+
+export default function Home() {
+  return (
+    <View style={{ flex: 1 }}>
+      <MapView markers={[{ id: "a", lat: 18.52, lng: 73.85, title: "Dog", icon: "paw", onPress: () => {} }]} />
+      ${over}
+    </View>
+  )
+}
+`
+    expect((await codes(map())).codes).toEqual([])
+    const under = await codes(map(`<View style={{ position: "absolute", top: 0, left: 0 }}><Button label="Report" onPress={() => {}} /></View>`))
+    expect(under.codes).toContain("responsive_under_bar")
+    expect(under.messages.join(" ")).toContain("Report")
+  }, 60000)
+
   it("finds nothing wrong with the kit's own components (the parity fixture) at any phone size", async (ctx) => {
     if (!available) return ctx.skip()
     const ws = baseWorkspace(`import ParityHome from "@/components/ParityHome"\nexport default function Home() {\n  return <ParityHome />\n}\n`)
