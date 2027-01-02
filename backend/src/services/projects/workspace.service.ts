@@ -6,6 +6,8 @@ import type { AgentPhase } from "@app/shared/agent/types"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { backendInfo, getBackend } from "../app-backend/app-backend"
 import { providerStatuses } from "../app-backend/backend.service"
+import { KIT_PATH } from "../app-project/kit"
+import { platformKitUpdates } from "../app-project/platform-kits"
 import { withBackend } from "../app-project/with-backend"
 
 const PHASES: AgentPhase[] = ["draft", "planning", "awaiting_approval", "generating", "ready"]
@@ -45,7 +47,9 @@ export async function getWorkspaceData(userId: string, projectId: string) {
   // backend-conversion redesign (agent/backend-conversion.ts): once an app
   // has been converted, its stored files already call lib/api.ts for real
   // (the Code tab shows exactly what's running), so this is a no-op.
-  const { files } = await withBackend(project.id, doc.files ?? {})
+  const withData = await withBackend(project.id, doc.files ?? {})
+  // The kit as the next save will have it: what the canvas lets people change is what the current one can do.
+  const files = withData.files[KIT_PATH] ? { ...withData.files, ...platformKitUpdates(withData.files) } : withData.files
   const data = {
     id: project.id,
     name: project.name,

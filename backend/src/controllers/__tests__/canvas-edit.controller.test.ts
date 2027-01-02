@@ -43,11 +43,20 @@ describe("POST /api/projects/:id/canvas-edit", () => {
     )
   })
 
+  it("passes a reordering and a kit component's size on, without props that aren't editable", async () => {
+    const children = { count: 2, order: [{ eid: "app/home.tsx:4:Stack", index: 1 }, { eid: "app/home.tsx:4:Stack", index: 0 }] }
+    await send({ edits: [{ eid: "app/home.tsx:4:Stack", children }, { eid: "app/home.tsx:5:Text", props: { variant: "title", tone: "danger", radius: "huge", onPress: "x" } }] })
+    expect(m.handleCanvasEdits.mock.calls[0][2]).toMatchObject([{ children }, { props: { variant: "title", tone: "danger" } }])
+    expect(m.handleCanvasEdits.mock.calls[0][2][1].props).not.toHaveProperty("onPress")
+    expect(m.handleCanvasEdits.mock.calls[0][2][1].props).not.toHaveProperty("radius")
+  })
+
   it.each([
     ["a single edit instead of a batch", { eid: "app/home.tsx:4:Text", text: "Hi" }],
     ["an empty batch", { edits: [] }],
     ["an edit without an eid", { edits: [{ text: "Hi" }] }],
     ["an edit that changes nothing", { edits: [{ eid: "app/home.tsx:4:Text", style: { notAStyle: "x" } }] }],
+    ["a malformed reordering", { edits: [{ eid: "app/home.tsx:4:Stack", children: { count: 1, order: [{ index: 0 }] } }] }],
     ["too many edits", { edits: Array.from({ length: 101 }, (_, i) => ({ eid: `app/home.tsx:${i}:Text`, text: "x" })) }],
   ])("400s for %s", async (_, body) => {
     expect((await send(body)).status).toBe(400)

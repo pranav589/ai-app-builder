@@ -10,7 +10,6 @@ import { allowPermission, isPermissionAllowed } from "./preview-permissions"
 import { AndroidAlert, AndroidBiometric, AndroidSheet } from "./system-ui-android"
 import { HomeIndicator, StatusBarOverlay, useDeviceScale, type DevicePlatform, type StatusBarStyle } from "./screen-mock"
 import { defaultDevice, deviceMetrics, type DeviceProfile } from "@app/shared/preview/devices"
-import type { ElementEdit, SelectedElement } from "@app/shared/preview/protocol"
 
 // The running app inside the preview device: one frame running the whole
 // React Native app (its own navigation), plus the system UI the app asks
@@ -418,9 +417,6 @@ export function AppPreview({
   restartKey,
   onTopChange,
   onError,
-  inspect,
-  edit,
-  onSelectElement,
   onNotifications,
 }: {
   rootId: string | null
@@ -436,10 +432,6 @@ export function AppPreview({
   restartKey?: unknown
   onTopChange?: (screenId: string) => void
   onError?: (message: string) => void
-  /** Hover/select elements for the canvas inspector. */
-  inspect?: boolean
-  edit?: ElementEdit | null
-  onSelectElement?: (el: SelectedElement) => void
   /** What the app has scheduled, for a panel outside the phone; null while the app doesn't use notifications. */
   onNotifications?: (notifications: PreviewNotifications | null) => void
 }) {
@@ -459,9 +451,8 @@ export function AppPreview({
       onNative: system.request,
       onRoute: (pathname) => onTopChange?.(pathname.replace(/^\//, "") || rootId || ""),
       onError: (message) => onError?.(message),
-      onSelectElement,
     }),
-    [system.request, onTopChange, onError, rootId, onSelectElement]
+    [system.request, onTopChange, onError, rootId]
   )
 
   const themeVars = {
@@ -492,8 +483,6 @@ export function AppPreview({
             resetKey={restartKey}
             tappedNotification={system.tappedNotification}
             permissionsKey={system.permissionsKey}
-            inspect={inspect}
-            edit={edit}
             className="absolute inset-0 size-full border-0 bg-transparent"
             style={{ width: device.width, height: device.height }}
           />

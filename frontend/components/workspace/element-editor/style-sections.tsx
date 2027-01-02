@@ -1,11 +1,36 @@
 import * as React from "react"
 import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Strikethrough, Underline } from "lucide-react"
 
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { choicesOf } from "@app/shared/preview/kit-props"
 import { NO_SHADOW, SHADOWS } from "./constants"
-import { NumberBox, Row, Segmented, Toggle } from "./controls"
+import { ColorRow, NumberBox, Row, Segmented, Toggle } from "./controls"
 import type { Shadow, SizeMode, Vals } from "./types"
-import { presetOf } from "./utils"
+import type { ElementDraft } from "./use-element-draft"
+import { presetOf, tokenLabel } from "./utils"
+
+const CHOICE_LABELS: Record<string, string> = { largeTitle: "Large title", onPrimary: "On primary", sm: "Small", md: "Medium", lg: "Large", xl: "Extra large" }
+
+/** The looks a kit component comes with. They follow the app's theme, and the person's own colors and sizes go on top. */
+export function ChoicesSection({ draft }: { draft: ElementDraft }) {
+  return (
+    <div className="space-y-3">
+      {Object.entries(choicesOf(draft.element.tag)).map(([prop, values]) => (
+        <div key={prop} role="radiogroup" aria-label={tokenLabel(prop)}>
+          <p className="mb-1.5 text-xs font-medium">{tokenLabel(prop)}</p>
+          <div className="flex flex-wrap gap-1">
+            {values.map((v) => (
+              <Button key={v} type="button" role="radio" aria-checked={draft.choices[prop] === v} variant="ghost" size="sm" className="aria-checked:bg-primary/15 aria-checked:text-primary" onClick={() => draft.choose(prop, v)}>
+                {CHOICE_LABELS[v] ?? tokenLabel(v)}
+              </Button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
 
 export function TextSection({
   text,
@@ -16,7 +41,8 @@ export function TextSection({
   onSetPx,
   n,
 }: {
-  text: string
+  /** Null when it has no one piece of text to change. */
+  text: string | null
   onChangeText: (v: string) => void
   canEditStyle: boolean
   vals: Vals
@@ -26,9 +52,11 @@ export function TextSection({
 }) {
   return (
     <div className="space-y-1">
-      <Row label="Content">
-        <Input value={text} placeholder="Text" aria-label="Text content" onChange={(e) => onChangeText(e.target.value)} className="h-9 w-[190px] text-sm" />
-      </Row>
+      {text !== null && (
+        <Row label="Content">
+          <Input value={text} placeholder="Text" aria-label="Text content" onChange={(e) => onChangeText(e.target.value)} className="h-9 w-[190px] text-sm" />
+        </Row>
+      )}
       {canEditStyle && (
         <>
           <Row label="Size">
@@ -72,17 +100,16 @@ export function TextSection({
   )
 }
 
-export function ColorsSection({
-  canEditText,
-  colorRow,
-}: {
-  canEditText: boolean
-  colorRow: (label: string, key: string, allowNone?: boolean) => React.ReactNode
-}) {
+/** One of the element's colors, as a row. */
+function DraftColor({ draft, label, prop, allowNone }: { draft: ElementDraft; label: string; prop: string; allowNone?: boolean }) {
+  return <ColorRow label={label} hex={draft.vals[prop]} token={draft.tokens[prop]} allowNone={allowNone} onPick={(c) => draft.setColor(prop, c)} />
+}
+
+export function ColorsSection({ hasText, draft }: { hasText: boolean; draft: ElementDraft }) {
   return (
     <div>
-      {canEditText && colorRow("Text", "color")}
-      {colorRow("Background", "backgroundColor", true)}
+      {hasText && <DraftColor draft={draft} label="Text" prop="color" />}
+      <DraftColor draft={draft} label="Background" prop="backgroundColor" allowNone />
     </div>
   )
 }
@@ -194,25 +221,8 @@ export function LayoutSection({
   )
 }
 
-export function BorderSection({
-  vals,
-  n,
-  onSet,
-  onSetPx,
-  colorRow,
-  cornersEach,
-  setCornersEach,
-  onBorderWidthChange,
-}: {
-  vals: Vals
-  n: (key: string) => number
-  onSet: (style: Record<string, string>) => void
-  onSetPx: (key: string, n: number) => void
-  colorRow: (label: string, key: string, allowNone?: boolean) => React.ReactNode
-  cornersEach: boolean
-  setCornersEach: React.Dispatch<React.SetStateAction<boolean>>
-  onBorderWidthChange: (v: number) => void
-}) {
+export function BorderSection({ draft }: { draft: ElementDraft }) {
+  const { vals, n, set: onSet, setPx: onSetPx, cornersEach, setCornersEach } = draft
   return (
     <div>
       <Row label="Width">
@@ -221,13 +231,13 @@ export function BorderSection({
           value={n("borderWidth")}
           max={16}
           suffix="px"
-          onChange={onBorderWidthChange}
+          onChange={draft.setBorderWidth}
         />
       </Row>
       <Row label="Style">
         <Segmented label="Border style" className="w-[190px]" value={vals.borderStyle} options={[{ value: "solid", label: "Solid" }, { value: "dashed", label: "Dashed" }, { value: "dotted", label: "Dotted" }]} onChange={(v) => onSet({ borderStyle: v })} />
       </Row>
-      {colorRow("Color", "borderColor")}
+      <DraftColor draft={draft} label="Color" prop="borderColor" />
       <Row label="Radius">
         <NumberBox
           label="Corner radius"

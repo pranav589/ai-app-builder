@@ -98,10 +98,10 @@ export function Reveal({ children, from = "up", delay = 0, index, style, ...rest
   return <Animated.View {...rest} style={[style, anim]}>{children}</Animated.View>
 }
 
-export function Stagger({ children, from, gap = "md", ...rest }: StaggerProps) {
+export function Stagger({ children, from, gap = "md", style, ...rest }: StaggerProps & { style?: StyleProp<ViewStyle> }) {
   const t = useTheme()
   return (
-    <View {...rest} style={{ gap: t.spacing[gap] }}>
+    <View {...rest} style={[{ gap: t.spacing[gap] }, style]}>
       {React.Children.toArray(children).map((child, i) => (
         <Reveal key={React.isValidElement(child) && child.key !== null ? child.key : i} from={from} index={i}>{child}</Reveal>
       ))}

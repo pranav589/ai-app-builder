@@ -1,28 +1,30 @@
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { ensureManifest } from "@app/shared/manifest/migrate"
 import type { ElementEdit } from "@app/shared/preview/protocol"
-import { applyElementEdit, parseEid } from "@/lib/verify/codemod"
-import { isAppOwned } from "@app/shared/verify/ownership"
-import { formatDiagnostics, verifyChange } from "@/lib/verify/pipeline"
+import { verifyHandEdit, type Verdict } from "@/lib/verify/pipeline"
 import { docFromWorkspace, workspaceFromDoc } from "@/lib/verify/workspace"
 import { commitSnapshot } from "@/lib/versions/store"
+import { placeEdits, type CanvasEditFailure } from "./canvas-source"
 import { latestPlan, loadProject } from "./history"
 import { withCurrentPlatform } from "./verify-glue"
 
-/** An edit the codemod couldn't place, with why. The rest of the batch is still saved. */
-export type CanvasEditFailure = { eid: string; error: string }
-
 export type CanvasEditResult =
-  | { files: Record<string, string>; version: number; failed: CanvasEditFailure[]; extraFiles?: Record<string, string> }
+  | { files: Record<string, string>; version?: number; failed: CanvasEditFailure[]; moved?: Record<string, string>; extraFiles?: Record<string, string> }
   | { error: string; failed: CanvasEditFailure[]; extraFiles?: Record<string, string> }
+
+/** Why the checks refused it, for the person who made the edits: what the gates say is written for the AI that repairs code. */
+function reasonFor({ failedAt }: Verdict): string {
+  if (failedAt === "render") return "The screen stops working with one of these changes. Undo the last one, then press Done again."
+  return "One of these changes doesn't work in the app's code. Undo the last one, then press Done again."
+}
 
 /**
  * Tap-to-select text/style/image edits from the canvas inspector (Phase 8,
  * item 3), saved together when the user clicks Done, with no model call. An
- * AST codemod (lib/verify/codemod.ts) rewrites the JSX element at each
+ * AST codemod (canvas-source.ts) rewrites the JSX element at each
  * edit's eid ("file:line:Tag"); edits it can't place are reported in
  * `failed` and skipped. Everything it could place goes through the same
- * gates an AI edit does (parse/policy/tsc/render) once, as one change and
+ * safety gates an AI edit does (parse/policy/tsc/render; not the ones about design, which are the person's choice here) once, as one change and
  * one version: either all of it is kept or none of it.
  */
 export async function applyCanvasEdits(projectId: string, edits: ElementEdit[], signal?: AbortSignal): Promise<CanvasEditResult> {
@@ -40,46 +42,23 @@ export async function applyCanvasEdits(projectId: string, edits: ElementEdit[], 
   const updates = Object.fromEntries(Object.entries(ws.files).filter(([p, code]) => stored.files[p] !== code))
   const extraFiles = Object.keys(updates).length ? updates : undefined
 
-  // Edits to the same file apply one after another. The codemod never adds
-  // or removes lines, so the later edits' eids still point at their elements.
-  const changed: Record<string, string> = {}
-  const failed: CanvasEditFailure[] = []
-  for (const edit of edits) {
-    const fail = (error: string) => failed.push({ eid: edit.eid, error })
-    const target = parseEid(edit.eid)
-    if (!target) {
-      fail("Couldn't place that element in the source.")
-      continue
-    }
-    // Shared code (the kit, the theme, compiler-written layouts): an edit there
-    // would change every screen using it, not the element that was tapped.
-    if (!isAppOwned(target.file)) {
-      fail("That part is shared by the whole app, so it can't be edited here. Ask in chat instead.")
-      continue
-    }
-    const code = changed[target.file] ?? ws.files[target.file]
-    if (code === undefined) {
-      fail("That file isn't part of the project anymore.")
-      continue
-    }
-    const result = applyElementEdit(code, target, { text: edit.text, from: edit.from, style: edit.style, imageSrc: edit.imageSrc })
-    if ("error" in result) fail(result.error)
-    else if (result.code !== code) changed[target.file] = result.code
-  }
+  const { changed, moved, failed } = placeEdits(ws.files, edits)
 
   const paths = Object.keys(changed).filter((p) => changed[p] !== ws.files[p])
-  if (!paths.length) return { error: failed[0]?.error ?? "Nothing to change.", failed, extraFiles }
+  // Changes that came back to where they started, such as something moved and then put back.
+  if (!paths.length && !failed.length) return { files: {}, failed, extraFiles }
+  if (!paths.length) return { error: failed[0].error, failed, extraFiles }
   // The browser went away mid-save: nothing is kept for it.
   const cancelled = { error: "Cancelled.", failed }
   if (signal?.aborted) return cancelled
 
-  const verdict = await verifyChange(
+  const verdict = await verifyHandEdit(
     ws,
     { intent: "Inline edit", manifestPatch: [], files: paths.map((path) => ({ path, op: "write", content: changed[path] })) },
     projectId
   )
   if (signal?.aborted) return cancelled
-  if (!verdict.ok) return { error: formatDiagnostics(verdict), failed, extraFiles }
+  if (!verdict.ok) return { error: reasonFor(verdict), failed, extraFiles }
 
   const updatedDoc = docFromWorkspace(doc, verdict.ws!)
   const { version } = await commitSnapshot(projectId, updatedDoc, { author: project.userId, intent: "Inline edit" })
@@ -88,5 +67,5 @@ export async function applyCanvasEdits(projectId: string, edits: ElementEdit[], 
     const code = updatedDoc.screens.find((s) => s.path === path)?.code ?? updatedDoc.files?.[path]
     if (code !== undefined) files[path] = code
   }
-  return { files, version, failed, extraFiles }
+  return { files, version, failed, moved: Object.keys(moved).length ? moved : undefined, extraFiles }
 }

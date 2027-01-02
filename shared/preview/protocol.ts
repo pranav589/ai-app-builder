@@ -7,6 +7,7 @@
 // (local storage, or the provider the creator connected).
 
 import type { AppTheme } from "@app/shared/app-runtime/theme"
+import type { EditableProps } from "@app/shared/preview/kit-props"
 
 /** On a pin with no map to stand on yet: unseen in the map's corner, so a layout check skips it. */
 export const WAITING_PIN_TEST_ID = "pv-waiting-pin"
@@ -55,8 +56,12 @@ export type SelectedElement = {
   tag: string
   /** The element's one piece of text (its own, or a kit component's label/title), or null when it has none or several. */
   text: string | null
-  /** A @/kit component used at this line: its look comes from kit props (tone, variant...), so style overrides don't apply. */
+  /** A @/kit component used at this line. */
   kit: boolean
+  /** The choices it was written with, of those it has (kit-props.ts): its variant, tone... */
+  props: Record<string, string>
+  /** It was put where it is by hand, and can go back to its place in the layout. */
+  placed: boolean
   rect: { x: number; y: number; width: number; height: number }
   styles: Record<string, string>
   /** The tag of the nearest editable element around this one, or null at the top: what "select parent" would pick. */
@@ -76,6 +81,9 @@ export type ElementRef = {
   screenName?: string
 }
 
+/** One child of a JSX element: the parent's eid and the child's position among its children, as React counts them. */
+export type SlotRef = { eid: string; index: number }
+
 export type ElementEdit = {
   eid: string
   text?: string
@@ -84,6 +92,15 @@ export type ElementEdit = {
   style?: Record<string, string>
   /** The new image source URL to write into JSX (for Image / ExpoImage components) */
   imageSrc?: string
+  /** Kit component props (a Text's variant, an icon's size): what resizing one changes. */
+  props?: EditableProps
+  /**
+   * The element's children from now on, in order; `count` is how many its source has. A child can come from another
+   * element (it moves here), and one no element lists anymore is deleted. An eid that names a copy (eid.ts) duplicates it.
+   */
+  children?: { count: number; order: SlotRef[] }
+  /** The element `eid` is a duplicate of: it starts with the unsaved changes made to that one so far. Not sent to the server. */
+  copyOf?: string
 }
 
 /** Frame -> host. */
@@ -93,6 +110,14 @@ export type FrameMessage =
   | { kind: "route"; pathname: string }
   | { kind: "error"; message: string; file?: string }
   | { kind: "select"; element: SelectedElement }
+  /** Edit Mode: a drag began. From here the host passes the pointer on when it leaves the frame. */
+  | { kind: "drag-start" }
+  | { kind: "drag-end" }
+  /** Edit Mode: a change made on the screen, which already shows it. Several with the same step are undone together. */
+  | { kind: "edit"; edits: ElementEdit[]; step: string }
+  /** Edit Mode: the shortcut was pressed inside the frame. */
+  | { kind: "undo" }
+  | { kind: "redo" }
   /** Edit Mode: a tap on nothing editable. */
   | { kind: "deselect" }
   /** The selected element moved or resized (after an edit, or a scroll inside the app). */
@@ -106,10 +131,19 @@ export type HostMessage =
   | { kind: "theme"; theme: AppTheme; themes: AppTheme[] }
   | { kind: "data"; data: RuntimeSnapshot }
   | { kind: "reset"; route: string }
-  | { kind: "inspect"; enabled: boolean }
-  | { kind: "apply-edit"; edit: ElementEdit }
+  /** `scale` is how big the frame is shown, so what Edit Mode draws can keep its size. `free`: a drag places things anywhere, not within the layout. */
+  | { kind: "inspect"; enabled: boolean; scale: number; free: boolean }
+  | { kind: "apply-edit"; edit: ElementEdit; step: string }
+  | { kind: "undo"; step: string }
+  | { kind: "redo"; step: string }
+  /** A key pressed outside the frame while it's in Edit Mode. */
+  | { kind: "key"; key: string; shift: boolean; mod: boolean }
+  /** The pointer, in the frame's own pixels, while a drag is outside it; `up` when released. */
+  | { kind: "pointer"; x: number; y: number; shift: boolean; alt: boolean; up: boolean }
   /** Clears the current selection but keeps Edit Mode on. */
   | { kind: "deselect" }
+  /** Gives the selected element back to the layout. */
+  | { kind: "unplace" }
   /** Selects the editable element around the current selection. */
   | { kind: "select-parent" }
   /** The person tapped a notification drawn by the host. */

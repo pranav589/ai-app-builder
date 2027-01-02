@@ -223,7 +223,7 @@ flowchart TD
 | `lib/verify/pipeline.ts` | `verifyChange` / `verifyWorkspace` — runs the gates below *in order*, cheapest first, serialized by a lock (the render gate needs exclusive use of a shared DOM). Takes an optional `extraGates` list appended after the fixed four; only the backend-conversion run passes one (`uiFreezeGate`) |
 | `lib/verify/gates/render-core.ts` (`outlineInWindow`), `render.ts` (`describeScreenLayout`), `lib/verify/context.ts` (`kitPartsBehind`) | The editor's eyes: a text outline of what a screen shows (spacing, size, owning file:line) and the kit component source behind it, put in the edit prompt; `agent/verified-edit.ts` re-checks it after the change, and when a request about looks changed nothing visible, retries once and says so in the reply |
 | `lib/verify/gates/parse.ts` | Gate 1: is the code syntactically valid / in the expected file shape |
-| `lib/verify/gates/policy.ts` | Gate 2: ownership rules, allowed imports, the 300-line limit, forbidden APIs, hard-coded colors, Reanimated dependency arrays, plus the two data-layer rules in `data-boundary.ts` (`data_layer_boundary`) and `loading-state.ts` (`missing_loading_state`), a reminder control nothing schedules (`reminders.ts`, `reminder_not_scheduled`), columns the connected backend's tables don't have (`client-columns.ts`, `unknown_column`: it asks the app's `AppClient.columnProblems`, and checks every file, not just the changed ones, since a wrong column always empties its screen) and the screen-anatomy rules in `layout.ts` (`layout_*`), listed under §8 |
+| `lib/verify/gates/policy.ts` | Gate 2: ownership rules, allowed imports, forbidden APIs, hard-coded colors, Reanimated dependency arrays, plus the two data-layer rules in `data-boundary.ts` (`data_layer_boundary`) and `loading-state.ts` (`missing_loading_state`), a reminder control nothing schedules (`reminders.ts`, `reminder_not_scheduled`), columns the connected backend's tables don't have (`client-columns.ts`, `unknown_column`: it asks the app's `AppClient.columnProblems`, and checks every file, not just the changed ones, since a wrong column always empties its screen) and the screen-anatomy rules in `layout.ts` (`layout_*`), listed under §8 |
 | `lib/verify/gates/typecheck.ts` | Gate 3: a **real** `tsc` LanguageService check against `vendor/type-bundle` (a pinned, isolated `node_modules`) |
 | `lib/verify/gates/typecheck-core.ts`, `typecheck-worker.ts` | The check itself and the worker thread it runs in, off the API's main thread; `typecheck.ts` only posts jobs to the worker and stops a thread after 3 minutes without checks (`services/idle-release.ts`, also used by the render gate, the browser and the runtime compiler). `services/worker-thread.ts` starts a worker from its `.ts` source in development (through tsx) or its bundled `.js` in production; the runtime compiler uses it too |
 | `lib/verify/gates/render.ts` | Gate 4's entry: starts and reuses the render **worker process** (empty environment; Node permission model in production; stopped after 5 idle minutes), sends it each check, and answers a hung or dead worker with a failed check. `render-worker.ts` is that process's entry |
@@ -334,9 +334,9 @@ mistakes the model can make."
 ## 5. Canvas, Preview, and tap-to-edit
 
 **What it does**: the workspace is two columns: chat on the left and one stage on
-the right. The header tabs (Preview, Canvas, Code, Changes) switch what the stage
+the right. The tabs above it (Preview, Canvas, Code, Changes) switch what the stage
 shows. Canvas shows the whole app as thumbnail screens; Preview opens one screen
-full-size in an interactive phone. Both are live — they re-render immediately after any AI change. On small screens the stage becomes separate Chat / Canvas / Preview panes, switched from a bottom tab bar that respects the iOS safe area. On the canvas a finger pans and two fingers pinch-zoom (screens are only dragged with a mouse), the element editor opens as a bottom sheet instead of a popover, and Publish moves into the Export menu. Dialogs cap their height to the dynamic viewport and scroll, and touch devices get 16px form fields so iOS Safari does not zoom on focus. You can also tap an
+full-size in an interactive phone. Both are live — they re-render immediately after any AI change. On small screens the stage becomes separate Chat / Canvas / Preview panes, switched from a bottom tab bar that respects the iOS safe area. On the canvas a finger pans and two fingers pinch-zoom (screens are only dragged with a mouse), the element toolbar's More opens a bottom sheet instead of a side panel, and Publish moves into the Export menu. Dialogs cap their height to the dynamic viewport and scroll, and touch devices get 16px form fields so iOS Safari does not zoom on focus. You can also tap an
 element in either view to select it and edit it directly (text, color, spacing)
 without going through chat at all.
 
@@ -362,7 +362,7 @@ flowchart TD
 2. The browser compiles those files itself, live, whenever you open the workspace.
 3. Each screen gets rendered inside its own small sandboxed "mini browser" (an iframe) — this keeps the preview isolated and safe.
 4. The Canvas just shows many of these mini-browsers small, side by side. The Preview pane shows one of them big and interactive.
-5. When you tap on something — say, a button — an editor panel opens letting you change its text, color, or spacing directly.
+5. When you tap on something, a small toolbar appears beside it with the usual changes for that kind of element (a text's color, size, bold and alignment; a box's fill, corners and border; replacing an image), Ask AI and View code. **More** opens every property in a panel beside the canvas, which stays open from one element to the next. A kit component starts with its own choices (a button's variant, a badge's tone) and takes any color, size or spacing of your own on top. You can also work on the screen itself: drag an element anywhere, pull a handle to resize it, pull a pink grip to change the space inside it or between its children, or double-click text to type. Alt + drag (or Ctrl + D) duplicates it. Dropped on a card or another part of the screen, it moves in there, at that exact spot. Shift keeps a drag straight, the arrow keys nudge, and a button in the toolbar puts an element back in the layout. Switch **Free** to **In layout** at the bottom (or hold Ctrl) to reorder instead, with everything else making room. Every change can be undone. Something placed freely keeps its distance from the element it's in, so on a much wider or narrower phone it can sit differently against what's around it.
 6. That edit does **not** call the AI. It's translated into an exact, surgical code change automatically.
 7. That code change still has to pass the same safety checks as an AI-written change (§3) — it's just fast because there's no AI "thinking" step.
 8. The Canvas and Preview update right away, so edits feel instant.
@@ -372,12 +372,14 @@ flowchart TD
 | File | Role |
 |---|---|
 | `components/workspace/app-runtime.tsx` | `AppRuntimeProvider` — compiles every project file client-side with Sucrase, manages one sandboxed `<iframe>` per rendered screen |
-| `components/workspace/canvas-panel.tsx` | Canvas UI: draggable screen thumbnails, theme switcher, inline-edit overlay |
+| `components/workspace/canvas-panel.tsx` | Canvas UI: draggable screen thumbnails, theme switcher, room for the property panel, and the keys passed on to the screen in Edit Mode |
+| `components/workspace/use-canvas-edits.ts`, `components/workspace/canvas-edit-bar.tsx` | The unsaved changes of the screen in Edit Mode as steps to undo and redo, merged into one edit per element (and one order per rearranged container) when saved; the bar with Undo, Redo, what a drag does (Free or In layout) and the gestures |
 | `hooks/use-stop-web-deploy.ts` | **Stop** mutation for an in-flight web deploy (used by the Publish dialog and the preview toolbar chip). Native builds have their own stop button in the Publish dialog, backed by `POST .../builds/:id/stop`, which marks the stuck run `failed` ("Stopped by you.") so it stops blocking new ones |
 | `hooks/use-project-status-stream.ts` | One `EventSource` on `GET /api/projects/:id/status-stream`, opened by `workspace-shell.tsx` for as long as the workspace is open; invalidates the build and web-deploy queries when the backend reports a change. Because it is always connected, the builds and web-deploy queries use `staleTime: Infinity` and are never refetched just because a dialog reopened |
 | `backend/src/services/http/project-events.ts`, `backend/src/controllers/project-events.controller.ts`, `backend/db/sql/status-notify.sql` | Postgres triggers `pg_notify`; one `LISTEN` connection fans out to per-project SSE streams |
-| `components/workspace/preview-panel.tsx` | Interactive single-screen preview, device toggle, Expo QR card/dialog entry point. Its tab (Preview/Code/Changes) is controlled by `workspace-shell.tsx`; the header draws the tabs on desktop |
-| `components/workspace/workspace-header.tsx` | Header: logo, project title, stage tabs (Preview/Canvas/Code/Changes) on desktop, backend/versions/export/publish actions |
+| `components/workspace/preview-panel.tsx` | Interactive single-screen preview, device toggle, Expo QR card/dialog entry point. Its tab (Preview/Code/Changes) is controlled by `workspace-shell.tsx`; `stage-tabs.tsx` draws the tabs on desktop |
+| `components/workspace/stage-tabs.tsx` | The bar above the stage on desktop: Preview/Canvas/Code/Changes, with how many files the current version changed |
+| `components/workspace/workspace-header.tsx` | Header: logo, project title, backend/versions/export/publish actions |
 | `components/workspace/stage-layers.tsx` | The desktop stage: only the open tab (Preview, Canvas, Code or Changes) is mounted, plus the one just left until its exit finishes (~220ms); switching slides the two across (fade + 16px slide, off under reduced motion) |
 | `shared/preview/protocol.ts` | The host↔iframe `postMessage` protocol: module/theme/data pushes, element selection, edit requests, RPC |
 | `shared/preview/element-names.ts` | Human-readable naming for selected elements |
@@ -391,11 +393,22 @@ flowchart TD
 | `preview-runtime/router/exports.ts` | What app code gets for `expo-router`, `expo-router/native-tabs`, `expo-router/drawer` and `expo-router/js-top-tabs`: expo-router with the preview's `Stack`, `Tabs`, `NativeTabs` and `SplashScreen`, the real (CSS-animated on the web) `Drawer`, and the real `TopTabs` (`react-native-tab-view`, which swipes with its PanResponder pager on the web) |
 | `preview-runtime/modules.ts` | Dynamic module resolution + a dev JSX factory that stamps every element with `data-eid="file:line:Tag"` so it can be targeted by the inspector/codemod. `zustand`, `axios` and `@tanstack/react-query` are real packages here (not stand-ins); `@/lib/api` (once connected) redirects to `shims/api.ts`, the same way `@/lib/backend` redirects to `shims/backend.ts` for a legacy app |
 | `preview-runtime/shims/api.ts` | `@/lib/api` in the preview: `api.get/post/patch/put/delete` send an `"http"` RPC to the host instead of a real HTTP call, answered the same way every other data call is (`app-runtime.tsx` `handleRpc`'s `"http"` case). `GET /auth/me` in a canvas (`static`) frame answers the data model's sample user when nobody is signed in, so protected screens render instead of redirecting to sign-in; the phone preview (`interactive`) answers `null` like the real app |
-| `preview-runtime/inspect.ts` | Hover/select/tap highlighting, optimistic local preview of an edit before it's committed |
+| `preview-runtime/inspect.ts` | Edit Mode inside the frame: what's hovered and selected, and which gesture or shortcut does what. Each finished change goes to the host as an undoable step. The gestures are in `preview-runtime/edit/` |
+| `preview-runtime/edit/tree.ts`, `edit/arrange.ts`, `edit/reorder.ts`, `edit/flip.ts` | Dragging in the layout. `tree.ts` reads React's fiber tree to learn which child of which JSX element each node was rendered for (the DOM can't say: the app's own components leave no eid). `reorder.ts` runs the drag: a copy follows the pointer while the real element holds its new place open, and resting over another container moves it in there. `arrange.ts` keeps each container's order and puts the DOM in it; `flip.ts` animates the change |
+| `preview-runtime/edit/copies.ts`, `edit/source.ts`, `shared/preview/eid.ts` | Duplicating (Ctrl/Cmd + D, Alt + drag). A duplicate is a copy of the nodes that React doesn't know about, added to what `tree.ts` read so every other gesture works on it. Until it's saved, its elements have the original's id with a suffix (`app/home.tsx:12:Text~c1`); `source.ts` reads the compiled code to tell which elements are written in the same JSX and so get one, and which are a component's own, shared by every use. One item of a data list can't be duplicated or deleted, nor can one of several elements behind a single condition: `inspect.ts` says why instead of taking the others along |
+| `preview-runtime/edit/spacing.ts` | The pink grips that change the gap between an element's children and its padding. Alt also changes the opposite side, Alt + Shift all four. Any number of pixels, as a style, on a kit component too |
+| `preview-runtime/edit/free.ts`, `edit/place.ts`, `edit/ghost.ts`, `edit/snap.ts` | Free dragging, the default. `free.ts` runs the drag: a copy follows the pointer with alignment guides, and always stays partly on screen. Within its own element the dragged one gets a `left`/`top` offset and its neighbors stay; dropped on a card, a header or the screen it becomes a child of that with `position: absolute`, because Android only passes on touches inside an element's parent. A screen grows (`minHeight`) when something is dropped below its content. `place.ts` measures after it writes, so it lands where it was dropped, and gives an element back to the layout |
+| `preview-runtime/edit/live.ts` | Shows unsaved props and styles on a kit component by rendering it again with them, so what's seen is what the saved code will draw |
+| `preview-runtime/edit/resize.ts` | Resizing: a text's font size, a box's width and height, and a kit component's `size` where it has one |
+| `preview-runtime/edit/pick.ts`, `edit/text.ts`, `edit/overlay.ts`, `edit/pointer.ts`, `edit/steps.ts`, `edit/apply.ts`, `edit/describe.ts` | What a click selects (outer element first, a double-click goes in, Ctrl/Cmd-click straight to the innermost), typing text in place, everything drawn over the app, following a drag (also outside the frame, where the host passes the pointer on), undoing what a step changed, showing an edit before it's saved, and what the panel is told about an element |
 | `preview-runtime/shims/*.ts` | React Native / Expo API stand-ins (native, ui, theme, backend) that run inside the sandboxed iframe |
 | `scripts/build-preview.mjs` | esbuild-bundles all of `preview-runtime/` into the single `public/preview/runtime.js` every iframe loads (runs automatically before `dev`/`build`). For expo-router it swaps in a no-op history adapter (the frame can't write browser history), aliases `react-native-safe-area-context` to the preview's safe-area shim, and defines `process.env` at build time. `expo-router` is a frontend dev dependency for this bundle only |
-| `components/workspace/element-editor.tsx` | The inline-edit side panel (replaced the older `element-inspector.tsx`) for editing a selected element's properties. Changes show in the screen live; `workspace-shell.tsx` queues them (one merged edit per element) and calls `POST /canvas-edit` only when Edit Mode is closed with **Done** (or before a chat/AI message, so the AI sees them) |
-| `lib/verify/codemod.ts` | `applyElementEdit` / `parseEid` — turns a tap-to-edit change into an **AST-level text/style rewrite**, with **no AI model call**, then still runs it through the standard verify gates |
+| `components/workspace/element-tools.tsx`, `element-toolbar.tsx` | What a selected element gets: the toolbar beside it, or the full panel in its place. Both work on one `element-editor/use-element-draft.ts` (the values shown and every way to change them), so each opens on what was changed in the other |
+| `components/workspace/element-editor.tsx` | The panel More opens, with every property of the selected element. Changes show in the screen live; `workspace-shell.tsx` queues them (one merged edit per element) and calls `POST /canvas-edit` only when Edit Mode is closed with **Done** (or before a chat/AI message, so the AI sees them) |
+| `lib/verify/codemod.ts` | `applyElementEdit` / `parseEid` — turns a tap-to-edit change into an **AST-level text/style rewrite**, with **no AI model call**, then still runs it through the verify gates (`verifyHandEdit`). A kit component's place goes on a `View` around it, everything else on its own `style` |
+| `shared/preview/kit-props.ts` | Which kit components have which choices, take a style, and have a size or spacing of their own: read by the panel, the frame and the server |
+| `lib/agent/canvas-source.ts` | `placeEdits` — writes a batch of canvas edits into the source: a file's moves and duplicates first, then each other edit at the line its element went to |
+| `lib/verify/codemod-structure.ts` | `applyStructureEdits` — reorders, moves, duplicates and deletes JSX children by moving or repeating their source text. All of a file's moves are made in one pass (element ids are line numbers), a comment goes with the element under it, and a move that would leave the variables it uses is refused |
 
 **How to explain it to someone technical**: "Canvas and Preview are the same
 mechanism rendering the same compiled project in sandboxed iframes — Canvas just
@@ -1493,7 +1506,8 @@ flowchart LR
   takes a short-lived project lock (an `agent_runs` row of kind `canvas-edit`, as a crash
   repair takes one of kind `repair`) so it can't overlap an agent run, and the whole batch
   is all-or-nothing: edits that can't be placed are reported and skipped, but if the
-  combined change fails verification nothing is saved (`422`).
+  combined change fails verification nothing is saved (`422`). The screen then goes back to
+  Edit Mode with every edit still there, to undo the last one and press Done again.
 - **Crash repair reuses the exact same `runChange` state machine (D6) as a chat
   edit** — the crash message is simply folded into the instruction text sent to the
   model ("X crashed with: ..."), and `repair-cap.ts` (an in-memory
@@ -1540,39 +1554,37 @@ Only checks files that actually changed (or all files, for a fresh build).
 
 ### Policy gate (`lib/verify/gates/policy.ts`)
 A fixed rule list, in order:
-1. **File length** — max 300 lines, but only blocks if the file *grew* past the
-   limit; a pre-existing long file isn't retroactively punished.
-2. **Import resolution** — every import must be a platform module, a `@/`/relative
+1. **Import resolution** — every import must be a platform module, a `@/`/relative
    path to a real project file, or on an explicit allowlist of npm packages.
-3. **Every `app/*` file needs a default export.**
-4. **Forbidden APIs** — `fetch(` is allowed only inside `hooks/` (public APIs are called from
+2. **Every `app/*` file needs a default export.**
+3. **Forbidden APIs** — `fetch(` is allowed only inside `hooks/` (public APIs are called from
    a hook of the app, so screens stay on the data-layer boundary); `XMLHttpRequest`/
    `WebSocket` and `eval(`/`new Function(` are blocked everywhere (checked with comments
    stripped first). So is a count written before `pluralize` of the same value
    (`pluralize_count`): `pluralize` already includes the number, and an app showed "4 4 recipes".
    A new screen must also have the testIDs the plan's flows use on it (`missing_control`, `gates/flow-controls.ts`); controls drawn in a loop may share a template testID (``testID={`cell-${i}`}``).
    In an app with sign-in, `normalizePlan` names one screen everyone sees as the account screen (`PlanScreen.account`: the planner's choice, else the last main one). It is told to have "Sign out" and "Delete account" and is sent back without them (`missing_account_action`, `gates/account-actions.ts`); an edit that brings sign-in to an app is held to the same, on any screen. Publishing warns when an app has no sign-out, and still refuses a store submission without "Delete account".
-5. **Reanimated dependency arrays** — `useAnimatedStyle`, `useDerivedValue`,
+4. **Reanimated dependency arrays** — `useAnimatedStyle`, `useDerivedValue`,
    `useAnimatedProps` and `useAnimatedReaction` must end with a dependency array
    (`reanimated_deps`). On device the worklets Babel plugin finds the shared values a
    callback reads; the Sucrase-compiled preview can't, so without the array the
    animation freezes after its first frame. Animating layout props (width, height,
    margins…) inside `useAnimatedStyle` is a *warning* (`animated_layout_prop`).
-6. **Secrets** (`gates/secrets.ts`, `secret_in_code`, always an error) — live-credential
+5. **Secrets** (`gates/secrets.ts`, `secret_in_code`, always an error) — live-credential
    shapes (Stripe secret keys, AWS key IDs, private keys, Anthropic/OpenAI keys, GitHub and
    Slack tokens, Supabase service-role JWTs) and `process.env` reads of credential-named
    variables (`SECRET`, `TOKEN`, `API_KEY`…, even `EXPO_PUBLIC_` ones), because app code ships
    in a public bundle. Scans comments too, and the message never repeats the value.
-7. **Hardcoded colors** — more than 2 hex/rgba literals (excluding pure black/white)
+6. **Hardcoded colors** — more than 2 hex/rgba literals (excluding pure black/white)
    is an *error* (`literal_color`) when the change adds them, so the app keeps following
    the theme (dark mode, the theme switcher). A file that already had them keeps its
    count: an edit that doesn't add more only gets a warning, so unrelated edits to
    older screens aren't blocked.
-8. **Data-layer boundary** (`data-boundary.ts`, `data_layer_boundary`) — in an app that has
+7. **Data-layer boundary** (`data-boundary.ts`, `data_layer_boundary`) — in an app that has
    a hook layer, files under `app/` and `components/` may not import a store a hook wraps,
    `@/data/seed.json`, `@/lib/api`, `axios` or React Query (the root layout, which mounts the
    `QueryClientProvider`, is exempt). Only an *added* violation blocks a file.
-9. **Loading state** (`loading-state.ts`, `missing_loading_state`) — a screen that
+8. **Loading state** (`loading-state.ts`, `missing_loading_state`) — a screen that
    destructures a data hook's `items`/`item` must also read that hook's `isLoading`, so only
    the area the records fill shows a skeleton while a connected app's first call is in flight.
    One hook feeding one `ListScreen` is fixed without the model (`withListLoading`), and a further
@@ -1587,7 +1599,7 @@ A fixed rule list, in order:
    **Whose record** (`record-identity.ts`) — `identity_by_name`: a record's field compared with `user.name` to decide
    what is "mine" (use `ownerId`); `record_id_case`: `.id.toUpperCase()` and the like, which break an invite code once
    the app has a backend. Only an *added* one blocks a file.
-10. **Screen layout** (`layout.ts`, `layout_*`) — a TypeScript-AST check that a screen follows the
+9. **Screen layout** (`layout.ts`, `layout_*`) — a TypeScript-AST check that a screen follows the
    kit's anatomy (fixed `header`, one scrolling body, fixed `footer`, floating `fab`/`dock`),
    which type checking and the jsdom render gate (no layout) can't see. Rules:
    `layout_list` (a hand-written vertical FlatList/SectionList: use `ListScreen`),
@@ -1619,7 +1631,7 @@ A fixed rule list, in order:
    other policy rules only an *added* violation blocks a file, and the message names the fix
    so the repair loop can act on it. `eval/score-app.ts` runs the same check over built
    screens (a violation is an eval miss) and counts screens on `ListScreen`.
-11. **Responsive layout** (`gates/responsive.ts`, `responsive-measure.ts`, `responsive_*`) — the
+10. **Responsive layout** (`gates/responsive.ts`, `responsive-measure.ts`, `responsive_*`) — the
    same screens opened in Chromium at 360 and 375pt and at 393pt with large text (one page per check, switched between
    phones by the `device` host message, `Phone.switchDevice`), reporting
    `responsive_overflow` (not for what the kit's `backdrop` draws, which runs off the edge on purpose), `responsive_clipped` (neither looks at a pager's off-screen `aria-hidden` pages, such as the other top tabs, or at a map's pins, which wait unseen in its corner because no map loads here), `responsive_under_bar`, `responsive_overlap` (text mostly hidden behind a box that scrolls with it, found by hit-testing the text) `responsive_broken_word` (a word split across two lines; measured with slightly widened letters because the page has no network and lays text out in a narrower system font) `responsive_tab_bar` (a tab of the app's own bar that is off screen, under 44pt, covered or inside the bottom inset; reported once, not per screen) and `responsive_under_fab` (a control narrower than 60% of the screen, such as a row's check or Settle button, at least 40% under the kit's floating button, found through its `testID="kit-fab"`; the fix is an `IconButton` in the header or the control on the row's left) with the phone size and
@@ -1628,7 +1640,7 @@ A fixed rule list, in order:
    audited too, cached by a hash of the layout files). Shares the in-memory backend with the
    jsdom render gate through `render-host.ts`. See architecture.md for the sandbox, the budget and
    when it steps aside.
-12. **User flows** (`lib/verify/flows.ts`, run after each build by `agent/flow-check.ts`) — plays a plan's
+11. **User flows** (`lib/verify/flows.ts`, run after each build by `agent/flow-check.ts`) — plays a plan's
    `flows` (`AppPlan.flows`, steps `open` / `press` / `enter` / `expect`) in the same Chromium page
    as the responsive gate (`openPhone`, sharing its `phoneSlot` limit), each flow from a fresh copy of the app and its seed data. Controls
    are found by testID, results in the app's stored data. The evals' hand-written checks use label steps instead

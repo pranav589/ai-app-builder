@@ -16,8 +16,10 @@ import * as Supabase from "@supabase/supabase-js"
 import Axios from "axios"
 
 import { packageModuleKey } from "@app/shared/app-project/project"
-import { isPlatformOwned } from "@app/shared/verify/ownership"
+import { hasSizeProp } from "@app/shared/preview/kit-props"
+import { isAppOwned, isPlatformOwned } from "@app/shared/verify/ownership"
 import { config, dataStore, moduleStore, rpc } from "./bridge"
+import { live } from "./edit/live"
 import * as api from "./shims/api"
 import * as backend from "./shims/backend"
 import { FreeMaps } from "./shims/map"
@@ -227,6 +229,9 @@ let cacheVersion = -1
 // these is marked data-kit, since its look comes from kit props, not styles.
 const platformComponents = new WeakSet<object>()
 
+/** How many children each element was written with, by its dataSet: one child that is a list and several children look the same in its props. */
+export const slotCounts = new WeakMap<object, number>()
+
 // Every element remembers where it was written, as data-eid="file:line:Type",
 // so the inline editor can point from the screen back to the source.
 function makeJsx(file: string) {
@@ -236,7 +241,10 @@ function makeJsx(file: string) {
       if (type !== React.Fragment && __source?.lineNumber && !("dataSet" in rest)) {
         const name = typeof type === "string" ? type : ((type as { displayName?: string; name?: string })?.displayName ?? (type as { name?: string })?.name ?? "El")
         const kit = typeof type === "function" && platformComponents.has(type)
-        ;(rest as Record<string | symbol, unknown>).dataSet = kit ? { eid: `${file}:${__source.lineNumber}:${name}`, kit: "1" } : { eid: `${file}:${__source.lineNumber}:${name}` }
+        const dataSet = kit ? { eid: `${file}:${__source.lineNumber}:${name}`, kit: "1" } : { eid: `${file}:${__source.lineNumber}:${name}` }
+        slotCounts.set(dataSet, children.length)
+        ;(rest as Record<string | symbol, unknown>).dataSet = dataSet
+        if (typeof type === "function" && (kit || hasSizeProp(name)) && isAppOwned(file)) type = live(type as React.ComponentType)
       }
       props = rest
     }

@@ -1,256 +1,307 @@
-// Hover/select of rendered elements for the inline editor. Every element
-// carries data-eid="file:line:Type" (added by the module loader), which
-// points back at the JSX that produced it.
+// Edit Mode: what's hovered and selected, and which gesture or key does what
+// to it. The gestures themselves are in edit/. Each finished change goes to
+// the host as a step, which keeps them for undo and saves them on Done.
 
-import type { ElementEdit, SelectedElement } from "@app/shared/preview/protocol"
-import { isAppOwned } from "@app/shared/verify/ownership"
-import { elementName } from "@app/shared/preview/element-names"
-import { handlers, post } from "./bridge"
+import type { ElementEdit } from "@app/shared/preview/protocol"
+import { handlers, moduleStore, post } from "./bridge"
+import { applyEdit } from "./edit/apply"
+import { forgetArrangement, holderOf, peersOf, slotsIn, tolerateMoves } from "./edit/arrange"
+import { forgetCopies, readLayout, type Duplicate } from "./edit/copies"
+import { describe, parentOf, targetOf } from "./edit/describe"
+import { freeCopy, freeMove, nudge } from "./edit/free"
+import { forgetLooks } from "./edit/live"
+import { drawGuides, drawHover, drawSelection, handleAt, hideAll, note, setScale } from "./edit/overlay"
+import { cancelDrag, clickEndsDrag, isDragging, pointerFromHost, trackPress } from "./edit/pointer"
+import { dragCopy, duplicateBeside, remove, reorder } from "./edit/reorder"
+import { handlesOf, hugContents, resize } from "./edit/resize"
+import { pick, pickInside } from "./edit/pick"
+import { carrierOf, isPlaced, unplace } from "./edit/place"
+import { distances } from "./edit/snap"
+import { dragSpace, drawSpacing, gripAt } from "./edit/spacing"
+import { forgetSteps, newStep, redoStep, undoStep } from "./edit/steps"
+import { isTyping, isTypingIn, stopTyping, typeIn } from "./edit/text"
+import { boxOf, unitOf, type Slot, type Tree } from "./edit/tree"
+
+const NUDGE_PAUSE_MS = 800
 
 let inspecting = false
+/** Whether a drag places things freely, or within the layout. Ctrl/Cmd does the other one. */
+let free = true
 let selected: HTMLElement | null = null
+let hovered: HTMLElement | null = null
+let label: string | undefined
+let measuring = false
+let pointer: { x: number; y: number } | null = null
+let grip: ReturnType<typeof gripAt> = null
 
-function box(id: string, css: string, labelCss: string) {
-  let b = document.getElementById(id)
-  if (!b) {
-    b = document.createElement("div")
-    b.id = id
-    b.style.cssText = `position:fixed;z-index:2147483646;pointer-events:none;display:none;border-radius:3px;${css}`
-    const label = document.createElement("span")
-    label.style.cssText = `position:absolute;left:-1px;white-space:nowrap;font:600 10px/16px -apple-system,system-ui,sans-serif;padding:0 5px;border-radius:3px;color:#fff;${labelCss}`
-    b.appendChild(label)
-    document.body.appendChild(b)
-  }
-  return b
-}
-const hoverBox = () => box("__pv-hover", "outline:1.5px dashed #8b5cf6;background:rgba(139,92,246,.06)", "background:#8b5cf6;opacity:.85")
-const selectBox = () => box("__pv-select", "outline:2px solid #7c3aed", "background:#7c3aed")
-
-function place(b: HTMLElement, el: HTMLElement | null) {
-  if (!el || !el.isConnected) {
-    b.style.display = "none"
-    return
-  }
-  const r = el.getBoundingClientRect()
-  Object.assign(b.style, { display: "block", left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` })
-  // The element's plain name sits on its top edge (inside it, when there's no room above).
-  const label = b.firstElementChild as HTMLElement | null
-  if (label) {
-    label.textContent = elementName(eidTag(el))
-    label.style.top = r.top < 18 ? "0px" : "-17px"
-  }
-}
-const eidTag = (el: Element) => (el.getAttribute("data-eid") ?? "").split(":").pop() ?? el.tagName.toLowerCase()
-
-// The element to select for a tap: the nearest one written in the app's own
-// files. Kit internals (e.g. the <RNText> inside a kit <Button>) and
-// compiler-owned layouts are skipped: their eid points at shared code, so
-// editing it would change every use (or fail), not the thing tapped.
-const eidFile = (el: Element) => (el.getAttribute("data-eid") ?? "").replace(/:\d+:[^:]+$/, "")
-function target(e: Event): HTMLElement | null {
-  let el = e.target instanceof Element ? e.target.closest("[data-eid]") : null
-  while (el && !isAppOwned(eidFile(el))) el = el.parentElement?.closest("[data-eid]") ?? null
-  return el as HTMLElement | null
+function select(el: HTMLElement | null, tapped: EventTarget | null = null) {
+  selected?.removeAttribute("data-pv-selected")
+  selected = el
+  el?.setAttribute("data-pv-selected", "")
+  if (el) post({ kind: "select", element: { ...describe(el, tapped instanceof Element ? tapped : null), placed: !!parentOf(el) && isPlaced(carrierOf(readLayout(), el)) } })
 }
 
-// The editable element around `el`: the next one up written in the app's own
-// files, and not another rendering of the same source line.
-function parentOf(el: HTMLElement): HTMLElement | null {
-  let p = el.parentElement?.closest("[data-eid]") ?? null
-  while (p && (!isAppOwned(eidFile(p)) || p.getAttribute("data-eid") === el.getAttribute("data-eid"))) p = p.parentElement?.closest("[data-eid]") ?? null
-  return p as HTMLElement | null
+/** A finished change: the panel reads the element again, and the host gets the step. */
+function done(edits: ElementEdit[], step: string) {
+  if (selected) select(selected)
+  post({ kind: "edit", edits, step })
 }
 
-// Where the editable text sits inside the selected element, as child
-// indices: [] for the element itself, or the path to a kit component's
-// tapped label. Paths survive re-renders, element references don't.
-let textPath: number[] | null = null
-
-function textPathFor(el: HTMLElement, tapped: Element | null): number[] | null {
-  if (el.children.length === 0) return el.textContent?.trim() ? [] : null
-  // A kit component renders its text props (label, title...) itself: the
-  // tapped leaf is the one to edit, matched back to the prop by its text.
-  if (el.dataset.kit !== "1" || !tapped || !el.contains(tapped)) return null
-  let leaf: Element | null = tapped
-  while (leaf && leaf !== el && (leaf.children.length > 0 || !leaf.textContent?.trim())) leaf = leaf.parentElement
-  if (!leaf || leaf === el) return null
-  const path: number[] = []
-  for (let n: Element = leaf; n !== el; n = n.parentElement!) path.unshift(Array.prototype.indexOf.call(n.parentElement!.children, n))
-  return path
+// Drawn every frame, so the outline stays on an element that scrolls, animates or slides to a new place.
+let shownRect = ""
+function draw() {
+  if (!inspecting) return
+  requestAnimationFrame(draw)
+  // The app rendered again from scratch: the same element is a new node.
+  if (selected && !selected.isConnected) {
+    const again = document.querySelector<HTMLElement>(`[data-eid="${CSS.escape(selected.dataset.eid ?? "")}"]`)
+    if (again) select(again)
+  }
+  const lifted = !!selected?.closest("[data-pv-lifted]")
+  drawSelection(lifted ? null : selected, isTyping() ? [] : selected ? handlesOf(selected) : [], label)
+  drawSpacing(isTyping() || lifted ? null : selected, isDragging() ? null : pointer, grip)
+  drawHover(isDragging() || isTyping() || hovered === selected ? null : hovered)
+  if (!isDragging()) drawGuides(measuring && selected && hovered && hovered !== selected ? distances(boxOf([selected]), boxOf([hovered])) : [])
+  if (!selected || isDragging()) return
+  const r = selected.getBoundingClientRect()
+  const rect = { x: r.left, y: r.top, width: r.width, height: r.height }
+  const key = Object.values(rect).map(Math.round).join()
+  if (key === shownRect) return
+  shownRect = key
+  post({ kind: "element-rect", eid: selected.dataset.eid ?? "", rect })
 }
 
-function atPath(el: Element, path: number[]): Element | null {
-  let n: Element | null = el
-  for (const i of path) n = n?.children[i] ?? null
-  return n
+const NOWHERE = {
+  move: "The layout decides the order here. Switch to Free to move it anywhere.",
+  duplicate: "The layout decides where this goes, so it can't be duplicated here.",
+  delete: "This can't be deleted here. Ask in chat instead.",
 }
 
-function extractImageSrc(el: HTMLElement, tapped: Element | null): string | null {
-  if (tapped instanceof HTMLImageElement && (tapped.currentSrc || tapped.src)) {
-    return tapped.currentSrc || tapped.src
-  }
-  const tappedImg = tapped?.querySelector("img")
-  if (tappedImg && (tappedImg.currentSrc || tappedImg.src)) {
-    return tappedImg.currentSrc || tappedImg.src
-  }
-  if (el instanceof HTMLImageElement && (el.currentSrc || el.src)) {
-    return el.currentSrc || el.src
-  }
-  const elImg = el.querySelector("img")
-  if (elImg && (elImg.currentSrc || elImg.src)) {
-    return elImg.currentSrc || elImg.src
-  }
-  const cs = getComputedStyle(el)
-  const bg = cs.backgroundImage || el.style.backgroundImage
-  if (bg && bg !== "none") {
-    const m = /url\(["']?([^"']+)["']?\)/.exec(bg)
-    if (m) return m[1]
-  }
+/** What moving, duplicating or deleting `el` is about, or null (saying why) when the source doesn't say where it goes. */
+function unitFor(el: HTMLElement, action: keyof typeof NOWHERE): { tree: Tree; unit: Slot } | null {
+  const tree = readLayout()
+  const unit = parentOf(el) && unitOf(tree, el)
+  if (!unit) note(NOWHERE[action], el)
+  else if (action === "move") return { tree, unit }
+  // Asked of the element itself: what goes with it can be the element around the whole list.
+  else if (tree.slotOf.get(el)?.kind === "group") note(`This repeats for each item in your app's data. ${action === "delete" ? "Delete the item in the app instead." : "Add an item to get another."}`, el)
+  // Written as one piece with others, such as all that shows once the data has loaded: they'd silently come along.
+  else if (unit.nodes.length > 1) note(`In the code this is one piece with what's beside it, so it can't be ${action}d alone. Ask in chat instead.`, el)
+  else return { tree, unit }
   return null
 }
 
-function describe(el: HTMLElement, tapped: Element | null): SelectedElement {
-  const r = el.getBoundingClientRect()
-  const cs = getComputedStyle(el)
-  const eid = el.dataset.eid ?? ""
-  textPath = textPathFor(el, tapped)
-  return {
-    eid,
-    tag: eid.split(":").pop() ?? el.tagName.toLowerCase(),
-    text: textPath ? (atPath(el, textPath)?.textContent ?? null) : null,
-    kit: el.dataset.kit === "1",
-    rect: { x: r.left, y: r.top, width: r.width, height: r.height },
-    styles: Object.fromEntries(READ_STYLES.map((k) => [k, (cs as unknown as Record<string, string>)[k]])),
-    parent: (() => {
-      const p = parentOf(el)
-      return p ? eidTag(p) : null
-    })(),
-    imageSrc: extractImageSrc(el, tapped),
-  }
+function press(e: PointerEvent) {
+  // Preventing the press's default also keeps the keyboard where it was, such as the chat box.
+  window.focus()
+  const handle = handleAt(e.target)
+  const space = gripAt(e.target)
+  // Pressing inside the selection drags the selection; anywhere else, what's under the pointer.
+  const el = handle || space || (selected && e.target instanceof Node && selected.contains(e.target)) ? selected : pick(e.target, selected, e.ctrlKey || e.metaKey)
+  if (!el) return
+  const at = [e.clientX, e.clientY] as const
+  trackPress(e, () => {
+    if (handle) return resize(el, handle, ...at, (text) => (label = text), done)
+    if (space) return dragSpace(el, space, ...at, done)
+    // The screen's outermost element is the screen itself: there is nowhere to move it.
+    if (!parentOf(el)) return null
+    if (el !== selected) select(el, e.target)
+    const freely = free !== (e.ctrlKey || e.metaKey)
+    if (freely && !e.altKey) return freeMove(readLayout(), el, ...at, done)
+    const it = unitFor(el, e.altKey ? "duplicate" : "move")
+    if (!it) return null
+    const made = (copy: Duplicate) => select(copy.nodes.get(el) ?? null)
+    if (e.altKey && freely) return freeCopy(it.tree, el, ...at, made, done) ?? dragCopy(it.tree, it.unit, ...at, made, done)
+    if (e.altKey) return dragCopy(it.tree, it.unit, ...at, made, done)
+    return reorder(it.tree, it.unit, ...at, done)
+  })
 }
 
-// What the editor shows for an element: its computed style, as the app renders it now.
-const READ_STYLES = [
-  "color", "backgroundColor", "fontSize", "fontWeight", "fontStyle", "textAlign", "lineHeight", "letterSpacing", "textDecorationLine",
-  "borderRadius", "borderTopWidth", "borderTopColor", "borderTopStyle", "opacity", "width", "height", "gap",
-  "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "marginTop", "marginRight", "marginBottom", "marginLeft",
-  "flexDirection", "justifyContent", "alignItems", "display", "flexWrap", "alignSelf", "flexGrow", "overflow", "boxShadow",
-  "borderTopLeftRadius", "borderTopRightRadius", "borderBottomLeftRadius", "borderBottomRightRadius", "borderTopStyle",
-  "rowGap", "columnGap",
-]
-
-document.addEventListener(
-  "mousemove",
-  (e) => {
-    if (!inspecting) return
-    const el = target(e)
-    place(hoverBox(), el && el !== selected ? el : null)
+const onEvent: Record<string, (e: MouseEvent) => void> = {
+  pointerdown: (e) => press(e as PointerEvent),
+  click: (e) => {
+    if (clickEndsDrag() || handleAt(e.target) || gripAt(e.target)) return
+    const el = pick(e.target, selected, e.ctrlKey || e.metaKey)
+    select(el, e.target)
+    if (!el) post({ kind: "deselect" })
   },
-  true
-)
-
-// Capture phase: while inspecting, taps select instead of reaching the app.
-for (const type of ["click", "pointerdown", "pointerup", "mousedown", "mouseup"] as const) {
+  dblclick: (e) => {
+    const handle = handleAt(e.target)
+    if (!selected || gripAt(e.target)) return
+    if (!handle) {
+      // Any text can be typed in straight away, however deep it is.
+      const inner = pick(e.target, null, true)
+      const isText = !!inner && describe(inner, e.target instanceof Element ? e.target : null).text !== null
+      const el = isText ? inner : pickInside(e.target, selected)
+      if (el !== selected || isText) select(el, e.target)
+      if (isText) typeIn(el, done)
+      return
+    }
+    const edit = hugContents(selected, handle)
+    if (!edit) return
+    const step = newStep()
+    applyEdit(edit, step)
+    done([edit], step)
+  },
+}
+// Capture phase: in Edit Mode, the pointer edits instead of reaching the app.
+for (const type of ["click", "dblclick", "pointerdown", "pointerup", "mousedown", "mouseup", "contextmenu"]) {
   document.addEventListener(
     type,
     (e) => {
-      if (!inspecting) return
+      if (!inspecting || isTypingIn(e.target)) return
+      if (type === "pointerdown") stopTyping()
       e.preventDefault()
       e.stopPropagation()
-      if (type !== "click") return
-      const el = target(e)
-      if (!el) {
-        clearSelection()
-        post({ kind: "deselect" })
-        return
-      }
-      selected = el
-      place(selectBox(), el)
-      place(hoverBox(), null)
-      post({ kind: "select", element: describe(el, e.target instanceof Element ? e.target : null) })
+      onEvent[type]?.(e as MouseEvent)
     },
     true
   )
 }
+document.addEventListener(
+  "pointermove",
+  (e) => {
+    if (!inspecting) return
+    pointer = { x: e.clientX, y: e.clientY }
+    grip = gripAt(e.target)
+    hovered = handleAt(e.target) || grip ? null : pick(e.target, selected, e.ctrlKey || e.metaKey)
+    measuring = e.altKey
+  },
+  true
+)
+document.documentElement.addEventListener("pointerleave", () => {
+  hovered = null
+  pointer = null
+})
 
-function clearSelection() {
-  selected = null
-  textPath = null
-  place(hoverBox(), null)
-  place(selectBox(), null)
+type Key = { key: string; shift: boolean; mod: boolean }
+const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
+let nudging = { step: "", el: null as HTMLElement | null, at: 0 }
+
+/** The element beside the selected one in the layout. */
+function neighbor(el: HTMLElement, by: 1 | -1): HTMLElement | null {
+  const tree = readLayout()
+  const unit = unitOf(tree, el)
+  const peers = unit && peersOf(tree, unit.container)
+  const holder = peers && holderOf(peers, unit)
+  if (!holder) return null
+  const nodes = slotsIn(peers, holder).flatMap((s) => s.nodes)
+  const at = nodes.findIndex((n) => n.contains(el))
+  const next = nodes[(at + by + nodes.length) % nodes.length]
+  return next ? (targetOf(next.hasAttribute("data-eid") ? next : next.querySelector("[data-eid]")) ?? null) : null
 }
 
-handlers.inspect = (on) => {
+/** Runs a shortcut; false when the key isn't one. */
+function onKey({ key, shift, mod }: Key): boolean {
+  if (key === "Escape") {
+    if (isDragging()) cancelDrag()
+    else if (selected) {
+      select(null)
+      post({ kind: "deselect" })
+    }
+    return true
+  }
+  if (mod && key.toLowerCase() === "z") return post({ kind: shift ? "redo" : "undo" }), true
+  if (mod && key.toLowerCase() === "y") return post({ kind: "redo" }), true
+  if (mod && key.toLowerCase() === "d") {
+    const it = selected && !isDragging() ? unitFor(selected, "duplicate") : null
+    if (it) duplicateBeside(it.tree, it.unit, (copy) => select(copy.nodes.get(selected!) ?? null), done)
+    return true
+  }
+  if (!selected || mod || isDragging()) return false
+  const el = selected
+  if (ARROWS[key]) {
+    if (!parentOf(el)) return true
+    const now = performance.now()
+    // A run of presses is one step to undo.
+    if (nudging.el !== el || now - nudging.at > NUDGE_PAUSE_MS) nudging.step = newStep()
+    nudging = { step: nudging.step, el, at: now }
+    const [dx, dy] = ARROWS[key]
+    done([nudge(readLayout(), el, dx * (shift ? 10 : 1), dy * (shift ? 10 : 1), nudging.step)], nudging.step)
+    return true
+  }
+  if (key === "Delete" || key === "Backspace") {
+    const it = unitFor(el, "delete")
+    if (it) {
+      select(null)
+      post({ kind: "deselect" })
+      remove(it.tree, it.unit, done)
+    }
+    return true
+  }
+  if (key === "Enter") {
+    const text = describe(el, null).text
+    const next = shift ? parentOf(el) : text ? null : targetOf([...el.querySelectorAll("[data-eid]")].find((c) => targetOf(c) === c) ?? null)
+    if (next) select(next)
+    else if (!shift && text) typeIn(el, done)
+    return true
+  }
+  if (key === "Tab") {
+    const next = neighbor(el, shift ? -1 : 1)
+    if (next) select(next)
+    return true
+  }
+  return false
+}
+window.addEventListener("keydown", (e) => {
+  if (!inspecting || isTyping()) return
+  measuring = e.altKey
+  if (onKey({ key: e.key, shift: e.shiftKey, mod: e.ctrlKey || e.metaKey })) e.preventDefault()
+})
+window.addEventListener("keyup", (e) => (measuring = e.altKey))
+
+handlers.inspect = (on, scale, anywhere) => {
+  setScale(scale)
+  free = anywhere
+  if (on === inspecting) return
   inspecting = on
   document.documentElement.style.cursor = on ? "default" : ""
-  if (!on) clearSelection()
+  if (on) {
+    tolerateMoves()
+    requestAnimationFrame(draw)
+    return
+  }
+  stopTyping()
+  cancelDrag()
+  select(null)
+  hovered = null
+  hideAll()
 }
-handlers.deselect = clearSelection
+handlers.deselect = () => select(null)
 handlers.selectParent = () => {
   const p = selected && parentOf(selected)
-  if (!p) return
-  selected = p
-  textPath = textPathFor(p, null)
-  place(selectBox(), p)
-  post({ kind: "select", element: describe(p, null) })
+  if (p) select(p)
+}
+handlers.unplace = () => {
+  if (!selected) return
+  const step = newStep()
+  done([unplace(carrierOf(readLayout(), selected), step)], step)
+}
+handlers.key = onKey
+handlers.pointer = pointerFromHost
+handlers.applyEdit = applyEdit
+/** The panel reads the selection again, which may have been a duplicate that's now undone. */
+function reselect() {
+  if (!selected) return
+  select(selected.isConnected ? selected : null)
+  if (!selected) post({ kind: "deselect" })
+}
+handlers.undo = (step) => {
+  undoStep(step)
+  reselect()
+}
+handlers.redo = (step) => {
+  redoStep(step)
+  reselect()
 }
 
-// The host's popover follows the element: tell it where the element is now.
-let rectFrame = 0
-function reportRect() {
-  if (rectFrame) return
-  rectFrame = requestAnimationFrame(() => {
-    rectFrame = 0
-    if (!selected || !selected.isConnected) return
-    place(selectBox(), selected)
-    const r = selected.getBoundingClientRect()
-    post({ kind: "element-rect", eid: selected.dataset.eid ?? "", rect: { x: r.left, y: r.top, width: r.width, height: r.height } })
-  })
-}
-document.addEventListener("scroll", () => selected && reportRect(), true)
-
-// Every element from the same source line gets the edit (e.g. each row of a
-// list): that's what the saved source change will do too.
-const cssName = (k: string) => k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
-// React Native style -> what the DOM preview needs. Theme colors arrive as
-// "theme:<token>:<hex>" (the hex is what shows now); shadows are several RN
-// props that react-native-web turns into one box-shadow.
-const RN_ONLY = new Set(["shadowColor", "shadowOffset", "shadowOpacity", "shadowRadius", "elevation"])
-
-function domStyle(style: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const [k, raw] of Object.entries(style)) {
-    if (RN_ONLY.has(k)) continue
-    const tok = /^theme:[A-Za-z]+:(#[0-9a-fA-F]{3,8})$/.exec(raw)
-    out[cssName(k)] = tok ? tok[1] : raw
-  }
-  if (["shadowOpacity", "shadowRadius", "shadowOffset"].some((k) => k in style)) {
-    const [x = "0", y = "0"] = (style.shadowOffset ?? "0,0").split(",")
-    const opacity = Number(style.shadowOpacity ?? 0)
-    out["box-shadow"] = opacity > 0 ? `${Number(x) || 0}px ${Number(y) || 0}px ${Number(style.shadowRadius) || 0}px rgba(0,0,0,${opacity})` : "none"
-  }
-  return out
-}
-
-handlers.applyEdit = (edit: ElementEdit) => {
-  const els = document.querySelectorAll<HTMLElement>(`[data-eid="${CSS.escape(edit.eid)}"]`)
-  if (!els.length) return
-  if (selected && !selected.isConnected) selected = els[0]
-  const css = edit.style ? domStyle(edit.style) : null
-  for (const el of els) {
-    if (typeof edit.text === "string" && textPath) {
-      const t = atPath(el, textPath)
-      if (t) t.textContent = edit.text
-    }
-    if (typeof edit.imageSrc === "string") {
-      const img = el.tagName === "IMG" ? (el as HTMLImageElement) : el.querySelector("img")
-      if (img) {
-        img.src = edit.imageSrc
-      } else {
-        el.style.backgroundImage = `url("${edit.imageSrc}")`
-      }
-    }
-    if (css) for (const [k, v] of Object.entries(css)) el.style.setProperty(k, v)
-  }
-  if (selected) reportRect()
-}
+// New code from the host is the saved source: what was shown ahead of it is in there, or was refused.
+let version = 0
+moduleStore.subscribe(() => {
+  if (moduleStore.get().version === version) return
+  version = moduleStore.get().version
+  forgetSteps()
+  forgetArrangement()
+  forgetCopies()
+  forgetLooks()
+})

@@ -27,7 +27,7 @@ export const KIT_SOURCE = `// Platform module: the screen component kit. Screens
 // from these instead of raw View/Text boilerplate, so spacing, color and
 // type scale stay consistent across the whole app. Import, never rewrite.
 import * as React from "react"
-import { ActivityIndicator, FlatList, Dimensions, Keyboard, Platform, Pressable, ScrollView, SectionList, Switch, Text as RNText, TextInput, useWindowDimensions, View } from "react-native"
+import { ActivityIndicator, FlatList, Dimensions, Keyboard, Platform, Pressable, ScrollView, SectionList, Switch, Text as RNText, TextInput, useWindowDimensions, View, type ViewStyle } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated"
 import { Ionicons } from "@expo/vector-icons"
@@ -36,7 +36,7 @@ import { LinearGradient } from "expo-linear-gradient"
 import { useTheme, type Theme } from "@/theme"
 import { PressableScale, Skeleton, useMotion } from "@/motion"
 import { STYLE } from "./style"
-import { MAX_CONTENT_WIDTH, ScreenMarginContext, ScreenTopContext, TYPE, cornerOf, fitColumns, fontScaleCap, useFontsReady, useScreenMargin, useTokens, useWindowTop, weight } from "./tokens"
+import { MAX_CONTENT_WIDTH, ScreenMarginContext, ScreenTopContext, TYPE, cornerOf, fitColumns, fontScaleCap, own, useFontsReady, useScreenMargin, useTokens, useWindowTop, weight, type Styled } from "./tokens"
 import { FooterContext } from "./media"
 
 export * from "./media"
@@ -136,7 +136,7 @@ function Glow() {
   )
 }
 
-type FrameOptions = Pick<ScreenProps, "fab" | "dock" | "header" | "footer" | "backdrop"> & { padded: boolean; fullBleed?: boolean }
+type FrameOptions = Pick<ScreenProps, "fab" | "dock" | "header" | "footer" | "backdrop"> & { padded: boolean; fullBleed?: boolean; fill?: ViewStyle["backgroundColor"] }
 
 // Lifts the screen by how far the keyboard covers it. Driven by the keyboard events, not by reanimated's keyboard hook: on Android it rewrites the activity's window insets and resets them whenever a screen unmounts, which doubled the native tab bar after a tab change.
 // iOS never resizes the window, so the lift is the keyboard's height less how far the screen already ends above the bottom edge (floor). Not less the safe-area inset too: the footer gives that up while the keyboard is open, and taking it off twice left the footer under the keyboard. Android may resize the window (the tab bar then rides above the keyboard), so there the lift is measured: how far the screen's bottom edge still sits below the keyboard's top. Lifting by the height there double-counts and squeezes the screen to a sliver.
@@ -183,7 +183,7 @@ function KeyboardLift({ floor, navInset, onOpen, children }: { floor: number; na
 }
 
 // The frame every screen shares: a fixed header and footer around one body, with the floating action and dock laid over it. It hands back the padding the body's content needs so nothing ends up under them.
-function useFrame({ padded, fullBleed = false, fab, dock, header, footer, backdrop }: FrameOptions) {
+function useFrame({ padded, fullBleed = false, fill, fab, dock, header, footer, backdrop }: FrameOptions) {
   const t = useTheme()
   const k = useTokens()
   const insets = useSafeAreaInsets()
@@ -215,7 +215,7 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer, backdr
 
   const wrap = (body: React.ReactNode) => {
     const frame = (
-      <View style={{ flex: 1, backgroundColor: backdrop ? undefined : t.colors.background }}>
+      <View style={{ flex: 1, backgroundColor: fill ?? (backdrop ? undefined : t.colors.background) }}>
         {header ? <View style={{ paddingTop: t.spacing.lg + insets.top, paddingHorizontal: margin, paddingBottom: t.spacing.sm, gap: t.spacing.md }}>{header}</View> : null}
         {body}
         {footer ? (
@@ -266,12 +266,13 @@ function useFrame({ padded, fullBleed = false, fab, dock, header, footer, backdr
 // On a window wider than a phone the content stays phone-width and centred.
 const CENTERED = { width: "100%", maxWidth: MAX_CONTENT_WIDTH, alignSelf: "center" } as const
 
-export function Screen({ children, scroll = true, padded = true, fab, dock, header, footer, backdrop, ...rest }: ScreenProps) {
+export function Screen({ children, scroll = true, padded = true, fab, dock, header, footer, backdrop, style, ...rest }: ScreenProps & Styled) {
   const t = useTheme()
-  const f = useFrame({ padded, fullBleed: !scroll && !padded, fab, dock, header, footer, backdrop })
+  const { backgroundColor: fill, ...box } = own(style).box
+  const f = useFrame({ padded, fullBleed: !scroll && !padded, fill, fab, dock, header, footer, backdrop })
   // Hold the content back until the app's fonts are in, so no text flashes in the system font.
   if (!f.ready) return <View style={{ flex: 1, backgroundColor: t.colors.background }} />
-  const content = { ...CENTERED, paddingTop: f.pad.top, paddingBottom: f.pad.bottom, paddingHorizontal: f.base, gap: t.spacing.lg }
+  const content = { ...CENTERED, paddingTop: f.pad.top, paddingBottom: f.pad.bottom, paddingHorizontal: f.base, gap: t.spacing.lg, ...box }
   return f.wrap(
     scroll ? (
       <ScrollView {...rest} style={{ flex: 1 }} contentContainerStyle={content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
@@ -351,28 +352,32 @@ export function ListScreen<T>({ data, sections, renderItem, keyExtractor, header
 const ALIGN = { start: "flex-start", center: "center", end: "flex-end", stretch: "stretch" } as const
 const JUSTIFY = { start: "flex-start", center: "center", end: "flex-end", between: "space-between" } as const
 
-export function Stack({ children, gap = "md", align = "stretch", ...rest }: StackProps) {
+export function Stack({ children, gap = "md", align = "stretch", style, ...rest }: StackProps & Styled) {
   const t = useTheme()
-  return <View {...rest} style={{ gap: t.spacing[gap], alignItems: ALIGN[align] }}>{children}</View>
+  const { box } = own(style)
+  return <View {...rest} style={[{ gap: t.spacing[gap], alignItems: ALIGN[align] }, box]}>{children}</View>
 }
 
-export function Row({ children, gap = "md", align = "center", justify = "start", wrap = false, ...rest }: RowProps) {
+export function Row({ children, gap = "md", align = "center", justify = "start", wrap = false, style, ...rest }: RowProps & Styled) {
   const t = useTheme()
+  const { box } = own(style)
   return (
-    <View {...rest} style={{ flexDirection: "row", gap: t.spacing[gap], alignItems: ALIGN[align], justifyContent: JUSTIFY[justify], flexWrap: wrap ? "wrap" : "nowrap" }}>
+    <View {...rest} style={[{ flexDirection: "row", gap: t.spacing[gap], alignItems: ALIGN[align], justifyContent: JUSTIFY[justify], flexWrap: wrap ? "wrap" : "nowrap" }, box]}>
       {children}
     </View>
   )
 }
 
-export function Text({ children, variant = "body", tone, align = "left", numberOfLines, ...rest }: TextProps) {
+export function Text({ children, variant = "body", tone, align = "left", numberOfLines, style, ...rest }: TextProps & Styled) {
   const t = useTheme()
+  const { box, text } = own(style, variant === "largeTitle" || variant === "title" || variant === "heading" ? "heading" : "body")
   const color = toneColor(tone ?? (variant === "caption" ? "muted" : "default"), t.colors)
-  return <RNText {...rest} numberOfLines={numberOfLines} maxFontSizeMultiplier={fontScaleCap(variant)} style={[TYPE[variant], { color, textAlign: align }]}>{children}</RNText>
+  return <RNText {...rest} numberOfLines={numberOfLines} maxFontSizeMultiplier={fontScaleCap(variant)} style={[TYPE[variant], { color, textAlign: align }, box, text]}>{children}</RNText>
 }
 
-export function Card({ children, onPress, padding = "lg", variant = "elevated", ...rest }: CardProps) {
+export function Card({ children, onPress, padding = "lg", variant = "elevated", style, ...rest }: CardProps & Styled) {
   const t = useTheme()
+  const { box } = own(style)
   const k = useTokens()
   // A shadow alone is invisible on a dark surface, so an elevated card there adds a faint lit edge; an outlined one keeps the full hairline.
   const look =
@@ -383,23 +388,25 @@ export function Card({ children, onPress, padding = "lg", variant = "elevated", 
         : t.dark
           ? { backgroundColor: t.colors.surface, borderWidth: 1, borderColor: "rgba(255,255,255,0.07)", boxShadow: k.shadow.md }
           : { backgroundColor: t.colors.surface, boxShadow: k.shadow.md }
-  const style = { ...look, borderRadius: cornerOf(t, STYLE.radius.card), padding: t.spacing[padding], gap: t.spacing.sm }
-  if (onPress) return <PressableScale {...rest} haptic={false} onPress={onPress} style={style}>{children}</PressableScale>
-  return <View {...rest} style={style}>{children}</View>
+  const surface = [{ ...look, borderRadius: cornerOf(t, STYLE.radius.card), padding: t.spacing[padding], gap: t.spacing.sm }, box]
+  if (onPress) return <PressableScale {...rest} haptic={false} onPress={onPress} style={surface}>{children}</PressableScale>
+  return <View {...rest} style={surface}>{children}</View>
 }
 
-export function Glass({ children, padding = "sm", radius = "lg", ...rest }: GlassProps) {
+export function Glass({ children, padding = "sm", radius = "lg", style, ...rest }: GlassProps & Styled) {
   const t = useTheme()
+  const { box } = own(style)
   const k = useTokens()
   const base = { borderRadius: t.radius[radius], padding: t.spacing[padding], overflow: "hidden", boxShadow: k.shadow.lg } as const
-  if (isLiquidGlassAvailable()) return <GlassView {...rest} style={base}>{children}</GlassView>
-  return <View {...rest} style={{ ...base, backgroundColor: t.colors.surface, borderWidth: 1, borderColor: t.colors.border }}>{children}</View>
+  if (isLiquidGlassAvailable()) return <GlassView {...rest} style={[base, box]}>{children}</GlassView>
+  return <View {...rest} style={[base, { backgroundColor: t.colors.surface, borderWidth: 1, borderColor: t.colors.border }, box]}>{children}</View>
 }
 
-export function Button({ label, onPress, variant = "primary", icon, disabled = false, loading = false, fullWidth = false, ...rest }: ButtonProps) {
+export function Button({ label, onPress, variant = "primary", icon, disabled = false, loading = false, fullWidth = false, style, ...rest }: ButtonProps & Styled) {
   const t = useTheme()
+  const { box, text } = own(style)
   const bg = variant === "primary" ? t.colors.primary : variant === "danger" ? t.colors.danger : variant === "secondary" ? t.colors.surface : "transparent"
-  const fg = variant === "primary" || variant === "danger" ? t.colors.onPrimary : t.colors.primary
+  const fg = text.color ?? (variant === "primary" || variant === "danger" ? t.colors.onPrimary : t.colors.primary)
   return (
     <PressableScale
       {...rest}
@@ -407,7 +414,7 @@ export function Button({ label, onPress, variant = "primary", icon, disabled = f
       accessibilityLabel={label}
       disabled={disabled || loading}
       onPress={onPress}
-      style={{
+      style={[{
         backgroundColor: bg,
         borderRadius: cornerOf(t, STYLE.radius.button),
         minHeight: STYLE.height.button,
@@ -419,10 +426,10 @@ export function Button({ label, onPress, variant = "primary", icon, disabled = f
         alignItems: "center",
         justifyContent: "center",
         alignSelf: fullWidth ? "stretch" : "flex-start",
-      }}
+      }, box]}
     >
       {loading ? <ActivityIndicator size="small" color={fg} /> : icon ? <Ionicons name={icon} size={18} color={fg} /> : null}
-      <RNText style={[TYPE.body, { color: fg, ...weight("body", "600") }]}>{label}</RNText>
+      <RNText style={[TYPE.body, { color: fg, ...weight("body", "600") }, text]}>{label}</RNText>
     </PressableScale>
   )
 }
@@ -430,47 +437,51 @@ export function Button({ label, onPress, variant = "primary", icon, disabled = f
 // The smallest comfortable touch target: 44pt on iOS, 48dp on Android.
 const TOUCH = Platform.OS === "android" ? 48 : 44
 
-export function IconButton({ icon, onPress, label, tone = "primary", ...rest }: IconButtonProps) {
+export function IconButton({ icon, onPress, label, tone = "primary", style, ...rest }: IconButtonProps & Styled) {
   const t = useTheme()
+  const { box, text } = own(style)
   return (
-    <PressableScale {...rest} haptic={false} accessibilityLabel={label} onPress={onPress} style={{ width: TOUCH, height: TOUCH, alignItems: "center", justifyContent: "center", borderRadius: t.radius.pill }}>
-      <Ionicons name={icon} size={22} color={toneColor(tone, t.colors)} />
+    <PressableScale {...rest} haptic={false} accessibilityLabel={label} onPress={onPress} style={[{ width: TOUCH, height: TOUCH, alignItems: "center", justifyContent: "center", borderRadius: t.radius.pill }, box]}>
+      <Ionicons name={icon} size={22} color={text.color ?? toneColor(tone, t.colors)} />
     </PressableScale>
   )
 }
 
-export function ListItem({ title, subtitle, leading, trailing, onPress, ...rest }: ListItemProps) {
+export function ListItem({ title, subtitle, leading, trailing, onPress, style, ...rest }: ListItemProps & Styled) {
   const t = useTheme()
+  const { box, text } = own(style)
   const body = (
     <>
       {leading}
       <View style={{ flex: 1, gap: 2 }}>
-        <RNText style={[TYPE.body, { color: t.colors.text, ...weight("body", "500") }]}>{title}</RNText>
-        {subtitle ? <RNText style={[TYPE.callout, { color: t.colors.textMuted }]}>{subtitle}</RNText> : null}
+        <RNText style={[TYPE.body, { color: t.colors.text, ...weight("body", "500") }, text]}>{title}</RNText>
+        {subtitle ? <RNText style={[TYPE.callout, { color: t.colors.textMuted }, text]}>{subtitle}</RNText> : null}
       </View>
       {trailing ?? (onPress ? <Ionicons name="chevron-forward" size={20} color={t.colors.textMuted} /> : null)}
     </>
   )
-  const style = { flexDirection: "row" as const, alignItems: "center" as const, gap: t.spacing.md, paddingVertical: t.spacing.md, minHeight: 56, borderBottomWidth: 1, borderColor: t.colors.border }
-  if (onPress) return <Pressable {...rest} accessibilityRole="button" onPress={onPress} style={({ pressed }) => [style, pressed ? { backgroundColor: t.colors.surfaceAlt } : null]}>{body}</Pressable>
-  return <View {...rest} style={style}>{body}</View>
+  const line = { flexDirection: "row" as const, alignItems: "center" as const, gap: t.spacing.md, paddingVertical: t.spacing.md, minHeight: 56, borderBottomWidth: 1, borderColor: t.colors.border }
+  if (onPress) return <Pressable {...rest} accessibilityRole="button" onPress={onPress} style={({ pressed }) => [line, box, pressed ? { backgroundColor: t.colors.surfaceAlt } : null]}>{body}</Pressable>
+  return <View {...rest} style={[line, box]}>{body}</View>
 }
 
-export function Stat({ label, value, caption, size = "sm", tone, ...rest }: StatProps) {
+export function Stat({ label, value, caption, size = "sm", tone, style, ...rest }: StatProps & Styled) {
   const t = useTheme()
+  const { box, text } = own(style)
   return (
-    <View {...rest} style={{ gap: 2 }}>
-      <RNText style={[TYPE.label, { color: t.colors.textMuted }]}>{label}</RNText>
-      <RNText style={[size === "lg" ? TYPE.largeTitle : TYPE.heading, { color: toneColor(tone, t.colors), fontVariant: ["tabular-nums"] }]}>{String(value)}</RNText>
-      {caption ? <RNText style={[TYPE.caption, { color: t.colors.textMuted }]}>{caption}</RNText> : null}
+    <View {...rest} style={[{ gap: 2 }, box]}>
+      <RNText style={[TYPE.label, { color: t.colors.textMuted }, text]}>{label}</RNText>
+      <RNText style={[size === "lg" ? TYPE.largeTitle : TYPE.heading, { color: toneColor(tone, t.colors), fontVariant: ["tabular-nums"] }, text]}>{String(value)}</RNText>
+      {caption ? <RNText style={[TYPE.caption, { color: t.colors.textMuted }, text]}>{caption}</RNText> : null}
     </View>
   )
 }
 
 // The fill slides in with translateX over the measured track width rather
 // than animating its width, so it never re-runs layout per frame.
-export function ProgressBar({ value, tone = "primary", ...rest }: ProgressBarProps) {
+export function ProgressBar({ value, tone = "primary", style, ...rest }: ProgressBarProps & Styled) {
   const t = useTheme()
+  const { box, text } = own(style)
   const m = useMotion()
   const pct = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0))
   const [width, setWidth] = React.useState(0)
@@ -480,16 +491,17 @@ export function ProgressBar({ value, tone = "primary", ...rest }: ProgressBarPro
   }, [p, pct, m.reduced, m.spring])
   const fill = useAnimatedStyle(() => ({ transform: [{ translateX: (Math.min(1, p.get()) - 1) * width }] }), [p, width])
   return (
-    <View {...rest} accessibilityRole="progressbar" onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={{ height: 8, borderRadius: t.radius.pill, backgroundColor: t.colors.border, overflow: "hidden" }}>
-      <Animated.View style={[{ height: 8, borderRadius: t.radius.pill, backgroundColor: toneColor(tone, t.colors), opacity: width ? 1 : 0 }, fill]} />
+    <View {...rest} accessibilityRole="progressbar" onLayout={(e) => setWidth(e.nativeEvent.layout.width)} style={[{ height: 8, borderRadius: t.radius.pill, backgroundColor: t.colors.border, overflow: "hidden" }, box]}>
+      <Animated.View style={[{ height: 8, borderRadius: t.radius.pill, backgroundColor: text.color ?? toneColor(tone, t.colors), opacity: width ? 1 : 0 }, fill]} />
     </View>
   )
 }
 
-export function SearchField({ value, onChangeText, placeholder = "Search", onSubmit, ...rest }: SearchFieldProps) {
+export function SearchField({ value, onChangeText, placeholder = "Search", onSubmit, style, ...rest }: SearchFieldProps & Styled) {
   const t = useTheme()
+  const { box, text } = own(style)
   return (
-    <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.sm, minHeight: STYLE.height.search, paddingHorizontal: t.spacing.md, borderRadius: cornerOf(t, STYLE.radius.search), backgroundColor: t.colors.surfaceAlt }}>
+    <View {...rest} style={[{ flexDirection: "row", alignItems: "center", gap: t.spacing.sm, minHeight: STYLE.height.search, paddingHorizontal: t.spacing.md, borderRadius: cornerOf(t, STYLE.radius.search), backgroundColor: t.colors.surfaceAlt }, box]}>
       <Ionicons name="search" size={20} color={t.colors.textMuted} />
       <TextInput
         accessibilityLabel={placeholder}
@@ -501,7 +513,7 @@ export function SearchField({ value, onChangeText, placeholder = "Search", onSub
         returnKeyType="search"
         autoCorrect={false}
         autoCapitalize="none"
-        style={[TYPE.body, { flex: 1, color: t.colors.text, paddingVertical: t.spacing.sm }]}
+        style={[TYPE.body, { flex: 1, color: t.colors.text, paddingVertical: t.spacing.sm }, text]}
       />
       {value ? (
         <PressableScale haptic={false} accessibilityLabel="Clear search" onPress={() => onChangeText("")} style={{ padding: 6, margin: -6 }}>
@@ -512,11 +524,16 @@ export function SearchField({ value, onChangeText, placeholder = "Search", onSub
   )
 }
 
-export function TextField({ label, value, onChangeText, placeholder, keyboard = "default", multiline = false, ...rest }: TextFieldProps) {
+export function TextField({ label, value, onChangeText, placeholder, keyboard = "default", multiline = false, style, ...rest }: TextFieldProps & Styled) {
   const t = useTheme()
+  const { box, text } = own(style)
+  // The field is what shows a fill, a border or a corner; the room around it belongs to the label and field together.
+  const outer: ViewStyle = {}
+  const field: ViewStyle = {}
+  for (const [k, v] of Object.entries(box)) Object.assign(/^(margin|flex|alignSelf|opacity|gap|width)/.test(k) ? outer : field, { [k]: v })
   return (
-    <View {...rest} style={{ gap: t.spacing.xs }}>
-      <RNText style={[TYPE.label, { color: t.colors.text }]}>{label}</RNText>
+    <View {...rest} style={[{ gap: t.spacing.xs }, outer]}>
+      <RNText style={[TYPE.label, { color: t.colors.text }, text]}>{label}</RNText>
       <TextInput
         accessibilityLabel={label}
         value={value}
@@ -525,29 +542,31 @@ export function TextField({ label, value, onChangeText, placeholder, keyboard = 
         multiline={multiline}
         keyboardType={keyboard === "number" ? "numeric" : keyboard === "email" ? "email-address" : "default"}
         placeholderTextColor={t.colors.textMuted}
-        style={[TYPE.body, { borderWidth: 1, borderColor: t.colors.border, borderRadius: cornerOf(t, STYLE.radius.field), paddingHorizontal: t.spacing.lg, paddingVertical: t.spacing.md, color: t.colors.text, backgroundColor: t.colors.surface, minHeight: multiline ? 112 : STYLE.height.field, textAlignVertical: multiline ? "top" : "center" }]}
+        style={[TYPE.body, { borderWidth: 1, borderColor: t.colors.border, borderRadius: cornerOf(t, STYLE.radius.field), paddingHorizontal: t.spacing.lg, paddingVertical: t.spacing.md, color: t.colors.text, backgroundColor: t.colors.surface, minHeight: multiline ? 112 : STYLE.height.field, textAlignVertical: multiline ? "top" : "center" }, field, text]}
       />
     </View>
   )
 }
 
-export function Toggle({ label, value, onValueChange, description, ...rest }: ToggleProps) {
+export function Toggle({ label, value, onValueChange, description, style, ...rest }: ToggleProps & Styled) {
   const t = useTheme()
+  const { box, text } = own(style)
   // iOS draws a white thumb on any track. Android tints the track faintly and the thumb in both states, so a white thumb on a pale track is nearly invisible: the thumb carries the colour there, as Material switches do.
   const thumb = Platform.OS === "android" ? (value ? t.colors.primary : t.dark ? "#bdbdbd" : "#ececec") : "#fff"
   return (
-    <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.md }}>
+    <View {...rest} style={[{ flexDirection: "row", alignItems: "center", gap: t.spacing.md }, box]}>
       <View style={{ flex: 1 }}>
-        <RNText style={[TYPE.body, { color: t.colors.text }]}>{label}</RNText>
-        {description ? <RNText style={[TYPE.caption, { color: t.colors.textMuted }]}>{description}</RNText> : null}
+        <RNText style={[TYPE.body, { color: t.colors.text }, text]}>{label}</RNText>
+        {description ? <RNText style={[TYPE.caption, { color: t.colors.textMuted }, text]}>{description}</RNText> : null}
       </View>
       <Switch accessibilityLabel={label} value={value} onValueChange={onValueChange} trackColor={{ false: t.colors.border, true: t.colors.primary }} thumbColor={thumb} />
     </View>
   )
 }
 
-export function TimeField({ label, value, onChange, ...rest }: TimeFieldProps) {
+export function TimeField({ label, value, onChange, style, ...rest }: TimeFieldProps & Styled) {
   const t = useTheme()
+  const { box, text } = own(style)
   const [hour = 0, minute = 0] = value.split(":").map((part) => Number(part) || 0)
   const pad = (n: number) => String(n).padStart(2, "0")
   const set = (h: number, m: number) => onChange(pad((h + 24) % 24) + ":" + pad((m + 60) % 60))
@@ -559,8 +578,8 @@ export function TimeField({ label, value, onChange, ...rest }: TimeFieldProps) {
     </View>
   )
   return (
-    <View {...rest} style={{ gap: t.spacing.xs }}>
-      <RNText style={[TYPE.label, { color: t.colors.text }]}>{label}</RNText>
+    <View {...rest} style={[{ gap: t.spacing.xs }, box]}>
+      <RNText style={[TYPE.label, { color: t.colors.text }, text]}>{label}</RNText>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: t.colors.border, borderRadius: cornerOf(t, STYLE.radius.field), backgroundColor: t.colors.surface }}>
         {part("hour", hour, (by) => set(hour + by, minute))}
         <RNText style={[TYPE.heading, { color: t.colors.textMuted }]}>:</RNText>
@@ -570,43 +589,47 @@ export function TimeField({ label, value, onChange, ...rest }: TimeFieldProps) {
   )
 }
 
-export function EmptyState({ title, message, icon = "star-outline", art, action, ...rest }: EmptyStateProps) {
+export function EmptyState({ title, message, icon = "star-outline", art, action, style, ...rest }: EmptyStateProps & Styled) {
   const t = useTheme()
+  const { box, text } = own(style)
   return (
-    <View {...rest} style={{ alignItems: "center", gap: t.spacing.sm, paddingVertical: t.spacing.xxl }}>
+    <View {...rest} style={[{ alignItems: "center", gap: t.spacing.sm, paddingVertical: t.spacing.xxl }, box]}>
       {art ?? (
         <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: t.colors.primarySoft, alignItems: "center", justifyContent: "center", marginBottom: t.spacing.sm }}>
           <Ionicons name={icon} size={32} color={t.colors.primary} />
         </View>
       )}
-      <RNText style={[TYPE.heading, { color: t.colors.text }]}>{title}</RNText>
-      {message ? <RNText style={[TYPE.callout, { color: t.colors.textMuted, textAlign: "center" }]}>{message}</RNText> : null}
+      <RNText style={[TYPE.heading, { color: t.colors.text }, text]}>{title}</RNText>
+      {message ? <RNText style={[TYPE.callout, { color: t.colors.textMuted, textAlign: "center" }, text]}>{message}</RNText> : null}
       {action ? <Button label={action.label} onPress={action.onPress} /> : null}
     </View>
   )
 }
 
-export function Badge({ label, tone = "primary", ...rest }: BadgeProps) {
+export function Badge({ label, tone = "primary", style, ...rest }: BadgeProps & Styled) {
   const t = useTheme()
+  const { box, text } = own(style)
   const c = toneColor(tone, t.colors)
   return (
-    <View {...rest} style={{ borderRadius: t.radius.pill, backgroundColor: tone === "primary" ? t.colors.primarySoft : t.colors.surfaceAlt, paddingHorizontal: t.spacing.md, paddingVertical: t.spacing.xxs + 2, alignSelf: "flex-start" }}>
-      <RNText style={[TYPE.label, { color: c }]}>{label}</RNText>
+    <View {...rest} style={[{ borderRadius: t.radius.pill, backgroundColor: tone === "primary" ? t.colors.primarySoft : t.colors.surfaceAlt, paddingHorizontal: t.spacing.md, paddingVertical: t.spacing.xxs + 2, alignSelf: "flex-start" }, box]}>
+      <RNText style={[TYPE.label, { color: c }, text]}>{label}</RNText>
     </View>
   )
 }
 
-export function Icon({ name, size = 20, tone, ...rest }: IconProps) {
+export function Icon({ name, size = 20, tone, style, ...rest }: IconProps & Styled) {
   const t = useTheme()
-  return <Ionicons {...rest} name={name} size={size} color={toneColor(tone, t.colors)} />
+  const { box, text } = own(style)
+  return <Ionicons {...rest} name={name} size={size} color={text.color ?? toneColor(tone, t.colors)} style={box} />
 }
 
-export function Section({ title, children, action, ...rest }: SectionProps) {
+export function Section({ title, children, action, style, ...rest }: SectionProps & Styled) {
   const t = useTheme()
+  const { box, text } = own(style)
   return (
-    <View {...rest} style={{ gap: t.spacing.sm, marginTop: t.spacing.sm }}>
+    <View {...rest} style={[{ gap: t.spacing.sm, marginTop: t.spacing.sm }, box]}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-        <RNText style={[TYPE.heading, { color: t.colors.text }]}>{title}</RNText>
+        <RNText style={[TYPE.heading, { color: t.colors.text }, text]}>{title}</RNText>
         {/* Plain text, not a padded Button, so the label ends exactly on the screen margin; the padding is on its left only, to keep the touch target. */}
         {action ? (
           <PressableScale haptic={false} onPress={action.onPress} accessibilityLabel={action.label} style={{ minHeight: 44, justifyContent: "center", paddingLeft: t.spacing.md }}>
@@ -619,8 +642,9 @@ export function Section({ title, children, action, ...rest }: SectionProps) {
   )
 }
 
-export function Divider({ ...rest }: DividerProps) {
+export function Divider({ style, ...rest }: DividerProps | Styled) {
   const t = useTheme()
-  return <View {...rest} style={{ height: 1, backgroundColor: t.colors.border }} />
+  const { box } = own(style)
+  return <View {...rest} style={[{ height: 1, backgroundColor: t.colors.border }, box]} />
 }
 `

@@ -7,8 +7,8 @@ export type FileDiff = { path: string; status: FileStatus; lines: DiffLine[] }
 
 /**
  * Longest-common-subsequence line diff. O(n*m) time and space, which is fine
- * at the file sizes this app ever produces (the policy gate caps app files
- * at 300 lines; platform files are similar).
+ * at the file sizes this app produces (a screen is usually 100 to 300 lines;
+ * platform files are similar).
  */
 export function diffLines(before: string, after: string): DiffLine[] {
   // "".split("\n") is [""], one phantom empty line; an absent/empty file has none.

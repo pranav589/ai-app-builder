@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { changesEveryScreen, isAppOwned, isPlatformOwned } from "@app/shared/verify/ownership"
 import { STYLE_PATH, STYLE_SOURCE } from "@/lib/app-project/kit-style"
-import { platformKitUpdates } from "@/lib/app-project/platform-kits"
+import { PLATFORM_KIT_FILES, platformKitUpdates } from "@/lib/app-project/platform-kits"
 import { renderGate } from "@/lib/verify/gates/render"
 import { screensToCheck } from "@/lib/verify/gates/render-host"
 import { typecheckGate } from "@/lib/verify/gates/typecheck"
@@ -28,6 +28,51 @@ export default function Home() {
 const PILL = STYLE_SOURCE.replace('button: "lg"', 'button: "pill"').replace("button: 52", "button: 56").replace('title: { size: 28, lineHeight: 34,', 'title: { size: 32, lineHeight: 38,')
 const model = (calls: ToolCallLog): ModelAdapter => async () => ({ text: "", toolCalls: calls, modelMs: 1 })
 const errors = async (files: Record<string, string>, key: string) => (await typecheckGate({ files }, undefined, key)).diagnostics.filter((d) => d.severity === "error")
+
+describe("a style set by hand on a kit component", () => {
+  const LOOK = `style={{ color: "#ff0000", fontSize: 21, fontWeight: "700", backgroundColor: "#00ff00", borderRadius: 3, paddingTop: 7, shadowOpacity: 0.2, shadowRadius: 8, shadowOffset: { width: 0, height: 4 }, shadowColor: "#000", elevation: 4 }}`
+  const ALL = `import { AvatarStack, Avatar, Badge, Bento, Button, Card, Chip, Divider, EmptyState, Glass, Hero, HScroll, Icon, IconButton, ListItem, MediaCard, PriceTag, ProgressBar, ProgressRing, Rating, Row, Screen, SearchField, Section, SegmentBar, Stack, Stat, StatHero, StickyCTA, Text, TextField, TimeField, Toggle, TrendHero, WeekStrip, Wordmark } from "@/kit"
+import { Stagger } from "@/motion"
+
+export default function Home() {
+  const go = () => {}
+  return (
+    <Screen LOOK>
+      <Text LOOK>Hello</Text>
+      <Button LOOK label="Save" onPress={go} icon="add" />
+      <Card LOOK><Glass LOOK><Row LOOK><Stack LOOK><Divider LOOK /></Stack></Row></Glass></Card>
+      <IconButton LOOK icon="add" label="Add" onPress={go} />
+      <ListItem LOOK title="One" subtitle="Two" />
+      <ListItem LOOK title="One" onPress={go} />
+      <Stat LOOK label="Steps" value={3} />
+      <ProgressBar LOOK value={0.5} />
+      <SearchField LOOK value="" onChangeText={go} />
+      <TextField LOOK label="Name" value="" onChangeText={go} />
+      <Toggle LOOK label="On" value onValueChange={go} />
+      <TimeField LOOK label="At" value="08:00" onChange={go} />
+      <EmptyState LOOK title="None" message="Yet" />
+      <Badge LOOK label="New" />
+      <Icon LOOK name="add" />
+      <Section LOOK title="More"><Chip LOOK label="All" /></Section>
+      <Hero LOOK title="Trip" /><StatHero LOOK value={3} label="Days" />
+      <HScroll LOOK><MediaCard LOOK title="Rome" onPress={go} /></HScroll>
+      <Avatar LOOK name="Ada" /><AvatarStack LOOK people={[{ name: "Ada" }]} />
+      <Rating LOOK value={4} /><PriceTag LOOK amount={3} /><StickyCTA LOOK label="Go" onPress={go} />
+      <Wordmark LOOK name="App" /><ProgressRing LOOK value={0.5} label="5" /><TrendHero LOOK value={3} label="Up" />
+      <WeekStrip LOOK selected={0} days={[{ label: "M", date: 1 }]} /><SegmentBar LOOK segments={[{ label: "a", value: 1 }]} /><Bento LOOK items={[{ label: "a", value: 1 }, { label: "b", value: 2 }]} />
+      <Stagger style={{ gap: 4 }}><Text>In</Text></Stagger>
+    </Screen>
+  )
+}
+`.replaceAll("LOOK", LOOK)
+
+  it("type-checks and mounts on every component that takes one, and is not part of what the AI is told", async () => {
+    const ws = baseWorkspace(ALL)
+    expect(await errors(ws.files, "kit-own-style")).toEqual([])
+    expect((await renderGate(ws, ["app/home.tsx"])).ok).toBe(true)
+    expect(PLATFORM_KIT_FILES["kit/tokens.ts"]).toMatch(/#endregion props[\s\S]*export type Styled/)
+  })
+})
 
 describe("the app's own style (kit/style.ts)", () => {
   it("is written into every app, and is the one kit file the app owns", () => {

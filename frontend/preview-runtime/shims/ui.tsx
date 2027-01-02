@@ -40,11 +40,14 @@ function scaledStyle(style: unknown, { maxFontSizeMultiplier, allowFontScaling =
 export const ScaledText = React.forwardRef<unknown, React.ComponentProps<typeof RN.Text>>(function ScaledText({ style, maxFontSizeMultiplier, allowFontScaling, ...rest }, ref) {
   return <RN.Text {...rest} ref={ref as never} style={scaledStyle(style, { maxFontSizeMultiplier, allowFontScaling }) as never} />
 })
+// The name apps write in their JSX: element ids carry it (modules.ts makeJsx), and the inline editor finds the element by it.
+ScaledText.displayName = "Text"
 
 /** Typed text follows the font and the text size like any other text, and has no focus ring: a phone draws none. */
 export const ScaledTextInput = React.forwardRef<unknown, React.ComponentProps<typeof RN.TextInput>>(function ScaledTextInput({ style, maxFontSizeMultiplier, allowFontScaling, ...rest }, ref) {
   return <RN.TextInput {...rest} ref={ref as never} style={[scaledStyle(style, { maxFontSizeMultiplier, allowFontScaling }), { outlineStyle: "none" }] as never} />
 })
+ScaledTextInput.displayName = "TextInput"
 
 // ---------------------------------------------------------------- safe area
 

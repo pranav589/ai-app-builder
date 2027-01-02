@@ -9,6 +9,7 @@ import {
   Palette,
   Shapes,
   Square,
+  SwatchBook,
   TextCursorInput,
   Type,
 } from "lucide-react"
@@ -30,6 +31,7 @@ export const SHADOW_KEYS = ["shadowColor", "shadowOffset", "shadowOpacity", "sha
 
 export const TABS: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "image", label: "Image", icon: ImageIcon },
+  { id: "choices", label: "Style", icon: SwatchBook },
   { id: "text", label: "Text", icon: Type },
   { id: "colors", label: "Colors", icon: Palette },
   { id: "spacing", label: "Spacing", icon: Move },

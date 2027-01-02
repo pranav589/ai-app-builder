@@ -1,7 +1,7 @@
 // Everything a file's content could get wrong that isn't a syntax error:
 // disallowed imports, platform rules the AI must follow, and style warnings.
 // Ported from lib/app-project/project.ts checkFile, as structured diagnostics,
-// plus the new rules Phase 2 adds (forbidden APIs, file length).
+// plus the new rules Phase 2 adds (forbidden APIs).
 
 import { PLATFORM_MODULES, importsOf, isAllowedImport, notAvailableMessage, resolveProjectImport } from "@app/shared/app-project/project"
 import { isAppOwned } from "@app/shared/verify/ownership"
@@ -9,14 +9,13 @@ import type { Diagnostic, GateResult, Workspace } from "@app/shared/verify/types
 import { clientColumnDiagnostics } from "./client-columns"
 import { dataBoundaryDiagnostics, dataLayerOf } from "./data-boundary"
 import { deadControlDiagnostics } from "./dead-control"
+import { kitStyleDiagnostics } from "./kit-style"
 import { layoutDiagnostics } from "./layout"
 import { loadingStateDiagnostics } from "./loading-state"
 import { recordIdentityDiagnostics } from "./record-identity"
 import { secretDiagnostics } from "./secrets"
 import { parityDiagnostics } from "./parity"
 import { owedAlertDiagnostics, reminderDiagnostics, schedulesReminders } from "./reminders"
-
-const MAX_LINES = 300
 
 // Public APIs are called from hooks only, so screens stay on the data-layer boundary and a connected app's
 // conversion has one place to look.
@@ -106,6 +105,16 @@ export const literalColors = (body: string) =>
     (m) => !/#(fff|ffffff|000|000000)\b/i.test(m[1] ?? "") && !/rgba?\(\s*(0\s*,\s*0\s*,\s*0|255\s*,\s*255\s*,\s*255)\b/.test(m[2] ?? "")
   )
 
+/** The rules that are about how a screen looks. They keep the AI's designs in order; what a person does by hand is their choice. */
+const isDesignRule = (code: string) => code === "literal_color" || code === "kit_style" || code.startsWith("layout_")
+
+/** The same rules for a change a person made themselves, in the canvas. */
+export function handEditPolicyGate(...args: Parameters<typeof policyGate>): GateResult {
+  const result = policyGate(...args)
+  const diagnostics = result.diagnostics.map((d): Diagnostic => (isDesignRule(d.code) ? { ...d, severity: "warning" } : d))
+  return { ...result, diagnostics, ok: !diagnostics.some((d) => d.severity === "error") }
+}
+
 /**
  * Only checks the files this change touched (`changed`); a project built
  * before this gate existed can have unrelated files that would never pass
@@ -113,11 +122,8 @@ export const literalColors = (body: string) =>
  * still sees every file, so a changed file can still reference an unchanged
  * one. `changed` omitted means check everything (a fresh build).
  *
- * `base` is the workspace before this attempt, if any. The line-count check
- * only blocks a file for getting *longer*: a file already over the limit
- * before the edit (common on real projects built before stricter
- * decomposition guidance existed) is allowed to stay as it was, just not to
- * grow. A brand-new file (no `base` entry) is held to the limit outright.
+ * `base` is the workspace before this attempt, if any: several rules only
+ * block a file for adding a violation, not for one it already had.
  */
 export function policyGate(ws: Workspace, changed?: string[], _key?: string, base?: Workspace): GateResult {
   const t0 = performance.now()
@@ -130,13 +136,7 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
   for (const [file, code] of Object.entries(ws.files)) {
     if (!isAppOwned(file)) continue
     if (scope && !scope.has(file)) continue
-
-    const lines = code.split("\n").length
     const prevCode = base?.files[file]
-    const prevLines = prevCode !== undefined ? prevCode.split("\n").length : null
-    const grew = prevLines === null || lines > prevLines
-    if (lines > MAX_LINES && grew)
-      diagnostics.push({ gate: "policy", code: "file_too_long", severity: "error", file, message: `${file} has ${lines} lines (limit ${MAX_LINES}). Move parts into components/<name>.tsx.` })
 
     for (const spec of importsOf(code)) {
       if (PLATFORM_MODULES.includes(spec)) continue
@@ -160,6 +160,7 @@ export function policyGate(ws: Workspace, changed?: string[], _key?: string, bas
     diagnostics.push(...dataBoundaryDiagnostics(file, code, layer, base?.files[file]))
     if (layer) diagnostics.push(...loadingStateDiagnostics(file, code, base?.files[file]))
     diagnostics.push(...layoutDiagnostics(file, code, base?.files[file]))
+    diagnostics.push(...kitStyleDiagnostics(file, code, base?.files[file]))
     diagnostics.push(...secretDiagnostics(file, code))
     diagnostics.push(...parityDiagnostics(file, code))
     diagnostics.push(...deadControlDiagnostics(file, code, base?.files[file]))

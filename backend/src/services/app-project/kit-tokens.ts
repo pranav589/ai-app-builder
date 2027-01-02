@@ -7,7 +7,7 @@ export const TOKENS_PATH = "kit/tokens.ts"
 
 export const TOKENS_SOURCE = `// Platform module: design tokens derived from the active theme. Import, never rewrite.
 import * as React from "react"
-import { Platform, useWindowDimensions } from "react-native"
+import { Platform, StyleSheet, useWindowDimensions, type StyleProp, type TextStyle, type ViewStyle } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import * as Font from "expo-font"
 import { useTheme, type Theme } from "@/theme"
@@ -91,6 +91,36 @@ type Weight = "400" | "500" | "600" | "700"
 export function weight(role: Role, w: Weight): Pick<TypeStyle, "fontFamily" | "fontWeight"> {
   const family = FONT_FAMILY[role]?.[w]
   return family ? { fontFamily: family } : { fontWeight: w }
+}
+
+/** What the person set by hand on a kit component, in the canvas. Not part of the props above: screens are written with the component's own variants, which follow the theme. */
+export type Styled = { style?: StyleProp<TextStyle> }
+
+const TEXT_KEYS = ["color", "fontSize", "fontWeight", "fontStyle", "textAlign", "lineHeight", "letterSpacing", "textDecorationLine"] as const
+
+/** That style as the part for the component's words and the part for its box. */
+export function own(style: Styled["style"], role: Role = "body"): { box: ViewStyle; text: TextStyle & { color?: string } } {
+  const { shadowColor, shadowOffset, shadowOpacity, shadowRadius, elevation: _elevation, ...rest } = StyleSheet.flatten(style) ?? {}
+  const box: Record<string, unknown> = rest
+  const text: Record<string, unknown> = {}
+  for (const k of TEXT_KEYS) {
+    if (box[k] !== undefined) text[k] = box[k]
+    delete box[k]
+  }
+  // A component's text has a line height of its own, which bigger words would be cut off by.
+  if (typeof text.fontSize === "number" && text.lineHeight === undefined) text.lineHeight = Math.ceil(text.fontSize * 1.3)
+  if (text.fontWeight !== undefined) {
+    const w = String(text.fontWeight) as Weight
+    delete text.fontWeight
+    Object.assign(text, weight(role, w))
+  }
+  // The kit draws its shadows with boxShadow: a second kind would be added to that one instead of replacing it.
+  if (shadowOpacity !== undefined) {
+    const { width = 0, height = 0 } = shadowOffset ?? {}
+    const color = shadowColor === undefined || shadowColor === "#000" ? "rgba(0,0,0," + String(shadowOpacity) + ")" : shadowOpacity ? String(shadowColor) : "rgba(0,0,0,0)"
+    box.boxShadow = width + "px " + height + "px " + (shadowRadius ?? 0) + "px " + color
+  }
+  return { box, text }
 }
 
 // Android cuts text off at its line height, so under a tight heading the tail of a "g" lost its end. This is the least that

@@ -17,6 +17,7 @@ type CanvasEditResponse = {
   files?: Record<string, string>
   error?: string
   failed?: { eid: string; error: string }[]
+  moved?: Record<string, string>
   extraFiles?: Record<string, string>
 }
 
@@ -526,17 +527,19 @@ export function useAgent({
    * Canvas inspector edits (Phase 8, item 3), saved in one request: no AI
    * call, just the AST codemod and the usual gates. Applies the saved code
    * to whichever of `screens`/`files` holds each path, same as a repair
-   * result. `error` is the first reason anything wasn't saved.
+   * result. `saved` is false when none of it was (then nothing changed);
+   * `error` is the first reason anything wasn't; `moved` maps
+   * the eids of elements whose line changed to their new ones.
    */
   const applyElementEdits = React.useCallback(
-    async (edits: ElementEdit[]): Promise<{ error?: string; resynced: boolean }> => {
+    async (edits: ElementEdit[]): Promise<{ saved: boolean; error?: string; resynced: boolean; moved?: Record<string, string> }> => {
       let data: CanvasEditResponse | undefined
       try {
         data = await canvasEditMutation.mutateAsync(edits)
       } catch (e) {
         // A refused batch (422) still carries the reason and any extraFiles.
         data = getApiErrorData<CanvasEditResponse>(e)
-        if (!data) return { error: "Couldn't reach the server.", resynced: false }
+        if (!data) return { saved: false, error: "Couldn't reach the server.", resynced: false }
       }
       // A platform file (e.g. a kit fix) that this project's stored copy
       // predates: picked up right away, whether or not the edits themselves
@@ -555,7 +558,7 @@ export function useAgent({
           return next
         })
       }
-      return { error: data.error ?? data.failed?.[0]?.error, resynced }
+      return { saved: !!saved, error: data.error ?? data.failed?.[0]?.error, resynced, moved: data.moved }
     },
     [canvasEditMutation]
   )

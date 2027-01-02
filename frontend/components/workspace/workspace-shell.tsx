@@ -10,7 +10,7 @@ import { ChatPanel } from "./chat-panel"
 import type { BackendConfig } from "@app/shared/app-runtime/app-doc"
 import { homeScreenId } from "@app/shared/manifest/compile"
 import { canViewAs } from "@app/shared/manifest/roles"
-import { AppRuntimeProvider } from "./app-runtime"
+import { AppRuntimeProvider, type FrameHandle } from "./app-runtime"
 import { appFileTree } from "./app-files"
 import { SCREEN_GAP, SCREEN_WIDTH } from "./dummy-data"
 import { PreviewPanel, type PreviewTab } from "./preview-panel"
@@ -19,9 +19,11 @@ import { PushSetupNote } from "./push-setup"
 import { StageLayers } from "./stage-layers"
 import type { ChatMessage, ScreenNode, WorkspaceProject } from "./types"
 import { useAgent } from "./use-agent"
+import { useCanvasEdits } from "./use-canvas-edits"
 import { useProjectStatusStream } from "@/hooks/use-project-status-stream"
-import { WorkspaceHeader, type StageTab } from "./workspace-header"
-import type { ElementEdit, ElementRef, SelectedElement } from "@app/shared/preview/protocol"
+import { StageTabs, type StageTab } from "./stage-tabs"
+import { WorkspaceHeader } from "./workspace-header"
+import type { ElementRef, HostMessage, SelectedElement } from "@app/shared/preview/protocol"
 
 type Pane = "chat" | "canvas" | "preview"
 
@@ -170,77 +172,74 @@ export function WorkspaceShell({
   // ---- Inline editing (Edit Mode on a canvas screen)
   const [editingId, setEditingId] = React.useState<string | null>(null)
   const [element, setElement] = React.useState<SelectedElement | null>(null)
-  const [previewEdit, setPreviewEdit] = React.useState<ElementEdit | null>(null)
-  const [deselectKey, setDeselectKey] = React.useState(0)
-  const [selectParentKey, setSelectParentKey] = React.useState(0)
+  const [elementKey, setElementKey] = React.useState(0)
+  const frameRef = React.useRef<FrameHandle>(null)
+  const sendToFrame = React.useCallback((msg: HostMessage) => frameRef.current?.send(msg), [])
   const [advanced, setAdvanced] = React.useState(false)
-  const [inlineNotice, setInlineNotice] = React.useState<string | null>(null)
+  /** A message that waits in the chat box because the edits before it couldn't be saved. */
+  const [unsent, setUnsent] = React.useState<{ text: string } | null>(null)
+  const [saveProblem, setSaveProblem] = React.useState<string | null>(null)
   const [codeJump, setCodeJump] = React.useState<{ path: string; line: number; nonce: number } | null>(null)
   const editingScreen = nodes.find((s) => s.id === editingId) ?? null
 
   const deselect = React.useCallback(() => {
     setElement(null)
-    setPreviewEdit(null)
-    setDeselectKey((k) => k + 1)
-  }, [])
+    sendToFrame({ kind: "deselect" })
+  }, [sendToFrame])
 
   // Element changes show in the screen right away but only reach the server
   // when Edit Mode is closed with Done: one merged edit per element, all sent
   // in one canvas-edit request.
-  const pendingEdits = React.useRef(new Map<string, ElementEdit>())
+  const canvasEdits = useCanvasEdits(sendToFrame)
+  const { pending: pendingEdits, clear: clearEdits, hasEdits } = canvasEdits
   const [savingId, setSavingId] = React.useState<string | null>(null)
-  const changeElement = React.useCallback((edit: ElementEdit) => {
-    setPreviewEdit(edit)
-    const prev = pendingEdits.current.get(edit.eid)
-    // The first `from` is the text in the source; later ones are what the preview already shows.
-    const from = prev?.from ?? edit.from
-    const text = edit.text ?? prev?.text
-    pendingEdits.current.set(edit.eid, {
-      eid: edit.eid,
-      from,
-      text: text === from ? undefined : text,
-      style: { ...prev?.style, ...edit.style },
-      imageSrc: edit.imageSrc ?? prev?.imageSrc,
-    })
-  }, [])
 
   const applyElementEdits = agent.applyElementEdits
+  /**
+   * Saves the open edits, with Edit Mode closed meanwhile so none are added.
+   * Gives the new ids of the elements that moved, or null when nothing was
+   * saved: then the screen is back in Edit Mode as it was, to fix and retry.
+   */
   const saveEdits = React.useCallback(
-    async (screenId: string | null) => {
-      const edits: ElementEdit[] = []
-      for (const { style, ...edit } of pendingEdits.current.values()) {
-        const hasStyle = !!style && Object.keys(style).length > 0
-        if (edit.text !== undefined || hasStyle || edit.imageSrc !== undefined) edits.push({ ...edit, style: hasStyle ? style : undefined })
+    async (screenId: string | null): Promise<Record<string, string> | null> => {
+      setSaveProblem(null)
+      const edits = pendingEdits()
+      if (!edits.length) {
+        clearEdits()
+        return {}
       }
-      pendingEdits.current.clear()
-      if (!edits.length) return
+      setEditingId(null)
       setSavingId(screenId)
       const r = await applyElementEdits(edits)
       setSavingId(null)
-      // A resync (e.g. an already-built project picking up a kit fix) can
-      // move elements, so what failed is asked for again rather than guessed.
-      const failed = r.error && (r.resynced ? "The preview updated behind the scenes, so make that change again." : r.error)
-      if (failed) setInlineNotice(`Some changes weren't saved. ${failed}`)
+      if (!r.saved && !r.resynced) {
+        setSaveProblem(`Not saved yet, your changes are still here. ${r.error}`)
+        setEditingId(screenId)
+        return null
+      }
+      clearEdits()
+      // A resync (e.g. an already-built project picking up a kit fix) reloads
+      // the screen without the edits, so what failed has to be made again.
+      if (r.error) setSaveProblem(`Some changes weren't saved. ${r.resynced ? "The preview updated behind the scenes, so make that change again." : r.error}`)
+      return r.moved ?? {}
     },
-    [applyElementEdits]
+    [applyElementEdits, clearEdits, pendingEdits]
   )
 
   // Unsaved edits live only in this tab until Done.
   React.useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
-      if (pendingEdits.current.size) e.preventDefault()
+      if (hasEdits()) e.preventDefault()
     }
     window.addEventListener("beforeunload", warn)
     return () => window.removeEventListener("beforeunload", warn)
-  }, [])
+  }, [hasEdits])
 
   const toggleEdit = React.useCallback(
-    (screen: ScreenNode) => {
-      setInlineNotice(null)
+    async (screen: ScreenNode) => {
       setElement(null)
-      setPreviewEdit(null)
       // Done on this screen, or Edit on another: either way the open edits are finished.
-      void saveEdits(editingId)
+      if (!(await saveEdits(editingId))) return
       setEditingId(editingId === screen.id ? null : screen.id)
       select(screen.id)
     },
@@ -248,7 +247,7 @@ export function WorkspaceShell({
   )
   const selectElement = React.useCallback((_screenId: string, el: SelectedElement) => {
     setElement(el)
-    setPreviewEdit(null)
+    setElementKey((k) => k + 1)
   }, [])
   const moveElement = React.useCallback(
     (eid: string, rect: SelectedElement["rect"]) => setElement((el) => (el && el.eid === eid ? { ...el, rect } : el)),
@@ -258,16 +257,16 @@ export function WorkspaceShell({
   // and its unsaved edits point at code that's being replaced.
   React.useEffect(() => {
     if (editingId && editingScreen?.state !== "ready") {
-      pendingEdits.current.clear()
+      clearEdits()
       setEditingId(null)
       setElement(null)
     }
-  }, [editingId, editingScreen?.state])
+  }, [editingId, editingScreen?.state, clearEdits])
   React.useEffect(() => {
-    if (!inlineNotice) return
-    const t = setTimeout(() => setInlineNotice(null), 5000)
+    if (!saveProblem) return
+    const t = setTimeout(() => setSaveProblem(null), 12_000)
     return () => clearTimeout(t)
-  }, [inlineNotice])
+  }, [saveProblem])
 
   // The selected element rides along with the next chat message, so "make this button blue" is unambiguous.
   const attached = React.useMemo<ElementRef | null>(
@@ -290,24 +289,28 @@ export function WorkspaceShell({
   const askAboutElement = async (instruction: string) => {
     if (!attached || !instruction) return
     deselect()
-    await saveEdits(editingId)
-    agent.sendMessage(instruction, attached.screenId, attached)
+    const moved = await saveEdits(editingId)
+    if (!moved) return setUnsent({ text: instruction })
+    setEditingId(editingId)
+    agent.sendMessage(instruction, attached.screenId, { ...attached, eid: moved[attached.eid] ?? attached.eid })
   }
 
   const inline: InlineEditing = {
     screenId: editingId,
     element,
-    edit: previewEdit,
-    deselectKey,
-    selectParentKey,
+    elementKey,
+    frameRef,
     advanced,
     onAdvancedChange: setAdvanced,
-    onToggle: toggleEdit,
+    onToggle: (screen) => void toggleEdit(screen),
     onSelectElement: selectElement,
     onDeselect: deselect,
-    onSelectParent: () => setSelectParentKey((k) => k + 1),
+    onSelectParent: () => sendToFrame({ kind: "select-parent" }),
+    onUnplace: () => sendToFrame({ kind: "unplace" }),
     onRect: moveElement,
-    onChange: changeElement,
+    onChange: canvasEdits.change,
+    onScreenEdits: canvasEdits.add,
+    history: canvasEdits,
     savingId,
     onViewCode: viewElementInCode,
     onAskAI: (instruction) => void askAboutElement(instruction),
@@ -317,10 +320,12 @@ export function WorkspaceShell({
   const send = async (text: string) => {
     const screenId = attached?.screenId ?? editTarget?.id
     const element = attached ?? undefined
-    setEditTargetId(null)
     if (attached) deselect()
-    await saveEdits(editingId)
-    agent.sendMessage(text, screenId, element)
+    const moved = await saveEdits(editingId)
+    if (!moved) return setUnsent({ text })
+    setEditingId(editingId)
+    setEditTargetId(null)
+    agent.sendMessage(text, screenId, element && { ...element, eid: moved[element.eid] ?? element.eid })
   }
 
   // On small screens, jump to the canvas when the build starts.
@@ -350,6 +355,7 @@ export function WorkspaceShell({
       attachedElement={attached}
       onClearAttachedElement={deselect}
       inputRef={chatInputRef}
+      unsent={unsent}
       onUndo={agent.undoChange}
       undoing={agent.undoing}
       notice={
@@ -372,7 +378,8 @@ export function WorkspaceShell({
       buildingThemes={agent.phase === "generating"}
       appName={agent.name}
       inline={inline}
-      notice={agent.repairing ? `Fixing a crash in ${agent.screens.find((x) => x.path === agent.repairing)?.name ?? agent.repairing.split("/").pop()}…` : inlineNotice}
+      notice={agent.repairing ? `Fixing a crash in ${agent.screens.find((x) => x.path === agent.repairing)?.name ?? agent.repairing.split("/").pop()}…` : null}
+      problem={saveProblem}
     />
   )
   // On desktop each of preview / code / changes is its own stage layer; on small screens one panel switches between them.
@@ -433,9 +440,6 @@ export function WorkspaceShell({
         initialIsPublic={project.isPublic}
         initialPublicSlug={project.publicSlug}
         initialDesignDoc={agent.designDoc}
-        tab={stageTab}
-        onTabChange={setStageTab}
-        showTabs={isDesktop}
         built={agent.screens.some((s) => s.state === "ready")}
         dataModel={agent.dataModel}
         integrations={integrations}
@@ -449,15 +453,20 @@ export function WorkspaceShell({
           </ResizablePanel>
           <ResizableHandle />
           <ResizablePanel id="stage" minSize="40%">
-            <StageLayers
-              active={stageTab}
-              layers={[
-                { id: "preview", node: previewPanel("preview", false) },
-                { id: "canvas", node: canvas },
-                { id: "code", node: previewPanel("code", false) },
-                { id: "changes", node: previewPanel("changes", false) },
-              ]}
-            />
+            <div className="flex h-full flex-col">
+              <StageTabs projectId={project.id} tab={stageTab} onTabChange={setStageTab} />
+              <div className="min-h-0 flex-1">
+                <StageLayers
+                  active={stageTab}
+                  layers={[
+                    { id: "preview", node: previewPanel("preview", false) },
+                    { id: "canvas", node: canvas },
+                    { id: "code", node: previewPanel("code", false) },
+                    { id: "changes", node: previewPanel("changes", false) },
+                  ]}
+                />
+              </div>
+            </div>
           </ResizablePanel>
         </ResizablePanelGroup>
       ) : (

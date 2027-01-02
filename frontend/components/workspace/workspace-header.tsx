@@ -31,7 +31,6 @@ import type { DataModel } from "@app/shared/app-runtime/data-model-types"
 import type { BackendProviderId, BackendProviderStatus } from "@app/shared/app-backend/providers"
 import { apiClient, getApiErrorMessage } from "@/lib/api-client"
 import { slug } from "@app/shared/app-project/scaffold"
-import { useVersionDiff, useVersions } from "./changes-view"
 import { BackendControl, type DisconnectResult } from "./backend-connect"
 import { ProjectIntegrations, type IntegrationsFocus } from "./project-integrations"
 import { DesignDialog } from "./design-dialog"
@@ -266,42 +265,6 @@ function ShareDialog({
   )
 }
 
-export type StageTab = "preview" | "canvas" | "code" | "changes"
-
-const STAGE_TABS: { id: StageTab; label: string }[] = [
-  { id: "preview", label: "Preview" },
-  { id: "canvas", label: "Canvas" },
-  { id: "code", label: "Code" },
-  { id: "changes", label: "Changes" },
-]
-
-function StageTabs({ tab, onTabChange, changeCount }: { tab: StageTab; onTabChange: (tab: StageTab) => void; changeCount: number }) {
-  return (
-    <div role="tablist" aria-label="Workspace view" className="flex items-stretch gap-6 self-stretch">
-      {STAGE_TABS.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          role="tab"
-          aria-selected={tab === t.id}
-          onClick={() => onTabChange(t.id)}
-          className={cn(
-            "relative px-0.5 text-[14.5px] outline-none transition-colors focus-visible:text-foreground",
-            tab === t.id
-              ? "text-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded after:bg-primary"
-              : "text-muted-foreground hover:text-foreground"
-          )}
-        >
-          {t.label}
-          {t.id === "changes" && changeCount > 0 && (
-            <span className="ml-1.5 font-mono text-[11px] text-primary">{changeCount}</span>
-          )}
-        </button>
-      ))}
-    </div>
-  )
-}
-
 export function WorkspaceHeader({
   projectId,
   name,
@@ -316,9 +279,6 @@ export function WorkspaceHeader({
   initialIsPublic,
   initialPublicSlug,
   initialDesignDoc,
-  tab,
-  onTabChange,
-  showTabs,
   built,
   dataModel,
   integrations,
@@ -337,10 +297,6 @@ export function WorkspaceHeader({
   initialIsPublic: boolean
   initialPublicSlug: string | null
   initialDesignDoc: string | null
-  tab: StageTab
-  onTabChange: (tab: StageTab) => void
-  /** Desktop only: small screens switch panes from a bottom bar instead. */
-  showTabs: boolean
   /** At least one screen has been built: before that an export can't run and a build would fail. */
   built: boolean
   dataModel: DataModel | null
@@ -350,9 +306,6 @@ export function WorkspaceHeader({
 }) {
   const notBuiltTitle = built ? undefined : "Build the app first: approve the plan to start."
   const [designOpen, setDesignOpen] = React.useState(false)
-  // The tab's badge: how many files the current version changed.
-  const currentVersion = useVersions(projectId).data?.current ?? null
-  const changeCount = useVersionDiff(projectId, currentVersion).data?.files?.length ?? 0
   const [shareOpen, setShareOpen] = React.useState(false)
   const [githubOpen, setGithubOpen] = React.useState(false)
   const [expoOpen, setExpoOpen] = React.useState(false)
@@ -404,7 +357,7 @@ export function WorkspaceHeader({
   })
 
   return (
-    <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background pr-3 pl-[max(0.75rem,env(safe-area-inset-left))] sm:px-4 md:grid md:grid-cols-[1fr_auto_1fr] md:gap-3">
+    <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background pr-3 pl-[max(0.75rem,env(safe-area-inset-left))] sm:px-4 md:gap-3">
       {zipError && (
         <div className="absolute top-full left-1/2 z-50 mt-1 w-full max-w-md -translate-x-1/2 px-2">
           <Alert variant="destructive" className="relative py-2 shadow-md">
@@ -424,7 +377,7 @@ export function WorkspaceHeader({
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 md:flex-none">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
         <Link
           href="/"
           aria-label="Tendril home"
@@ -437,9 +390,6 @@ export function WorkspaceHeader({
           <ProjectTitle name={name} status={status} onRename={onRename} onDuplicate={duplicateMutation.mutate} duplicating={duplicateMutation.isPending} onOpenSettings={() => setDesignOpen(true)} />
         </div>
       </div>
-
-      {/* Holds the middle grid column between md and lg, where the tabs move to the bottom bar. */}
-      {showTabs ? <StageTabs tab={tab} onTabChange={onTabChange} changeCount={changeCount} /> : <span className="hidden md:block" />}
 
       <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
         <BackendControl

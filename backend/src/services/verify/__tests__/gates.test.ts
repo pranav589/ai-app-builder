@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { parseGate } from "@/lib/verify/gates/parse"
-import { policyGate } from "@/lib/verify/gates/policy"
+import { handEditPolicyGate, policyGate } from "@/lib/verify/gates/policy"
 import type { Workspace } from "@app/shared/verify/types"
 
 const ws = (files: Record<string, string>): Workspace => ({ files })
@@ -122,12 +122,6 @@ describe("policyGate", () => {
     expect(r.diagnostics.some((d) => d.code === "eval")).toBe(true)
   })
 
-  it("flags a file over the line limit", () => {
-    const code = "export default function Home() {\n" + "  const x = 1\n".repeat(300) + "}\n"
-    const r = policyGate(ws({ "app/home.tsx": code }))
-    expect(r.diagnostics.some((d) => d.code === "file_too_long")).toBe(true)
-  })
-
   describe("hard-coded colors", () => {
     const HEX = ["#ff0000", "#00ff00", "#0000ff", "#ff00ff"]
     const colors = (n: number) => `export default function Home() {\n${HEX.slice(0, n).map((c, i) => `  const c${i} = "${c}"\n`).join("")}  return null\n}`
@@ -151,6 +145,24 @@ describe("policyGate", () => {
       expect(same.ok).toBe(true)
       const more = policyGate(ws({ "app/home.tsx": colors(4) }), ["app/home.tsx"], undefined, base)
       expect(more.diagnostics.find((d) => d.code === "literal_color")?.severity).toBe("error")
+    })
+
+    it("leaves them to the person in a change made by hand, but not what isn't safe", () => {
+      expect(handEditPolicyGate(ws({ "app/home.tsx": colors(4) })).ok).toBe(true)
+      expect(handEditPolicyGate(ws({ "app/home.tsx": `export default function Home() {\n  eval("1")\n  return null\n}` })).ok).toBe(false)
+    })
+  })
+
+  describe("a style on a kit component", () => {
+    const styled = (n: number) => `import { Screen, Text as Plain } from "@/kit"\nexport default function Home() {\n  return <Screen>${`<Plain style={{ color: "#fff" }}>Hi</Plain>`.repeat(n)}</Screen>\n}`
+    const severity = (gate: typeof policyGate, n: number, had?: number) =>
+      gate(ws({ "app/home.tsx": styled(n) }), ["app/home.tsx"], undefined, had === undefined ? undefined : ws({ "app/home.tsx": styled(had) })).diagnostics.find((d) => d.code === "kit_style")?.severity
+
+    it("is the person's to set: the AI can't add one, and works around those there are", () => {
+      expect(severity(policyGate, 1)).toBe("error")
+      expect(severity(handEditPolicyGate, 1)).toBe("warning")
+      expect(severity(policyGate, 1, 1)).toBeUndefined()
+      expect(severity(policyGate, 2, 1)).toBe("error")
     })
   })
 
@@ -265,36 +277,21 @@ describe("policyGate", () => {
   })
 
   it("ignores violations in files this change didn't touch", () => {
-    const tooLong = "export default function Old() {\n" + "  const x = 1\n".repeat(300) + "}\n"
+    const broken = `export default function Old() {\n  eval("1")\n  return null\n}\n`
     const edited = `import { Screen } from "@/kit"\nexport default function Home() {\n  return <Screen />\n}\n`
-    const r = policyGate(ws({ "kit/index.tsx": "export {}", "app/old.tsx": tooLong, "app/home.tsx": edited }), ["app/home.tsx"])
+    const r = policyGate(ws({ "kit/index.tsx": "export {}", "app/old.tsx": broken, "app/home.tsx": edited }), ["app/home.tsx"])
     expect(r.ok).toBe(true)
   })
 
+  it("lets a file be as long as it needs", () => {
+    const long = "export default function Long() {\n" + "  const x = 1\n".repeat(600) + "}\n"
+    expect(policyGate(ws({ "app/long.tsx": long })).ok).toBe(true)
+  })
+
   it("still checks a changed file even when other files are also in scope", () => {
-    const tooLong = "export default function Old() {\n" + "  const x = 1\n".repeat(300) + "}\n"
-    const r = policyGate(ws({ "app/old.tsx": tooLong }), ["app/old.tsx"])
+    const broken = `export default function Old() {\n  eval("1")\n  return null\n}\n`
+    const r = policyGate(ws({ "app/old.tsx": broken }), ["app/old.tsx"])
     expect(r.ok).toBe(false)
-  })
-
-  it("doesn't block a file that was already over the limit before this edit, as long as it didn't grow", () => {
-    const tooLong = "export default function Old() {\n" + "  const x = 1\n".repeat(300) + "}\n"
-    const sameLength = tooLong.replace("x = 1", "x = 2")
-    const r = policyGate(ws({ "app/old.tsx": sameLength }), ["app/old.tsx"], undefined, ws({ "app/old.tsx": tooLong }))
-    expect(r.diagnostics.some((d) => d.code === "file_too_long")).toBe(false)
-  })
-
-  it("still blocks a file already over the limit if the edit makes it longer", () => {
-    const tooLong = "export default function Old() {\n" + "  const x = 1\n".repeat(300) + "}\n"
-    const longer = tooLong + "  const y = 2\n"
-    const r = policyGate(ws({ "app/old.tsx": longer }), ["app/old.tsx"], undefined, ws({ "app/old.tsx": tooLong }))
-    expect(r.diagnostics.some((d) => d.code === "file_too_long")).toBe(true)
-  })
-
-  it("blocks a brand-new file over the limit even with no base to compare against", () => {
-    const tooLong = "export default function New() {\n" + "  const x = 1\n".repeat(300) + "}\n"
-    const r = policyGate(ws({ "app/new.tsx": tooLong }), ["app/new.tsx"], undefined, ws({}))
-    expect(r.diagnostics.some((d) => d.code === "file_too_long")).toBe(true)
   })
 })
 

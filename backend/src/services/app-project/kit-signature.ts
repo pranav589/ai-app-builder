@@ -10,7 +10,7 @@ import { Pressable, Text as RNText, View } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { useTheme } from "@/theme"
 import { STYLE } from "./style"
-import { TYPE, cornerOf, useTokens, weight } from "./tokens"
+import { TYPE, cornerOf, own, useTokens, weight, type Styled } from "./tokens"
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"]
 
@@ -29,29 +29,31 @@ export type SegmentBarProps = { segments: { label: string; value: number; color?
 export type BentoProps = { items: { label: string; value: string | number; caption?: string; icon?: IconName }[] }
 // #endregion props
 
-export function Wordmark({ name, icon, size = "md", ...rest }: WordmarkProps) {
+export function Wordmark({ name, icon, size = "md", style, ...rest }: WordmarkProps & Styled) {
+  const { box: mine, text } = own(style)
   const t = useTheme()
   const tile = size === "lg" ? 44 : 32
   return (
-    <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.sm }}>
+    <View {...rest} style={[{ flexDirection: "row", alignItems: "center", gap: t.spacing.sm }, mine]}>
       <View style={{ width: tile, height: tile, borderRadius: Math.round(tile * 0.3), backgroundColor: t.colors.primary, alignItems: "center", justifyContent: "center" }}>
         {icon ? <Ionicons name={icon} size={Math.round(tile * 0.55)} color={t.colors.onPrimary} /> : <RNText style={[TYPE.heading, { color: t.colors.onPrimary, fontSize: Math.round(tile * 0.5), lineHeight: tile }]}>{name.trim().charAt(0).toUpperCase()}</RNText>}
       </View>
-      <RNText numberOfLines={1} style={[size === "lg" ? TYPE.title : TYPE.heading, { color: t.colors.text, letterSpacing: -0.4, flexShrink: 1 }]}>{name}</RNText>
+      <RNText numberOfLines={1} style={[size === "lg" ? TYPE.title : TYPE.heading, { color: t.colors.text, letterSpacing: -0.4, flexShrink: 1 }, text]}>{name}</RNText>
     </View>
   )
 }
 
 const TICKS = 48
 
-export function ProgressRing({ value, label, caption, size = 200, ...rest }: ProgressRingProps) {
+export function ProgressRing({ value, label, caption, size = 200, style, ...rest }: ProgressRingProps & Styled) {
+  const { box: mine, text } = own(style)
   const t = useTheme()
   const done = Math.round(Math.max(0, Math.min(1, value)) * TICKS)
   const tickW = Math.max(3, Math.round(size / 55))
   const tickH = Math.round(size / 11)
   const r = size / 2 - tickH / 2
   return (
-    <View {...rest} accessibilityRole="progressbar" accessibilityLabel={caption ? label + ", " + caption : label} style={{ width: size, height: size, alignSelf: "center", alignItems: "center", justifyContent: "center" }}>
+    <View {...rest} accessibilityRole="progressbar" accessibilityLabel={caption ? label + ", " + caption : label} style={[{ width: size, height: size, alignSelf: "center", alignItems: "center", justifyContent: "center" }, mine]}>
       {Array.from({ length: TICKS }, (_, i) => {
         const a = (i / TICKS) * 2 * Math.PI - Math.PI / 2
         return (
@@ -70,13 +72,14 @@ export function ProgressRing({ value, label, caption, size = 200, ...rest }: Pro
           />
         )
       })}
-      <RNText numberOfLines={1} adjustsFontSizeToFit style={[TYPE.largeTitle, { color: t.colors.text, fontSize: Math.round(size / 5), lineHeight: Math.round(size / 4.2), maxWidth: size - 2 * tickH - 16, fontVariant: ["tabular-nums"] }]}>{label}</RNText>
-      {caption ? <RNText numberOfLines={1} style={[TYPE.callout, { color: t.colors.textMuted }]}>{caption}</RNText> : null}
+      <RNText numberOfLines={1} adjustsFontSizeToFit style={[TYPE.largeTitle, { color: t.colors.text, fontSize: Math.round(size / 5), lineHeight: Math.round(size / 4.2), maxWidth: size - 2 * tickH - 16, fontVariant: ["tabular-nums"] }, text]}>{label}</RNText>
+      {caption ? <RNText numberOfLines={1} style={[TYPE.callout, { color: t.colors.textMuted }, text]}>{caption}</RNText> : null}
     </View>
   )
 }
 
-export function TrendHero({ value, label, delta, caption, series, seriesLabel, goodWhenDown = false, ...rest }: TrendHeroProps) {
+export function TrendHero({ value, label, delta, caption, series, seriesLabel, goodWhenDown = false, style, ...rest }: TrendHeroProps & Styled) {
+  const { box: mine, text } = own(style)
   const t = useTheme()
   const k = useTokens()
   const up = (delta ?? 0) >= 0
@@ -85,10 +88,10 @@ export function TrendHero({ value, label, delta, caption, series, seriesLabel, g
   const bars = (series ?? []).slice(-12)
   const max = Math.max(1, ...bars)
   return (
-    <View {...rest} style={{ backgroundColor: t.colors.surface, borderRadius: t.radius.xl, padding: t.spacing.xl, gap: t.spacing.md, boxShadow: t.dark ? undefined : k.shadow.md, borderWidth: t.dark ? 1 : 0, borderColor: t.colors.border }}>
-      <RNText style={[TYPE.label, { color: t.colors.textMuted }]}>{label}</RNText>
+    <View {...rest} style={[{ backgroundColor: t.colors.surface, borderRadius: t.radius.xl, padding: t.spacing.xl, gap: t.spacing.md, boxShadow: t.dark ? undefined : k.shadow.md, borderWidth: t.dark ? 1 : 0, borderColor: t.colors.border }, mine]}>
+      <RNText style={[TYPE.label, { color: t.colors.textMuted }, text]}>{label}</RNText>
       <View style={{ flexDirection: "row", alignItems: "flex-end", flexWrap: "wrap", columnGap: t.spacing.md, rowGap: t.spacing.xs }}>
-        <RNText numberOfLines={1} adjustsFontSizeToFit style={[TYPE.largeTitle, { color: t.colors.text, fontSize: 44, lineHeight: 50, letterSpacing: -1.2, fontVariant: ["tabular-nums"], flexShrink: 1 }]}>{String(value)}</RNText>
+        <RNText numberOfLines={1} adjustsFontSizeToFit style={[TYPE.largeTitle, { color: t.colors.text, fontSize: 44, lineHeight: 50, letterSpacing: -1.2, fontVariant: ["tabular-nums"], flexShrink: 1 }, text]}>{String(value)}</RNText>
         {delta !== undefined ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 2, marginBottom: 8, paddingHorizontal: t.spacing.sm, paddingVertical: 2, borderRadius: t.radius.pill, backgroundColor: t.dark ? "rgba(255,255,255,0.06)" : t.colors.surfaceAlt }}>
             <Ionicons name={up ? "arrow-up" : "arrow-down"} size={13} color={tone} />
@@ -96,7 +99,7 @@ export function TrendHero({ value, label, delta, caption, series, seriesLabel, g
           </View>
         ) : null}
       </View>
-      {caption ? <RNText style={[TYPE.callout, { color: t.colors.textMuted }]}>{caption}</RNText> : null}
+      {caption ? <RNText style={[TYPE.callout, { color: t.colors.textMuted }, text]}>{caption}</RNText> : null}
       {bars.length ? (
         <View style={{ gap: t.spacing.xs, marginTop: t.spacing.xs }}>
           <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 6, height: 56 }}>
@@ -104,17 +107,18 @@ export function TrendHero({ value, label, delta, caption, series, seriesLabel, g
               <View key={i} style={{ flex: 1, height: Math.max(4, Math.round((v / max) * 56)), borderRadius: 4, backgroundColor: i === bars.length - 1 ? t.colors.primary : t.colors.primarySoft }} />
             ))}
           </View>
-          {seriesLabel ? <RNText style={[TYPE.caption, { color: t.colors.textMuted }]}>{seriesLabel}</RNText> : null}
+          {seriesLabel ? <RNText style={[TYPE.caption, { color: t.colors.textMuted }, text]}>{seriesLabel}</RNText> : null}
         </View>
       ) : null}
     </View>
   )
 }
 
-export function WeekStrip({ days, selected, onSelect, ...rest }: WeekStripProps) {
+export function WeekStrip({ days, selected, onSelect, style, ...rest }: WeekStripProps & Styled) {
+  const { box: mine } = own(style)
   const t = useTheme()
   return (
-    <View {...rest} accessibilityRole="tablist" style={{ flexDirection: "row", gap: t.spacing.xs }}>
+    <View {...rest} accessibilityRole="tablist" style={[{ flexDirection: "row", gap: t.spacing.xs }, mine]}>
       {days.map((d, i) => {
         const on = i === selected
         return (
@@ -136,18 +140,19 @@ export function WeekStrip({ days, selected, onSelect, ...rest }: WeekStripProps)
   )
 }
 
-export function SegmentBar({ segments, total, label, ...rest }: SegmentBarProps) {
+export function SegmentBar({ segments, total, label, style, ...rest }: SegmentBarProps & Styled) {
+  const { box: mine, text } = own(style)
   const t = useTheme()
   const palette = [t.colors.primary, t.colors.accent, t.colors.success, t.colors.textMuted, t.colors.warning]
   const parts = segments.filter((s) => s.value > 0)
   const sum = parts.reduce((n, s) => n + s.value, 0) || 1
   const colorOf = (s: SegmentBarProps["segments"][number], i: number) => s.color ?? palette[i % palette.length]
   return (
-    <View {...rest} style={{ gap: t.spacing.md }}>
+    <View {...rest} style={[{ gap: t.spacing.md }, mine]}>
       {label || total ? (
         <View style={{ gap: 2 }}>
-          {label ? <RNText style={[TYPE.label, { color: t.colors.textMuted }]}>{label}</RNText> : null}
-          {total ? <RNText style={[TYPE.title, { color: t.colors.text, fontVariant: ["tabular-nums"] }]}>{total}</RNText> : null}
+          {label ? <RNText style={[TYPE.label, { color: t.colors.textMuted }, text]}>{label}</RNText> : null}
+          {total ? <RNText style={[TYPE.title, { color: t.colors.text, fontVariant: ["tabular-nums"] }, text]}>{total}</RNText> : null}
         </View>
       ) : null}
       <View style={{ flexDirection: "row", gap: 3, height: 14 }}>
@@ -184,12 +189,13 @@ function BentoTile({ item, big }: { item: BentoProps["items"][number]; big: bool
   )
 }
 
-export function Bento({ items, ...rest }: BentoProps) {
+export function Bento({ items, style, ...rest }: BentoProps & Styled) {
+  const { box: mine } = own(style)
   const t = useTheme()
   const [first, ...others] = items.slice(0, 4)
   if (!first) return null
   return (
-    <View {...rest} style={{ flexDirection: "row", gap: t.spacing.md, minHeight: others.length > 2 ? 260 : 200 }}>
+    <View {...rest} style={[{ flexDirection: "row", gap: t.spacing.md, minHeight: others.length > 2 ? 260 : 200 }, mine]}>
       <BentoTile item={first} big />
       {others.length ? <View style={{ flex: 1, gap: t.spacing.md }}>{others.map((it) => <BentoTile key={it.label} item={it} big={false} />)}</View> : null}
     </View>

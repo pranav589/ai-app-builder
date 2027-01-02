@@ -41,10 +41,16 @@ export type FrameHandlers = {
   onError?: (message: string, file?: string) => void
   onSelectElement?: (el: SelectedElement) => void
   onDeselectElement?: () => void
+  onElementDrag?: (dragging: boolean) => void
+  onElementEdits?: (edits: ElementEdit[], step: string) => void
+  onUndo?: () => void
+  onRedo?: () => void
   onElementRect?: (eid: string, rect: SelectedElement["rect"]) => void
 }
 
 type Entry = { handlers: React.RefObject<FrameHandlers>; mode: PreviewMode }
+
+export type FrameHandle = { send: (msg: HostMessage) => void }
 
 type RuntimeContextValue = {
   appId: string
@@ -83,6 +89,23 @@ function heldRole(settings: Record<string, unknown>): string | null {
     return Array.isArray(held) && typeof held[0] === "string" ? held[0] : null
   } catch {
     return null
+  }
+}
+
+/** Passes the pointer on to a frame while a drag that began in it is outside: it gets no events of its own there. Returns how to stop. */
+function forwardPointer(win: Window, post: (win: Window, msg: HostMessage) => void) {
+  const frame = [...document.querySelectorAll("iframe")].find((f) => f.contentWindow === win)
+  if (!frame) return () => {}
+  const pass = (e: PointerEvent) => {
+    const r = frame.getBoundingClientRect()
+    const scale = r.width / frame.offsetWidth
+    post(win, { kind: "pointer", x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale, shift: e.shiftKey, alt: e.altKey, up: e.type === "pointerup" || !e.buttons })
+  }
+  window.addEventListener("pointermove", pass, true)
+  window.addEventListener("pointerup", pass, true)
+  return () => {
+    window.removeEventListener("pointermove", pass, true)
+    window.removeEventListener("pointerup", pass, true)
   }
 }
 
@@ -177,6 +200,8 @@ export function AppRuntimeProvider({
   const latest = React.useRef({ modules, planned, snapshot: EMPTY_SNAPSHOT, theme, themes })
   latest.current = { ...latest.current, modules, planned, theme, themes }
   const collections = React.useRef(new Set<string>())
+  const stopForwarding = React.useRef(() => {})
+  React.useEffect(() => () => stopForwarding.current(), [])
   const onThemeChangeRef = React.useRef(onThemeChange)
   onThemeChangeRef.current = onThemeChange
   const onRuntimeErrorRef = React.useRef(onRuntimeError)
@@ -437,6 +462,24 @@ export function AppRuntimeProvider({
         case "select":
           entry.handlers.current?.onSelectElement?.(msg.element)
           break
+        case "drag-start":
+          stopForwarding.current()
+          stopForwarding.current = forwardPointer(win, post)
+          entry.handlers.current?.onElementDrag?.(true)
+          break
+        case "drag-end":
+          stopForwarding.current()
+          entry.handlers.current?.onElementDrag?.(false)
+          break
+        case "edit":
+          entry.handlers.current?.onElementEdits?.(msg.edits, msg.step)
+          break
+        case "undo":
+          entry.handlers.current?.onUndo?.()
+          break
+        case "redo":
+          entry.handlers.current?.onRedo?.()
+          break
         case "deselect":
           entry.handlers.current?.onDeselectElement?.()
           break
@@ -503,9 +546,9 @@ export function RuntimeFrame({
   appName,
   handlers,
   inspect = false,
-  edit,
-  deselectKey,
-  selectParentKey,
+  inspectScale = 1,
+  inspectFree = true,
+  frameRef,
   resetKey,
   tappedNotification,
   permissionsKey,
@@ -522,11 +565,12 @@ export function RuntimeFrame({
   handlers?: FrameHandlers
   /** Hover/select elements (for the inline editor). */
   inspect?: boolean
-  edit?: ElementEdit | null
-  /** Changing it clears the frame's current selection (Edit Mode stays on). */
-  deselectKey?: unknown
-  /** Changing it selects the element around the current selection. */
-  selectParentKey?: unknown
+  /** How big the frame is shown on screen, for what the inline editor draws in it. */
+  inspectScale?: number
+  /** Whether dragging an element there places it anywhere, or moves it within the layout. */
+  inspectFree?: boolean
+  /** For talking to the app in this frame directly. */
+  frameRef?: React.Ref<FrameHandle>
   /** Changing it sends the app back to `route` without reloading. */
   resetKey?: unknown
   /** A new object each time the person taps a notification banner. */
@@ -564,33 +608,15 @@ export function RuntimeFrame({
 
   React.useEffect(() => {
     const win = ref.current?.contentWindow
-    if (win) post(win, { kind: "inspect", enabled: inspect })
-  }, [inspect, post])
+    if (win) post(win, { kind: "inspect", enabled: inspect, scale: inspectScale, free: inspectFree })
+  }, [inspect, inspectScale, inspectFree, post])
 
-  React.useEffect(() => {
-    const win = ref.current?.contentWindow
-    if (win && edit) post(win, { kind: "apply-edit", edit })
-  }, [edit, post])
-
-  const firstDeselect = React.useRef(true)
-  React.useEffect(() => {
-    if (firstDeselect.current) {
-      firstDeselect.current = false
-      return
-    }
-    const win = ref.current?.contentWindow
-    if (win) post(win, { kind: "deselect" })
-  }, [deselectKey, post])
-
-  const firstParent = React.useRef(true)
-  React.useEffect(() => {
-    if (firstParent.current) {
-      firstParent.current = false
-      return
-    }
-    const win = ref.current?.contentWindow
-    if (win) post(win, { kind: "select-parent" })
-  }, [selectParentKey, post])
+  React.useImperativeHandle(frameRef, () => ({
+    send: (msg) => {
+      const win = ref.current?.contentWindow
+      if (win) post(win, msg)
+    },
+  }), [post])
 
   React.useEffect(() => {
     const win = ref.current?.contentWindow
@@ -612,7 +638,7 @@ export function RuntimeFrame({
       style={style}
       onLoad={() => {
         const win = ref.current?.contentWindow
-        if (win && inspect) post(win, { kind: "inspect", enabled: true })
+        if (win && inspect) post(win, { kind: "inspect", enabled: true, scale: inspectScale, free: inspectFree })
       }}
     />
   )

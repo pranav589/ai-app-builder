@@ -20,7 +20,7 @@ An interactive version of this doc was also published as a Claude Artifact.
 ## Projects
 
 ### `GET /api/projects/:projectId/workspace`
-Assembles everything the workspace needs in one call, for SSR loading and hydration: the project (with its stored app already unpacked into screens, theme package, data model and files), its uploaded assets with signed URLs, the app's backend, and the chat history.
+Assembles everything the workspace needs in one call, for SSR loading and hydration: the project (with its stored app already unpacked into screens, theme package, data model and files), its uploaded assets with signed URLs, the app's backend, and the chat history. The app's kit files are the current ones, as the next save will store them, so the canvas offers what they can do.
 
 - **Auth**: required (401 if signed out, 404 if not found/unauthorized)
 - **Request**: none
@@ -421,16 +421,27 @@ Save the Canvas inline edits made in one Edit Mode session (sent when the user c
 `eid`; everything that could be placed is verified once and committed as one version.
 
 - **Auth**: required + ownership
-- **Request body**: `{ edits: Array<{ eid, text?, from?, style?, imageSrc? }> }` — 1 to 100
-  edits, each with at least one of `text`, `style` (editable keys only) or `imageSrc`.
-  `from` is the element's text as it is in the source, so a text edit targets exactly that text.
+- **Request body**: `{ edits: Array<{ eid, text?, from?, style?, imageSrc?, props?, children? }> }` — 1 to 100
+  edits, each with at least one of `text`, `style` (editable keys only), `imageSrc`, `props` or `children`.
+  - `from` is the element's text as it is in the source, so a text edit targets exactly that text.
+  - `style` works on kit components too. Besides looks and sizes it takes `position`, `left`, `top`, `zIndex`
+    and `minHeight`; an empty string removes a key.
+  - `props` sets what a kit component lets you choose (`shared/preview/kit-props.ts`): for example a Button's
+    `variant`, a Badge's `tone`, or `size` (4 to 1000). Anything else is dropped.
+  - `children` is `{ count, order: Array<{ eid, index }> }`: the element's children from now on. Each is
+    child number `index` of the element `eid` in the current source, so one can come from another element
+    of the same file; a child no edit lists is deleted. `count` is how many children the element has now,
+    and an edit is refused when that doesn't match. Every element a child leaves needs an edit too.
+  - A duplicate is a child listed again with a suffix on its `eid` that names the copy: `{ "eid": "app/home.tsx:40:Stack~c1", "index": 0 }`.
+    Other edits in the same request change what's in it by the same suffix (`app/home.tsx:42:Text~c1`).
 
 **Sample request**
 ```json
 {
   "edits": [
     { "eid": "app/(tabs)/home.tsx:42:Text", "text": "Welcome back!", "from": "Welcome" },
-    { "eid": "app/(tabs)/home.tsx:50:View", "style": { "backgroundColor": "#f5f5f5", "padding": "16px" } }
+    { "eid": "app/(tabs)/home.tsx:50:View", "style": { "backgroundColor": "#f5f5f5", "padding": "16px" } },
+    { "eid": "app/(tabs)/home.tsx:40:Stack", "children": { "count": 2, "order": [{ "eid": "app/(tabs)/home.tsx:40:Stack", "index": 1 }, { "eid": "app/(tabs)/home.tsx:40:Stack", "index": 0 }] } }
   ]
 }
 ```
@@ -444,11 +455,12 @@ codemod couldn't place; they were skipped, the rest were saved.
   "failed": [{ "eid": "app/(tabs)/home.tsx:60:Text", "error": "That text comes from data or code, not a fixed string, so it can't be edited here. Ask in chat instead." }]
 }
 ```
-May also include `extraFiles` (`{ path: code }`): a platform file (the kit) the project's
+`version` is left out when the edits change nothing in the code: then `files` is empty and no version is made.
+May also include `moved` (`{ oldEid: newEid }`, when a `children` edit changed lines: the elements whose id changed, and every element of a duplicate) and `extraFiles` (`{ path: code }`): a platform file (the kit) the project's
 copy predates, for the preview to pick up.
 
 **Error 422** — nothing was saved: no edit could be placed, or the combined change failed
-verification (all-or-nothing).
+verification (all-or-nothing; `error` then says in plain words what to undo).
 ```json
 { "error": "Nothing to change.", "failed": [], "extraFiles": { "kit/index.tsx": "…" } }
 ```

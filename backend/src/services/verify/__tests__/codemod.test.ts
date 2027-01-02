@@ -25,6 +25,13 @@ describe("applyElementEdit", () => {
     expect(applyElementEdit(code, { line: 2, tag: "View" }, { text: "Hey" })).toBeNull()
   })
 
+  it("finds an element whose import is renamed, and not another on its line", () => {
+    const code = `import { Text as Plain, View } from "react-native"\nexport default () => <View><Plain style={{ fontSize: 16 }}>Hi</Plain></View>\n`
+    const out = applyElementEdit(code, { line: 2, tag: "Text" }, { style: { fontSize: "20px" } })
+    expect(out).toContain("<View><Plain style={{ fontSize: 20 }}>Hi</Plain></View>")
+    expect(applyElementEdit(code, { line: 2, tag: "Image" }, { style: { fontSize: "20px" } })).toBeNull()
+  })
+
   it("replaces a plain text child", () => {
     const code = `export default function Home() {\n  return <Text>Hi</Text>\n}\n`
     const out = applyElementEdit(code, { line: 2, tag: "Text" }, { text: "Hello there" })
@@ -69,6 +76,12 @@ describe("applyElementEdit", () => {
     const code = `export default function Home() {\n  return <Text>Hi</Text>\n}\n`
     const out = applyElementEdit(code, { line: 2, tag: "Text" }, { style: { color: "blue" } })
     expect(out).toContain(`<Text style={{ color: "blue" }}>Hi</Text>`)
+  })
+
+  it("adds to what a style function returns, and refuses one with a body of its own", () => {
+    const code = `export default function Home() {\n  return <Pressable style={({ pressed }) => [styles.card, pressed && styles.down]} />\n}\n`
+    expect(applyElementEdit(code, { line: 2, tag: "Pressable" }, { style: { paddingTop: "20px" } })).toContain("style={({ pressed }) => [[styles.card, pressed && styles.down], { paddingTop: 20 }]}")
+    expect(applyElementEdit(code.replace("[styles.card, pressed && styles.down]", "{ return styles.card }"), { line: 2, tag: "Pressable" }, { style: { paddingTop: "20px" } })).toBeNull()
   })
 
   it("wraps a StyleSheet-referencing style prop in an array instead of guessing its contents", () => {
@@ -189,7 +202,7 @@ describe("applyElementEdit", () => {
 }
 `
     expect(applyElementEdit(code, { line: 2, tag: "View" }, { style: { "color: 1, onPress": "x" } })).toBeNull()
-    expect(applyElementEdit(code, { line: 2, tag: "View" }, { style: { position: "absolute" } })).toBeNull()
+    expect(applyElementEdit(code, { line: 2, tag: "View" }, { style: { transform: "x" } })).toBeNull()
   })
 
   describe("theme colors", () => {
@@ -259,5 +272,54 @@ describe("applyElementEdit", () => {
       const out = applyElementEdit(code, { line: 2, tag: "Image" }, { imageSrc: "https://ik.imagekit.io/demo/new.jpg" })
       expect(out).toContain(`<Image source={{ uri: "https://ik.imagekit.io/demo/new.jpg" }} style={{ width: 100 }} />`)
     })
+  })
+})
+
+describe("moving an element", () => {
+  const screen = (jsx: string) => `import { Button } from "@/kit"\nimport { Text } from "react-native"\nexport default function Home() {\n  return ${jsx}\n}\n`
+
+  it("writes the offset and font size of a plain element as numbers", () => {
+    const out = applyElementEdit(screen(`<Text style={{ fontSize: 16 }}>Hi</Text>`), { line: 4, tag: "Text" }, { style: { left: "24px", top: "-8px", fontSize: "22px" } })
+    expect(out).toContain(`<Text style={{ fontSize: 22, left: 24, top: -8 }}>Hi</Text>`)
+  })
+
+  it("wraps a kit component in a View without moving any line, then reuses that View", () => {
+    const code = screen(`<Button label="Save" onPress={save} />`)
+    const once = applyElementEdit(code, { line: 4, tag: "Button" }, { style: { left: "24px", top: "10px" } })!
+    expect(once).toContain(`<View style={{ left: 24, top: 10 }}><Button label="Save" onPress={save} /></View>`)
+    expect(once).toContain(`import { View } from "react-native"; import { Button } from "@/kit"`)
+    expect(once.split("\n")).toHaveLength(code.split("\n").length)
+    const twice = applyElementEdit(once, { line: 4, tag: "Button" }, { style: { left: "5px", top: "0px" } })!
+    expect(twice).toContain(`<View style={{ left: 5, top: 0 }}><Button label="Save" onPress={save} /></View>`)
+  })
+
+  it("keeps a list row's key on the outermost element", () => {
+    const out = applyElementEdit(screen(`<>{rows.map((r) => <Button key={r.id} label={r.name} onPress={save} />)}</>`), { line: 4, tag: "Button" }, { style: { left: "1px", top: "2px" } })
+    expect(out).toContain(`<View key={r.id} style={{ left: 1, top: 2 }}><Button key={r.id}`)
+  })
+
+  it("sets a kit component's size props, and its width on the View around it", () => {
+    expect(applyElementEdit(screen(`<Text variant="body">Hi</Text>`), { line: 4, tag: "Text" }, { props: { variant: "title" } })).toContain(`<Text variant="title">Hi</Text>`)
+    const out = applyElementEdit(screen(`<Button label="Save" onPress={save} />`), { line: 4, tag: "Button" }, { props: { fullWidth: true }, style: { width: "200px" } })
+    expect(out).toContain(`<View style={{ width: 200 }}><Button fullWidth={true} label="Save" onPress={save} /></View>`)
+    expect(applyElementEdit(screen(`<Button label="Save" />`), { line: 4, tag: "Button" }, { style: { width: "100%" } })).toContain(`<View style={{ width: "100%" }}>`)
+  })
+
+  it("writes a kit component's place around it and the person's own look on it", () => {
+    const out = applyElementEdit(screen(`<Button label="Save" onPress={save} />`), { line: 4, tag: "Button" }, { style: { position: "absolute", left: "24px", zIndex: "1", backgroundColor: "#ff0000", fontSize: "20px" } })!
+    expect(out).toContain(`<View style={{ position: "absolute", left: 24, zIndex: 1 }}><Button style={{ backgroundColor: "#ff0000", fontSize: 20 }} label="Save" onPress={save} /></View>`)
+    expect(applyElementEdit(out, { line: 4, tag: "Button" }, { style: { left: "30px", fontSize: "22px" } })).toContain(`<View style={{ position: "absolute", left: 30, zIndex: 1 }}><Button style={{ backgroundColor: "#ff0000", fontSize: 22 }}`)
+  })
+
+  it("refuses a look on a platform component that takes none", () => {
+    expect(applyElementEdit(`import { Sheet } from "@/motion"\nexport const A = () => <Sheet />`, { line: 2, tag: "Sheet" }, { style: { color: "#ff0000" } })).toBeNull()
+  })
+
+  it("takes a property out of the source when it's put back, and is content when it was never there", () => {
+    const placed = screen(`<Text style={[styles.a, { position: "absolute", fontSize: 16, left: 4 }]}>Hi</Text>`)
+    expect(applyElementEdit(placed, { line: 4, tag: "Text" }, { style: { position: "", left: "", top: "" } })).toContain(`<Text style={[styles.a, { fontSize: 16,  }]}>Hi</Text>`)
+    expect(applyElementEdit(placed, { line: 4, tag: "Text" }, { style: { left: "", color: "#ff0000" } })).toContain(`{ color: "#ff0000", position: "absolute", fontSize: 16,  }`)
+    const plain = screen(`<Button label="Save" />`)
+    expect(applyElementEdit(plain, { line: 4, tag: "Button" }, { style: { left: "", top: "" } })).toBe(plain)
   })
 })

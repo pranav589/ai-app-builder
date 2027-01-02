@@ -447,6 +447,7 @@ export function ChatPanel({
   attachedElement,
   onClearAttachedElement,
   inputRef,
+  unsent,
   onUndo,
   undoing,
   notice,
@@ -470,6 +471,8 @@ export function ChatPanel({
   attachedElement: ElementRef | null
   onClearAttachedElement: () => void
   inputRef: React.RefObject<HTMLTextAreaElement | null>
+  /** A message that couldn't be sent, to put back in the box. */
+  unsent: { text: string } | null
   /** Takes the edit in this message back. */
   onUndo: (messageId: string) => void
   undoing: boolean
@@ -477,6 +480,9 @@ export function ChatPanel({
   notice?: React.ReactNode
 }) {
   const [value, setValue] = React.useState("")
+  React.useEffect(() => {
+    if (unsent) setValue((v) => v || unsent.text)
+  }, [unsent])
   const scrollRef = React.useRef<HTMLDivElement>(null)
   const pinned = React.useRef(true)
 

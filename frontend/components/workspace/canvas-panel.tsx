@@ -8,9 +8,10 @@ import { Button } from "@/components/ui/button"
 import { useIsMobile } from "@/hooks/use-mobile"
 import type { ElementEdit, SelectedElement } from "@app/shared/preview/protocol"
 import { DEVICE_HEIGHT, DEVICE_WIDTH, SCREEN_HEIGHT, SCREEN_WIDTH } from "./dummy-data"
-import { ElementEditor } from "./element-editor"
+import { CanvasEditBar } from "./canvas-edit-bar"
+import { ElementTools, TOOLS_PANEL_WIDTH } from "./element-tools"
 import { PhoneFrame, ScreenView } from "./screen-mock"
-import type { FrameHandlers } from "./app-runtime"
+import type { FrameHandle, FrameHandlers } from "./app-runtime"
 import { ThemeSwitcher } from "./theme-switcher"
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
 import type { ScreenNode } from "./types"
@@ -22,9 +23,13 @@ type Drag =
   | { mode: "pan"; pointerId: number; startX: number; startY: number; cam: Camera; moved: boolean }
   | { mode: "move"; pointerId: number; startX: number; startY: number; id: string; origin: { x: number; y: number } }
 
+/** Keys the screen in Edit Mode acts on (preview-runtime/inspect.ts). */
+const EDIT_KEYS = new Set(["Escape", "Enter", "Tab", "Delete", "Backspace", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"])
+
 const MIN_ZOOM = 0.2
 const MAX_ZOOM = 2
 const LABEL_HEIGHT = 32
+const PANEL_CLEARANCE = 24
 // The device is drawn inside the bezel (PhoneFrame's 7px padding), scaled to fit.
 const BEZEL = 7
 const DEVICE_SCALE = Math.min((SCREEN_WIDTH - BEZEL * 2) / DEVICE_WIDTH, (SCREEN_HEIGHT - BEZEL * 2) / DEVICE_HEIGHT)
@@ -34,23 +39,36 @@ export type InlineEditing = {
   /** The screen in Edit Mode, if any. */
   screenId: string | null
   element: SelectedElement | null
-  edit: ElementEdit | null
-  deselectKey: number
-  selectParentKey: number
+  /** Changes when `element` was read from the screen again, so the panel starts from what it shows now. */
+  elementKey: number
+  frameRef: React.RefObject<FrameHandle | null>
   advanced: boolean
   onAdvancedChange: (advanced: boolean) => void
   onToggle: (screen: ScreenNode) => void
   onSelectElement: (screenId: string, el: SelectedElement) => void
   onDeselect: () => void
   onSelectParent: () => void
+  /** Puts the selected element back in the layout after it was placed by hand. */
+  onUnplace: () => void
   onRect: (eid: string, rect: SelectedElement["rect"]) => void
   /** Shows an element change in the screen now and queues it to be saved on Done. */
   onChange: (edit: ElementEdit) => void
+  /** Changes made on the screen itself, which already shows them. */
+  onScreenEdits: (edits: ElementEdit[], step: string) => void
+  history: { canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void }
   /** The screen whose queued changes are being saved (after Done), if any. */
   savingId: string | null
   onViewCode: () => void
   onAskAI: (instruction: string) => void
   aiDisabled: boolean
+}
+
+/** Where an element of a screen is in the canvas, from its place in the phone. */
+function placeIn(cam: Camera, screen: ScreenNode, rect: SelectedElement["rect"]) {
+  const k = cam.zoom * DEVICE_SCALE
+  const left = cam.x + cam.zoom * (screen.x + (SCREEN_WIDTH - DEVICE_WIDTH * DEVICE_SCALE) / 2)
+  const top = cam.y + cam.zoom * (screen.y + (SCREEN_HEIGHT - DEVICE_HEIGHT * DEVICE_SCALE) / 2)
+  return { centerX: left + (rect.x + rect.width / 2) * k, top: top + rect.y * k, bottom: top + (rect.y + rect.height) * k, screenTop: top, screenBottom: top + DEVICE_HEIGHT * k }
 }
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
@@ -118,42 +136,6 @@ function SelectionToolbar({ zoom, disabled, onEdit }: { zoom: number; disabled: 
   )
 }
 
-/** The editor, placed next to the selected element on its screen, at a constant on-screen size whatever the zoom. */
-function EditorPopover({ zoom, element, screenName, inline }: { zoom: number; element: SelectedElement; screenName: string; inline: InlineEditing }) {
-  const { rect } = element
-  const top = BEZEL + rect.y * DEVICE_SCALE
-  const bottom = top + rect.height * DEVICE_SCALE
-  // Opens below the element, or above it when the element sits in the lower half.
-  const above = (top + bottom) / 2 > SCREEN_HEIGHT / 2
-  const gap = 10 / zoom
-  return (
-    <div
-      data-canvas-ui
-      className="absolute z-10"
-      style={{
-        left: SCREEN_WIDTH / 2,
-        ...(above ? { bottom: SCREEN_HEIGHT - Math.max(top, 0) + gap } : { top: Math.min(bottom, SCREEN_HEIGHT) + gap }),
-        transform: `translateX(-50%) scale(${1 / zoom})`,
-        transformOrigin: above ? "bottom center" : "top center",
-      }}
-    >
-      <ElementEditor
-        key={`${element.eid}|${element.text ?? ""}|${element.imageSrc ?? ""}`}
-        element={element}
-        screenName={screenName}
-        onSelectParent={inline.onSelectParent}
-        advanced={inline.advanced}
-        onAdvancedChange={inline.onAdvancedChange}
-        onClose={inline.onDeselect}
-        onChange={inline.onChange}
-        onViewCode={inline.onViewCode}
-        onAskAI={inline.onAskAI}
-        disabledAI={inline.aiDisabled}
-      />
-    </div>
-  )
-}
-
 export function CanvasPanel({
   screens,
   onScreensChange,
@@ -166,12 +148,15 @@ export function CanvasPanel({
   buildingThemes,
   appName,
   notice,
+  problem,
   inline,
 }: {
   inline: InlineEditing
   appName: string
   /** A short status shown under the theme menu, e.g. a crash being repaired. */
   notice?: string | null
+  /** Why edits weren't saved. */
+  problem?: string | null
   themes: ThemePackage | null
   onThemeChange: (id: string) => void
   buildingThemes: boolean
@@ -195,6 +180,10 @@ export function CanvasPanel({
   const pointers = React.useRef(new Map<number, Point>())
   const pinch = React.useRef<{ dist: number; center: Point } | null>(null)
   const isMobile = useIsMobile()
+  // Every property of the selected element, beside the canvas: stays open from one element to the next.
+  const [panelOpen, setPanelOpen] = React.useState(false)
+  /** Dragging an element places it anywhere, as in a design tool; otherwise it changes the order of the layout. */
+  const [free, setFree] = React.useState(true)
 
   const inlineRef = React.useRef(inline)
   inlineRef.current = inline
@@ -204,14 +193,33 @@ export function CanvasPanel({
   // What the screen in Edit Mode reports back, each routed to that screen.
   const editingId = inline.screenId
   const editingScreen = screens.find((s) => s.id === editingId)
-  const { onSelectElement, onDeselect, onRect } = inline
+  const { onSelectElement, onDeselect, onRect, onScreenEdits, history } = inline
+  const panelShown = panelOpen && !!editingScreen && !!inline.element
+  const docked = panelShown && !isMobile
+  // The panel takes room from the canvas: bring the screen back in view if that hid part of it.
+  const editedX = editingScreen?.x
+  React.useEffect(() => {
+    const width = viewportRef.current?.clientWidth
+    if (!docked || !width || editedX === undefined) return
+    setCam((c) => {
+      const left = c.x + editedX * c.zoom
+      const hidden = left + SCREEN_WIDTH * c.zoom + PANEL_CLEARANCE - width
+      return hidden > 0 ? { ...c, x: c.x - Math.min(hidden, Math.max(0, left - PANEL_CLEARANCE)) } : c
+    })
+  }, [docked, editedX])
+  // The toolbar steps back while something is being dragged.
+  const [elementDragging, setElementDragging] = React.useState(false)
   const frameHandlers = React.useMemo<FrameHandlers>(
     () => ({
       onSelectElement: (el) => editingId && onSelectElement(editingId, el),
       onDeselectElement: onDeselect,
       onElementRect: onRect,
+      onElementDrag: setElementDragging,
+      onElementEdits: onScreenEdits,
+      onUndo: history.undo,
+      onRedo: history.redo,
     }),
-    [editingId, onSelectElement, onDeselect, onRect]
+    [editingId, onSelectElement, onDeselect, onRect, onScreenEdits, history.undo, history.redo]
   )
 
   // On a phone, fitting every screen shrinks each to a thumbnail, so it opens on one screen (pan for the rest);
@@ -294,13 +302,19 @@ export function CanvasPanel({
         e.preventDefault()
         setSpaceHeld(true)
       }
+      // In Edit Mode the keys belong to the screen, wherever on the page the focus was left.
+      if (inlineRef.current.screenId) {
+        const mod = e.metaKey || e.ctrlKey
+        const undoes = mod && /^[zy]$/i.test(e.key)
+        const edits = (mod ? e.key.toLowerCase() === "d" : EDIT_KEYS.has(e.key)) && (inCanvas || document.activeElement === document.body)
+        if (undoes) (e.key.toLowerCase() === "y" || e.shiftKey ? inlineRef.current.history.redo : inlineRef.current.history.undo)()
+        else if (edits) inlineRef.current.frameRef.current?.send({ kind: "key", key: e.key, shift: e.shiftKey, mod })
+        if (undoes || edits) return e.preventDefault()
+      }
       if (!inCanvas || e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === "v" || e.key === "V") setTool("select")
       if (e.key === "h" || e.key === "H") setTool("hand")
-      if (e.key === "Escape") {
-        if (inlineRef.current.screenId) inlineRef.current.onDeselect()
-        else onSelect(null)
-      }
+      if (e.key === "Escape") onSelect(null)
       if (e.key === "!" || (e.shiftKey && e.code === "Digit1")) fit(true)
     }
     const up = (e: KeyboardEvent) => e.code === "Space" && setSpaceHeld(false)
@@ -343,6 +357,7 @@ export function CanvasPanel({
       const s = screens.find((x) => x.id === id)
       if (!s) return
       onSelect(id)
+      onDeselect()
       setDragState({ mode: "move", pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, id, origin: { x: s.x, y: s.y } })
       return
     }
@@ -396,15 +411,19 @@ export function CanvasPanel({
     }
     const d = dragRef.current
     if (!d || d.pointerId !== e.pointerId) return
-    // A click on empty canvas clears the selection.
-    if (d.mode === "pan" && !d.moved && !panning) onSelect(null)
+    // A click on empty canvas clears the selection, of a screen and of an element in it.
+    if (d.mode === "pan" && !d.moved && !panning) {
+      onSelect(null)
+      onDeselect()
+    }
     setDragState(null)
   }
 
   const gridSize = 24 * cam.zoom
 
   return (
-    <div className="@container relative h-full min-h-0 overflow-hidden bg-(--surface)">
+    <div className="relative h-full min-h-0 overflow-hidden bg-(--surface)">
+    <div className="@container absolute inset-y-0 left-0 overflow-hidden" style={{ right: docked ? TOOLS_PANEL_WIDTH : 0 }}>
       <div
         ref={viewportRef}
         tabIndex={0}
@@ -432,7 +451,6 @@ export function CanvasPanel({
           {screens.map((s) => {
             const selected = s.id === selectedId
             const editing = s.id === editingId
-            const el = editing ? inline.element : null
             return (
               <div
                 key={s.id}
@@ -461,34 +479,17 @@ export function CanvasPanel({
                       code={s.code}
                       error={s.error}
                       appName={appName}
-                      editing={editing ? { edit: inline.edit, deselectKey: inline.deselectKey, selectParentKey: inline.selectParentKey, handlers: frameHandlers } : undefined}
+                      editing={editing ? { frameRef: inline.frameRef, zoom: cam.zoom, free, handlers: frameHandlers } : undefined}
                     />
                   </PhoneFrame>
                 </div>
-                {el && !drag && !isMobile && <EditorPopover zoom={cam.zoom} element={el} screenName={s.name} inline={inline} />}
               </div>
             )
           })}
         </div>
       </div>
 
-      {isMobile && editingScreen && inline.element && (
-        <div data-canvas-ui className="absolute inset-x-0 bottom-0 z-20 flex justify-center [&>[role=dialog]]:w-full [&>[role=dialog]]:rounded-b-none [&>[role=dialog]]:border-x-0 [&>[role=dialog]]:border-b-0">
-          <ElementEditor
-            key={`${inline.element.eid}|${inline.element.text ?? ""}|${inline.element.imageSrc ?? ""}`}
-            element={inline.element}
-            screenName={editingScreen.name}
-            onSelectParent={inline.onSelectParent}
-            advanced={inline.advanced}
-            onAdvancedChange={inline.onAdvancedChange}
-            onClose={inline.onDeselect}
-            onChange={inline.onChange}
-            onViewCode={inline.onViewCode}
-            onAskAI={inline.onAskAI}
-            disabledAI={inline.aiDisabled}
-          />
-        </div>
-      )}
+      {editingScreen && !(isMobile && panelShown) && <CanvasEditBar canUndo={history.canUndo} canRedo={history.canRedo} onUndo={history.undo} onRedo={history.redo} free={free} onFreeChange={setFree} />}
 
       {screens.length === 0 && (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-center">
@@ -534,8 +535,14 @@ export function CanvasPanel({
         </div>
       )}
 
+      {problem && (
+        <div role="alert" className="pointer-events-none absolute bottom-16 left-1/2 z-20 flex w-max max-w-[min(30rem,calc(100%-2rem))] -translate-x-1/2 items-start gap-2 rounded-(--r-md) border border-border bg-background px-3 py-2 text-sm text-foreground shadow-md">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" /> {problem}
+        </div>
+      )}
+
       {/* Zoom */}
-      <div data-canvas-ui className="absolute right-3 bottom-3 flex items-center gap-0.5 rounded-(--r-md) border border-border bg-background p-1 shadow-sm">
+      <div data-canvas-ui className={cn("absolute right-3 bottom-3 flex items-center gap-0.5 rounded-(--r-md) border border-border bg-background p-1 shadow-sm", editingScreen && "@max-md:bottom-14")}>
         <Button variant="ghost" size="icon-sm" aria-label="Zoom out" onClick={() => zoomAt(1 / 1.2)}>
           <Minus />
         </Button>
@@ -559,6 +566,20 @@ export function CanvasPanel({
       <p className="pointer-events-none absolute bottom-5 left-4 hidden text-xs text-muted-foreground @md:block">
         {screens.length} {screens.length === 1 ? "screen" : "screens"}
       </p>
+    </div>
+
+      {editingScreen && inline.element && (
+        <ElementTools
+          element={inline.element}
+          screenName={editingScreen.name}
+          inline={inline}
+          place={placeIn(cam, editingScreen, inline.element.rect)}
+          hidden={!!drag || elementDragging}
+          open={panelOpen}
+          onOpenChange={setPanelOpen}
+          isMobile={isMobile}
+        />
+      )}
     </div>
   )
 }

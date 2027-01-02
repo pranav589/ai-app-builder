@@ -7,18 +7,23 @@
 import ts from "typescript"
 
 import { THEME_COLOR_KEYS } from "@app/shared/app-runtime/theme"
+import { takesStyle } from "@app/shared/preview/kit-props"
 import type { ElementEdit } from "@app/shared/preview/protocol"
+import { isPlatformOwned } from "@app/shared/verify/ownership"
 
 /** Style properties the inline editor may write into source (the key is written as code, so it's a closed list). */
 export const EDITABLE_STYLE_KEYS: ReadonlySet<string> = new Set([
-  "color", "backgroundColor", "fontSize", "fontWeight", "fontStyle", "textAlign", "lineHeight", "letterSpacing", "textDecorationLine",
-  "borderRadius", "borderWidth", "borderColor", "borderStyle", "opacity", "width", "height", "gap",
+  "color", "backgroundColor", "fontSize", "fontWeight", "fontStyle", "textAlign", "lineHeight", "letterSpacing", "textDecorationLine", "position", "left", "top", "zIndex",
+  "borderRadius", "borderWidth", "borderColor", "borderStyle", "opacity", "width", "height", "minHeight", "gap",
   "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
   "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
-  "flexDirection", "justifyContent", "alignItems", "flexWrap", "alignSelf", "flexGrow", "overflow",
+  "flexDirection", "justifyContent", "alignItems", "flexWrap", "alignSelf", "flexGrow", "flexShrink", "flexBasis", "overflow",
   "borderTopLeftRadius", "borderTopRightRadius", "borderBottomLeftRadius", "borderBottomRightRadius",
   "shadowColor", "shadowOffset", "shadowOpacity", "shadowRadius", "elevation",
 ])
+
+/** What moving and resizing on the canvas writes: a kit component takes these on a View around it (placementWrapper). */
+const PLACEMENT_KEYS: ReadonlySet<string> = new Set(["position", "left", "top", "zIndex", "alignSelf", "width", "flexGrow", "flexShrink", "flexBasis"])
 
 /** Properties whose value may be a theme color: written as `theme.colors.<token>`. */
 const COLOR_KEYS: ReadonlySet<string> = new Set(["color", "backgroundColor", "borderColor", "shadowColor"])
@@ -26,8 +31,8 @@ const TOKENS: ReadonlySet<string> = new Set(THEME_COLOR_KEYS)
 
 /** Written as bare numbers: React Native takes no units. */
 const RN_NUMERIC_KEYS: ReadonlySet<string> = new Set([
-  "fontSize", "borderRadius", "borderWidth", "lineHeight", "letterSpacing", "opacity", "gap",
-  "flexGrow", "shadowOpacity", "shadowRadius", "elevation",
+  "fontSize", "borderRadius", "borderWidth", "lineHeight", "letterSpacing", "opacity", "gap", "left", "top", "zIndex", "minHeight",
+  "flexGrow", "flexShrink", "shadowOpacity", "shadowRadius", "elevation",
   "borderTopLeftRadius", "borderTopRightRadius", "borderBottomLeftRadius", "borderBottomRightRadius",
   "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
   "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
@@ -96,7 +101,7 @@ function textSpan(sf: ts.SourceFile, node: JsxNode, from: string | undefined, te
     if (kids.length) return null
   }
   if (from === undefined) return null
-  const opening = ts.isJsxElement(node) ? node.openingElement : node
+  const opening = openingOf(node)
   const matches: Span[] = []
   for (const p of opening.attributes.properties) {
     if (!ts.isJsxAttribute(p) || !p.initializer) continue
@@ -140,6 +145,65 @@ function themeAccess(sf: ts.SourceFile, node: ts.Node, code: string): { name: st
   return { name, insert: { start: at, end: at, text: ` const ${name} = ${local}();` } }
 }
 
+/** The name `local` has where it's imported from, when the import renames it. */
+function importedAs(sf: ts.SourceFile, local: string): string | undefined {
+  for (const s of sf.statements) {
+    const named = ts.isImportDeclaration(s) ? s.importClause?.namedBindings : undefined
+    const found = named && ts.isNamedImports(named) ? named.elements.find((e) => e.name.text === local) : undefined
+    if (found) return found.propertyName?.text
+  }
+}
+
+/** The module `name` is imported from. */
+function importedFrom(sf: ts.SourceFile, name: string): string | null {
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || st.importClause?.isTypeOnly) continue
+    const named = st.importClause?.namedBindings
+    if (named && ts.isNamedImports(named) && named.elements.some((e) => e.name.text === name)) return st.moduleSpecifier.text
+  }
+  return null
+}
+
+const openingOf = (node: JsxNode) => (ts.isJsxElement(node) ? node.openingElement : node)
+
+/** Whether an element is one of the platform's own components (<Button>, <Text> from "@/kit"...). */
+function isKit(sf: ts.SourceFile, node: JsxNode): boolean {
+  const source = importedFrom(sf, openingOf(node).tagName.getText(sf))
+  return !!source?.startsWith("@/") && isPlatformOwned(`${source.slice(2)}/`)
+}
+
+/**
+ * Placing a kit component: where it goes is written on a <View> around it, on
+ * the same line (element ids are line numbers), so its own look isn't part of
+ * it. Gives the View an earlier move already added, or the spans that add one.
+ */
+function placementWrapper(sf: ts.SourceFile, node: JsxNode, props: string): { existing: ts.JsxElement } | { spans: Span[] } {
+  const opening = openingOf(node)
+  const lineOf = (n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line
+  const parent = node.parent
+  if (ts.isJsxElement(parent) && parent.openingElement.tagName.getText(sf) === "View" && lineOf(parent) === lineOf(node)) {
+    if (parent.children.filter((c) => !(ts.isJsxText(c) && c.containsOnlyTriviaWhiteSpaces)).length === 1) return { existing: parent }
+  }
+
+  // In a list, React needs the key on the outermost element.
+  const key = opening.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText(sf) === "key")
+  const spans: Span[] = [
+    { start: node.getStart(sf), end: node.getStart(sf), text: `<View${key ? ` ${key.getText(sf)}` : ""} style={{ ${props} }}>` },
+    { start: node.getEnd(), end: node.getEnd(), text: "</View>" },
+  ]
+  if (!importedFrom(sf, "View")) {
+    const first = sf.statements.find(ts.isImportDeclaration)!.getStart(sf)
+    spans.push({ start: first, end: first, text: `import { View } from "react-native"; ` })
+  }
+  return { spans }
+}
+
+function applySpans(code: string, spans: Span[]): string {
+  let out = code
+  for (const s of [...spans].sort((a, b) => b.start - a.start)) out = out.slice(0, s.start) + s.text + out.slice(s.end)
+  return out
+}
+
 export type CodemodResult = { code: string } | { error: string }
 
 /**
@@ -153,24 +217,25 @@ export type CodemodResult = { code: string } | { error: string }
 export function applyElementEdit(
   code: string,
   target: Omit<EidTarget, "file">,
-  edit: Pick<ElementEdit, "text" | "style" | "from" | "imageSrc">
+  edit: Pick<ElementEdit, "text" | "style" | "from" | "imageSrc" | "props">
 ): CodemodResult {
   const sf = ts.createSourceFile("file.tsx", code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
 
   const onLine: JsxNode[] = []
   const visit = (node: ts.Node) => {
     if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
-      const opening = ts.isJsxElement(node) ? node.openingElement : node
+      const opening = openingOf(node)
       if (sf.getLineAndCharacterOfPosition(opening.getStart(sf)).line + 1 === target.line) onLine.push(node)
     }
     ts.forEachChild(node, visit)
   }
   visit(sf)
-  const tagOf = (n: JsxNode) => (ts.isJsxElement(n) ? n.openingElement : n).tagName.getText(sf)
+  const tagOf = (n: JsxNode) => openingOf(n).tagName.getText(sf)
   // The runtime name can differ from the source tag (an import alias, a
   // forwardRef's displayName), so a lone element on the line still counts,
   // but only for a text-only edit, which the `from` check below verifies.
   let candidates = onLine.filter((n) => tagOf(n) === target.tag || tagOf(n).split(".").pop() === target.tag)
+  if (!candidates.length) candidates = onLine.filter((n) => importedAs(sf, tagOf(n)) === target.tag)
   if (!candidates.length && onLine.length === 1 && (edit.from !== undefined || edit.imageSrc !== undefined) && !edit.style) candidates = onLine
   if (!candidates.length && edit.imageSrc !== undefined) candidates = onLine.filter((n) => /image/i.test(tagOf(n)))
   if (!candidates.length) return { error: "That element has moved in the code. Tap it again." }
@@ -188,7 +253,7 @@ export function applyElementEdit(
   if (candidates.length !== 1) return { error: "Several elements share that line in the code, so this one can't be edited here. Ask in chat instead." }
   const found = candidates[0]
 
-  const opening = ts.isJsxElement(found) ? found.openingElement : found
+  const opening = openingOf(found)
   const spans: Span[] = []
 
   if (wantsText) {
@@ -236,6 +301,13 @@ export function applyElementEdit(
     }
   }
 
+  for (const [name, value] of Object.entries(edit.props ?? {})) {
+    const text = typeof value === "string" ? `${name}=${JSON.stringify(value)}` : `${name}={${value}}`
+    const attr = opening.attributes.properties.find((p) => ts.isJsxAttribute(p) && p.name.getText(sf) === name)
+    if (attr) spans.push({ start: attr.getStart(sf), end: attr.getEnd(), text })
+    else spans.push({ start: opening.tagName.getEnd(), end: opening.tagName.getEnd(), text: ` ${text}` })
+  }
+
   if (edit.style && Object.keys(edit.style).length) {
     const bad = Object.keys(edit.style).find((k) => !EDITABLE_STYLE_KEYS.has(k))
     if (bad) return { error: `"${bad}" can't be edited here.` }
@@ -261,41 +333,74 @@ export function applyElementEdit(
       }
       return JSON.stringify(v)
     }
-    const newProps = Object.entries(edit.style).map(([k, v]) => `${k}: ${literal(k, v)}`)
-    const styleAttr = opening.attributes.properties.find((p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText(sf) === "style")
-
-    if (!styleAttr) {
-      spans.push({ start: opening.tagName.getEnd(), end: opening.tagName.getEnd(), text: ` style={{ ${newProps.join(", ")} }}` })
-    } else {
-      const init = styleAttr.initializer
-      if (!init || !ts.isJsxExpression(init) || !init.expression) return { error: "Couldn't change that element's style." }
+    /** Writes style properties on an opening tag; "" takes one out. Why not, when that can't be done. */
+    const write = (opening: ts.JsxOpeningLikeElement, style: [string, string][]): string | null => {
+      const values = style.filter(([, v]) => v !== "")
+      const props = values.map(([k, v]) => `${k}: ${literal(k, v)}`).join(", ")
+      const attr = opening.attributes.properties.find((p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText(sf) === "style")
+      if (!attr) {
+        if (props) spans.push({ start: opening.tagName.getEnd(), end: opening.tagName.getEnd(), text: ` style={{ ${props} }}` })
+        return null
+      }
+      const init = attr.initializer
+      if (!init || !ts.isJsxExpression(init) || !init.expression) return "Couldn't change that element's style."
       const expr = init.expression
-      if (ts.isObjectLiteralExpression(expr)) {
-        const existing = new Map(expr.properties.filter(ts.isPropertyAssignment).map((p) => [p.name.getText(sf), p]))
-        const toAppend: string[] = []
-        for (const [k, v] of Object.entries(edit.style)) {
+      const last = ts.isArrayLiteralExpression(expr) ? expr.elements.at(-1) : expr
+      if (last && ts.isObjectLiteralExpression(last)) {
+        const existing = new Map(last.properties.filter(ts.isPropertyAssignment).map((p) => [p.name.getText(sf), p]))
+        const added: string[] = []
+        for (const [k, v] of style) {
           const prop = existing.get(k)
-          if (prop) spans.push({ start: prop.initializer.getStart(sf), end: prop.initializer.getEnd(), text: literal(k, v) })
-          else toAppend.push(`${k}: ${literal(k, v)}`)
+          if (prop && v === "") {
+            const comma = /^\s*,[ \t]*/.exec(code.slice(prop.getEnd()))?.[0].length ?? 0
+            spans.push({ start: prop.getStart(sf), end: prop.getEnd() + comma, text: "" })
+          } else if (prop) spans.push({ start: prop.initializer.getStart(sf), end: prop.initializer.getEnd(), text: literal(k, v) })
+          else if (v !== "") added.push(`${k}: ${literal(k, v)}`)
         }
-        if (toAppend.length) {
+        if (added.length) {
           // Right after the last property (so a trailing comma stays valid), or inside an empty {}.
-          const last = expr.properties[expr.properties.length - 1]
-          if (last) spans.push({ start: last.getEnd(), end: last.getEnd(), text: `, ${toAppend.join(", ")}` })
-          else spans.push({ start: expr.getEnd() - 1, end: expr.getEnd() - 1, text: ` ${toAppend.join(", ")} ` })
+          const end = last.properties.at(-1)
+          // One that's being taken out takes its comma along.
+          const gone = end && ts.isPropertyAssignment(end) && style.some(([k, v]) => v === "" && k === end.name.getText(sf))
+          if (gone) spans.push({ start: last.getStart(sf) + 1, end: last.getStart(sf) + 1, text: ` ${added.join(", ")},` })
+          else if (end) spans.push({ start: end.getEnd(), end: end.getEnd(), text: `, ${added.join(", ")}` })
+          else spans.push({ start: last.getEnd() - 1, end: last.getEnd() - 1, text: ` ${added.join(", ")} ` })
         }
+      } else if (!props) {
+        return null
+      } else if (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) {
+        // A Pressable's style({ pressed }): the change goes on top of what it returns. An array can't hold a function.
+        if (ts.isBlock(expr.body)) return "That element's style is worked out by code, so it can't be changed here. Ask in chat instead."
+        spans.push({ start: expr.body.getStart(sf), end: expr.body.getEnd(), text: `[${expr.body.getText(sf)}, { ${props} }]` })
       } else {
         // style={styles.foo} (or any other expression): wrap it in an array
         // so the override always wins without needing to understand what it
         // referenced. React Native accepts an array of styles.
-        spans.push({ start: expr.getStart(sf), end: expr.getEnd(), text: `[${expr.getText(sf)}, { ${newProps.join(", ")} }]` })
+        spans.push({ start: expr.getStart(sf), end: expr.getEnd(), text: `[${expr.getText(sf)}, { ${props} }]` })
+      }
+      return null
+    }
+
+    let look = Object.entries(edit.style)
+    if (isKit(sf, found)) {
+      const place = look.filter(([k]) => PLACEMENT_KEYS.has(k))
+      look = look.filter(([k]) => !PLACEMENT_KEYS.has(k))
+      const name = tagOf(found)
+      if (look.length && !takesStyle(importedAs(sf, name) ?? name)) return { error: "That part draws itself, so its style can't be changed here. Ask in chat instead." }
+      if (place.length) {
+        const wrapper = placementWrapper(sf, found, place.filter(([, v]) => v !== "").map(([k, v]) => `${k}: ${literal(k, v)}`).join(", "))
+        if ("existing" in wrapper) {
+          const problem = write(wrapper.existing.openingElement, place)
+          if (problem) return { error: problem }
+        } else if (place.some(([, v]) => v !== "")) spans.push(...wrapper.spans)
       }
     }
+    const problem = look.length ? write(opening, look) : null
+    if (problem) return { error: problem }
+    // Taking out what was never there, such as a move that was put back before it was saved.
+    if (!spans.length && Object.values(edit.style).includes("")) return { code }
   }
 
   if (!spans.length) return { error: "Nothing to change." }
-  spans.sort((a, b) => b.start - a.start)
-  let out = code
-  for (const s of spans) out = out.slice(0, s.start) + s.text + out.slice(s.end)
-  return { code: out }
+  return { code: applySpans(code, spans) }
 }

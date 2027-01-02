@@ -3,7 +3,7 @@
 import type { ChangeSet, GateName, GateResult, Workspace } from "@app/shared/verify/types"
 import { applyChangeSet } from "./workspace"
 import { parseGate } from "./gates/parse"
-import { policyGate } from "./gates/policy"
+import { handEditPolicyGate, policyGate } from "./gates/policy"
 import { typecheckGate } from "./gates/typecheck"
 import { renderGate } from "./gates/render"
 import { responsiveGate } from "./gates/responsive"
@@ -31,28 +31,29 @@ export type Gate = (ws: Workspace, changed?: string[], key?: string, base?: Work
  */
 const STEPS: Gate[][] = [[parseGate], [policyGate, typecheckGate], [renderGate], [responsiveGate]]
 
+/** For what a person placed or styled themselves: it has to be safe and it has to run, but how it looks, on any phone, is up to them. */
+const HAND_EDIT_STEPS: Gate[][] = [[parseGate], [handEditPolicyGate, typecheckGate], [renderGate]]
+
 /**
  * `changed` scopes the gates to the files this attempt actually touched, so
  * a project with pre-existing files that predate these rules isn't blocked
  * by problems an edit elsewhere didn't create. Omit it to check everything
  * (a fresh build).
  *
- * `base` is the workspace before this attempt's changes, if any: the policy
- * gate's line-count check uses it to only block a file for getting *longer*,
- * not for having already been over the limit before the edit touched it
- * (every real project built before stricter decomposition guidance existed
- * has screens already over the limit).
+ * `base` is the workspace before this attempt's changes, if any: several of
+ * the policy gate's rules use it to only block a file for adding a violation,
+ * not for one it had before the edit touched it.
  *
  * `key` identifies which project this is, so the tsc gate reuses its warm
  * LanguageService across repair rounds and repeat edits to the same project
  * instead of rebuilding it (and so an unrelated project's checks never
  * invalidate it). Omit it only for one-off checks (tests, a single eval task).
  */
-export async function verifyWorkspace(ws: Workspace, changed?: string[], key?: string, base?: Workspace, extraGates: Gate[] = []): Promise<Verdict> {
+export async function verifyWorkspace(ws: Workspace, changed?: string[], key?: string, base?: Workspace, extraGates: Gate[] = [], steps = STEPS): Promise<Verdict> {
   // The type check reads the packages' files from the server's cache, so they must be there before any gate runs.
   if (Object.keys(ws.packages ?? {}).length) await traceSpan("step", "restore packages", () => restorePackages(ws.packages), { packages: ws.packages })
   const results: GateResult[] = []
-  for (const step of [...STEPS, ...extraGates.map((g) => [g])]) {
+  for (const step of [...steps, ...extraGates.map((g) => [g])]) {
     const ran = await Promise.all(
       step.map((gate) => traceGate(gate.name.replace(/Gate$/, "") || "check", changed, () => gate(ws, changed, key, base)))
     )
@@ -78,12 +79,12 @@ export function takeVerifyLoad() {
 
 // No lock here: the heavy gates (tsc, render, responsive) each bound their own concurrency (gates/concurrency.ts), so
 // one change can be type-checked while another renders. A single lock around all of them serialized every user's checks.
-export function verifyChange(base: Workspace, cs: ChangeSet, key?: string, extraGates?: Gate[]): Promise<Verdict> {
+export function verifyChange(base: Workspace, cs: ChangeSet, key?: string, extraGates?: Gate[], steps?: Gate[][]): Promise<Verdict> {
   return traceSpan("step", "verify", (span) => {
     const asked = Date.now()
     const check = async () => {
       span.set({ queueMs: Date.now() - asked })
-      const verdict = await verifyNow(base, cs, key, extraGates)
+      const verdict = await verifyNow(base, cs, key, extraGates, steps)
       span.set({ output: { ok: verdict.ok, failedAt: verdict.failedAt, changed: verdict.changed } })
       if (!verdict.ok) span.set({ status: "error", error: `Failed at ${verdict.failedAt}` })
       return verdict
@@ -92,6 +93,9 @@ export function verifyChange(base: Workspace, cs: ChangeSet, key?: string, extra
   })
 }
 
+/** Checks a change a person made by hand in the canvas. */
+export const verifyHandEdit = (base: Workspace, cs: ChangeSet, key: string) => verifyChange(base, cs, key, undefined, HAND_EDIT_STEPS)
+
 /**
  * A build's checks in flight at once, across every build. Each gate runs gateConcurrency() checks, and a check moves
  * through three of them, so twice that keeps the gates busy while capping the line an edit's check (not limited here)
@@ -99,7 +103,7 @@ export function verifyChange(base: Workspace, cs: ChangeSet, key?: string, extra
  */
 const buildChecks = createLimiter(2 * gateConcurrency())
 
-async function verifyNow(base: Workspace, cs: ChangeSet, key?: string, extraGates?: Gate[]): Promise<Verdict> {
+async function verifyNow(base: Workspace, cs: ChangeSet, key?: string, extraGates?: Gate[], steps?: Gate[][]): Promise<Verdict> {
   const t0 = performance.now()
   verifying++
   try {
@@ -112,7 +116,7 @@ async function verifyNow(base: Workspace, cs: ChangeSet, key?: string, extraGate
       const gate = applied.diagnostics[0]?.gate ?? "policy"
       return { ok: false, changed: applied.changed, failedAt: gate, results: [{ gate, ok: false, ms: performance.now() - t0, diagnostics: applied.diagnostics }] }
     }
-    return await verifyWorkspace(applied.ws, applied.changed, key, base, extraGates)
+    return await verifyWorkspace(applied.ws, applied.changed, key, base, extraGates, steps)
   } finally {
     verifying--
     finishedMs.push(performance.now() - t0)

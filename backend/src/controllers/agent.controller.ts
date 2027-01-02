@@ -8,7 +8,8 @@ import {
   handleThemeSwitch,
 } from "../services/agent/agent.service"
 import { EDITABLE_STYLE_KEYS } from "../services/verify/codemod"
-import type { ElementEdit } from "@app/shared/preview/protocol"
+import type { ElementEdit, SlotRef } from "@app/shared/preview/protocol"
+import { editablePropsOf } from "@app/shared/preview/kit-props"
 
 const styleOf = (v: unknown): Record<string, string> | undefined => {
   if (!v || typeof v !== "object" || Array.isArray(v)) return undefined
@@ -19,6 +20,22 @@ const styleOf = (v: unknown): Record<string, string> | undefined => {
     }
   }
   return Object.keys(out).length ? out : undefined
+}
+
+const MAX_CHILDREN = 200
+
+/** A reordering from the request body, or undefined when it's malformed. */
+function childrenOf(v: unknown): ElementEdit["children"] {
+  if (!v || typeof v !== "object") return undefined
+  const { count, order } = v as Record<string, unknown>
+  if (!Number.isInteger(count) || !Array.isArray(order) || order.length > MAX_CHILDREN) return undefined
+  const refs: SlotRef[] = []
+  for (const ref of order as unknown[]) {
+    const { eid, index } = (ref ?? {}) as Record<string, unknown>
+    if (typeof eid !== "string" || !Number.isInteger(index)) return undefined
+    refs.push({ eid, index: index as number })
+  }
+  return { count: count as number, order: refs }
 }
 
 export async function postAgent(req: Request, res: Response, next: NextFunction) {
@@ -63,9 +80,11 @@ function elementEditOf(v: unknown): ElementEdit | null {
   const text = typeof body.text === "string" ? body.text : undefined
   const style = styleOf(body.style)
   const imageSrc = typeof body.imageSrc === "string" && body.imageSrc.length <= 4096 ? body.imageSrc : undefined
-  if (text === undefined && !style && !imageSrc) return null
+  const props = editablePropsOf(body.props)
+  const children = childrenOf(body.children)
+  if (text === undefined && !style && !imageSrc && !props && !children) return null
   const from = typeof body.from === "string" ? body.from : undefined
-  return { eid, text, from, style, imageSrc }
+  return { eid, text, from, style, imageSrc, props, children }
 }
 
 export async function canvasEdit(req: Request, res: Response, next: NextFunction) {

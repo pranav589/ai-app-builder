@@ -5,8 +5,7 @@ import { AlertTriangle, Clock } from "lucide-react"
 import { cn } from "cn"
 
 import type { ScreenState } from "@app/shared/agent/types"
-import type { ElementEdit } from "@app/shared/preview/protocol"
-import { RuntimeFrame, useAppTheme, type FrameHandlers } from "./app-runtime"
+import { RuntimeFrame, useAppTheme, type FrameHandle, type FrameHandlers } from "./app-runtime"
 import { DEVICE_HEIGHT, DEVICE_WIDTH } from "./dummy-data"
 import { defaultDevice, deviceMetrics } from "@app/shared/preview/devices"
 
@@ -129,9 +128,11 @@ export function ScreenView({
   platform?: DevicePlatform
   /** Edit Mode (inline editor): taps select elements instead of using the app. */
   editing?: {
-    edit: ElementEdit | null
-    deselectKey: unknown
-    selectParentKey: unknown
+    frameRef: React.Ref<FrameHandle>
+    /** The canvas zoom. */
+    zoom: number
+    /** Whether a drag places elements anywhere. */
+    free: boolean
     handlers: FrameHandlers
   }
 }) {
@@ -159,9 +160,9 @@ export function ScreenView({
             appName={appName}
             handlers={editing?.handlers}
             inspect={!!editing}
-            edit={editing?.edit}
-            deselectKey={editing?.deselectKey}
-            selectParentKey={editing?.selectParentKey}
+            inspectScale={editing ? scale * editing.zoom : undefined}
+            inspectFree={editing?.free}
+            frameRef={editing?.frameRef}
             className={cn("absolute inset-0 size-full border-0 bg-transparent", !editing && "pointer-events-none")}
             style={{ width: DEVICE_WIDTH, height: DEVICE_HEIGHT }}
           />

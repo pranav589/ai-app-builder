@@ -26,6 +26,7 @@ vi.mock("../../device/lan", () => ({ lanIPv4Stable: m.lanIPv4Stable }))
 vi.mock("../../app-backend/registry", () => ({ providerFor: () => ({ id: "supabase" }) }))
 
 const { getWorkspaceData } = await import("../workspace.service")
+const { KIT_SOURCE } = await import("../../app-project/kit")
 
 const project = {
   id: "p1",
@@ -55,6 +56,13 @@ describe("getWorkspaceData", () => {
   it("keeps the on-device lib/backend when no backend is connected", async () => {
     const result = await getWorkspaceData("u1", "p1")
     expect(result!.project.files["lib/backend/index.ts"]).toBeUndefined()
+  })
+
+  it("opens an older app with the current kit, and leaves one without a kit alone", async () => {
+    m.limit.mockReset().mockResolvedValueOnce([{ ...project, previewScreens: { ...project.previewScreens, files: { "package.json": "{}", "kit/index.tsx": "// old" } } }]).mockResolvedValueOnce([])
+    expect((await getWorkspaceData("u1", "p1"))!.project.files["kit/index.tsx"]).toBe(KIT_SOURCE)
+    m.limit.mockReset().mockResolvedValueOnce([project]).mockResolvedValueOnce([])
+    expect((await getWorkspaceData("u1", "p1"))!.project.files["kit/index.tsx"]).toBeUndefined()
   })
 
   it("shows the real connected backend's files -- not the stored local placeholder -- once one is connected", async () => {

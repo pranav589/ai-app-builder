@@ -102,13 +102,18 @@ export const moduleStore = createStore<{ modules: Record<string, string>; planne
 
 type Handlers = {
   reset?: (route: string) => void
-  inspect?: (enabled: boolean) => void
+  inspect?: (enabled: boolean, scale: number, free: boolean) => void
+  unplace?: () => void
   deselect?: () => void
   selectParent?: () => void
+  key?: (key: { key: string; shift: boolean; mod: boolean }) => void
+  pointer?: (x: number, y: number, keys: { shift: boolean; alt: boolean }, up: boolean) => void
+  undo?: (step: string) => void
+  redo?: (step: string) => void
   openNotification?: (id: string) => void
   permissionsChanged?: () => void
   viewAs?: (role: string | null) => void
-  applyEdit?: (edit: Extract<HostMessage, { kind: "apply-edit" }>["edit"]) => void
+  applyEdit?: (edit: Extract<HostMessage, { kind: "apply-edit" }>["edit"], step: string) => void
 }
 export const handlers: Handlers = {}
 
@@ -139,13 +144,28 @@ window.addEventListener("message", (e) => {
       handlers.reset?.(m.route)
       break
     case "inspect":
-      handlers.inspect?.(m.enabled)
+      handlers.inspect?.(m.enabled, m.scale, m.free)
       break
     case "apply-edit":
-      handlers.applyEdit?.(m.edit)
+      handlers.applyEdit?.(m.edit, m.step)
       break
     case "deselect":
       handlers.deselect?.()
+      break
+    case "key":
+      handlers.key?.(m)
+      break
+    case "pointer":
+      handlers.pointer?.(m.x, m.y, { shift: m.shift, alt: m.alt }, m.up)
+      break
+    case "undo":
+      handlers.undo?.(m.step)
+      break
+    case "redo":
+      handlers.redo?.(m.step)
+      break
+    case "unplace":
+      handlers.unplace?.()
       break
     case "select-parent":
       handlers.selectParent?.()

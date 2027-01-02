@@ -15,7 +15,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { useTheme } from "@/theme"
 import { ParallaxHeaderContext, PressableScale } from "@/motion"
 import { STYLE } from "./style"
-import { MAX_CONTENT_WIDTH, ScreenMarginContext, ScreenTopContext, TYPE, cornerOf, fontScaleCap, useLayout, useScreenMargin, useTokens, useWindowTop, weight } from "./tokens"
+import { MAX_CONTENT_WIDTH, ScreenMarginContext, ScreenTopContext, TYPE, cornerOf, fontScaleCap, own, useLayout, useScreenMargin, useTokens, useWindowTop, weight, type Styled } from "./tokens"
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"]
 
@@ -100,7 +100,8 @@ export function Photo({ uri, icon = "image-outline", style, ...rest }: PhotoProp
 
 const HERO_RATIO = 0.72
 
-export function Hero({ title, subtitle, image, height, rounded = true, onPress, onBack, children, ...rest }: HeroProps) {
+export function Hero({ title, subtitle, image, height, rounded = true, onPress, onBack, children, style, ...rest }: HeroProps & Styled) {
+  const { box: mine, text } = own(style)
   const t = useTheme()
   const k = useTokens()
   const { width } = useLayout()
@@ -145,14 +146,14 @@ export function Hero({ title, subtitle, image, height, rounded = true, onPress, 
         </PressableScale>
       ) : null}
       <View style={{ padding: t.spacing.lg, paddingBottom: t.spacing.lg + (parallax?.overlap ?? 0), gap: t.spacing.xs }}>
-        {title ? <RNText numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={fontScaleCap("title")} style={[TYPE.title, { color: ink }]}>{title}</RNText> : null}
-        {subtitle ? <RNText numberOfLines={2} style={[TYPE.callout, { color: inkSoft }]}>{subtitle}</RNText> : null}
+        {title ? <RNText numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={fontScaleCap("title")} style={[TYPE.title, { color: ink }, text]}>{title}</RNText> : null}
+        {subtitle ? <RNText numberOfLines={2} style={[TYPE.callout, { color: inkSoft }, text]}>{subtitle}</RNText> : null}
         <OnMediaContext.Provider value={{ ink, soft: inkSoft }}>{children}</OnMediaContext.Provider>
       </View>
     </>
   )
-  if (onPress) return <PressableScale {...rest} haptic={false} onPress={onPress} accessibilityLabel={title} style={box}>{content}</PressableScale>
-  return <View {...rest} style={box}>{content}</View>
+  if (onPress) return <PressableScale {...rest} haptic={false} onPress={onPress} accessibilityLabel={title} style={[box, mine]}>{content}</PressableScale>
+  return <View {...rest} style={[box, mine]}>{content}</View>
 }
 
 const STAT_MAX_SIZE = 76
@@ -163,16 +164,17 @@ const DOT_MIN = 22
 // A tabular numeral is about this many font sizes wide, with the sign and separators included.
 const STAT_GLYPH_EM = 0.62
 
-export function StatHero({ value, label, caption, icon, days, onPress, ...rest }: StatHeroProps) {
+export function StatHero({ value, label, caption, icon, days, onPress, style, ...rest }: StatHeroProps & Styled) {
+  const { box: mine, text } = own(style)
   const t = useTheme()
   const k = useTokens()
   const ink = t.colors.onPrimary
-  const text = String(value)
+  const shown = String(value)
   // The number takes the width of the card; sizing it from that keeps "$2958.02" on one line on any screen.
   const [room, setRoom] = React.useState(0)
   // The system font size setting scales the number too, so divide it out of the size the width allows.
   const fontScale = Math.min(PixelRatio.getFontScale(), STAT_FONT_CAP)
-  const size = room ? Math.max(STAT_MIN_SIZE, Math.min(STAT_MAX_SIZE, Math.floor(room / (text.length * STAT_GLYPH_EM * fontScale)))) : STAT_MAX_SIZE
+  const size = room ? Math.max(STAT_MIN_SIZE, Math.min(STAT_MAX_SIZE, Math.floor(room / (shown.length * STAT_GLYPH_EM * fontScale)))) : STAT_MAX_SIZE
   // Seven dots and their gaps share the card's width; on a narrow phone they shrink instead of overflowing.
   const dot = room ? Math.max(DOT_MIN, Math.min(DOT_MAX, Math.floor((room - 6 * t.spacing.sm) / 7))) : DOT_MAX
   const box = { overflow: "hidden" as const, borderRadius: t.radius.xl, padding: t.spacing.xl, gap: t.spacing.sm }
@@ -181,17 +183,17 @@ export function StatHero({ value, label, caption, icon, days, onPress, ...rest }
       <LinearGradient colors={k.gradients.primary} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.xs }}>
         {icon ? <Ionicons name={icon} size={18} color={ink} /> : null}
-        <RNText style={[TYPE.label, { color: ink, opacity: 0.9 }]}>{label}</RNText>
+        <RNText style={[TYPE.label, { color: ink, opacity: 0.9 }, text]}>{label}</RNText>
       </View>
       <RNText
         numberOfLines={1}
         maxFontSizeMultiplier={STAT_FONT_CAP}
         onLayout={(e) => setRoom(e.nativeEvent.layout.width)}
-        style={[TYPE.largeTitle, { color: ink, fontSize: size, lineHeight: Math.round(size * 1.1), letterSpacing: -size / 38, fontVariant: ["tabular-nums"] }]}
+        style={[TYPE.largeTitle, { color: ink, fontSize: size, lineHeight: Math.round(size * 1.1), letterSpacing: -size / 38, fontVariant: ["tabular-nums"] }, text]}
       >
-        {text}
+        {shown}
       </RNText>
-      {caption ? <RNText style={[TYPE.callout, { color: ink, opacity: 0.9 }]}>{caption}</RNText> : null}
+      {caption ? <RNText style={[TYPE.callout, { color: ink, opacity: 0.9 }, text]}>{caption}</RNText> : null}
       {days ? (
         <View style={{ flexDirection: "row", gap: t.spacing.sm, marginTop: t.spacing.sm }}>
           {days.slice(-7).map((done, i) => (
@@ -203,18 +205,19 @@ export function StatHero({ value, label, caption, icon, days, onPress, ...rest }
       ) : null}
     </>
   )
-  if (onPress) return <PressableScale {...rest} haptic={false} onPress={onPress} accessibilityLabel={label} style={box}>{content}</PressableScale>
-  return <View {...rest} style={box}>{content}</View>
+  if (onPress) return <PressableScale {...rest} haptic={false} onPress={onPress} accessibilityLabel={label} style={[box, mine]}>{content}</PressableScale>
+  return <View {...rest} style={[box, mine]}>{content}</View>
 }
 
-export function MediaCard({ title, subtitle, image, icon = "image-outline", badge, overlay, meta, favorite = false, onToggleFavorite, onPress, width, aspectRatio = 4 / 3, ...rest }: MediaCardProps) {
+export function MediaCard({ title, subtitle, image, icon = "image-outline", badge, overlay, meta, favorite = false, onToggleFavorite, onPress, width, aspectRatio = 4 / 3, style, ...rest }: MediaCardProps & Styled) {
+  const { box: mine, text } = own(style)
   const t = useTheme()
   const k = useTokens()
   const { contentWidth } = useLayout()
   // A percentage is of the screen's content width: inside a carousel the parent has no width of its own to take a share of.
   const cardWidth = typeof width === "string" ? Math.round((contentWidth * parseFloat(width)) / 100) : width
   return (
-    <PressableScale {...rest} haptic={false} onPress={onPress} accessibilityLabel={title} style={{ width: cardWidth, gap: t.spacing.sm }}>
+    <PressableScale {...rest} haptic={false} onPress={onPress} accessibilityLabel={title} style={[{ width: cardWidth, gap: t.spacing.sm }, mine]}>
       <View style={{ aspectRatio, borderRadius: t.radius.xl, overflow: "hidden", backgroundColor: t.colors.surfaceAlt, boxShadow: k.shadow.sm }}>
         <Backdrop image={image} icon={icon} gradient={k.gradients.soft} />
         {badge ? (
@@ -235,8 +238,8 @@ export function MediaCard({ title, subtitle, image, icon = "image-outline", badg
       </View>
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: t.spacing.sm }}>
         <View style={{ flex: 1, gap: 2 }}>
-          <RNText numberOfLines={1} style={[TYPE.body, { color: t.colors.text, ...weight("body", "600") }]}>{title}</RNText>
-          {subtitle ? <RNText numberOfLines={1} style={[TYPE.callout, { color: t.colors.textMuted }]}>{subtitle}</RNText> : null}
+          <RNText numberOfLines={1} style={[TYPE.body, { color: t.colors.text, ...weight("body", "600") }, text]}>{title}</RNText>
+          {subtitle ? <RNText numberOfLines={1} style={[TYPE.callout, { color: t.colors.textMuted }, text]}>{subtitle}</RNText> : null}
         </View>
         {meta}
       </View>
@@ -244,51 +247,55 @@ export function MediaCard({ title, subtitle, image, icon = "image-outline", badg
   )
 }
 
-export function Chip({ label, selected = false, icon, onPress, ...rest }: ChipProps) {
+export function Chip({ label, selected = false, icon, onPress, style, ...rest }: ChipProps & Styled) {
+  const { box: mine, text } = own(style)
   const t = useTheme()
-  const fg = selected ? t.colors.onPrimary : t.colors.text
+  const fg = text.color ?? (selected ? t.colors.onPrimary : t.colors.text)
   return (
     <PressableScale
       {...rest}
       haptic={false}
       onPress={onPress}
       accessibilityLabel={label}
-      style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.xs, paddingHorizontal: t.spacing.md, minHeight: STYLE.height.chip, borderRadius: cornerOf(t, STYLE.radius.chip), backgroundColor: selected ? t.colors.primary : t.colors.surface, borderWidth: 1, borderColor: selected ? t.colors.primary : t.colors.border }}
+      style={[{ flexDirection: "row", alignItems: "center", gap: t.spacing.xs, paddingHorizontal: t.spacing.md, minHeight: STYLE.height.chip, borderRadius: cornerOf(t, STYLE.radius.chip), backgroundColor: selected ? t.colors.primary : t.colors.surface, borderWidth: 1, borderColor: selected ? t.colors.primary : t.colors.border }, mine]}
     >
       {icon ? <Ionicons name={icon} size={16} color={fg} /> : null}
-      <RNText style={[TYPE.callout, { color: fg, ...weight("body", "500") }]}>{label}</RNText>
+      <RNText style={[TYPE.callout, { color: fg, ...weight("body", "500") }, text]}>{label}</RNText>
     </PressableScale>
   )
 }
 
-export function HScroll({ children, gap = "md", ...rest }: HScrollProps) {
+export function HScroll({ children, gap = "md", style, ...rest }: HScrollProps & Styled) {
+  const { box: mine } = own(style)
   const t = useTheme()
   const margin = React.useContext(ScreenMarginContext)
   // Scrolls edge to edge, but rests aligned with the screen's content.
   return (
-    <ScrollView {...rest} horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -margin }} contentContainerStyle={{ gap: t.spacing[gap], paddingHorizontal: margin }}>
+    <ScrollView {...rest} horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -margin }} contentContainerStyle={[{ gap: t.spacing[gap], paddingHorizontal: margin }, mine]}>
       {children}
     </ScrollView>
   )
 }
 
-export function Avatar({ name, uri, size = 40, ...rest }: AvatarProps) {
+export function Avatar({ name, uri, size = 40, style, ...rest }: AvatarProps & Styled) {
+  const { box: mine, text } = own(style)
   const t = useTheme()
   const initials = name.trim().split(/\\s+/).slice(0, 2).map((w) => w.charAt(0).toUpperCase()).join("")
   return (
-    <View {...rest} style={{ width: size, height: size, borderRadius: size / 2, overflow: "hidden", backgroundColor: t.colors.primarySoft, alignItems: "center", justifyContent: "center" }}>
-      {uri ? <Image source={{ uri }} contentFit="cover" transition={200} style={{ width: size, height: size }} /> : <RNText style={{ color: t.colors.primary, fontSize: size * 0.4, ...weight("body", "600") }}>{initials}</RNText>}
+    <View {...rest} style={[{ width: size, height: size, borderRadius: size / 2, overflow: "hidden", backgroundColor: t.colors.primarySoft, alignItems: "center", justifyContent: "center" }, mine]}>
+      {uri ? <Image source={{ uri }} contentFit="cover" transition={200} style={{ width: size, height: size }} /> : <RNText style={[{ color: t.colors.primary, fontSize: size * 0.4, ...weight("body", "600") }, text]}>{initials}</RNText>}
     </View>
   )
 }
 
-export function AvatarStack({ people, size = 36, max = 4, ...rest }: AvatarStackProps) {
+export function AvatarStack({ people, size = 36, max = 4, style, ...rest }: AvatarStackProps & Styled) {
+  const { box: mine } = own(style)
   const t = useTheme()
   const shown = people.slice(0, max)
   const extra = people.length - shown.length
   const ring = { borderWidth: 2, borderColor: t.colors.surface, borderRadius: (size + 4) / 2 }
   return (
-    <View {...rest} style={{ flexDirection: "row", alignItems: "center" }}>
+    <View {...rest} style={[{ flexDirection: "row", alignItems: "center" }, mine]}>
       {shown.map((p, i) => (
         <View key={p.name + i} style={[ring, { marginLeft: i === 0 ? 0 : -Math.round(size * 0.3) }]}>
           <Avatar name={p.name} uri={p.uri} size={size} />
@@ -303,25 +310,27 @@ export function AvatarStack({ people, size = 36, max = 4, ...rest }: AvatarStack
   )
 }
 
-export function Rating({ value, count, ...rest }: RatingProps) {
+export function Rating({ value, count, style, ...rest }: RatingProps & Styled) {
+  const { box: mine, text } = own(style)
   const t = useTheme()
   const media = React.useContext(OnMediaContext)
   return (
-    <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+    <View {...rest} style={[{ flexDirection: "row", alignItems: "center", gap: 3 }, mine]}>
       <Ionicons name="star" size={13} color={media?.ink ?? t.colors.text} />
-      <RNText style={[TYPE.callout, { color: media?.ink ?? t.colors.text, fontVariant: ["tabular-nums"] }]}>{value.toFixed(1)}</RNText>
-      {count !== undefined ? <RNText style={[TYPE.callout, { color: media?.soft ?? t.colors.textMuted }]}>({count})</RNText> : null}
+      <RNText style={[TYPE.callout, { color: media?.ink ?? t.colors.text, fontVariant: ["tabular-nums"] }, text]}>{value.toFixed(1)}</RNText>
+      {count !== undefined ? <RNText style={[TYPE.callout, { color: media?.soft ?? t.colors.textMuted }, text]}>({count})</RNText> : null}
     </View>
   )
 }
 
-export function PriceTag({ amount, prefix = "", unit, ...rest }: PriceTagProps) {
+export function PriceTag({ amount, prefix = "", unit, style, ...rest }: PriceTagProps & Styled) {
+  const { box: mine, text } = own(style)
   const t = useTheme()
   const media = React.useContext(OnMediaContext)
   return (
-    <View {...rest} style={{ flexDirection: "row", alignItems: "baseline", gap: 4 }}>
-      <RNText style={[TYPE.body, { color: media?.ink ?? t.colors.text, ...weight("body", "700"), fontVariant: ["tabular-nums"] }]}>{prefix}{String(amount)}</RNText>
-      {unit ? <RNText style={[TYPE.callout, { color: media?.soft ?? t.colors.textMuted }]}>{unit}</RNText> : null}
+    <View {...rest} style={[{ flexDirection: "row", alignItems: "baseline", gap: 4 }, mine]}>
+      <RNText style={[TYPE.body, { color: media?.ink ?? t.colors.text, ...weight("body", "700"), fontVariant: ["tabular-nums"] }, text]}>{prefix}{String(amount)}</RNText>
+      {unit ? <RNText style={[TYPE.callout, { color: media?.soft ?? t.colors.textMuted }, text]}>{unit}</RNText> : null}
     </View>
   )
 }
@@ -329,14 +338,15 @@ export function PriceTag({ amount, prefix = "", unit, ...rest }: PriceTagProps) 
 /** True inside a Screen's footer, which already draws the bar (surface, hairline, safe-area padding) around its content. */
 export const FooterContext = React.createContext(false)
 
-export function StickyCTA({ label, onPress, disabled = false, leading, ...rest }: StickyCTAProps) {
+export function StickyCTA({ label, onPress, disabled = false, leading, style, ...rest }: StickyCTAProps & Styled) {
+  const { box: mine } = own(style)
   const t = useTheme()
   const insets = useSafeAreaInsets()
   const inFooter = React.useContext(FooterContext)
   const margin = useScreenMargin()
   const bar = inFooter ? {} : { paddingHorizontal: margin, paddingTop: t.spacing.md, paddingBottom: t.spacing.md + insets.bottom, backgroundColor: t.colors.surface, borderTopWidth: 1, borderColor: t.colors.border }
   return (
-    <View {...rest} style={{ flexDirection: "row", alignItems: "center", gap: t.spacing.lg, ...bar }}>
+    <View {...rest} style={[{ flexDirection: "row", alignItems: "center", gap: t.spacing.lg, ...bar }, mine]}>
       {leading ? <View style={{ flexShrink: 1, flexGrow: 1 }}>{leading}</View> : null}
       {/* With a leading block the button takes the width of its label (capped so the block keeps room), never a half that wraps the label. */}
       <PressableScale haptic={false} accessibilityLabel={label} disabled={disabled} onPress={onPress} style={{ flexGrow: leading ? 0 : 1, flexShrink: 0, maxWidth: leading ? "70%" : undefined, minHeight: 52, borderRadius: t.radius.lg, backgroundColor: t.colors.primary, opacity: disabled ? 0.5 : 1, alignItems: "center", justifyContent: "center", paddingHorizontal: t.spacing.xl }}>
