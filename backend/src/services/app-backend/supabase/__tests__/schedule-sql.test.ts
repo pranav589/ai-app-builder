@@ -91,7 +91,7 @@ describe("changing fields", () => {
     const later = await add(ALICE, "tasks", { title: "Plan trip", dueAt: inMinutes(600) })
     await tick()
     const rows = (await db.query<{ id: string; overdue: boolean | null; updated_at: string }>("select id, overdue, updated_at from tasks")).rows
-    expect(Object.fromEntries(rows.map((r) => [r.id, r.overdue]))).toEqual({ [late]: true, [done]: null, [later]: null })
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.overdue]))).toEqual({ [late]: true, [done]: false, [later]: false })
     const stamp = rows.find((r) => r.id === late)!.updated_at
     await tick()
     expect((await db.query<{ updated_at: string }>(`select updated_at from tasks where id = '${late}'`)).rows[0].updated_at).toEqual(stamp)

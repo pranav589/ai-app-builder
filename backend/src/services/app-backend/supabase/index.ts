@@ -7,6 +7,7 @@ import { publicConfig } from "./public-config"
 import { schemaHash, syncSchema } from "./sync"
 import { selfHost } from "./self-host"
 import { pushTokensFor } from "./push-tokens"
+import { giveRole, rolePeople, takeRole } from "./role-people"
 import { functionUrl, syncServerFunctions } from "./server-functions"
 import { supabaseKeys } from "./server-keys"
 import { appServices, readFile } from "./services"
@@ -29,6 +30,7 @@ export const supabaseProvider: BackendProvider = {
   schemaHash,
   server: { sync: syncServerFunctions, keys: supabaseKeys, functionUrl },
   push: { tokensFor: pushTokensFor },
+  roles: { people: rolePeople, give: giveRole, take: takeRole },
   publicConfig,
   exportFiles,
   proxy: { runtime: appServices, readFile, selfHost },

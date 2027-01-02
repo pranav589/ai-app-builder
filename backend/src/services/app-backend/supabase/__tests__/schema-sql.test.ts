@@ -2,6 +2,7 @@ import { PGlite } from "@electric-sql/pglite"
 import { normalizeDataModel } from "@app/shared/app-runtime/data-model"
 import type { AccessSetting, DataCollection, DataModel } from "@app/shared/app-runtime/data-model-types"
 import { beforeAll, describe, expect, it } from "vitest"
+import { seedEmpty, effectiveFields } from "../../postgres-data/data"
 import { schemaSql, storageSql } from "../schema-sql"
 import { ALICE, BOB, SUPABASE } from "./supabase-database"
 
@@ -219,6 +220,45 @@ describe("running it again", () => {
     const locked = model(APP.collections.map((c) => (c.name === "wall" ? { ...c, access: "private" as const } : c)))
     await db.exec(schemaSql(locked))
     await denied(as(null, "insert into wall (title) values ('x')"))
+  }, 60_000)
+
+  it("stores sample locations and JSON as what they are, and repairs locations stored as text without telling anyone", async () => {
+    const spots = collection("spots", "open", { fields: [{ name: "at", type: "location" }, { name: "more", type: "json" }, { name: "tags", type: "list" }] })
+    await db.exec(schemaSql(model([spots])))
+    // The server's driver encodes every value of a jsonb parameter, text included; this stand-in does the same.
+    const encodes = { serializers: { 3802: (v: unknown) => JSON.stringify(v) } }
+    const sql = { json: (v: unknown) => v, unsafe: async (q: string, params?: unknown[]) => (await db.query(q, params, encodes)).rows } as unknown as Parameters<typeof seedEmpty>[0]
+    await seedEmpty(sql, [{ table: 'public."spots"', fields: effectiveFields(spots.fields), seed: [{ id: "s1", at: { lat: 1, lng: 2 }, more: { a: [1] }, tags: ["x", "y"] }] }])
+    const read = () => as<{ at: unknown }>(null, "select at, more, tags from spots")
+    expect(await read()).toEqual([{ at: { lat: 1, lng: 2 }, more: { a: [1] }, tags: ["x", "y"] }])
+
+    await db.exec(`update spots set at = to_jsonb('{"lat":3,"lng":4}'::text), updated_at = null; update spots set updated_at = null`)
+    const [before] = await as<{ updated_at: Date }>(null, "select updated_at from spots")
+    await db.exec(schemaSql(model([spots])))
+    expect((await read())[0].at).toEqual({ lat: 3, lng: 4 })
+    expect(await as(null, "select updated_at from spots")).toEqual([before])
+    await as(null, "update spots set tags = '{z}'")
+    expect(await as(null, "select updated_at from spots")).not.toEqual([before])
+  }, 60_000)
+
+  it("gives the records already there an empty value for a field added later", async () => {
+    await db.exec(schemaSql(model([collection("recipes", "open")])))
+    await as(null, "insert into recipes (title) values ('Soup'), ('Stew')")
+    const fields: DataCollection["fields"] = [
+      { name: "title", type: "string" },
+      { name: "tags", type: "list" },
+      { name: "note", type: "text" },
+      { name: "minutes", type: "number" },
+      { name: "pinned", type: "boolean" },
+      { name: "level", type: "enum", options: ["Cook's choice", "Hard"] },
+      { name: "cookedAt", type: "datetime" },
+      { name: "code", type: "string" },
+    ]
+    await db.exec(schemaSql(model([collection("recipes", "open", { fields, unique: [["code"]] })])))
+    const empty = { tags: [], note: "", minutes: "0", pinned: false, level: "Cook's choice", cookedAt: null, code: null }
+    expect(await as(null, 'select title, tags, note, minutes, pinned, level, "cookedAt", code from recipes order by title')).toEqual([{ title: "Soup", ...empty }, { title: "Stew", ...empty }])
+    await as(null, "insert into recipes (title, code) values ('A', 'x')")
+    await expect(as(null, "insert into recipes (title, code) values ('B', 'x')")).rejects.toThrow()
   }, 60_000)
 
   it("converts a table from the proxied layout in place", async () => {

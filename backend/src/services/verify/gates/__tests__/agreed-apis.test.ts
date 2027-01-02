@@ -34,3 +34,11 @@ it("tests a new address on a service already in use, and refuses one that doesn'
 it("ignores links that are not requests", async () => {
   expect(await check({ "app/about.tsx": 'Linking.openURL("https://x.example")', "hooks/useLinks.ts": 'export const site = "https://x.example"' })).toEqual([])
 })
+
+it("holds a live feed to the same rule", async () => {
+  const BTC = "wss://feed.example/ws/btc@ticker"
+  const feed = (url: string) => ({ "hooks/usePrice.ts": `useLiveFeed(\`${url}\`, { initial: null, on })` })
+  expect(await check(feed(BTC), [KP])).toEqual(["api_not_agreed"])
+  expect(await check(feed(BTC), [BTC])).toEqual([])
+  expect(await check(feed("wss://feed.example/ws/${pair}@ticker"), [BTC])).toEqual([])
+})

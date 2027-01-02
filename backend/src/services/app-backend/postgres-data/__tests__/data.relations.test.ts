@@ -94,6 +94,15 @@ describe("writes", () => {
     expect(last()[1]).not.toContain("")
   })
 
+  it("says a location is text before it is JSON, or the driver would encode it a second time", async () => {
+    const places = normalizeDataModel({ collections: [col("places", [{ name: "at", type: "location" }, { name: "name", type: "string" }])], settings: {}, user: { name: "A", email: "a@b.c" } }, "h")
+    h.unsafe.mockResolvedValue([{ id: "p1", created_at: "2026-11-29T10:00:00Z", extra: {} }])
+    await dataApi("rel3", env, places).insert("places", { at: { lat: 1, lng: 2 }, name: "x" }, "ana")
+    expect(last()[0]).toContain('(id, "at", "name", owner_id, extra) values ($1, $2::text::jsonb, $3, $4, $5::jsonb)')
+    await dataApi("rel3", env, places).update("places", "p1", { name: "y", at: { lat: 3, lng: 4 } })
+    expect(queries().some((q) => q.includes('"at" = $2::text::jsonb, "name" = $3'))).toBe(true)
+  })
+
   it.each([
     ["a duplicate", "23505", 409, (a: ReturnType<typeof dataApi>) => a.insert("likes", { post: "s1" })],
     ["a reference to nothing", "23503", 400, (a: ReturnType<typeof dataApi>) => a.insert("likes", { post: "ghost" })],

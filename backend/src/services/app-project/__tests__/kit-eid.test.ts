@@ -84,7 +84,7 @@ describe("canvas inspector eid through a @/kit component", () => {
       "./media": {},
       "./signature": {},
       "./style": style,
-      "./tokens": loadModule(TOKENS_PATH, TOKENS_SOURCE, { "./style": style, react: React, "react-native": RNW, "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }, "expo-font": { isLoaded: () => true }, "@/fonts": { FONT_FACES: {}, FONT_FAMILY: { heading: null, body: null } }, "@/theme": theme.exports }),
+      "./tokens": loadModule(TOKENS_PATH, TOKENS_SOURCE, { "./style": style, "./net": {}, react: React, "react-native": RNW, "react-native-safe-area-context": { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }, "expo-font": { isLoaded: () => true }, "@/fonts": { FONT_FACES: {}, FONT_FAMILY: { heading: null, body: null } }, "@/theme": theme.exports }),
     })
 
     const screenSource = `import { Text } from "@/kit"\n\nexport default function Home() {\n  return <Text variant="title">Hi there</Text>\n}\n`

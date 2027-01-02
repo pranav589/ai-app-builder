@@ -133,7 +133,7 @@ describe("dataFromManifest", () => {
     const next = dataFromManifest(prev, manifest({ posts: { label: "Posts", fields: { text: { type: "text" }, pinned: { type: "boolean" } }, seed: [], access: "shared" } }))
     expect(next.collections[0].fields.map((f) => f.name)).toEqual(["text", "pinned"])
     expect(next.collections[0].access).toBe("shared")
-    expect(next.collections[0].seed).toEqual([{ id: "p1", text: "kept", image: "https://img", createdAt: expect.any(String) }])
+    expect(next.collections[0].seed).toEqual([{ id: "p1", text: "kept", pinned: false, image: "https://img", createdAt: expect.any(String) }])
     expect(next.hash).toBe("h")
     expect(next.user).toEqual(user)
   })

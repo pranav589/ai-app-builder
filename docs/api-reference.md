@@ -637,6 +637,21 @@ storage, so the open workspace can show it without a reload. Both are omitted if
 ### `DELETE /api/projects/[projectId]/server-keys/[name]`
 **Auth**: owner; trusted origin. Removes the key from the backend's secret store. **Response 200**: the `GET` view. Errors as for `PUT`.
 
+### `GET /api/projects/[projectId]/people`
+**Auth**: owner. The app's roles and who has each, read from its own backend.
+
+**Response 200**:
+```json
+{ "backend": "ready", "provider": "Supabase", "roles": [{ "name": "cook", "label": "Cook", "joining": "given by you, or in the app by a manager", "people": [{ "id": "3f…", "name": "Asha", "email": "asha@example.com", "self": false }] }] }
+```
+`backend` is `"none"` (and `provider` null) until the app has a ready backend it talks to directly, on a provider that keeps roles; every `people` is then empty. `self` is true for someone who chose the role in the app. At most 500 people. **Error 409**: the app's database hasn't synced its roles yet.
+
+### `POST /api/projects/[projectId]/people/[role]`
+**Auth**: owner; trusted origin, JSON. **Request**: `{ "email": "asha@example.com" }`. Gives the role to the app account with that email. **Response 200**: the `GET` view. **Error 400**: not an email. **Error 404**: the app doesn't have that role, or nobody has signed up with that email. **Error 409**: no ready backend that keeps roles, or its database hasn't synced them yet.
+
+### `DELETE /api/projects/[projectId]/people/[role]/[personId]`
+**Auth**: owner; trusted origin. Takes the role away. **Response 200**: the `GET` view, also when they didn't have it. Errors as for `POST`.
+
 ### `GET /api/projects/[projectId]/ai`
 **Auth**: owner. The AI behind the app's `server.ai`, read from which AI keys are set in its backend's secret store. Keys are never returned.
 
@@ -659,9 +674,9 @@ Either choice clears the other's keys; `"own"` also revokes the Tendril token. *
 ### `POST /api/app-ai/[projectId]`
 **Auth**: `Authorization: Bearer <the app's Tendril AI token>`. Called by the app's own `app-ai` Edge Function, not by browsers. Runs one call on the platform's fast model and charges the project's owner its cost times the credit margin; fractions of a credit build up and are charged as whole credits (ledger kind `app_ai`).
 
-**Request**: `{ "messages": [{ "role": "system", "content": "…" }, { "role": "user", "content": "…" | [{ "type": "text", "text": "…" }, { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,…" } }] }], "json": true, "maxTokens": 1500 }`. At most 21 messages, 2 photos (data URLs or https) and 1500 tokens.
+**Request**: `{ "messages": [{ "role": "system", "content": "…" }, { "role": "user", "content": "…" | [{ "type": "text", "text": "…" }, { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,…" } }] }], "json": true, "stream": false, "maxTokens": 1500 }`. At most 21 messages, 2 photos (data URLs or https) and 1500 tokens.
 
-**Response 200**: `{ "text": "…" }`.
+**Response 200**: `{ "text": "…" }`. With `"stream": true`, server-sent events instead: `data: { "text": "…" }` for each piece, then `data: { "done": true }`, or `data: { "error": code, "message" }` when the answer broke off (nothing is charged). The errors below still come as JSON, before the first event. The owner is charged for the whole answer even if the app disconnects.
 
 **Errors** (`{ "error": code, "message" }`, the message fit to show in the app):
 - **400** `input`: invalid request.
@@ -1455,7 +1470,7 @@ Applied to every export (ZIP, GitHub push, native and web publish). Owner only (
   ]
 }
 ```
-`permissions` lists only what the app's config plugins ask for. `readiness` items are warnings for a build; a store submission is refused while the `privacy`, `icon`, `bundleId` or `deleteAccount` item is present (`deleteAccount` is the one `error`-level item: the app has accounts but no screen calls `deleteAccount`, which Apple 5.1.1(v) rejects). Other source-based warnings: `deadButtons`, `ugcModeration`, `unusedPlugin:<package>`, `missingPlugin:<package>` (`submitBlockers` in `shared/app-project/store-readiness.ts`). `ascAppId` is saved by the first iOS submission.
+`permissions` lists only what the app's config plugins ask for. `readiness` items are warnings for a build; a store submission is refused while the `privacy`, `icon`, `bundleId` or `deleteAccount` item is present (`deleteAccount` is the one `error`-level item: the app has accounts but no screen calls `deleteAccount`, which Apple 5.1.1(v) rejects). Other source-based warnings: `signOut` (accounts, but no screen calls `signOut`), `deadButtons`, `ugcModeration`, `unusedPlugin:<package>`, `missingPlugin:<package>` (`submitBlockers` in `shared/app-project/store-readiness.ts`). `ascAppId` is saved by the first iOS submission.
 
 `push` is `null` unless the app has push rules (`notify` on a collection). Then:
 ```json
@@ -1504,7 +1519,7 @@ Applied to every export (ZIP, GitHub push, native and web publish). Owner only (
   ]
 }
 ```
-Advice only; it never blocks a publish. Issue ids: `publicWrite:<collection>` (public edit/delete in an app with accounts), `publicPersonal:<collection>` (a publicly readable collection with an email/phone/address/password/token-like field), `publicCreate:<collection>` (public create in an app with accounts), `noAccounts` (no sign-in, everyone shares one data set).
+Advice only; it never blocks a publish. Issue ids: `publicWrite:<collection>` (public edit/delete in an app with accounts), `publicPersonal:<collection>` (a publicly readable collection with an email/phone/address/password/token-like field), `publicCreate:<collection>` (public create in an app with accounts), `openRole:<collection>:<role>` (a role anyone may choose can edit or delete other people's records), `noAccounts` (no sign-in, everyone shares one data set).
 
 ### `POST /api/projects/[projectId]/publish`
 Initiates a new native build (`.aab` / `.apk` / `.ipa`) for an Expo project. Pushes the project files and build configurations (`eas.json`, `.github/workflows/eas-build.yml`, `.github/scripts/report-build.js`) to the user's connected GitHub repository, registers secrets (`EXPO_TOKEN`, and `PUBLISH_WEBHOOK_SECRET` set to the project's derived webhook key, never the server's secret) via sealed box encryption, and triggers `workflow_dispatch`.

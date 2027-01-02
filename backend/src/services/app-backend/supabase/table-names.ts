@@ -7,3 +7,6 @@ export const table = (collection: string, prefix: string) => `public."${directTa
 
 /** Postgres cuts longer names off silently, so a later "if not exists" or "drop" would miss them. */
 export const limit = (name: string) => name.slice(0, 63)
+
+/** An escaped literal that is also safe inside a dollar-quoted function body. */
+export const literal = (s: string) => `E'${s.replace(/\\/g, "\\\\").replace(/'/g, "''").replace(/\$/g, "\\x24")}'`

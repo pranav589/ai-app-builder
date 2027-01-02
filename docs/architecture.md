@@ -99,7 +99,9 @@ The architecture is cleanly separated into three npm workspaces:
 | Express API & Routing | `backend/src/routes/**`, `backend/src/controllers/**` | REST endpoints, authentication middleware, request validation, error formatting |
 | Agent orchestrator | `backend/src/services/agent/**` | `execute.ts` (one run end to end), `router.ts` (fast classify), `api-gate.ts`, `planning.ts`, `generation.ts` (foundation + shell + per-screen build), `verified-edit.ts`, `repair.ts`, `backend-conversion.ts`, `run-store.ts` (DB mutex + SSE event log). The agents themselves are defined in `agents.ts` (§3a) |
 | Agent plumbing | `agent/config.ts`, `agent/agents.ts`, `agent/tool-call-stream.ts`, `agent/protocol.ts` | Three model tiers from env, per-call retry, the tool-call stream accumulator, and the tagged-text parsers kept only as a fallback |
-| API probe | `backend/src/services/api-probe/` | `safeGet` (SSRF-safe GET) and response sampling for the "use this public API" flow (§6) |
+| API probe | `backend/src/services/api-probe/` | `safeGet` (SSRF-safe GET), `safeFeed` (the same for a WebSocket) and response sampling for the "use this public API" flow (§6) |
+| Live feed module | `backend/src/services/app-project/live-feed.ts` | `@/live-feed`: `useLiveFeed` reads a public feed that keeps sending (WebSocket or server-sent events) |
+| Map module | `backend/src/services/app-project/map.ts` | `@/map`: `MapView` with markers and a route, without a key: MapLibre on Android and in the preview, Apple Maps on iPhone |
 | Design language | `shared/agent/default-design.ts`, `shared/agent/design-presets/`, `agent/design-pick.ts` | Default `design.md`, ten presets, and the one-shot preset picker run at project creation (§11) |
 | Images | `backend/src/services/image-library/`, `backend/src/services/imagekit/`, `agent/seed-images.ts`, `/api/imagekit/*` | Curated seed-image library (Postgres full-text search over photos hosted on ImageKit) used when a build fills data, plus AI image generation, URL transforms and uploads for the canvas image editor (§9a) |
 | Credits | `backend/src/services/credits/` | Prepaid credits: a minimum balance is checked before a run starts, and a successful run is charged its `llm_usage` cost × `CREDIT_MARGIN` (default 4), with repair calls and failed work (a screen that didn't build, an edit that never passed the checks) free, and a chat edit not billed for our own instructions having left the prompt cache. AI photos the gateway renders are charged too, a flat 1 credit each (`CREDITS_PER_IMAGE`): a build's seed photos as one `images` entry once none is left to render (the image worker adds them up), an editor image when it is made; Cloudflare's free allowance costs nothing. A generated app's Tendril AI is charged per call by cost × margin, whole credits at a time (`app_ai` entries, §Server side). Every change is a `credit_ledger` row; `users.credits` is the running balance (§9). Top-ups: `services/payments/` (Razorpay order, signed confirmation or webhook, one credit per payment id) |
@@ -198,8 +200,8 @@ Every model-backed step is an `@openai/agents` `Agent` configured in `backend/sr
 | Agent | Tier, max tokens | Tools (what each does) | Job, and where it runs |
 |---|---|---|---|
 | **Router** | fast, 800 | `classify` (picks one route: `question`, `edit`, `theme`, `add_screen`, `structure`, `integration`, `unsupported`) | First step of a `plan` run, only when the app already has built screens. A selected screen/element or an answer to a pending edit question skips it. `edit` runs one verified edit (a change to who may see or change records is one too: the planner has nothing to add to it and costs more), `theme` applies tokens with no screen rebuilt, `question`/`integration`/`unsupported` answer in chat, `add_screen`/`structure`/unsure fall through to the planner. `router.ts` |
-| **Planner** | main, 6000 | `propose_plan` (the `AppPlan`: screens, nav, data, design direction, user flows), `request_edit` (`targets` + `instruction`, for a small change), `approve_build` | Talks with the user, streaming prose and tool calls together (via `ToolCallStreamAccumulator`). May ask once whether the person has a public API. `planning.ts` |
-| **Plan fixer** | fast, 6000 | `submit_fix` (the corrected plan) | Only when the Planner's plan fails validation. Hands a corrected `AppPlan` back to the planning flow. It gets the planner's flow rules (`FLOW_RULES`), so it keeps the plan's user flows, or writes them when they were cut off. `planning.ts` |
+| **Planner** | main, 16000 | `propose_plan` (the `AppPlan`: screens, nav, data, design direction, user flows), `request_edit` (`targets` + `instruction`, for a small change), `approve_build` | Talks with the user, streaming prose and tool calls together (via `ToolCallStreamAccumulator`). May ask once whether the person has a public API. `planning.ts` |
+| **Plan fixer** | fast, 16000 | `submit_fix` (the corrected plan) | Only when the Planner's plan fails validation, or its `server` part (AI, keyed APIs) is malformed beyond unclosed brackets (`serverIssues`), which used to be dropped in silence. Hands a corrected `AppPlan` back to the planning flow. It gets the planner's flow rules (`FLOW_RULES`), so it keeps the plan's user flows, or writes them when they were cut off. `planning.ts` |
 | **Design picker** | fast, 300 | `pick_design` (one of ten presets) | Once, at project creation (`projects/create-project.ts`), not inside a run. Skipped when the creator uploaded a `design.md`. A failed call falls back to the default design. |
 | **Design system (foundation)** | fast, 12000 | `set_foundation` (themes, motion level, data model) | For a new app, as soon as its plan card is shown (the prebuild, below); otherwise after approval. In three calls (`themes`, `schema`, `seeds`) that run in parallel with the shell. Images for seed records are then filled from the image library. `generation.ts` |
 | **App shell** | main, 24000 | `write_file` | After approval, in parallel with foundation: the app's shared components only. Layouts are compiled from the manifest, so a navigation change with the same design makes no shell call. `generation.ts` |
@@ -337,14 +339,14 @@ How the gates actually run (`verify/pipeline.ts`, `verify/run.ts`):
 
 - **Fixed order, first failing step stops.** `STEPS = [[parse], [policy, typecheck], [render], [responsive]]`; a failing step ends the attempt and its diagnostics go into the repair prompt. Policy and typecheck are cheap and find different things, so both report before a repair is spent. A caller can append `extraGates` (the backend conversion adds `uiFreezeGate`). Before any gate, `applyChangeSet` can itself reject the change (a bad patch, a path the AI doesn't own), reported under gate `manifest` or `policy`.
 - **Scoped to what changed.** Gates receive `changed` and a `base` workspace, so a project with older files that predate a rule isn't blocked by problems an edit didn't cause. Several rules only block a file for *adding* a violation (the 300-line limit, `data_layer_boundary`, `missing_loading_state`).
-- **Policy gate rules** (`gates/policy.ts`, `data-boundary.ts`, `loading-state.ts`): `import_not_allowed` / `import_not_resolved` (only `ALLOWED_PACKAGES`, `@/kit`, `@/motion` and the project's own files), `file_too_long`, `missing_default_export`, `network` (`fetch` only inside `hooks/`; `XMLHttpRequest` and `WebSocket` nowhere), `eval`, `literal_color` (hard-coded colors instead of theme tokens: an error only when the edit *adds* one, otherwise a warning), `animated_layout_prop` (a warning), `reanimated_deps` (see below), `data_layer_boundary` (screens and components import hooks, never stores, `seed.json`, `@/lib/api`, `axios` or React Query) `dead_control` (`dead-control.ts`: a switch, choice or field whose local state nothing reads but the control itself, so using it changes nothing) and `missing_loading_state` (a screen that reads a data hook's `items`/`item` must also read its `isLoading`, so only the records' area shows a skeleton; the plain case, one hook and one `ListScreen`, is filled in without the model by `withListLoading`, and a further hook in a file that already shows a loading state is only a warning), and the screen-anatomy rules of `gates/layout.ts` (`layout_list`, `layout_scroll`, `layout_map`, `layout_absolute`, `layout_root`, `layout_footer`, `layout_backdrop`, `layout_keyboard`: a TypeScript-AST check that a screen is a fixed header, one scrolling body, a fixed footer and floating controls built from `Screen`/`ListScreen`; see the walkthrough, §8 rule 9). The jsdom render gate does no layout, so these structural rules are what keep a title from scrolling away with its list; the render gate also turns React Native's nested-VirtualizedList warning into an error as a backstop.
+- **Policy gate rules** (`gates/policy.ts`, `data-boundary.ts`, `loading-state.ts`): `import_not_allowed` / `import_not_resolved` (only `ALLOWED_PACKAGES`, `@/kit`, `@/motion` and the project's own files), `file_too_long`, `missing_default_export`, `network` (`fetch` only inside `hooks/`; `XMLHttpRequest` and `WebSocket` nowhere), `eval`, `literal_color` (hard-coded colors instead of theme tokens: an error only when the edit *adds* one, otherwise a warning), `animated_layout_prop` (a warning), `reanimated_deps` (see below), `data_layer_boundary` (screens and components import hooks, never stores, `seed.json`, `@/lib/api`, `axios` or React Query) `dead_control` (`dead-control.ts`: a switch, choice or field whose local state nothing reads but the control itself, so using it changes nothing), `identity_by_name` and `record_id_case` (`record-identity.ts`: a record taken as the signed-in person's own because the names match, or an id whose case is changed) and `missing_loading_state` (a screen that reads a data hook's `items`/`item` must also read its `isLoading`, so only the records' area shows a skeleton; the plain case, one hook and one `ListScreen`, is filled in without the model by `withListLoading`, and a further hook in a file that already shows a loading state is only a warning), and the screen-anatomy rules of `gates/layout.ts` (`layout_list`, `layout_scroll`, `layout_map`, `layout_absolute`, `layout_root`, `layout_footer`, `layout_backdrop`, `layout_keyboard`: a TypeScript-AST check that a screen is a fixed header, one scrolling body, a fixed footer and floating controls built from `Screen`/`ListScreen`; see the walkthrough, §8 rule 9). The jsdom render gate does no layout, so these structural rules are what keep a title from scrolling away with its list; the render gate also turns React Native's nested-VirtualizedList warning into an error as a backstop.
 - **Typecheck** uses a warm TypeScript `LanguageService` per project key against `backend/vendor/type-bundle` (the exact package versions an export ships). It runs in a `worker_threads` worker (`typecheck-worker.ts`, logic in `typecheck-core.ts`; `scripts/build.mjs` emits `dist/typecheck-worker.js`, deploy it beside `dist/index.js`), because a check is synchronous and a project's first one takes over a second: on the API's main thread it froze every user's requests and streams meanwhile. **Render** mounts the real preview bundle in a shared headless jsdom window, in a separate worker process (below); a run that made server calls drops the window afterwards so React Query's cache can't leak between apps. A screen that reads its route params is opened with the first sample record of every collection (collections its code names first), then with an id that doesn't exist, so a detail screen is checked in its found state and not only as "not found". Besides crashes (`render_error`, and `press_error` when a simulated tap throws) it reports `blank_screen` (a screen that rendered nothing visible) and `bundle_load` (the preview bundle itself failed to load).
 - **Checks overlap, bounded per gate.** `verifyChange` takes no lock: each heavy gate bounds itself, so one change can be type-checked while another renders. Inside each gate, `VERIFY_CONCURRENCY` (default 2, `gates/concurrency.ts`) sets the width: that many type-check worker threads (a project always uses the same one, so its warm LanguageService is reused), render worker processes (a check goes to the one with the shortest line) and responsive checks in the shared browser. Each slot costs memory (another checker thread, render process and browser page), so 2 fits the 3.7 GB VPS. Measured with `scripts/verify-load.ts` (8 projects at once, 12-core dev machine): 14.6 checks a minute at width 1, 22.9 at width 2; the old single lock did ~9.6 with 4 projects. Width 3 added nothing on that machine.
 - **The responsive gate looks at the layout in a real browser** (`gates/responsive.ts`, after the render gate). jsdom has no layout, so an overflowing card, a clipped title or a button under the status bar passes the render gate. This gate opens the changed screens in Chromium (`playwright-core`, one warm browser, one build at a time) on the same preview bundle, at three phone setups (360 Android, iPhone SE, and iPhone 16 at a large text size; there is no plain iPhone 16, since the large-text one finds everything it would and the time budget used to run out before it), with the preview bridge answered by the same in-memory backend as the render gate (`render-host.ts`, shared by both). An in-page script (`responsive-measure.ts`) reports `responsive_overflow` (reaches past the screen edge, outside a horizontal scroller), `responsive_clipped` (text cut by an ancestor with hidden overflow, not `numberOfLines`), `responsive_overlap` (text mostly hidden behind a box in the same scroller; content on a pager's off-screen, `aria-hidden` page, such as another top tab, is not measured), `responsive_broken_word` (a word split across two lines) `responsive_under_bar` (something that cannot scroll away inside the status bar or home indicator area) and `responsive_under_fab` (a row's own control mostly under the floating add button). Text cut by 6 points or less, and only at the large text size, is a warning (`isMinor`). Only a problem the edit added blocks: when the workspace has problems, the same check runs on the base workspace (cached by a hash of `app/`, `components/`, `kit/`, `theme/`) and what was already there is let through. The page gets no network (every request but its own is aborted) and Chromium is its own sandboxed process, so no AI-written code runs in Node. The gate steps aside with a warning, never a failure, when no browser can be started (`CHROMIUM_PATH` or Playwright's own Chromium, or an installed Chrome on a dev machine) or the 8 s budget (`RESPONSIVE_BUDGET_MS`) runs out. It is off in tests and with `RESPONSIVE_GATE=off`.
 - **The render gate runs in its own child process, because a jsdom window is not a security boundary.** The screens it mounts are AI-written code, and anything jsdom hands the page leads back to the host's `Function` constructor, and from there to `process.env` and the disk. So `gates/render.ts` (the `renderGate` the pipeline calls) only manages a worker: `render-worker.ts` is its entry and `render-core.ts` holds the window, the in-memory backend and the mount loop. The worker is started and its window loaded when the server begins listening (`warmRenderGate`, so the first build does not pay the ~2.4 s startup), is reused until it sits idle for 5 minutes, and is replaced after a check that hangs (90 s) or kills it; that check fails with a `render_error`, and the next gets a fresh worker. Each worker runs one check at a time; up to `VERIFY_CONCURRENCY` workers run side by side. It is started with only `PREVIEW_RUNTIME_JS_PATH` in its environment (none of the API's keys or URLs). In production, where `scripts/build.mjs` emits `dist/render-worker.js` beside `dist/index.js` (deploy both), it also runs under Node's permission model (`--permission`, or `--experimental-permission` on older Node 20/22): it may read only its own file, `backend/package.json`, `node_modules` and the preview bundle, and may not start processes. A Node without a permission model logs a warning and runs with the empty environment only; dev and tests run the TypeScript source through tsx and so skip the file restrictions. **The permission model has no network switch**, so the worker can still make outbound requests; run it where egress is restricted if that matters. Two inner layers remain as defence in depth: the gate builds everything the page can reach inside the window's own realm, and the policy gate rejects `.constructor` chains and `__proto__`.
 - **The checks avoid repeated work, and give memory back when idle** (measured 2026-12-26 in a 4-core, 3.8 GB copy of the VPS, per check: render 924 → 590 ms of CPU, responsive 2,247 → 1,027 ms, same verdicts). The render gate presses one button per distinct handler: a button's key is the source of every `onPress` up its React fibers, so 15 rows of one list are pressed once, while two rows of one component given different handlers are both pressed (each press is a full remount). `compileWorkspace` (`render-host.ts`) caches each compiled file by path, source and the project's exports (20 MB, per process). The responsive gate opens one page per check and switches it between the three phones with a `device` host message (the preview runtime's shims recompute their device values through `onDevice` in `preview-runtime/bridge.ts`, and the app's modules load again) instead of loading the 2.3 MB bundle three times. Each heavy helper starts on first use and is stopped after a quiet spell (`services/idle-release.ts`): a type-check thread after 3 minutes with no checks (its warm services are gone by then, but its parse of the type bundle was not), a render child and the browser (with no page open) after 5, and the phone runtime's compile thread after 5. The first check after that pays a cold start of a second or two.
 - **An edit is checked against the flows too.** After a committed edit that touched screens, components or hooks (and after the reply is posted, so it adds no wait), `reportFlowRegressions` replays the flows; only those failing are replayed on the app before the edit, and a flow that worked before and fails after is reported in chat ("Say "fix it" ..."). It is never repaired automatically: the person may have changed that part on purpose.
-- **A build's features are tried out.** After the screens are committed, `agent/flow-check.ts` plays the plan's user flows (`AppPlan.flows`, written by the planner) in the preview browser through `verify/flows.ts`, on the in-memory seeded backend. **Nothing in a flow depends on wording.** The plan is written before the screens, so it names each control by a testID and the screen it is on; `verify/gates/flow-controls.ts` rejects a new screen that lacks one of its own, like a type error. The result is read from what the app stored (`verify/saved-data.ts`: the in-memory collections, and the AsyncStorage of a local app): `expect: "saved"` means the data differs from before (and newly holds what was entered into `field`), `expect: "screen"` that what is shown differs. After a flow with one save, some screen that opens without an id must also look different from before it, or nobody can see the change. An alert the app opens is agreed to. Flows from plans made before this (`tap`, `see`) are never played after a build, since their failure may only mean other wording and would be paid for as a repair. Failed flows get up to 2 fix rounds through the normal edit path, aimed at the screens the flow went through; the chat then says what works now or plainly what still doesn't. It shares the responsive gate's browser and page limit, is skipped without a browser, and never fails or bills the build. A public API the app's hooks read answers for real there (`verify/live-answers.ts`, through `safeGet`); a flow that fails while one doesn't answer is left out, not reported.
+- **A build's features are tried out.** An app connected straight to its own backend is left out: the preview's in-memory backend can't answer for it, so every flow would look broken. After the screens are committed, `agent/flow-check.ts` plays the plan's user flows (`AppPlan.flows`, written by the planner) in the preview browser through `verify/flows.ts`, on the in-memory seeded backend. **Nothing in a flow depends on wording.** The plan is written before the screens, so it names each control by a testID and the screen it is on; `verify/gates/flow-controls.ts` rejects a new screen that lacks one of its own, like a type error. The result is read from what the app stored (`verify/saved-data.ts`: the in-memory collections, and the AsyncStorage of a local app): `expect: "saved"` means the data differs from before (and newly holds what was entered into `field`), `expect: "screen"` that what is shown differs. After a flow with one save, some screen that opens without an id must also look different from before it, or nobody can see the change. An alert the app opens is agreed to. Flows from plans made before this (`tap`, `see`) are never played after a build, since their failure may only mean other wording and would be paid for as a repair. Failed flows get up to 2 fix rounds through the normal edit path, aimed at the screens the flow went through; the chat then says what works now or plainly what still doesn't. It shares the responsive gate's browser and page limit, is skipped without a browser, and never fails or bills the build. A public API the app's hooks read answers for real there (`verify/live-answers.ts`, through `safeGet`; a live feed replays the first messages `safeFeed` heard); a flow that fails while one doesn't answer is left out, not reported.
 - **A first build can get one design check (off by default; `DESIGN_POLISH=on`).** In the 2026-12-23 eval the fix pass made two of five apps worse, so it stays off until the reviewer is more reliable. When on, after the screens are built, `agent/design-polish.ts` screenshots the tab screens and the first screen (with the preview's fonts and icons), a vision reviewer on the fast model flags visible problems (no focal point, flat type, colour misuse, crowded spacing, generic structure, broken text), and one fix pass goes through the normal edit path and its gates. It is skipped without a browser, and never fails or bills the build.
 - **Each screen gets a hand-made example of the quality bar.** `agent/exemplars/` holds about ten complete screens (three dashboards, one per focal pattern; hero feed, photo grid, rich list, detail, profile, form, settings, welcome). `exemplarFor(layout, signature, screenId)` picks the one matching the screen's layout (a dashboard by the plan's focal pattern, a sign-in screen always the welcome one) and `verifiedNewScreenPrompt` includes it as a style example. Their test type-checks, policy-checks and renders each one, so the example can never teach code the gates reject.
 - **The editor can see what a screen shows, and checks its own work.** Before an edit, `verified-edit.ts` asks the render worker for a layout outline of the target screen (`describeScreenLayout` -> `outlineInWindow` in `render-core.ts`): each piece of visible text or image with the space left, right, above and below it summed from the margins and padding around it, its font size, whether it is centered sideways, an image's size and the `file:line` that wrote it (flex `gap` is not visible in jsdom) (a `kit/` file means a kit component drew it). jsdom has no layout, so this is not a screenshot: it cannot show overlap, wrapping or animation. The outline goes into the edit prompt with the source of the kit components named in it (`kitPartsBehind`), and the coder is told to write its own version in `components/` when a kit part's props cannot do what was asked. After the change the outline is taken again (line numbers ignored); a change that changes no file, or leaves the layout identical when the request is about how something looks (`asksAboutLook`), gets one retry, unbilled, with that fact added to the prompt. Only one kit component's source is included, and the reply check (`reply-check.ts`, unbilled, fast model) runs only when the layout can't confirm the change. The coder's `report_change` also carries an `outcome` (`done`, `partly`, `cannot`); `cannot` with no file changes is quoted as the reply, while a no-op that claims success is not believed. The comparison is skipped when the outline was taken without the records the screen lists (`recordsHidden`: nobody is signed in there, so "my" lists are empty), or when the change is to live data, which the render has no network for (`liveDataHidden`). Every screen the change touched is compared, not only the first one named. A still-identical screen is reported as such in the reply, and a change with no file changes is not committed, so the person is never told a no-op was done. The coder's `report_change` sentence is the reply text.
@@ -462,7 +464,7 @@ Supporting pieces:
   by nearly every app) are left alone rather than pruned per-screen-import, since that
   would rarely fire for a real app and risks a false removal that breaks the build.
   The `@/animation` module and its two Lottie packages are pruned (or added) by whether any
-  app file imports `@/animation`; `@/notifications` and `expo-notifications` work the same way.
+  app file imports `@/animation`; `@/notifications` and `expo-notifications` work the same way, and so do `@/map` and `@/live-feed`, which has no package.
   A package that an earlier save dropped is added back when an edit first imports it.
 - **Reanimated in the preview** — device builds get the worklets Babel plugin from
   `babel-preset-expo` automatically; the preview compiles with Sucrase instead, where
@@ -573,19 +575,21 @@ flowchart LR
 
 | Seam | Interface | Listed in | Holds |
 |---|---|---|---|
-| Server side | `BackendProvider` (`app-backend/types.ts`): `connect`, `provision`, `syncSchema`, `schemaHash`, `publicConfig`, `exportFiles`, optional `server` (deploy the server side, keep its keys), `push` (test-push tokens) and `proxy` | `app-backend/registry.ts` | Accounts, projects, the database |
+| Server side | `BackendProvider` (`app-backend/types.ts`): `connect`, `provision`, `syncSchema`, `schemaHash`, `publicConfig`, `exportFiles`, optional `server` (deploy the server side, keep its keys), `push` (test-push tokens), `roles` (who has which role) and `proxy` | `app-backend/registry.ts` | Accounts, projects, the database |
 | App code | `AppClient` (`app-backend/app-client.ts`): client module and config files, dependencies, hook templates, account hook, conversion guide, and `calls` (its `lib/backend-calls.ts`) | `app-backend/clients.ts` | Everything about the code a built app contains. Pure |
 
 The hook generator, conversion, prompts and gates use only `AppClient`. What a provider can do beyond data, auth and
-files is declared once, as `features` in `shared/app-backend/providers.ts` (`push`, `serverApis`, `ai`), next to its
+files is declared once, as `features` in `shared/app-backend/providers.ts` (`push`, `serverApis`, `ai`, `live`, `rooms`, `roles`), next to its
 reserved key prefixes and client file paths. Everything else asks `backendFeatures(doc.backend)`, never a provider's
 name: the manifest compiler (whether to write push registration and a live API client), the store checklist, the
 test push and the Integrations panels. Only an app that talks to its provider directly has features.
 
 Compiled code reaches the server side through one provider-neutral module, `lib/backend-calls.ts`
 (`BACKEND_CALLS_MODULE`): `callFunction(name, body)` answers `{ data }` or `{ error: { code, message } }`, and
-`callProcedure(name, args)` throws a message fit to show. Each provider writes its own version (`AppClient.calls`;
-Supabase: Edge Functions and RPCs), and `workspaceFromDoc` always puts the current one in a direct app's files, so an
+`callProcedure(name, args)` throws a message fit to show, and `watchCollections(names, onChange, onReady)` tells of
+changes to records the person may read. `joinRoom(collection, id, me, room)` passes on what people looking at the same
+record tell each other. Each provider writes its own version (`AppClient.calls`;
+Supabase: Edge Functions, RPCs and Realtime), and `workspaceFromDoc` always puts the current one in a direct app's files, so an
 app connected before it existed has it by the time its next compiled push or API code imports it.
 
 **Adding a provider**: an entry in `shared/app-backend/providers.ts` (with its `features`), a folder implementing both
@@ -602,13 +606,22 @@ connected through this server, `tablePrefix: "app_c_"`.
 `app-backend/supabase/schema-sql.ts` turns the data model into SQL. It is never written by the AI, and the same text is
 run by schema sync and shipped in exports.
 
+- **A field added to a collection in use** reaches everything that lists fields. The database gives older records an empty
+  value, the sample records get the same one, and `hooksForModel` (`app-project/data-layer.ts`) adds the field to the
+  collection's hook, also in a hook the AI edited: a hook names every column it reads and saves. Without a backend, the
+  store fills the field in when it loads what the phone had saved.
+- **Currency** is decided once, in the plan (`currency`), and kept in the manifest (`app.currency`); payments use the
+  provider's. The sample amounts are written in it, and `verify/currency.ts` puts it in every screen a build writes. An edit
+  that changes it changes every screen, but not the stored amounts.
+
 - Grants are revoked, then `select`/`delete` and column-level `insert`/`update` are granted, so a client can never set a
   record's `id`, `owner_id` or dates.
-- One policy per action from the collection's access rules (`public`, `signedIn`, `owner`, members-only, party; `none` means no policy).
+- One policy per action from the collection's access rules (`public`, `signedIn`, `owner`, members-only, party, role; `none` means no policy).
 - **Members-only rules** (`{ "member": "memberships.group" }`, for group chats and teams): a membership record belongs to
   whoever created it, so people only add themselves to a group. A `security definer` function per membership
   collection (`app_member_<table>_<column>(group)`) answers "has the caller joined this group?", because a policy on the
-  memberships table that queried that same table would recurse. Policies are emitted after every table and these
+  memberships table that queried that same table would recurse. So memberships can be members-only themselves, which
+  the prompts ask for when a screen shows who is in the group (an opponent); otherwise they are `private`. Policies are emitted after every table and these
   functions. Reading, changing and deleting are also open to the record's creator, so a group's creator can read it back
   before joining; creating always takes membership. The column tying a record to its group gets no `update` grant, so
   nothing can be moved into a group its author hasn't joined. The hosted backend (`app-ops.ts`) applies the same rule
@@ -689,6 +702,14 @@ The function uses one of two AIs, both chosen in the Integrations panel's **AI**
   App servers reach Tendril at `PUBLIC_API_URL`, which must be a public https address; without one, Tendril AI isn't
   offered.
 
+A **chat** reply is streamed over SSE, one `{"text"}` event per piece and then `{"done":true}`, or `{"error","message"}`
+if it broke off. Both AIs send the same events, so the function passes Tendril's through untouched. Refusals (bad token,
+cap, no credits) are decided before the first piece and stay JSON with a status. The app asks with `stream: true` and
+still accepts a JSON answer, so an app and a function deployed at different times work together. Tendril reads the model
+to the end even if the app has gone, because the cost arrives last. Tasks are never streamed: half an object is no use
+to a screen. `useAIChat` grows the last message at an even pace, so a gateway that delivers a reply in one lump still
+reads as typing, though its first words come no sooner.
+
 ### Push notifications
 
 A collection's `notify` rules (`shared/app-runtime/notify-rule.ts`) say who hears about a new or changed record: "tell
@@ -701,7 +722,10 @@ layout get none.
 - `pg_net` posts to Expo's push service after the save is committed. Any error in a trigger becomes a database warning,
   so a push never fails a save.
 - The person acting is never notified. Undoing and redoing a like, or the same status change, tells someone once an hour;
-  each person receives at most 100 pushes an hour and causes at most 200 (`app_push_log`, kept for a day).
+  each person receives at most 100 pushes an hour, and at most 200 things they do in an hour send any (`app_push_log`, kept
+  for a day).
+- `"members"` tells everyone in the record's group but the sender, on a collection only a group's members read (at most 100
+  people, since each is a request of its own).
 - Messages are grouped by Expo project, because Expo refuses a mixed request. Phones Expo reports as gone are forgotten at
   the next send.
 - `pg_net` sends each request once. At the next push the app sends, a request that got no answer, a 429 or a 5xx is sent
@@ -716,6 +740,8 @@ In the app, `shared/manifest/push.ts` adds `<PushNotifications />` to the root l
 - Signing in registers the phone and signing out unregisters it, retried later if there was no connection. Unregistering
   needs only the token, because the session is already gone by then.
 - Permission is asked for a second after the person first saves something, never when the app opens.
+- While the app is open, a push about the record on screen shows no banner if that screen updates live (a chat): the
+  person is already reading it.
 - A tap opens the screen the rule names; a push can't open any other. It waits until the app has left `app/index.tsx`,
   whose redirect would replace that screen. In a phone preview the tap is also kept for 15 seconds, because coming back
   from the background reloads the app there (to get Fast Refresh back) and the reloaded app opens it again.
@@ -743,6 +769,77 @@ or deletes the record. `app-backend/supabase/schedule-sql.ts` compiles every rul
 - Apps without sign-in keep `set` and `delete` rules but not pushes (`withAccountFeaturesIfSignIn`). Scheduled pushes
   register the phone and count as pushes for Publish and the Integrations page, like notify rules.
 - Nothing runs in the preview or on the local backend.
+
+### Roles
+
+Kinds of people who see or may do what others can't: a cook, a teacher, a guard. The platform knows none of them. The
+planner names the ones an app needs (`AppPlan.roles`), and they are kept in the data model and the manifest as
+`roles: { cook: { label, join, grantedBy? } }` (at most 6; rules in `shared/app-runtime/roles.ts`). Roles are app-wide;
+a group's members use a member rule, the two sides of a request a party rule.
+
+- **What a role may do**: an access rule `{ "role": "cook", "owner"?: true }` (with `owner`, the record's creator too), a
+  push recipient `"role:cook"`, and `roles: ["cook"]` on a screen. At least one main screen stays for everyone.
+- **How someone gets one** (`join`): `"self"`, anyone may choose it in the app, or `"given"`, by the creator in the
+  workspace's People panel, and in the app by people with a role in `grantedBy`. `grantedBy` may name only given roles, or
+  anyone could take the giving role first. A rule about an undeclared role adds it as a given one (`withNamedRoles`).
+- **Database** (`app-backend/supabase/role-sql.ts`): `app_roles`, which no client can read or write. The app goes through
+  functions that hold the rules (`app_role_mine`, `_join`, `_leave`, `_give`, `_take`, `_people`), and policies ask
+  `app_has_role`. This is the protection; everything in the app only decides what is shown. When a role stops being
+  `"self"`, those who took it themselves lose it.
+- **App** (`shared/manifest/roles.ts`): the compiler writes `lib/roles.ts` (`useRoles`, `useRolePeople`), hides the tabs
+  of screens that aren't for the person in every kind of main navigation, opens the app on their first screen, and sends
+  them back from a link to one that isn't theirs (`<RoleGate />`).
+- **Creator** (`app-backend/people.ts`, `BackendProvider.roles`): lists, gives and takes any role with the database's own
+  credentials. Tendril stores none of it.
+- **Without a backend** nobody can be given a role, so the workspace preview has a "View as" menu: a `view-as` message
+  makes the frame call the app's `viewAs`, which exists only in such an app. A phone has no such menu. The canvas and the
+  build's checks look at every screen, so there the person has every role (`EVERY_ROLE_FLAG`).
+- **Plan and edits**: a plan with roles and no sign-in is asked for again, and so is a data model that gives a planned
+  role no rule. An edit that lets more people become something asks the creator first (`openedRoles`). The publish security
+  report points out a role anyone may choose that can change other people's records.
+
+### Live collections
+
+A collection with `live: true` shows other people's changes while someone is looking (a chat, an order's status). REST
+stays the default: the prompts (`LIVE_RULE_DOC`) ask for it only when someone else makes the change, the person would be
+watching, and seeing it late would feel broken. `shared/app-runtime/live-rule.ts` drops or refuses it where nobody else
+can change the records, and past 4 per app. The AI only declares it; it never writes a timer or a socket (policy gate).
+
+- **Plan** (`together` in the `AppPlan`): what people see each other do, one sentence each. The data model step is told
+  to make each one work; when none came back `live` or in a `room`, it is asked once more (`buildData` in
+  `agent/generation.ts`), so a screen can't be left acting out someone else's moves. Where a group is followed live and its
+  members can see each other, the memberships become live by themselves (`withLiveMembers`), so arrivals show.
+- **Database** (`app-backend/supabase/live-sql.ts`): adds the table to the `supabase_realtime` publication. Realtime
+  checks the table's read policy for each listener. A deletion is announced to everyone listening, with the id alone.
+  An app with nothing live gets no extra SQL, so its schema hash doesn't change.
+- **App** (`shared/manifest/live.ts`): the compiler writes `lib/live.ts` and renders `<LiveData />` in the root layout
+  when the backend has the `live` feature. One WebSocket carries all live collections. A change is only a signal: after
+  250 ms, and never in the middle of a save, the React Query keys of the collection and of those that show it are read
+  again. So hooks don't change, edited ones are live too, and counts, parents and access rules stay right.
+- It stops in the background and starts again on return. Each time it starts listening, also after a lost connection,
+  everything live is read once, because changes in between were missed. Signing in or out starts it anew.
+- The preview's CSP allows `wss:`. The verifier's render window and Chromium phones never connect a socket.
+- Without a backend there is one person and nothing to hear about, so nothing is compiled.
+
+### Rooms
+
+A collection's `room` rule (`shared/app-runtime/room-rule.ts`) is for what people looking at the same record tell each
+other without saving it: `presence` (who is here), `typing`, and `events` with typed fields (a game's moves, a moving
+position). It goes on the record they gather around: the group, not its messages. What must still be there later is a
+record, often a `live` one (`ROOM_RULE_DOC`). At most 2 per app, and none where only the creator can read the record.
+
+- **App** (`shared/manifest/rooms.ts`): the compiler writes `lib/rooms.ts` with `useRoom` and, with `typing`,
+  `useTyping`, which owns its timers. The hooks of a screen share one connection. An event another phone sends is dropped
+  unless its fields fit the rule, and one event is sent at most every 100 ms, the newest winning. People leave when the
+  screen closes or the app goes to the background. `send` stays the same function, so an effect that watches the
+  phone's position and sends it isn't started over by every render.
+- **Backend** (`joinRoom` in `lib/backend-calls.ts`): on Supabase, a private Realtime channel
+  `room:<table>:<record id>`. `app-backend/supabase/room-sql.ts` adds two policies on `realtime.messages` that call
+  `app_room_open`, which runs as the caller, so the table's own read policy decides who gets in. Someone signed out may
+  listen where everyone may read, and speak only where anyone may change the record.
+- **Trust**: the database checks who is in the room, not what they say. A member can send any event under any name, so
+  scores and turns are records with access rules.
+- Without a backend the hooks are the same and the person is alone.
 
 ### Payment rules (payment providers)
 
@@ -805,7 +902,9 @@ import the client, with one that points at nothing), so none of them can reach t
 
 ### Launch and sign-in
 
-The compiled `app/index.tsx` is the one place that sends people in the right direction. When the app has the account
+The compiled `app/index.tsx` is the one place that sends people in the right direction. In an app without tabs, where a
+signed-in person lands is written down as `navigation.home` while the plan's order is known (`withHome`): the database
+doesn't keep the order of the manifest's screens. When the app has the account
 hook (`hooks/useAuth.ts`) and a sign-in screen, a signed-out person is redirected to sign-in (or to the welcome screen,
 if the app opens on one) and a signed-in one to the app, in local and connected apps alike; a local app also waits for
 the saved sign-in to be read from storage. Screens are not guarded one by one, so the canvas and the render gate still
@@ -862,21 +961,37 @@ versions are kept: a hook still exactly as an earlier version wrote it, and loca
 date on the app's next build or edit (`upgradedHooks`), and is swapped with no model call when a backend is connected
 (`swapDataLayer`). A hook the AI edited stays as it is. Public keyless HTTPS APIs the user names (weather, currency) are called with
 `fetch` from a hook of the app (`hooks/use<Name>.ts`) and nowhere else: the policy gate rejects `fetch` outside `hooks/`,
-and still rejects `XMLHttpRequest`/`WebSocket` everywhere. The render gate's JSDOM `fetch` never resolves, so such a
+and still rejects `XMLHttpRequest`/`WebSocket`/`EventSource` everywhere. The render gate's JSDOM `fetch` never resolves, so such a
 screen is checked in its loading state without touching the network.
+
+**The app's name.** Android calls every app "okhttp", and some services refuse that with a 403 (Wikipedia,
+OpenStreetMap's place search), though the preview works. `kit/net.ts` (`app-project/kit-net.ts`) adds a name to each
+`fetch` on Android. Photos don't need it.
+
+**Public live feeds.** Something that changes every second (a crypto price, trades, edits as they happen) is read with
+`useLiveFeed(url, { initial, on, subscribe?, pace? })` from the platform module `@/live-feed`, in a hook like any other request.
+A `wss://` address opens a WebSocket, an `https://` one a stream of server-sent events. The module parses each message,
+redraws at most four times a second (a list of a busy feed sets `pace`, which takes one message in that time and skips
+the rest, or its rows change too fast to read), reconnects after a loss (1 to 30 seconds, spread out) or a long silence (a phone isn't told that its network went away), and is connected only while
+the app is open; `isLive` is false when what is shown is only the last known value. The model gets the module's
+reference (`FEED_RULES` in `api-probe/sample.ts`) only when a probed address turned out to be a feed. The app connects by
+itself, so a feed that wants a key is refused: the key would be readable in the app. What changes by the minute or slower
+stays an ordinary API, fetched again on an interval.
 
 An API is tested before anything is planned or built (`services/api-probe`, `services/agent/api-gate.ts`):
 - **Gate.** `execute.ts` runs `checkRequestedApis` ahead of the planner. It looks at the API URLs in the person's latest
   message (every URL when the message says "API" or "endpoint", otherwise only ones that look like an endpoint, so
   "an app like https://airbnb.com" isn't probed) and GETs them from the backend. A URL is working when it is HTTPS and
   answers 2xx with a non-empty, non-HTML body. A 401 or 403 isn't a failure: the call carries no key, so the model is
-  told the API needs one and builds it as such. If any isn't working, nothing is planned: the chat gets the reason per URL and a
+  told the API needs one and builds it as such. A `wss://` address is listened to for a few seconds (`safeFeed`, up to three
+  messages, to a public address only), and an answer of server-sent events is cut after three; both reach the model as a
+  `<live-feed>` sample. If any isn't working, nothing is planned: the chat gets the reason per URL and a
   choice between a working HTTPS URL and "use sample data". If all work, their trimmed real responses go to the planner
   as a system note, so the screens are planned around the fields the API returns.
 - **Suggesting and asking.** When an app's core is live online data (weather, currency, Pokémon, news...) and the person
   gave no URL, the planner asks once, in a short reply with no plan, for permission to use one to three free, keyless APIs
   it names with full URLs (`API_SUGGESTION_RULES`). The person can also send their own or choose sample data. The reply is
-  recognised by its text (`isApiQuestion`; the planner never called a tool for it when tried), and `testSuggestedApis`
+  recognised by its text (`isApiQuestion`: it asks something and gives an address, or names an API; the planner never called a tool for it when tried), and `testSuggestedApis`
   probes its URLs before the question is saved: a dead one gets one unbilled rewrite, and one that is still dead is named
   as unusable. The URLs that answered are kept in the message's `pipelineData` (`{ apiQuestion, suggestedApis }`), which
   phase `draft` follows. Later turns carry `API_ASKED_NUDGE` and the suggested APIs' real responses, so it is not asked
@@ -975,7 +1090,9 @@ becomes a string, a dangling seed reference is cleared).
 `relation`, `list` (several short texts: tags, weekdays, ingredients), `json` and `location` (`{ lat, lng }`). The
 type list lives once, `FIELD_TYPES` in `shared/app-runtime/data-model.ts` (the manifest schema reuses it). In the
 database `date`/`datetime` are `timestamptz`, `list` is `text[]`, `json` and `location` are `jsonb`; the proxied
-server sends those as text that Postgres reads as the column's type (`toColumnValue`), and a direct Supabase app's
+server and the sample records of every connected app send those as text (`toColumnValue`), JSON with a
+`::text::jsonb` cast, since for a bare `jsonb` parameter the driver encodes the text again and the app reads back a
+string. Locations stored that way before the cast are repaired at the next schema sync (`repairLocationDdl`). A direct Supabase app's
 client sends them as JSON. Generated types: `string[]`, `Json` and `GeoPoint | null`. `shared/app-runtime/field-values.ts`
 (copied into a self-host export) shapes values the AI writes loosely ("1,3,5" becomes a list, `latitude`/`longitude`
 becomes a point). Queries sort and filter a `datetime` like a `date`; a list, JSON or location field takes only
@@ -997,6 +1114,18 @@ reads) and the backend's tables all read `doc.data`, not the manifest. `docFromW
 user and the hash so local data isn't reseeded) and rewrites the two data files. The backend's schema sync is
 keyed on the provider's `schemaHash` (for a direct app, the generated SQL), not on the plan hash, so an edit that adds
 a field syncs and a re-seed doesn't. Without this an edit changed `data/types.ts` and nothing else.
+
+
+### Maps
+
+`MapView` from the platform module `@/map` takes `markers`, a `route`, `me`, `center` and `zoom`, in the shape of a `location` field.
+Android draws it with MapLibre (`@maplibre/maplibre-react-native`) from OpenFreeMap's styles, iPhone with Apple Maps
+(`react-native-maps`); neither needs a key. The module loads only its own platform's package, because MapLibre's code throws in
+Expo Go. The browser preview runs the same module over MapLibre's browser build (`frontend/preview-runtime/shims/map.tsx`), a script of its own
+(`public/preview/maps.js`) that only a screen with a map loads; the frame's policy allows its worker (`worker-src blob:`). The
+headless checks never load it: they get the pins as buttons. `prune.ts` adds both packages and the build plugin with the first
+import of `@/map`, and asks Android phones for Tendril app 6. App code that imports a map package itself is refused by the policy gate.
+What is left to test: [maps-in-published-apps.md](maps-in-published-apps.md).
 
 ### Pluggable providers
 

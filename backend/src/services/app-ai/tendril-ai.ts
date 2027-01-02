@@ -1,11 +1,12 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { eq } from "drizzle-orm"
+import type { ChatCompletionChunk } from "openai/resources/chat/completions"
 import { z } from "zod"
 
 import { appAiAccess, db, llmUsage, projects, users } from "@/db"
 import { AI_MAX_TOKENS, MAX_AI_IMAGE_BYTES, MAX_AI_TEXT, MAX_CHAT_TURNS } from "@app/shared/manifest/ai-client"
 import { MAX_AI_IMAGES, MAX_AI_INPUTS, MAX_SAMPLE_BYTES } from "@app/shared/manifest/server"
-import { gatewayClient, getFastModel, modelNameOf } from "../agent/config"
+import { gatewayClient, getFastModel, modelNameOf, reasoningEffort, reasoningProviderData } from "../agent/config"
 import { chargeAppAi } from "../credits/credits.service"
 import { usageRow, type RawUsage } from "../usage/record"
 
@@ -46,14 +47,35 @@ const message = z.discriminatedUnion("role", [
 const request = z.object({
   messages: z.array(message).min(1).max(MAX_CHAT_TURNS + 1),
   json: z.boolean().default(false),
+  stream: z.boolean().default(false),
   maxTokens: z.number().int().min(1).max(AI_MAX_TOKENS).default(AI_MAX_TOKENS),
 })
 
 const imageCount = (messages: z.infer<typeof message>[]) =>
   messages.reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((p) => p.type === "image_url").length : 0), 0)
 
-/** Runs one model call for an app that chose Tendril's AI, charges its owner, and answers the text. */
-export async function answerForApp(projectId: string, authorization: string | undefined, body: unknown): Promise<{ text: string }> {
+/** The whole answer, or, when the app's server asked for a stream, its text as it is written. */
+export type AppAnswer = { text: string } | { pieces: AsyncIterable<string> }
+
+const noAnswer = () => new AppAiError(502, "upstream", "The AI didn't answer. Try again.")
+
+/** Passes the text on and settles the bill at the end, so it must be read to the end even when nobody listens any more. */
+async function* piecesOf(chunks: AsyncIterable<ChatCompletionChunk>, settle: (usage: RawUsage | undefined) => Promise<void>) {
+  let usage: RawUsage | undefined
+  try {
+    for await (const chunk of chunks) {
+      usage = (chunk.usage as RawUsage | null | undefined) ?? usage
+      const text = chunk.choices[0]?.delta?.content
+      if (text) yield text
+    }
+  } catch {
+    throw noAnswer()
+  }
+  await settle(usage)
+}
+
+/** Runs one model call for an app that chose Tendril's AI and charges its owner. Every refusal comes before the first word. */
+export async function answerForApp(projectId: string, authorization: string | undefined, body: unknown): Promise<AppAnswer> {
   const token = /^Bearer (\S+)$/.exec(authorization ?? "")?.[1]
   const [access] = token
     ? await db
@@ -72,20 +94,25 @@ export async function answerForApp(projectId: string, authorization: string | un
   const spent = access.day === utcDay() ? access.spentToday : 0
   if (spent >= access.dailyCap) throw new AppAiError(429, "ai_cap", "The app's AI has reached today's limit. Try again tomorrow.")
 
-  const { messages, json, maxTokens } = parsed.data
+  const { userId } = access
+  const { messages, json, stream, maxTokens } = parsed.data
   const model = modelNameOf(getFastModel())
   const started = Date.now()
-  let answer
-  try {
-    answer = await gatewayClient().chat.completions.create({ model, messages, max_tokens: maxTokens, ...(json ? { response_format: { type: "json_object" as const } } : {}) })
-  } catch {
-    throw new AppAiError(502, "upstream", "The AI didn't answer. Try again.")
+  const settle = async (usage: RawUsage | undefined) => {
+    await db
+      .insert(llmUsage)
+      .values({ ...usageRow(usage ?? {}, { agent: "app-ai", model, ms: Date.now() - started }), projectId, step: "app-ai" })
+      .catch((e) => console.warn("recording app AI usage failed", e instanceof Error ? e.message : e))
+    await chargeAppAi(projectId, userId, typeof usage?.cost === "number" ? usage.cost : null, utcDay())
   }
-  const usage = answer.usage as RawUsage | undefined
-  await db
-    .insert(llmUsage)
-    .values({ ...usageRow(usage ?? {}, { agent: "app-ai", model, ms: Date.now() - started }), projectId, step: "app-ai" })
-    .catch((e) => console.warn("recording app AI usage failed", e instanceof Error ? e.message : e))
-  await chargeAppAi(projectId, access.userId, typeof usage?.cost === "number" ? usage.cost : null, utcDay())
+  // Left to itself the model can spend the whole limit on hidden thinking: a long question was answered with nothing, and billed.
+  const call = { model, messages, max_tokens: maxTokens, reasoning_effort: reasoningEffort(), ...reasoningProviderData(), ...(json ? { response_format: { type: "json_object" as const } } : {}) }
+  const client = gatewayClient().chat.completions
+  if (stream) {
+    const chunks = await client.create({ ...call, stream: true, stream_options: { include_usage: true } }).catch(() => Promise.reject(noAnswer()))
+    return { pieces: piecesOf(chunks, settle) }
+  }
+  const answer = await client.create(call).catch(() => Promise.reject(noAnswer()))
+  await settle(answer.usage as RawUsage | undefined)
   return { text: answer.choices[0]?.message?.content ?? "" }
 }

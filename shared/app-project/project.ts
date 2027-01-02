@@ -5,6 +5,7 @@
 import { transform } from "sucrase"
 
 import type { PlanScreen } from "@app/shared/agent/types"
+import { APPLE_MAPS_PACKAGE, MAP_MODULE, MAPLIBRE_PACKAGE } from "./map"
 
 export type ProjectFiles = Record<string, string>
 
@@ -43,7 +44,6 @@ export const ALLOWED_PACKAGES = [
   "expo-notifications",
   "expo-camera",
   "expo-video",
-  "react-native-maps",
   "expo-clipboard",
   "expo-sharing",
   "expo-linking",
@@ -71,8 +71,14 @@ export function packageRoot(spec: string): string {
 /** ALLOWED_PACKAGES plus the project's own added packages (any subpath of one is allowed too). */
 export const isAllowedImport = (spec: string, added: Record<string, string> = {}) => ALLOWED_PACKAGES.includes(spec) || packageRoot(spec) in added
 
+/** Packages a platform module stands in front of. */
+const REPLACED: Record<string, string> = {
+  ...Object.fromEntries([APPLE_MAPS_PACKAGE, MAPLIBRE_PACKAGE, "expo-maps"].map((name) => [name, `Draw the map with <MapView markers={...} /> from "${MAP_MODULE}" instead of "${name}": it works on every phone without a key.`])),
+}
+
 /** The message for an import that isn't allowed, naming what is. */
 export const notAvailableMessage = (spec: string, added: Record<string, string> = {}) =>
+  REPLACED[packageRoot(spec)] ??
   `Package "${spec}" is not available. Use React Native core components or: ${[...ALLOWED_PACKAGES, ...Object.keys(added)].join(", ")}.`
 
 /** Where a device export keeps the pre-bundled code of added packages. */

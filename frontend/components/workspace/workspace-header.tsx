@@ -21,6 +21,7 @@ import {
   Settings,
   Share2,
   Smartphone,
+  Users,
 } from "lucide-react"
 import { cn } from "cn"
 
@@ -36,6 +37,7 @@ import { ProjectIntegrations, type IntegrationsFocus } from "./project-integrati
 import { DesignDialog } from "./design-dialog"
 import { ExpoConnectDialog } from "./expo-connect-dialog"
 import { GithubPushDialog } from "./github-push-dialog"
+import { PeoplePanel } from "./people-panel"
 import { PublishDialog } from "./publish-dialog"
 import { VersionsMenu } from "./versions-menu"
 import { statusLabel } from "@app/shared/project-status"
@@ -355,6 +357,7 @@ export function WorkspaceHeader({
   const [githubOpen, setGithubOpen] = React.useState(false)
   const [expoOpen, setExpoOpen] = React.useState(false)
   const [publishOpen, setPublishOpen] = React.useState(false)
+  const [peopleOpen, setPeopleOpen] = React.useState(false)
   const [backendRequest, setBackendRequest] = React.useState(0)
   const router = useRouter()
   const [zipError, setZipError] = React.useState<string | null>(null)
@@ -455,6 +458,13 @@ export function WorkspaceHeader({
           <span className="hidden lg:inline">Integrations</span>
         </Button>
 
+        {dataModel?.roles && (
+          <Button variant="outline" className="h-8 px-2.5 max-sm:w-8 max-sm:px-0" aria-label="People" onClick={() => setPeopleOpen(true)}>
+            <Users />
+            <span className="hidden lg:inline">People</span>
+          </Button>
+        )}
+
         <VersionsMenu projectId={projectId} />
 
         <DropdownMenu>
@@ -546,6 +556,15 @@ export function WorkspaceHeader({
         onOpenPushSetup={() => {
           setPublishOpen(false)
           onIntegrationsChange("push")
+        }}
+      />
+      <PeoplePanel
+        projectId={projectId}
+        open={peopleOpen}
+        onOpenChange={setPeopleOpen}
+        onOpenBackend={() => {
+          setPeopleOpen(false)
+          setBackendRequest((n) => n + 1)
         }}
       />
       <ProjectIntegrations

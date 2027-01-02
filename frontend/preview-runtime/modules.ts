@@ -20,6 +20,7 @@ import { isPlatformOwned } from "@app/shared/verify/ownership"
 import { config, dataStore, moduleStore, rpc } from "./bridge"
 import * as api from "./shims/api"
 import * as backend from "./shims/backend"
+import { FreeMaps } from "./shims/map"
 import { LottieView } from "./shims/lottie"
 import * as native from "./shims/native"
 import * as theme from "./shims/theme"
@@ -136,6 +137,7 @@ const PACKAGES: Record<string, () => unknown> = {
   "expo-camera": () => withDefault(hardware.Camera),
   "expo-video": () => withDefault(hardware.Video),
   "react-native-maps": () => withDefault(hardware.Maps, hardware.Maps.default),
+  "@maplibre/maplibre-react-native": () => withDefault(FreeMaps),
   "expo-clipboard": () => withDefault(native.Clipboard),
   "expo-sharing": () => withDefault(native.Sharing),
   "expo-linking": () => withDefault(native.Linking),

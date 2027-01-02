@@ -35,6 +35,12 @@ describe("securityReport", () => {
     expect(r.issues.map((i) => i.id)).toEqual(["publicPersonal:profiles"])
   })
 
+  it("flags a role anyone may take that changes other people's records", () => {
+    const orders = col("orders", { read: "owner", create: "signedIn", update: { role: ["driver", "cook"] }, delete: { role: "driver" } })
+    const roles = { driver: { label: "Driver", join: "self" as const }, cook: { label: "Cook", join: "given" as const } }
+    expect(securityReport([orders], true, roles).issues.map((i) => i.id)).toEqual(["openRole:orders:driver"])
+  })
+
   it("mentions an app with no sign-in once", () => {
     expect(securityReport([col("a", undefined), col("b", undefined)], true).issues.map((i) => i.id)).toEqual(["noAccounts"])
   })

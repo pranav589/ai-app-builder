@@ -13,6 +13,7 @@ declare module "react" {
 }
 declare module "${BACKEND_CALLS_MODULE}" {
   export function callFunction(name: string, body: unknown): Promise<{ data?: unknown; error?: { code?: string; message: string } }>
+  export function streamFunction(name: string, body: Record<string, unknown>, onText: (piece: string) => void): Promise<{ data?: unknown; error?: { code?: string; message: string } }>
 }
 `
 

@@ -49,8 +49,10 @@ describe("what a new screen is told", () => {
   it("gets a feature's rules when the app has it, from its data or from what the plan says", () => {
     expect(appFeatureRules(plain, "A list of tasks")).toBe("")
     expect(appFeatureRules(plain, "Remind me of each task")).toContain("REMINDERS (")
+    expect(appFeatureRules({ tasks: { ...plain.tasks, fields: { ...plain.tasks.fields, code: { type: "string" } } } }, "")).toContain("Joining by a code (")
     expect(appFeatureRules(plain, "Today's weather")).toContain("ANIMATIONS (")
     expect(appFeatureRules({ tasks: { ...plain.tasks, payment: { amount: "price", paidField: "paidAt" } as never } }, "")).toContain("usePay()")
+    expect(appFeatureRules({ tasks: { ...plain.tasks, access: { read: { member: "memberships.group" }, create: "signedIn", update: "owner", delete: "owner" } } }, "")).toContain("never create a group from a code")
   })
 })
 
@@ -177,5 +179,19 @@ describe("conversion prompts", () => {
 
   it("still forbids anything but a data-access rewrite", () => {
     expect(CONVERSION_INSTRUCTIONS).toContain("EXACT SAME JSX structure")
+  })
+})
+
+describe("the account screen", () => {
+  it("is told to have sign out and delete account, and no other screen is", () => {
+    const ctx = { manifest, data, hooks: HOOKS, components: {}, motion: "subtle" as const, designDoc: "" }
+    const menu = { id: "menu", name: "Menu", purpose: "p", keyElements: [], navigatesTo: [], presentation: "tab" as const }
+    const tail = (spec: Parameters<typeof newScreen>[0]) => verifiedNewScreenPrompt(spec, "menu", "app/(tabs)/menu.tsx", ctx)[1]
+    expect(tail({ ...menu, account: true })).toContain("awaits deleteAccount()")
+    expect(tail(menu)).not.toContain("awaits deleteAccount()")
+  })
+
+  it("gives an edit the same rules for them", () => {
+    expect(VERIFIED_CODER_INSTRUCTIONS).toContain("Never a filled red button")
   })
 })

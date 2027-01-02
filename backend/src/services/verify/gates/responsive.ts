@@ -148,6 +148,8 @@ async function openPage(browser: Browser, ws: Workspace, profile: DeviceProfile,
     // served from a made-up address, since an init script only runs on a real navigation.
     const previewDir = path.dirname(RUNTIME_JS_PATH)
     const photos = getImageKitConfig().urlEndpoint + "/"
+    // Routes don't cover sockets: a live app would listen to its owner's real backend. Handled, and never connected.
+    await context.routeWebSocket(/.*/, () => {})
     await context.route("**/*", async (r) => {
       const raw = r.request().url()
       const url = new URL(raw)
@@ -183,7 +185,7 @@ async function openPage(browser: Browser, ws: Workspace, profile: DeviceProfile,
         (e) => void post(page, { kind: "rpc-result", id: m.id, result: null, error: e instanceof Error ? e.message : String(e) })
       )
     })
-    const cfg = { mode: "interactive", route: "/", platform: profile.platform, appName: "Verify", device: deviceMetrics(profile, largeText) }
+    const cfg = { mode: "interactive", route: "/", platform: profile.platform, appName: "Verify", device: deviceMetrics(profile, largeText), everyRole: true }
     await page.addInitScript(
       `window.__PREVIEW_CFG__ = ${JSON.stringify(cfg)}; window.addEventListener("message", (e) => { const m = e.data; if (m && m.__app === ${JSON.stringify(BRIDGE_TAG)} && (m.kind === "rpc" || m.kind === "ready" || m.kind === "route")) window.__toHost(m) })`
     )

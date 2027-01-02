@@ -2,6 +2,7 @@
 import { summarizeChange } from "@app/shared/agent/change-summary"
 import { describeAccess, openedAccess } from "@app/shared/app-runtime/access"
 import { emptyDataModel } from "@app/shared/app-runtime/data-model"
+import { openedRoles } from "@app/shared/app-runtime/roles"
 import { readAppDoc } from "@app/shared/app-runtime/app-doc"
 import { projectExports } from "@app/shared/app-project/project"
 import type { ChangeSet, Workspace } from "@app/shared/verify/types"
@@ -32,6 +33,7 @@ import type { EditRequest } from "./protocol"
 import type { LiveRun } from "./registry"
 import { emitAttempts, verifyDebugFail, withCurrentPlatform } from "./verify-glue"
 import { apiSamplesFor, urlsIn } from "../api-probe/sample"
+import { newSignInGate } from "@/lib/verify/gates/account-actions"
 import { agreedApisGate } from "@/lib/verify/gates/agreed-apis"
 import { isApiQuestion, testSuggestedApis } from "./api-gate"
 import { logTiming } from "../timing"
@@ -144,7 +146,7 @@ async function changeApp(run: LiveRun, projectId: string, edit: EditRequest, opt
   const attempt = (w: typeof ws, p: string, why = "write the change") =>
     traceSpan("step", why, () => runChange(w, p, coderAdapter, {
       strong: opts.strong,
-      extraGates: [apis],
+      extraGates: [apis, newSignInGate(ws)],
       debugFail: verifyDebugFail(),
       projectKey: projectId,
       onState: (state) => {
@@ -273,7 +275,7 @@ async function changeApp(run: LiveRun, projectId: string, edit: EditRequest, opt
   }
 
   const updatedDoc = docFromWorkspace(doc, result.ws)
-  const opened = connected && !settled ? openedAccess(data.collections, updatedDoc.data?.collections ?? []) : []
+  const opened = connected && !settled ? [...openedAccess(data.collections, updatedDoc.data?.collections ?? []), ...openedRoles(data, updatedDoc.data ?? emptyDataModel())] : []
   if (opened.length) {
     if (opts.unattended) {
       console.warn(`[edit ${projectId}] dropped a repair that opens access: ${opened.join(" ")}`)

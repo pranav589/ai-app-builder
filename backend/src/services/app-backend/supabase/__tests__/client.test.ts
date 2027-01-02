@@ -1,6 +1,7 @@
 import { transformSync } from "esbuild"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { CALLS_SOURCE, CLIENT_SOURCE } from "../client/files"
+import { callsSource, CLIENT_SOURCE } from "../client/files"
+import { directTableName } from "../table-names"
 
 // The generated client module itself, run with stand-ins for the packages it imports.
 
@@ -95,7 +96,7 @@ describe("callFunction", () => {
   const call = (context: unknown) => {
     const module = { exports: {} as { callFunction: (name: string, body: unknown) => Promise<Answer> } }
     const supabase = { functions: { invoke: async () => ({ data: null, error: { context } }) } }
-    new Function("require", "module", "exports", transformSync(CALLS_SOURCE, { loader: "ts", format: "cjs" }).code)(() => ({ supabase }), module, module.exports)
+    new Function("require", "module", "exports", transformSync(callsSource(""), { loader: "ts", format: "cjs" }).code)(() => ({ supabase }), module, module.exports)
     return module.exports.callFunction("app-api", {})
   }
 
@@ -108,5 +109,41 @@ describe("callFunction", () => {
 
   it("says the server can't be reached when nothing answered", async () => {
     expect((await call(new TypeError("Network request failed"))).error).toEqual({ message: expect.stringContaining("Couldn't reach the server") })
+  })
+})
+
+describe("watchCollections", () => {
+  type Watch = (names: string[], onChange: (name: string) => void, onReady: () => void) => () => void
+  function watching(prefix: string) {
+    const tables: Record<string, () => void> = {}
+    const channel = { on: (_: string, { table }: { table: string }, fn: () => void) => ((tables[table] = fn), channel), subscribe: vi.fn() }
+    const supabase = { channel: vi.fn((_name: string) => channel), removeChannel: vi.fn(), realtime: { setAuth: async () => {} } }
+    const module = { exports: {} as { watchCollections: Watch } }
+    new Function("require", "module", "exports", transformSync(callsSource(prefix), { loader: "ts", format: "cjs" }).code)(() => ({ supabase }), module, module.exports)
+    return { tables, channel, supabase, watch: module.exports.watchCollections }
+  }
+
+  it("listens to the tables the schema makes, and says when it is listening, each time", async () => {
+    const { tables, channel, watch } = watching("app_")
+    const changed: string[] = []
+    const ready = vi.fn()
+    watch(["groupMessages", "to-dos"], (name) => changed.push(name), ready)
+    expect(Object.keys(tables)).toEqual(["groupMessages", "to-dos"].map((name) => directTableName(name, "app_")))
+    tables.app_groupmessages()
+    expect(changed).toEqual(["groupMessages"])
+    await Promise.resolve()
+    const status = channel.subscribe.mock.calls[0][0]
+    for (const s of ["SUBSCRIBED", "CHANNEL_ERROR", "SUBSCRIBED"]) status(s)
+    expect(ready).toHaveBeenCalledTimes(2)
+  })
+
+  it("never subscribes once stopped, and gives every listener a channel of its own", async () => {
+    const { channel, supabase, watch } = watching("")
+    watch(["notes"], () => {}, () => {})()
+    watch(["notes"], () => {}, () => {})()
+    await Promise.resolve()
+    expect(channel.subscribe).not.toHaveBeenCalled()
+    expect(supabase.removeChannel).toHaveBeenCalledTimes(2)
+    expect(new Set(supabase.channel.mock.calls.map(([name]) => name)).size).toBe(2)
   })
 })

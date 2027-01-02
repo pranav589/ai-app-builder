@@ -23,6 +23,7 @@ import type { ChangeSummary } from "@app/shared/agent/change-summary"
 import type { AgentPhase, AppPlan, BuildProgress } from "@app/shared/agent/types"
 import { elementLabel } from "@app/shared/agent/element-context"
 import { FONT_PAIRINGS, fontFaceName, fontPairingName, previewFontCss, type FontPairingId } from "@app/shared/app-project/fonts"
+import { describeJoining, rolesById } from "@app/shared/app-runtime/roles"
 import type { ElementRef } from "@app/shared/preview/protocol"
 import { estimateBuildCredits, PHOTO_CREDITS } from "@app/shared/credits"
 import { MAX_PROMPT_LENGTH } from "@app/shared/project-rules"
@@ -193,6 +194,20 @@ function PlanCard({
               ))}
             </ol>
           </section>
+
+          {!!plan.roles?.length && (
+            <section>
+              <h4 className="mb-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Roles</h4>
+              <ul className="space-y-1.5 text-sm">
+                {plan.roles.map((r) => (
+                  <li key={r.id}>
+                    <span className="font-medium">{r.label}</span>: {r.does}
+                    <span className="block text-xs text-muted-foreground first-letter:uppercase">{describeJoining(r, rolesById(plan.roles) ?? {})}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {plan.coreFeatures.length > 0 && (
             <section>

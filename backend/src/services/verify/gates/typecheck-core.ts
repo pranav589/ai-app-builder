@@ -60,6 +60,7 @@ const BLOCKING_CODES = new Set([
   2322, 2741, 2769, // props and assignment, including JSX props
   2345, 2554, 2555, // wrong arguments
   2339, // property doesn't exist
+  2353, // an object with a property nothing reads: a handler for an event that never comes, a field that isn't saved
   // Comparison that can never be true. Mostly an expanded relation compared to an id (`e.trip_ === trip.id`), which
   // empties a detail screen's list while every other gate passes.
   2367,

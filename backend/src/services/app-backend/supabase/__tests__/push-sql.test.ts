@@ -34,6 +34,9 @@ const APP = model([
   collection("swipes", "shared", [relation("profile", "profiles"), { name: "liked", type: "boolean" }], [{ on: "create", to: ["profile.ownerId"], when: { field: "liked", becomes: true, mutual: true }, title: "It's a match!" }]),
   collection("chats", "shared", [relation("with", "profiles")]),
   collection("messages", "shared", [relation("chat", "chats"), { name: "text", type: "text" }], [{ on: "create", to: ["chat.ownerId", "chat.with.ownerId"], title: "{actor}", body: "{text}", opens: "chat", openId: "chat" }]),
+  collection("groups", { read: { member: "memberships.group" }, create: "signedIn", update: "owner", delete: "owner" }, [{ name: "name", type: "string" }]),
+  collection("memberships", "private", [relation("group", "groups")], undefined, [["group", "ownerId"]]),
+  collection("posts", { read: { member: "memberships.group" }, create: { member: "memberships.group" }, update: "owner", delete: "owner" }, [relation("group", "groups"), { name: "text", type: "text" }], [{ on: "create", to: ["members"], title: "{actor}", body: "{text}", opens: "group", openId: "group" }]),
   collection("bookings", { read: "owner", create: "signedIn", update: "signedIn", delete: "owner" }, [{ name: "status", type: "enum", options: ["pending", "confirmed", "cancelled"] }, { name: "note", type: "string" }], [
     { on: "update", to: ["ownerId"], when: { field: "status" }, title: "Your booking is {status}", opens: "booking" },
   ]),
@@ -65,7 +68,7 @@ beforeAll(async () => {
 }, 120_000)
 
 beforeEach(async () => {
-  await db.exec("truncate app_push_tokens, app_push_log, net.sent, net._http_response; delete from photos; delete from profiles; delete from bookings;")
+  await db.exec("truncate app_push_tokens, app_push_log, net.sent, net._http_response; delete from groups; delete from photos; delete from profiles; delete from bookings;")
   await register(ALICE, "alice")
   await register(BOB, "bob")
 })
@@ -112,6 +115,33 @@ it("every message reaches the other person in the chat, whoever started it", asy
     [token("bob"), "Alice", "hi"],
     [token("alice"), "Bob", "hey"],
   ])
+})
+
+describe("a message in a group", () => {
+  it("tells every other member, and nobody outside it", async () => {
+    await register(CARA, "cara")
+    const [group, other] = [await add(ALICE, "groups", { name: "Trip" }), await add(CARA, "groups", { name: "Other" })]
+    for (const [who, id] of [[ALICE, group], [BOB, group], [CARA, other]]) await add(who, "memberships", { group: id })
+    await add(ALICE, "posts", { group, text: "hi" })
+    await add(BOB, "posts", { group, text: "hey" })
+    expect(await texts()).toEqual([
+      [token("bob"), "Alice", "hi"],
+      [token("alice"), "Bob", "hey"],
+    ])
+    await add(CARA, "memberships", { group })
+    await add(ALICE, "posts", { group, text: "welcome" })
+    expect((await texts()).slice(2).map((t) => t[0]).sort()).toEqual([token("bob"), token("cara")])
+  })
+
+  it("counts once against what its sender may cause, however many it reaches", async () => {
+    await register(CARA, "cara")
+    const group = await add(ALICE, "groups", { name: "Trip" })
+    for (const who of [ALICE, BOB, CARA]) await add(who, "memberships", { group })
+    // 150 things done, each told to two people.
+    await db.exec(`insert into app_push_log (rule, actor, recipient, target) select 'x', '${ALICE}', '${ALICE}', (i / 2)::text from generate_series(0, 299) i`)
+    await add(ALICE, "posts", { group, text: "hi" })
+    expect(await texts()).toHaveLength(2)
+  })
 })
 
 it("an update tells only about a change to its field, by anyone but the person themself", async () => {

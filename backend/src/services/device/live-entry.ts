@@ -93,7 +93,11 @@ globalThis.ErrorUtils?.setGlobalHandler?.((error, isFatal) => {
 
 // React hands an error that a boundary caught (a screen that threw while rendering) to console.error.
 const logError = console.error
+// react-native-maps says this once on every screen with a map, where nothing is wrong; the banner React Native shows for
+// it lies over the app's bottom buttons and takes their taps.
+const MAPS_NOISE = "AnimatedRegion could not obtain"
 console.error = (...args) => {
+  if (typeof args[0] === "string" && args[0].startsWith(MAPS_NOISE)) return
   const error = args.find((a) => a instanceof Error)
   if (error) report(error, false, "react")
   logError.apply(console, args)

@@ -100,7 +100,13 @@ describe("source checks", () => {
   it("blocks an app with accounts whose screens never call deleteAccount", () => {
     const items = checkStoreReadiness({ ...base, files: { ...account, "app/profile.tsx": "<Text>Hi</Text>" } })
     expect(submitBlockers(items).map((i) => i.id)).toEqual(["deleteAccount"])
-    expect(ids({ ...account, "app/profile.tsx": "const { deleteAccount } = useAuth()" })).toEqual([])
+    expect(ids({ ...account, "app/profile.tsx": "const { deleteAccount, signOut } = useAuth()" })).toEqual([])
+  })
+
+  it("warns, without blocking, when nobody can sign out", () => {
+    const items = checkStoreReadiness({ ...base, files: { ...account, "app/profile.tsx": "deleteAccount()" } })
+    expect(items.map((i) => i.id)).toEqual(["signOut"])
+    expect(submitBlockers(items)).toEqual([])
   })
 
   it("leaves apps without accounts alone", () => {
@@ -115,7 +121,7 @@ describe("source checks", () => {
 
   it("asks for report and block where people see each other's content", () => {
     const shared = [{ name: "posts", label: "Posts", fields: [], seed: [], access: "shared" as const }]
-    const files = { ...account, "app/profile.tsx": "deleteAccount()" }
+    const files = { ...account, "app/profile.tsx": "deleteAccount(); signOut()" }
     expect(ids(files, { collections: shared })).toEqual(["ugcModeration"])
     expect(ids({ ...files, "app/feed.tsx": "<Text>Report post</Text>" }, { collections: shared })).toEqual([])
     expect(ids(files, { collections: [{ ...shared[0], access: "private" as const }] })).toEqual([])

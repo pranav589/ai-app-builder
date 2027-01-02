@@ -1,5 +1,5 @@
 import { AppBackendError, inGroup, narrows, type AppRecord, type AppServices, type AppUser, type Scope } from "./contract"
-import { groupField, isMemberRule, isOpenAccess, memberLink, partyLink, resolveAccess } from "@app/shared/app-runtime/access"
+import { groupField, isMemberRule, isOpenAccess, isRoleRule, memberLink, partyLink, resolveAccess } from "@app/shared/app-runtime/access"
 import type { AccessRule, CollectionAccess, DataCollection, DataModel } from "@app/shared/app-runtime/data-model-types"
 import { normalizeQuery, type NormalizedQuery } from "@app/shared/app-runtime/query"
 
@@ -74,6 +74,11 @@ export async function runAppOp(ctx: OpContext, body: Record<string, unknown> | n
     if (!user) throw new AppBackendError("Sign in to continue.", 401)
     if (rule === "signedIn") return {}
     if (rule === "owner") return { ownerId: user.id }
+    // No roles are kept here, so nobody has one: what is left is the creator's own.
+    if (isRoleRule(rule)) {
+      if (action === "create" || !rule.owner) throw new AppBackendError("You can't do that.", 403)
+      return { ownerId: user.id }
+    }
     if (!isMemberRule(rule)) {
       const party = partyLink(rule, action, name, ctx.model?.collections ?? [])
       if ("problem" in party) return { ownerId: user.id }

@@ -18,6 +18,8 @@ export interface Workspace {
   queryClientModule?: string
   /** What the app's backend does beyond data (push, APIs that need a key); absent while it has no backend of its own. */
   features?: BackendFeatures
+  /** Set while the app is being built: the currency every screen written is held to. An edit may show another one on purpose. */
+  currency?: string
   /** Extra npm packages the project may import, by exact version (AppDoc.packages). */
   packages?: Record<string, string>
   /** The pre-bundled code of the added packages the files import, by module key. Filled in by the render gates for the run, never stored. */

@@ -65,11 +65,19 @@ const planInputSchema = z.object({
         top: z.string().optional(),
         topLabel: z.string().optional(),
         carries: z.array(z.string()).optional(),
+        roles: z.array(z.string()).optional(),
+        account: z.boolean().optional(),
       })
     )
     .min(1),
   packages: z.array(z.string()).max(MAX_PACKAGES).optional().describe(`npm packages the app needs beyond the built-in ones, as "name" or "name@1.2.3". Only when the person asked for one or no built-in does the job.`),
-  apis: z.array(z.string()).max(MAX_PLAN_APIS).optional().describe("The public, keyless API URLs the app reads live, exactly as the person gave them or agreed to. Never one they weren't asked about."),
+  apis: z.array(z.string()).max(MAX_PLAN_APIS).optional().describe("The public, keyless API and live feed (wss://) URLs the app reads, exactly as the person gave them or agreed to. Never one they weren't asked about."),
+  together: z.array(z.string()).max(6).optional().describe(`What people with their own accounts see each other do while they are watching, one sentence each, naming who does it and who sees it: "The customer sees the courier's position move". Leave it out when there is nothing like that.`),
+  roles: z
+    .array(z.object({ id: z.string(), label: z.string(), does: z.string(), join: z.enum(["self", "given"]), grantedBy: z.array(z.string()).optional() }))
+    .optional()
+    .describe("The kinds of people in the app who see or do what its ordinary users can't (see Roles). Leave it out when everyone is the same."),
+  currency: z.string().optional().describe('The ISO code of the currency every amount in the app is in ("INR"). Set it whenever the app shows money; leave it out for an app with none, or with several (a converter).'),
   flows: z
     .array(
       z.object({

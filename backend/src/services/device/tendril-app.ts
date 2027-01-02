@@ -14,7 +14,7 @@ export const TENDRIL_APP = {
    * Raise with every change to its native side (a package, plugin, patch or the Expo SDK). Projects then ask people to
    * update, so build and upload that version before the server asking for it is deployed.
    */
-  version: 5,
+  version: 6,
   package: "in.co.tendril.preview",
   scheme: "tendril",
   expoProjectId: "be14eaeb-f63d-4a36-a715-f4be16421c76",
@@ -53,6 +53,8 @@ const json = (v: unknown) => JSON.stringify(v, null, 2) + "\n"
 
 /** The Tendril app's package.json, app.json and eas.json; its other files are in backend/tendril-app/. */
 export function tendrilAppConfig(): Record<string, string> {
+  // For apps made before @/map, which draw with Google's map: on Android it throws without a key, which closes the app.
+  const mapsKey = process.env.GOOGLE_MAPS_ANDROID_API_KEY?.trim()
   const base = JSON.parse(packageJson("tendril-preview"))
   return {
     "package.json": json({
@@ -87,6 +89,8 @@ export function tendrilAppConfig(): Record<string, string> {
           "expo-font",
           ...OPTIONAL_PLUGINS,
           ...CATALOG_PLUGINS,
+          // Its own plugin reads the key only from here, not from android.config.
+          ...(mapsKey ? [["react-native-maps", { androidGoogleMapsApiKey: mapsKey }]] : []),
           "./plugin.js",
         ],
         extra: { eas: { projectId: TENDRIL_APP.expoProjectId }, tendrilShellUrl: shellUrl() },

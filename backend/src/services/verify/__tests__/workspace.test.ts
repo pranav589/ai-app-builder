@@ -326,7 +326,7 @@ describe("docFromWorkspace and the data model", () => {
     const next = docFromWorkspace(doc, { manifest: edited, files: {} })
     expect(next.data?.collections[0].fields.map((f) => f.name)).toEqual(["title", "pinned"])
     expect(next.data?.collections[0].access).toBe("private")
-    const kept = [{ id: "t1", title: "kept", createdAt: expect.any(String) }]
+    const kept = [{ id: "t1", title: "kept", pinned: false, createdAt: expect.any(String) }]
     expect(next.data?.collections[0].seed).toEqual(kept)
     expect(next.data?.hash).toBe("plan-hash")
     expect(next.data?.settings).toEqual({ dark: true })

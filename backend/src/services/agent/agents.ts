@@ -2,6 +2,7 @@ import { Agent, run as runAgent, type AgentInputItem } from "@openai/agents"
 
 import { ROUTER_INSTRUCTIONS } from "@/lib/verify/router"
 import { classifyTool, editFileTool, stopAfterToolCalls, writeFileTool, type ToolCallLog } from "@/lib/verify/tools"
+import { retryWithMoreRoom } from "./more-room"
 import { getFastModel, getModel, reasoningEffort, reasoningProviderData, toolCallingMode, type ToolCallingMode } from "./config"
 import {
   DESIGN_PICKER_INSTRUCTIONS,
@@ -16,6 +17,7 @@ import { approveBuildTool, pickDesignTool, proposePlanTool, requestEditTool, set
 import { ToolCallStreamAccumulator } from "./tool-call-stream"
 import { logTiming } from "../timing"
 import { traceAgent, traceSpan } from "../tracing/context"
+import { withUsageContext } from "../usage/context"
 import { rawUsageOf, recordModelCall, type RawUsage } from "../usage/record"
 
 let agentsByMode: Map<ToolCallingMode, ReturnType<typeof buildAgents>> | null = null
@@ -57,7 +59,8 @@ function buildAgents(mode: ToolCallingMode) {
     name: "Planner",
     instructions: PLANNER_INSTRUCTIONS,
     model,
-    modelSettings: { maxTokens: 6000, reasoning: { effort: reasoningEffort("planner") }, providerData: reasoningProviderData("planner") },
+    // A plan for a rich app (8 screens, shared data) runs past 6,000 tokens with its reasoning.
+    modelSettings: { maxTokens: 16000, reasoning: { effort: reasoningEffort("planner") }, providerData: reasoningProviderData("planner") },
     ...withTools({ tools: [proposePlanTool, requestEditTool, approveBuildTool], toolUseBehavior: stopAfterToolCalls }),
   })
   const shell = new Agent({
@@ -79,7 +82,7 @@ function buildAgents(mode: ToolCallingMode) {
     name: "Plan fixer",
     instructions: PLAN_FIXER_INSTRUCTIONS,
     model: fast,
-    modelSettings: { maxTokens: 6000, reasoning, providerData },
+    modelSettings: { maxTokens: 16000, reasoning, providerData },
     ...withTools({ tools: [submitFixTool], toolUseBehavior: stopAfterToolCalls }),
   })
   const foundation = new Agent({
@@ -131,20 +134,6 @@ export function heartbeat(run: LiveRun, label: () => string) {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const MAX_ATTEMPTS = 3
-
-/**
- * The output budget ran out before any visible output: hidden reasoning ate
- * it. Sending the same request again fails the same way, so the retry needs
- * reasoning off and more room. Returns the agent to retry with, or `null`
- * when `msg` isn't that failure (the caller should fall back to a plain
- * delayed retry instead). Shared by every retry loop in this file.
- */
-function retryWithMoreRoom(agent: Agent, msg: string): Agent | null {
-  if (!/finish_reason='?length/i.test(msg)) return null
-  const s = agent.modelSettings
-  const pd = s.providerData && "reasoning" in s.providerData ? { ...s.providerData, reasoning: { enabled: false } } : s.providerData
-  return agent.clone({ modelSettings: { ...s, reasoning: { effort: "none" }, providerData: pd, maxTokens: Math.min(32_000, Math.round((s.maxTokens ?? 16_000) * 1.5)) } })
-}
 
 /**
  * Streams one agent turn. Failures before the first token (the gateway
@@ -261,6 +250,8 @@ export async function streamTextWithTools(
   let current = agent
   const t0 = Date.now()
   let firstTokenMs: number | undefined
+  /** An earlier reply's prose is already on screen, so the retry's isn't streamed after it. */
+  let shown = false
   const done = (attempt: number) =>
     logTiming("agent", JSON.stringify(agent.name), Date.now() - t0, `attempts=${attempt} first_token=${firstTokenMs ?? "none"}ms stream=true`)
   for (let attempt = 1; ; attempt++) {
@@ -277,7 +268,7 @@ export async function streamTextWithTools(
         firstTokenMs ??= Date.now() - t0
         if (ev.data.type === "output_text_delta") {
           text += ev.data.delta
-          onDelta(ev.data.delta)
+          if (!shown) onDelta(ev.data.delta)
         } else if (ev.data.type === "model") {
           acc.push(ev.data.event)
           usage = (ev.data.event as { usage?: RawUsage })?.usage ?? usage
@@ -304,9 +295,19 @@ export async function streamTextWithTools(
       // this happens, so once it has at least one call, this is not a
       // real failure.
       if (acc.size) {
+        const toolCalls = acc.toToolCallLog()
+        // A call was cut off midway. Returning without it would show prose like "the plan is below" with no plan.
+        const roomier = toolCalls.length < acc.size && attempt < MAX_ATTEMPTS ? retryWithMoreRoom(current, "finish_reason=length") : null
+        if (roomier) {
+          withUsageContext({ repair: true }, record)
+          shown = text !== ""
+          current = roomier
+          onRetry?.(attempt)
+          continue
+        }
         record()
         done(attempt)
-        return { text, toolCalls: acc.toToolCallLog() }
+        return { text, toolCalls }
       }
       if (text || attempt >= MAX_ATTEMPTS) throw e
       const msg = e instanceof Error ? e.message : String(e)

@@ -21,13 +21,16 @@ const MAX_REPAIR_ROUNDS = 2
 
 /**
  * Plays the plan's flows (only those named in `only`, if given) on the project as saved. Null when there is nothing to
- * play or no browser. Only flows that prove something by themselves are played: a failure here is repaired, so one that
+ * play, no browser, or no way to play it here. Only flows that prove something by themselves are played: a failure here is repaired, so one that
  * may just mean other wording (a plan from before testIDs) must never get this far.
  */
 export async function playFlows(projectId: string, only?: string[]): Promise<FlowResult[] | null> {
   const t0 = Date.now()
   const [project, plan] = await Promise.all([loadProject(projectId), latestPlan(projectId)])
   const doc = readAppDoc(project.previewScreens)
+  // The preview's in-memory backend can't stand in for one the app talks to directly: nothing would load or save there,
+  // and every flow would look broken.
+  if (doc.backend.direct) return null
   const manifest = ensureManifest(doc, plan)
   if (!manifest) return null
   const ws = withCurrentPlatform(workspaceFromDoc({ ...doc, manifest }))

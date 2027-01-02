@@ -10,6 +10,8 @@ import { ALLOWED_PACKAGES } from "@app/shared/app-project/project"
 import type { AppDoc } from "@app/shared/app-runtime/app-doc"
 import type { AppPlan, PlanScreen } from "@app/shared/agent/types"
 import type { DataModel } from "@app/shared/app-runtime/data-model-types"
+import { APP_PAYMENT_PROVIDER, PAYMENT_PROVIDERS } from "@app/shared/payments/providers"
+import { withHome } from "./compile"
 import { withFittedNotify } from "./push"
 import { matchCollection, screenApiItem, screenRecord } from "./screen-record"
 import { applyPatch } from "./schema"
@@ -49,6 +51,8 @@ function collectionsFrom(data: DataModel, screens: AppManifest["screens"]): AppM
       ...(c.notify ? { notify: c.notify } : {}),
       ...(c.schedule ? { schedule: c.schedule } : {}),
       ...(c.payment ? { payment: c.payment } : {}),
+      ...(c.live ? { live: c.live } : {}),
+      ...(c.room ? { room: c.room } : {}),
     }
   }
   return collections
@@ -62,8 +66,11 @@ function collectionsFrom(data: DataModel, screens: AppManifest["screens"]): AppM
 function withDataCollections(m: AppManifest, data: DataModel | undefined): AppManifest {
   const names = (xs: string[]) => [...xs].sort().join(",")
   if (!data || names(Object.keys(m.collections)) === names(data.collections.map((c) => c.name))) return m
-  return { ...m, collections: collectionsFrom(data, m.screens) }
+  return withRoles({ ...m, collections: collectionsFrom(data, m.screens) }, data)
 }
+
+/** The manifest with the data model's roles: its collections' rules name them. */
+const withRoles = (m: AppManifest, data: DataModel): AppManifest => (data.roles ? { ...m, roles: data.roles } : m)
 
 /** Builds a manifest from an existing project's plan and app document. Only screens the plan AND the doc agree exist: a screen the plan once had but that was never actually built (its build failed, or an earlier plan revision dropped it before building) must not become a manifest entry with no file behind it — nav/layout would then point at a route nothing ever wrote. */
 export function fromLegacy(plan: AppPlan, doc: AppDoc): AppManifest {
@@ -92,6 +99,7 @@ export function fromLegacy(plan: AppPlan, doc: AppDoc): AppManifest {
     screens,
     navigation: { tabs, initial },
     collections: doc.data ? collectionsFrom(doc.data, screens) : {},
+    ...(doc.data?.roles ? { roles: doc.data.roles } : {}),
     allowedPackages: [...ALLOWED_PACKAGES],
   }
 }
@@ -101,8 +109,8 @@ export const upgradeManifest = (m: AppManifest): AppManifest => (m.schemaVersion
 
 /** The project's manifest, migrating lazily (and only in memory; the caller commits it like any other change) the first time something touches a project that doesn't have one yet. */
 export function ensureManifest(doc: AppDoc, plan: AppPlan | null): AppManifest | undefined {
-  if (doc.manifest) return withDataCollections(upgradeManifest(doc.manifest), doc.data)
-  return plan ? fromLegacy(plan, doc) : undefined
+  const manifest = doc.manifest ? withDataCollections(upgradeManifest(doc.manifest), doc.data) : plan ? fromLegacy(plan, doc) : undefined
+  return manifest && plan ? withHome(manifest, plan.screens.map((s) => s.id)) : manifest
 }
 
 /**
@@ -183,7 +191,9 @@ export function syncManifest(doc: AppDoc, plan: AppPlan): AppManifest {
   const next = added.length ? applyPatch(pruned, patchForAddedScreens(pruned, plan, added, doc.data)).doc ?? pruned : pruned
   // A rebuild may have made a new data model (a plan change that adds comments): the manifest follows it.
   const collections = doc.data ? collectionsFrom(doc.data, next.screens) : next.collections
-  return withPlanServer(fixDanglingInitial(withPlanPlacement(JSON.stringify(collections) === JSON.stringify(next.collections) ? next : { ...next, collections }, plan)), plan, doc.backend.provider !== "local")
+  const priced = withPlanCurrency(doc.data ? withRoles({ ...next, collections }, doc.data) : next, plan)
+  const placed = fixDanglingInitial(withPlanPlacement(JSON.stringify(priced) === JSON.stringify(next) ? next : priced, plan))
+  return withPlanServer(withHome(placed, plan.screens.map((s) => s.id)), plan, doc.backend.provider !== "local")
 }
 
 /**
@@ -199,14 +209,23 @@ function withPlanServer(manifest: AppManifest, plan: AppPlan, connected: boolean
   return JSON.stringify(server) === JSON.stringify(current) ? manifest : { ...manifest, server }
 }
 
+/** Payments are taken in the provider's currency, whatever was planned. A currency an edit changed stays changed. */
+function withPlanCurrency(manifest: AppManifest, plan: AppPlan): AppManifest {
+  const paid = Object.values(manifest.collections).some((c) => c.payment)
+  const currency = paid ? PAYMENT_PROVIDERS[APP_PAYMENT_PROVIDER].currency : manifest.app.currency ?? plan.currency
+  return currency ? { ...manifest, app: { ...manifest.app, currency } } : manifest
+}
+
 /** Where screens sit, what a step is handed and whether the tabs are a drawer are the plan's to decide (edits are told to leave them), so every rebuild takes them from it. */
 function withPlanPlacement(manifest: AppManifest, plan: AppPlan): AppManifest {
   const planned = new Map(plan.screens.map((s) => [s.id, s]))
   const screens = Object.fromEntries(
     Object.entries(manifest.screens).map(([id, screen]) => {
-      const { within: _within, group: _group, top: _top, topLabel: _topLabel, ...rest } = screen
+      const { within: _within, group: _group, top: _top, topLabel: _topLabel, roles: _roles, ...rest } = screen
       const p = planned.get(id)
-      const placement = { within: p?.within, group: p?.group, top: p?.top, topLabel: p?.topLabel }
+      // An edit may have added roles of its own to a screen the plan says nothing about.
+      const roles = (p?.roles ?? screen.roles)?.filter((role) => manifest.roles?.[role])
+      const placement = { within: p?.within, group: p?.group, top: p?.top, topLabel: p?.topLabel, roles: roles?.length ? roles : undefined }
       const params = p?.carries && { ...rest.params, ...Object.fromEntries(p.carries.map((name) => [name, "string" as const])) }
       return [id, { ...rest, ...(params ? { params } : {}), ...Object.fromEntries(Object.entries(placement).filter(([, v]) => v !== undefined)) }]
     })

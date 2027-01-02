@@ -1,7 +1,7 @@
 import type { DataCollection, DataModel, ScheduleRule } from "@app/shared/app-runtime/data-model-types"
 import { parseScheduleRules, SCHEDULE_EVERY_MINUTES } from "@app/shared/app-runtime/schedule-rule"
-import { columnOf, literal, personSql, textSql } from "./push-sql"
-import { directTableName, limit, table } from "./table-names"
+import { columnOf, peopleSql, textSql } from "./push-sql"
+import { directTableName, limit, literal, table } from "./table-names"
 
 // Schedule rules for an app that talks to its Supabase project directly: one function runs every rule, and pg_cron
 // calls it every few minutes. Each rule is its own block, so one that fails (a column it needs is gone) is a warning in
@@ -54,9 +54,9 @@ function setSql(values: Record<string, string | number | boolean>, c: DataCollec
 
 function notifySql(rule: ScheduleRule, name: string, c: DataCollection, model: DataModel, prefix: string, due: string[]) {
   const message = rule.notify!
-  const people = message.to.map((path) => personSql(path, "r", c, model, prefix))
+  const people = peopleSql(message.to, "r", c, model, prefix)
   const viaRelation = message.openId && message.openId !== "id" ? message.openId : undefined
-  if (people.some((p) => !p) || (viaRelation && !columnOf(c, viaRelation))) return undefined
+  if (!people || (viaRelation && !columnOf(c, viaRelation))) return undefined
   // The moment is part of what was sent about, so a record moved to a new time is told about again.
   const target = `concat_ws(':', t.id, ${momentSql(rule, c, "t")})`
   const openId = message.opens ? `r."${viaRelation ? columnOf(c, viaRelation) : "id"}"` : "null"
@@ -67,7 +67,7 @@ function notifySql(rule: ScheduleRule, name: string, c: DataCollection, model: D
       order by ${momentSql(rule, c, "t")} limit ${PUSH_BATCH}
     loop
       insert into public.app_schedule_sent (rule, target) values (${literal(name)}, r.app_schedule_target) on conflict do nothing;
-      perform public.app_push_send(${literal(name)}, null, array[${people.join(", ")}]::uuid[], r.app_schedule_target,
+      perform public.app_push_send(${literal(name)}, null, ${people}, r.app_schedule_target,
         ${textSql(message.title, c, "r")}, ${message.body ? textSql(message.body, c, "r") : "null"}, ${message.opens ? literal(message.opens) : "null"}, ${openId});
     end loop;`
 }

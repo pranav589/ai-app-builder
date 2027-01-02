@@ -13,6 +13,7 @@ import * as Font from "expo-font"
 import { useTheme, type Theme } from "@/theme"
 import { FONT_FACES, FONT_FAMILY } from "@/fonts"
 import { STYLE } from "./style"
+import "./net"
 
 // #region props
 export type TypeStyle = { fontSize: number; lineHeight: number; fontWeight?: "400" | "500" | "600" | "700"; fontFamily?: string; letterSpacing?: number; includeFontPadding?: boolean }

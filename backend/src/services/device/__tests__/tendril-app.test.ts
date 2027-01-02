@@ -1,6 +1,6 @@
 import fs from "node:fs"
 import path from "node:path"
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 
 import { packageJson } from "@/lib/app-project/templates"
 import { EXPO_GO_PACKAGES } from "@app/shared/app-project/native-catalog"
@@ -25,6 +25,14 @@ it("the Tendril app carries the native catalog, with the plugins of the ones tha
   expect(deps["@shopify/react-native-skia"]).toBeUndefined()
   expect(deps).toMatchObject({ "@stripe/stripe-react-native": EXPO_GO_PACKAGES["@stripe/stripe-react-native"], "expo-contacts": EXPO_GO_PACKAGES["expo-contacts"] })
   expect(JSON.parse(config["app.json"]).expo.plugins).toEqual(expect.arrayContaining(["expo-contacts", "expo-calendar"]))
+})
+
+it("carries the Google Maps key when the build has one, where the maps plugin looks for it", () => {
+  vi.stubEnv("GOOGLE_MAPS_ANDROID_API_KEY", " test-key ")
+  expect(JSON.parse(tendrilAppConfig()["app.json"]).expo.plugins).toContainEqual(["react-native-maps", { androidGoogleMapsApiKey: "test-key" }])
+  vi.stubEnv("GOOGLE_MAPS_ANDROID_API_KEY", "")
+  expect(tendrilAppConfig()["app.json"]).not.toContain("react-native-maps")
+  vi.unstubAllEnvs()
 })
 
 it("opens the home screen on every start, from an address the build decides", () => {

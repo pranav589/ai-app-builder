@@ -54,6 +54,9 @@ type RuntimeContextValue = {
   /** Latest values, sent to a frame when it starts. */
   latest: React.RefObject<{ modules: Record<string, string>; planned: PlannedRoute[]; snapshot: RuntimeSnapshot; theme: AppTheme | null; themes: AppTheme[] }>
   resetData: () => Promise<void>
+  /** The role the preview runs the app as, of an app that has no backend to give roles. */
+  viewedRole: string | null
+  viewAs: (role: string | null) => void
 }
 
 const RuntimeContext = React.createContext<RuntimeContextValue | null>(null)
@@ -70,6 +73,18 @@ export function useAppTheme() {
 }
 
 const EMPTY_SNAPSHOT: RuntimeSnapshot = { collections: {}, settings: {}, user: null, signedIn: false }
+
+/** The role lib/roles.ts last kept on this "phone" (its store persists like any other of the app's). */
+function heldRole(settings: Record<string, unknown>): string | null {
+  const key = Object.keys(settings).find((k) => /^asyncStorage:[^:]+:roles$/.test(k))
+  if (!key) return null
+  try {
+    const held: unknown = JSON.parse(String(settings[key])).state?.held
+    return Array.isArray(held) && typeof held[0] === "string" ? held[0] : null
+  } catch {
+    return null
+  }
+}
 
 const str = (v: unknown) => (typeof v === "string" ? v : "")
 const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
@@ -191,6 +206,14 @@ export function AppRuntimeProvider({
     [post]
   )
 
+  const [viewedRole, setViewedRole] = React.useState<string | null>(null)
+  const viewAs = React.useCallback(
+    (role: string | null) => {
+      for (const [win, { mode }] of frames.current) if (mode === "interactive") post(win, { kind: "view-as", role })
+    },
+    [post]
+  )
+
   const load = React.useCallback(async () => {
     const names = new Set([...model.collections.map((c) => c.name), ...collections.current])
     // A remote backend loads everything in one request; the local one reads each part.
@@ -204,6 +227,7 @@ export function AppRuntimeProvider({
         ])
     const next: RuntimeSnapshot = { collections: Object.fromEntries(lists), settings, user: user ?? model.user, signedIn: !!user }
     latest.current.snapshot = next
+    setViewedRole(heldRole(settings))
     broadcast({ kind: "data", data: next })
   }, [backend, model, broadcast])
 
@@ -437,7 +461,7 @@ export function AppRuntimeProvider({
     return backend.reset()
   }, [backend, appId])
 
-  const value = React.useMemo<RuntimeContextValue>(() => ({ appId, theme, register, post, latest, resetData }), [appId, theme, register, post, resetData])
+  const value = React.useMemo<RuntimeContextValue>(() => ({ appId, theme, register, post, latest, resetData, viewedRole, viewAs }), [appId, theme, register, post, resetData, viewedRole, viewAs])
   return <RuntimeContext.Provider value={value}>{children}</RuntimeContext.Provider>
 }
 
@@ -457,8 +481,11 @@ function frameDocument(config: FrameConfig) {
     // Hooks of the app call the public HTTPS API the user named (the policy gate allows fetch only there). Same
     // reasoning as img-src: the frame is sandboxed, so these requests carry no cookies or credentials.
     // data: and blob: never leave the browser: an app reads a picked photo through them to upload it.
-    "connect-src https: data: blob:",
+    // wss: is how a connected app hears about other people's changes.
+    "connect-src https: wss: data: blob:",
     "media-src data: blob:",
+    // MapLibre reads its map tiles in a worker it starts from a blob.
+    "worker-src blob:",
   ].join("; ")
   const cfg = JSON.stringify(config).replace(/</g, "\\u003c")
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>@font-face{font-family:Ionicons;src:url(${origin}/preview/Ionicons.ttf) format("truetype");font-display:block}${previewFontCss(`${origin}/preview/fonts`)}${previewSystemFontCss(`${origin}/preview/fonts`)}</style></head><body><div id="root"></div><script>window.__PREVIEW_CFG__=${cfg}</script><script src="${origin}/preview/runtime.js"></script></body></html>`
