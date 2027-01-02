@@ -9,6 +9,7 @@ import { CanvasPanel, type InlineEditing } from "./canvas-panel"
 import { ChatPanel } from "./chat-panel"
 import type { BackendConfig } from "@app/shared/app-runtime/app-doc"
 import { homeScreenId } from "@app/shared/manifest/compile"
+import { canViewAs } from "@app/shared/manifest/roles"
 import { AppRuntimeProvider } from "./app-runtime"
 import { appFileTree } from "./app-files"
 import { SCREEN_GAP, SCREEN_WIDTH } from "./dummy-data"
@@ -392,6 +393,7 @@ export function WorkspaceShell({
       onTabChange={setStageTab}
       showTabs={showTabs}
       onFixDeviceError={agent.fixDeviceError}
+      viewableRoles={canViewAs(agent.files) ? agent.dataModel?.roles : undefined}
     />
   )
   // The canvas is its own pane on small screens, so the preview never shows it.

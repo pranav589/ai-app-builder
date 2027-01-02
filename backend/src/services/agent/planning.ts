@@ -13,10 +13,10 @@ import { agreedApis, apiQuestionOf, isApiQuestion, testSuggestedApis, type ApiQu
 import { apiSamplesFor, urlsIn } from "../api-probe/sample"
 import { withUsageContext } from "../usage/context"
 import { id, latestPlan, loadProject, saveMessage, setPhase } from "./history"
-import { decodedPlan, describeUnparsed, planSchema, screenNamesInPlanJsonText, serverIssues } from "./protocol"
+import { decodedPlan, describeUnparsed, planSchema, rolesWithoutSignIn, screenNamesInPlanJsonText, serverIssues } from "./protocol"
 import { planInProse, toolCallsToFixedPlan, toolCallsToPlannerReply } from "./tools"
 import type { LiveRun } from "./registry"
-import { API_ASKED_NUDGE, NEW_SCREEN_NUDGE } from "./router"
+import { API_ASKED_NUDGE, NEW_SCREEN_NUDGE, ROLES_NEED_SIGN_IN_NUDGE } from "./router"
 import type { AgentPhase, AppPlan } from "@app/shared/agent/types"
 import { traceSpan } from "../tracing/context"
 
@@ -192,10 +192,16 @@ export async function runPlanning(run: LiveRun, projectId: string, opts: { first
     const retried = toolCallsToPlannerReply(again.toolCalls)
     if (retried.plan || retried.planInvalid) reply = retried
   }
-  // Without a backend the manifest leaves the AI out, and the screens planned around it would fake it.
-  if (doc.backend.provider === "local" && reply.plan?.server && usesAi(reply.plan.server)) {
-    console.warn(`[planner ${projectId}] planned AI for an app with no backend, asking again`)
-    const again = await withUsageContext({ repair: true }, () => streamTextWithTools(planner, [...input, assistant(text), system(AI_BEFORE_BACKEND_NUDGE)], () => {})).catch(() => null)
+  // Without a backend the manifest leaves the AI out, and the screens planned around it would fake it. Roles belong to
+  // people who sign in, so without a way to they are left out too.
+  const planArgs = (toolCalls.find((c) => c.name === "propose_plan")?.args as { plan?: unknown } | undefined)?.plan
+  const cantWork = [
+    ...(doc.backend.provider === "local" && reply.plan?.server && usesAi(reply.plan.server) ? [AI_BEFORE_BACKEND_NUDGE] : []),
+    ...(reply.plan && rolesWithoutSignIn(planArgs) ? [ROLES_NEED_SIGN_IN_NUDGE] : []),
+  ]
+  if (cantWork.length) {
+    console.warn(`[planner ${projectId}] planned AI without a backend, or roles without sign-in, asking again`)
+    const again = await withUsageContext({ repair: true }, () => streamTextWithTools(planner, [...input, assistant(text), system(cantWork.join("\n"))], () => {})).catch(() => null)
     const replied = again && toolCallsToPlannerReply(again.toolCalls)
     if (again && replied && (again.text || replied.plan)) {
       text = again.text

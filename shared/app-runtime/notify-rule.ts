@@ -2,8 +2,9 @@
 // model and compiled into the app's database (backend/src/services/app-backend/supabase/push-sql.ts), which is the
 // only thing that sends: app code can't, or anyone holding the app could message its users.
 
-import { isMemberRule, memberLink, resolveAccess, type MemberLink } from "./access"
-import type { DataCollection, DataField, NotifyRule } from "./data-model-types"
+import { isMemberRule, isPartyRule, isRoleRule, memberLink, resolveAccess, ruleRoles, type MemberLink } from "./access"
+import type { AccessRule, DataCollection, DataField, NotifyRule } from "./data-model-types"
+import { recipientRole } from "./roles"
 
 export const MAX_NOTIFY = 3
 const OWNER = "ownerId"
@@ -54,8 +55,17 @@ function whenProblems({ when, to }: NotifyRule, c: Collection): string[] {
     if (typeof when.becomes !== wanted) out.push(`"when.becomes" must be a ${wanted}, as "${field.name}" is a ${field.type} field.`)
     else if (field.type === "enum" && field.options?.length && !field.options.includes(String(when.becomes))) out.push(`"when.becomes" is "${when.becomes}", but "${field.name}" is one of: ${field.options.join(", ")}.`)
   }
-  if (when.mutual && (to.length !== 1 || [OWNER, MEMBERS].includes(to[0]))) out.push(`"when.mutual" needs exactly one "to" that goes through a relation, e.g. "profile.ownerId".`)
+  if (when.mutual && (to.length !== 1 || !to[0].includes("."))) out.push(`"when.mutual" needs exactly one "to" that goes through a relation, e.g. "profile.ownerId".`)
   return out
+}
+
+/** Whether the people a push goes to may read the record it is about. */
+function mayRead(rule: AccessRule, to: string): boolean {
+  if (rule === "public" || rule === "signedIn") return true
+  const role = recipientRole(to)
+  if (role) return ruleRoles(rule).includes(role)
+  if (to === OWNER) return rule !== "none" && (!isRoleRule(rule) || !!rule.owner)
+  return (isMemberRule(rule) && to === MEMBERS) || (isPartyRule(rule) && to === `${rule.party}.${OWNER}`)
 }
 
 /** What a push says and where it goes: the part a "notify" rule shares with a schedule's "notify". */
@@ -69,10 +79,10 @@ export function messageProblems(message: PushMessage, c: Collection, all: Collec
   for (const path of message.to) {
     if (path === MEMBERS) {
       if (!membersLink(c, all)) out.push(`"to" has "${MEMBERS}", but "${c.name}" is not read by a group's members. That needs "read": { "member": "<memberships>.<group>" } in its access.`)
-    } else if (!recipientPath(path, c, all)) out.push(`"to" has "${path}". Use "ownerId", or a path over one or two relation fields that ends in it, e.g. "photo.ownerId".`)
+    } else if (!recipientRole(path) && !recipientPath(path, c, all)) out.push(`"to" has "${path}". Use "ownerId", a path over one or two relation fields that ends in it, e.g. "photo.ownerId", or "role:<name>" for everyone with a role.`)
   }
   const { read } = resolveAccess(c.access)
-  const readable = read === "public" || read === "signedIn" || (read === "owner" && message.to.every((path) => path === OWNER)) || (isMemberRule(read) && message.to.every((path) => path === OWNER || path === MEMBERS))
+  const readable = message.to.every((to) => mayRead(read, to))
   for (const part of notifyTextParts(`${message.title}${message.body ?? ""}`)) {
     if (part.name === undefined || (actor && part.name === "actor")) continue
     const field = c.fields.find((f) => f.name === part.name)
@@ -136,6 +146,8 @@ export function parseNotifyRules(raw: unknown, c: Collection, all: Collection[])
 
 export const whoReads = (path: string) => {
   if (path === MEMBERS) return "everyone in the group"
+  const role = recipientRole(path)
+  if (role) return `everyone with the role ${role}`
   const via = path.split(".").slice(0, -1)
   return via.length ? `the ${via.join("'s ")}'s owner` : "its owner"
 }

@@ -1,8 +1,8 @@
 // What a connected app's access rules expose, shown in the Publish dialog. Advice only, never a block: an open
 // collection is sometimes deliberate (a shared board), so the creator decides.
 
-import { describeRule, resolveAccess } from "./access"
-import type { DataCollection } from "./data-model-types"
+import { describeRule, resolveAccess, ruleRoles } from "./access"
+import type { AppRole, DataCollection } from "./data-model-types"
 
 export type SecurityIssue = { id: string; collection: string | null; message: string }
 
@@ -16,7 +16,7 @@ const PERSONAL_FIELD = /e-?mail|phone|address|password|token|secret|\bssn\b|birt
 /** An app is account-based when a collection carries access rules (generation strips them for apps without sign-in). */
 const hasAccounts = (collections: DataCollection[]) => collections.some((c) => c.access)
 
-export function securityReport(collections: DataCollection[], connected: boolean): SecurityReport {
+export function securityReport(collections: DataCollection[], connected: boolean, roles: Record<string, AppRole> = {}): SecurityReport {
   if (!connected) return { connected, collections: [], issues: [] }
   const accounts = hasAccounts(collections)
   const issues: SecurityIssue[] = []
@@ -31,6 +31,9 @@ export function securityReport(collections: DataCollection[], connected: boolean
     }
     if (accounts && a.create === "public") {
       issues.push({ id: `publicCreate:${c.name}`, collection: c.name, message: `Anyone, even signed out, can add records to "${c.label}", which invites spam. Require sign-in to create.` })
+    }
+    for (const role of new Set([a.update, a.delete].flatMap(ruleRoles))) {
+      if (roles[role]?.join === "self") issues.push({ id: `openRole:${c.name}:${role}`, collection: c.name, message: `Anyone can choose to be a "${roles[role].label}" and then change or delete other people's records in "${c.label}". Make it a role you give, or let them do less.` })
     }
     return { name: c.name, read: describeRule(a.read), create: describeRule(a.create), update: describeRule(a.update), delete: describeRule(a.delete) }
   })

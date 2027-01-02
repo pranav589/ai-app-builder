@@ -113,3 +113,26 @@ describe("a failed foundation call", () => {
     expect(runWithTools).toHaveBeenCalledTimes(2)
   })
 })
+
+describe("the roles a plan gives people", () => {
+  const canteen: AppPlan = { ...plan, screens: [...plan.screens, { ...plan.screens[0], id: "sign-in", name: "Sign in" }], roles: [{ id: "cook", label: "Cook", does: "Changes the menu", join: "given" }] }
+  const dishes = (update: unknown) => answer({ data: { ...habits.data, collections: [{ name: "dishes", label: "Dishes", fields: [{ name: "title", type: "string" }], seed: [{ title: "Dal" }, { title: "Rice" }], access: { read: "public", create: "signedIn", update, delete: "owner" } }] } })
+
+  it("are asked for again when no rule names them", async () => {
+    runWithTools.mockReset().mockResolvedValueOnce(dishes("owner")).mockResolvedValue(dishes({ role: "cook" }))
+    const { data } = await buildData(run, canteen, doc(), null)
+    expect(String(runWithTools.mock.calls[1][1])).toContain('names "cook"')
+    expect(data.roles).toEqual({ cook: { label: "Cook", join: "given" } })
+    expect(data.collections[0].access).toMatchObject({ update: { role: ["cook"] } })
+  })
+
+  it("reach the records an app already has when a later plan brings them", async () => {
+    runWithTools.mockReset().mockResolvedValue(dishes("owner"))
+    const before = await buildData(run, { ...canteen, roles: undefined }, doc(), null)
+    expect(before.data.roles).toBeUndefined()
+    runWithTools.mockResolvedValue(dishes({ role: "cook" }))
+    const { data } = await buildData(run, canteen, doc({ data: before.data }), null)
+    expect(data.collections[0].access).toMatchObject({ update: { role: ["cook"] } })
+    expect(data.roles?.cook.label).toBe("Cook")
+  })
+})

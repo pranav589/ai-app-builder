@@ -10,6 +10,9 @@ import type { AppTheme } from "@app/shared/app-runtime/theme"
 
 export const BRIDGE_TAG = "anything-preview/1"
 
+/** A global the frame sets where every screen has to be seen, whoever it is for (read by the app's lib/roles.ts). */
+export const EVERY_ROLE_FLAG = "__EVERY_ROLE__"
+
 export type PreviewMode = "static" | "interactive"
 
 export type RuntimeSnapshot = {
@@ -38,6 +41,8 @@ export type FrameConfig = {
   platform: "ios" | "android"
   appName: string
   device: DeviceMetrics
+  /** The person has every role the app gives people: the build's checks open each screen. Always so in a static frame. */
+  everyRole?: boolean
 }
 
 /** What the inline editor learns about a picked element. */
@@ -106,6 +111,8 @@ export type HostMessage =
   | { kind: "select-parent" }
   /** The person tapped a notification drawn by the host. */
   | { kind: "open-notification"; id: string }
+  /** Runs the app as someone with this role, or none, from its start. Only an app without a backend can. */
+  | { kind: "view-as"; role: string | null }
   /** The person allowed notifications from the host's own panel. */
   | { kind: "permissions-changed" }
   /** Switches the phone being drawn without reloading the bundle (the responsive gate checks every size in one page). Follow with a reset. */

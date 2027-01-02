@@ -124,7 +124,7 @@ async function createEnv(): Promise<Env> {
     }
   })
 
-  ;(win as unknown as { __PREVIEW_CFG__: unknown }).__PREVIEW_CFG__ = intoPage({ mode: "interactive", route: "/", platform: "ios", appName: "Verify" })
+  ;(win as unknown as { __PREVIEW_CFG__: unknown }).__PREVIEW_CFG__ = intoPage({ mode: "interactive", route: "/", platform: "ios", appName: "Verify", everyRole: true })
   const script = win.document.createElement("script")
   script.textContent = readFileSync(runtimeJsPath(), "utf8")
   win.document.body.appendChild(script)

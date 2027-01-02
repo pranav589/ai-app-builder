@@ -1,7 +1,7 @@
 import type { DataCollection, DataModel, ScheduleRule } from "@app/shared/app-runtime/data-model-types"
 import { parseScheduleRules, SCHEDULE_EVERY_MINUTES } from "@app/shared/app-runtime/schedule-rule"
-import { columnOf, literal, peopleSql, textSql } from "./push-sql"
-import { directTableName, limit, table } from "./table-names"
+import { columnOf, peopleSql, textSql } from "./push-sql"
+import { directTableName, limit, literal, table } from "./table-names"
 
 // Schedule rules for an app that talks to its Supabase project directly: one function runs every rule, and pg_cron
 // calls it every few minutes. Each rule is its own block, so one that fails (a column it needs is gone) is a warning in

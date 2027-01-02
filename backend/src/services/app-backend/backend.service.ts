@@ -51,7 +51,7 @@ export async function disconnectBackend(userId: string, projectId: string, forge
   return { files: conversion?.doc?.files, screens: conversion?.doc?.screens }
 }
 
-async function currentDoc(projectId: string) {
+export async function currentDoc(projectId: string) {
   const [project] = await db.select({ previewScreens: projects.previewScreens }).from(projects).where(eq(projects.id, projectId)).limit(1)
   return readAppDoc(project?.previewScreens)
 }

@@ -1,7 +1,7 @@
 // The frame's side of the host connection, plus the small stores the
 // shims read from (theme, data, compiled modules).
 
-import { BRIDGE_TAG, type FrameConfig, type FrameMessage, type HostMessage, type PlannedRoute, type RuntimeSnapshot } from "@app/shared/preview/protocol"
+import { BRIDGE_TAG, EVERY_ROLE_FLAG, type FrameConfig, type FrameMessage, type HostMessage, type PlannedRoute, type RuntimeSnapshot } from "@app/shared/preview/protocol"
 import { defaultDevice, deviceMetrics } from "@app/shared/preview/devices"
 import type { AppTheme } from "@app/shared/app-runtime/theme"
 
@@ -14,6 +14,9 @@ declare global {
 const given: Partial<FrameConfig> = window.__PREVIEW_CFG__ ?? {}
 // The backend's render gate builds its own config, without a device: it gets the platform's usual phone.
 export const config: FrameConfig = { mode: "interactive", route: "/", platform: "ios", appName: "App", ...given, device: given.device ?? deviceMetrics(defaultDevice(given.platform ?? "ios")) }
+
+// Before any app code runs: lib/roles.ts reads it as it loads.
+if (config.everyRole || config.mode === "static") (globalThis as Record<string, unknown>)[EVERY_ROLE_FLAG] = true
 
 // The shims keep values worked out from the device (bar heights, the keyboard's size, Platform.OS); each recomputes
 // them here when a "device" message switches the phone.
@@ -104,6 +107,7 @@ type Handlers = {
   selectParent?: () => void
   openNotification?: (id: string) => void
   permissionsChanged?: () => void
+  viewAs?: (role: string | null) => void
   applyEdit?: (edit: Extract<HostMessage, { kind: "apply-edit" }>["edit"]) => void
 }
 export const handlers: Handlers = {}
@@ -148,6 +152,9 @@ window.addEventListener("message", (e) => {
       break
     case "open-notification":
       handlers.openNotification?.(m.id)
+      break
+    case "view-as":
+      handlers.viewAs?.(m.role)
       break
     case "permissions-changed":
       handlers.permissionsChanged?.()

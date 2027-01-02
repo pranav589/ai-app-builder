@@ -4,6 +4,8 @@ import { eq } from "drizzle-orm"
 import { db, messages } from "@/db"
 import { readAppDoc, type AppDoc } from "@app/shared/app-runtime/app-doc"
 import { settleLive, withLiveMembers } from "@app/shared/app-runtime/live-rule"
+import type { DataCollection } from "@app/shared/app-runtime/data-model-types"
+import { rolesById, rolesNamed } from "@app/shared/app-runtime/roles"
 import { settleRooms } from "@app/shared/app-runtime/room-rule"
 import { emptyDataModel, normalizeDataModel, seedsOf, withSeeds, type DataModel } from "@app/shared/app-runtime/data-model"
 import { blankImageDescriptions } from "@app/shared/app-runtime/image-fields"
@@ -37,6 +39,7 @@ import { typecheckGate } from "@/lib/verify/gates/typecheck"
 import { toolCallsToFileMap, type ToolCallLog } from "@/lib/verify/tools"
 import { commitSnapshot } from "@/lib/versions/store"
 import { getAgents, heartbeat, runWithTools } from "./agents"
+import { hasSignIn } from "./sign-in"
 import { regenOutcome, screenSideFiles, storedSideFiles, withAccountFeaturesIfSignIn } from "./generation-guard"
 import { addRequestedPackages } from "./add-packages"
 import { latestPlan, loadProject, saveDoc, saveMessage, saveScreens, setPhase, userMessagesText } from "./history"
@@ -63,6 +66,7 @@ import { sampleClock, seedsToUtc } from "./time-zone"
 import type { AppPlan, BuildProgress, GeneratedScreen } from "@app/shared/agent/types"
 import { emitAttempts, verifyDebugFail } from "./verify-glue"
 import { apiSamplesFor, urlsIn } from "../api-probe/sample"
+import { accountActionsGate } from "@/lib/verify/gates/account-actions"
 import { agreedApisGate } from "@/lib/verify/gates/agreed-apis"
 import { layoutViolations } from "@/lib/verify/gates/layout"
 import { logTiming } from "../timing"
@@ -92,6 +96,14 @@ async function foundationCall(run: LiveRun, plan: AppPlan, part: FoundationPart,
 
 const isLive = (data: DataModel) => data.collections.some((c) => c.live || c.room)
 const NOTHING_LIVE = `Your last answer had no usable "live" or "room" on any collection, so nobody would see what the others do. A rule is dropped when the other people can't read the collection: check "access" too.`
+const ROLES_UNUSED = (roles: string[]) => `Your last answer had no access rule or "notify" that names ${roles.map((r) => `"${r}"`).join(" or ")}, so ${roles.length > 1 ? "those roles" : "that role"} could do nothing more than anyone else. Give the collections ${roles.length > 1 ? "they work" : "it works"} with a { "role": ... } rule.`
+
+/** What the plan promised that the data model doesn't do, each as a note for asking again. */
+function unmetPromises(plan: AppPlan, data: DataModel): string[] {
+  const named = new Set(data.collections.flatMap(rolesNamed))
+  const idle = hasSignIn(plan.screens) ? (plan.roles ?? []).map((r) => r.id).filter((role) => !named.has(role)) : []
+  return [...(plan.together?.length && !isLive(data) ? [NOTHING_LIVE] : []), ...(idle.length ? [ROLES_UNUSED(idle)] : [])]
+}
 
 const hasCollections = (data: unknown) => Array.isArray((data as { collections?: unknown } | null | undefined)?.collections)
 
@@ -121,17 +133,18 @@ export async function buildData(run: LiveRun, plan: AppPlan, doc: AppDoc, design
     const usable = hasCollections(parsed?.data)
     const hash = usable ? dHash : ""
     const modelOf = (raw: unknown) => {
-      const model = withAccountFeaturesIfSignIn(plan, normalizeDataModel(raw, hash))
+      const model = withAccountFeaturesIfSignIn(plan, normalizeDataModel({ ...(raw as object), roles: rolesById(plan.roles) }, hash))
       return seedsToUtc({ ...model, collections: withLiveMembers(model.collections) }, run.timeZone)
     }
     let fresh = usable ? modelOf(parsed?.data) : emptyDataModel(hash)
     // Without this a parcel tracker kept each parcel to one person, and its screen moved the courier with a timer.
-    if (usable && plan.together?.length && !isLive(fresh)) {
-      console.warn("foundation (schema) made nothing live though people watch each other, asking again")
-      const again = await ask(NOTHING_LIVE)
+    const unmet = usable ? unmetPromises(plan, fresh) : []
+    if (unmet.length) {
+      console.warn(`foundation (schema) left out what the plan promised, asking again: ${unmet.join(" ")}`)
+      const again = await ask(unmet.join("\n"))
       if (hasCollections(again?.data)) {
         const second = modelOf(again?.data)
-        if (isLive(second)) [fresh, parsed] = [second, again]
+        if (unmetPromises(plan, second).length < unmet.length) [fresh, parsed] = [second, again]
       }
     }
     data = doc.data ? mergeDataModels(doc.data, fresh, hash) : fresh
@@ -170,8 +183,16 @@ function mergeDataModels(old: DataModel, next: DataModel, hash: string): DataMod
   // The new plan may want other people's changes, or the people themselves, to show in what is already there.
   const live = new Set(next.collections.flatMap((c) => (c.live ? [c.name] : [])))
   const room = new Map(next.collections.flatMap((c) => (c.room ? [[c.name, c.room] as const] : [])))
+  // A role the plan brings changes who may do what in what is already there.
+  const ruled = new Map(next.collections.filter((c) => rolesNamed(c).length).map((c) => [c.name, c]))
+  const withRoles = (c: DataCollection): DataCollection => {
+    const n = ruled.get(c.name)
+    return n ? { ...c, access: n.access, ...(n.notify ? { notify: n.notify } : {}) } : c
+  }
+  const roles = old.roles || next.roles ? { ...old.roles, ...next.roles } : undefined
   return {
-    collections: [...settleRooms(settleLive(old.collections.map((c) => ({ ...c, ...(live.has(c.name) ? { live: true as const } : {}), ...(room.has(c.name) ? { room: room.get(c.name) } : {}) })))), ...next.collections.filter((c) => !names.has(c.name))],
+    ...(roles ? { roles } : {}),
+    collections: [...settleRooms(settleLive(old.collections.map(withRoles).map((c) => ({ ...c, ...(live.has(c.name) ? { live: true as const } : {}), ...(room.has(c.name) ? { room: room.get(c.name) } : {}) })))), ...next.collections.filter((c) => !names.has(c.name))],
     settings: { ...next.settings, ...old.settings },
     user: old.user,
     hash,
@@ -439,7 +460,9 @@ export async function runGeneration(run: LiveRun, projectId: string) {
     const prev = previous.get(s.id)
     const path = screenFile(placement, s.id)
     // Screens built before screenBuildHash existed carry the older, stricter hash.
-    const current = prev?.specHash === hash || (prev?.specHash === screenSpecHash(plan, s, sHash) && keepShell)
+    // Sign-in is new to this app, so the screen chosen for signing out was written without it.
+    const needsAccount = s.account && !doc.files?.["hooks/useAuth.ts"]
+    const current = !needsAccount && (prev?.specHash === hash || (prev?.specHash === screenSpecHash(plan, s, sHash) && keepShell))
     // A screen that only moved (pushed within a tab, under a drawer) keeps its code: its address is "/<id>" anywhere.
     return prev && prev.state === "ready" && current && keepComponents && prev.code
       ? { ...prev, name: s.name, specHash: hash, path }
@@ -668,7 +691,7 @@ export async function runGeneration(run: LiveRun, projectId: string) {
         debugFail: verifyDebugFail(),
         projectKey: projectId,
         requiredFiles: [path],
-        extraGates: [flowControlsGate(path, ownControls), await apis],
+        extraGates: [flowControlsGate(path, ownControls), ...(spec.account ? [accountActionsGate(path)] : []), await apis],
         onDelta: (delta) => {
           hb.touch()
           // A retry that rewrites the file replaces the live preview (the

@@ -185,7 +185,7 @@ async function openPage(browser: Browser, ws: Workspace, profile: DeviceProfile,
         (e) => void post(page, { kind: "rpc-result", id: m.id, result: null, error: e instanceof Error ? e.message : String(e) })
       )
     })
-    const cfg = { mode: "interactive", route: "/", platform: profile.platform, appName: "Verify", device: deviceMetrics(profile, largeText) }
+    const cfg = { mode: "interactive", route: "/", platform: profile.platform, appName: "Verify", device: deviceMetrics(profile, largeText), everyRole: true }
     await page.addInitScript(
       `window.__PREVIEW_CFG__ = ${JSON.stringify(cfg)}; window.addEventListener("message", (e) => { const m = e.data; if (m && m.__app === ${JSON.stringify(BRIDGE_TAG)} && (m.kind === "rpc" || m.kind === "ready" || m.kind === "route")) window.__toHost(m) })`
     )

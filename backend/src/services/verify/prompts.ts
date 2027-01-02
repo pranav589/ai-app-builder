@@ -5,10 +5,11 @@
 
 import { MANIFEST_ICON_NAMES } from "@app/shared/app-project/icons"
 import { KIT_PROPS_REFERENCE, MOTION_PROPS_REFERENCE } from "@/lib/app-project/platform-kits"
-import { ANIMATION_RULES, API_SUGGESTION_RULES, appFeatureRules, CRAFT_RULES, FORMAT_RULES, LIVE_RULE_DOC, MAP_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, packagesBlock, PAYMENT_RULE_DOC, REMINDER_RULE_DOC, ROOM_RULE_DOC, SCHEDULE_RULE_DOC, SCREEN_TECH_RULES, SERVER_AI_DOC, SERVER_API_DOC, TECH_RULES } from "@/lib/agent/prompts"
+import { ANIMATION_RULES, API_SUGGESTION_RULES, appFeatureRules, CRAFT_RULES, FORMAT_RULES, LIVE_RULE_DOC, MAP_RULES, MOTION_RULES, NOTIFICATION_RULES, NOTIFY_RULE_DOC, packagesBlock, PAYMENT_RULE_DOC, ROLE_RULE_DOC, REMINDER_RULE_DOC, ROOM_RULE_DOC, SCHEDULE_RULE_DOC, SCREEN_TECH_RULES, SERVER_AI_DOC, SERVER_API_DOC, TECH_RULES } from "@/lib/agent/prompts"
 import { CONNECT_BACKEND_STEPS } from "@/lib/agent/ai-needs-backend"
 import { serverAiDoc } from "@app/shared/manifest/ai-client"
 import { roomsDoc } from "@app/shared/manifest/rooms"
+import { rolesDoc } from "@app/shared/manifest/roles"
 import { serverApisDoc } from "@app/shared/manifest/server-client"
 import type { MotionLevel } from "@app/shared/app-runtime/theme"
 import { designDocBlock } from "@app/shared/agent/default-design"
@@ -22,6 +23,9 @@ import { currencySymbol } from "./currency"
 import { TAB_BAR_PATH } from "@app/shared/manifest/tab-bar"
 import { entryScreenId } from "@app/shared/manifest/compile"
 import { topTabsOf } from "@app/shared/manifest/routes"
+
+/** How both are written, in a new screen and in an edit: an edit told only to add them put a big red button on the orders page. */
+const ACCOUNT_ACTIONS_DOC = `"Sign out" awaits signOut(); "Delete account" asks first with Alert.alert and a destructive button, then awaits deleteAccount(). Both come from useAuth(), each in a try/catch, and both leave with router.replace("/") from "expo-router", never go() or push: those keep the screen behind, and the phone's back button returns to it signed out. On a profile or settings screen they are quiet rows at the end. On any other screen they stay out of its way: an IconButton with a person icon in the header opens a Sheet ("@/motion") with the person's name and the two as plain rows, even where the plan puts them on the screen itself. Never a filled red button, never above the screen's own content, and never in a footer that stays on screen.`
 
 const DATA_TYPES = `Data types come from "@/data/types" (generated; never write it yourself): one named type per collection, e.g. Habit for the "habits" collection. Navigate with go()/useParams() from "@/lib/nav" (generated; never write it yourself), not string paths: go("habit-detail", { id }), useParams("habit-detail").id.`
 
@@ -158,6 +162,8 @@ The data collections (listed with the request) live in the same manifest, under 
 - A "datetime" is stored as a UTC ISO string: show it with formatTime and formatDate from "@/format" (the phone's own timezone), save one as date.toISOString(), and never read getUTCHours or the like to make a stored time look right. Records that already exist in a connected backend are the app's real data and can't be changed from here: when the person says sample times or values are wrong, change the code only if it shows them wrongly, and otherwise say in report_change that they can correct those records in the app or in the backend's dashboard.
 - "id", "ownerId", "createdAt" and "updatedAt" are added automatically; never declare them.
 - Who may see and change a collection's records is its "access" ("add" or "replace" at "/collections/<name>/access"): "private" (only the person who created a record can read, change or delete it; for a person's own tasks, notes, entries), "shared" (everyone reads, signed-in people create, only the creator changes or deletes; posts, comments, listings) or "open" (everyone may do everything, the default when it's missing). It only takes effect once the app has a real backend. When a request adds sign-in or sign-up to an app, or the user asks that data belong to each person, set "private" on every collection holding a person's own data and "shared" on ones many people create and everyone reads, in the same patch_manifest turn. Records created before then have no owner, so a "private" collection no longer shows them to anyone. For groups only their members see (group chats, teams): add a "memberships" collection (one relation to the group, access "private", or { "read": { "member": "memberships.group" }, "create": "signedIn", "update": "owner", "delete": "owner" } plus a "name" field when a screen shows who else is in the group; unique [["group", "ownerId"]]; people join by creating their own membership), then spell out the rules with { "member": "memberships.group" }: the group collection gets { "read": <that>, "create": "signedIn", "update": "owner", "delete": "owner" } and each collection belonging to a group (exactly one relation to it) gets { "read": <that>, "create": <that>, "update": "owner", "delete": "owner" }. A record's group field can't be changed afterwards. Someone who hasn't joined can't read the group, so joining never looks it up: the invite code is the group's id, and joining creates the membership straight from it ({ group: code }), showing "not found" only when that create() resolves to undefined; never check the code against the groups list first.
+- People who see or may do what others can't ("only I should edit the menu", "staff need to see all orders", "add an admin", a teacher, a guard): a role. "add" at "/roles" with { "<name>": { "label": "Cook", "join": "given" } } when the manifest has no "roles" yet, else at "/roles/<name>", in the same patch_manifest turn as the rules, screens and code that use it. "join": "self" only when anyone may choose it and it opens nothing of other people's; "given" roles are handed out by the app's creator, and in the app by people with a role in "grantedBy": ["<given role>"]. ${ROLE_RULE_DOC} A screen only they use gets "roles": ["<name>"] ("add" at "/screens/<id>/roles"), which hides it and its tab from everyone else; at least one tab stays for everyone. They need sign-in: collections with "access". "@/lib/roles" is generated right after your patch: const { has } = useRoles(), then {has("<name>") && ...} around what only they may do. Never a role field, an admin password or a list of emails in the code. In report_change, say that they give someone the role in the workspace's People panel once the app is connected to a backend, and can see the app as that role from the preview's "View as" menu until then.
+- Signing out and deleting the account: an edit that adds sign-in adds both in the same turn, on a screen everyone signed in can reach, and so does one that is asked for either. ${ACCOUNT_ACTIONS_DOC} The app stores require the second, so neither is left out when a screen is restyled, moved or removed: move them to another screen everyone can reach.
 - Requests between two people (a borrow request, a booking, an offer, an order to a seller), and any time accepting, declining, confirming or approving "does nothing" or a request "stays pending": the owner of what a request is about must be able to change it, which "shared" (or "owner") never allows, since only its creator can; the database silently refuses everyone else, and no screen code can fix that. Replace the collection's access, in a patch_manifest call, with { "read": { "party": "book" }, "create": "signedIn", "update": { "party": "book" }, "delete": "owner" }, where "book" is the request's relation to what it is about: its creator and that record's owner both see and update it, nobody else does. Its list then holds only requests the person sent (ownerId === user.id) and ones for their things (the rest), so an incoming screen shows those whose ownerId isn't theirs.
 
 # Understanding the request
@@ -270,7 +276,7 @@ ${instruction}
 
 # Manifest
 \`\`\`json
-${JSON.stringify({ screens: manifest.screens, navigation: manifest.navigation }, null, 2)}
+${JSON.stringify({ screens: manifest.screens, navigation: manifest.navigation, ...(manifest.roles ? { roles: manifest.roles } : {}) }, null, 2)}
 \`\`\`
 Screens:
 ${screens || "(none yet)"}
@@ -283,7 +289,7 @@ ${ctx.access}
 When a request says something isn't saved, goes back to how it was, or never shows up for another person, compare it with these rules before changing any code: if a rule refuses it, only patch_manifest on that collection's access can fix it. Let in no more people than the request needs.
 ` : ""}${hooksBlock(ctx.hooks)}${storesBlock(ctx.stores)}${packagesBlock(ctx.packages)}
 ${designDocBlock(ctx.designDoc)}
-${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(manifest.server)}${serverAiDoc(manifest.server)}${roomsDoc(manifest.collections)}${layoutBlock(ctx.layout, ctx.kitParts)}${styleBlock(files)}${ctx.tabBar ? tabBarBlock(manifest, ctx.tabBar === "own") : ""}
+${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(manifest.server)}${serverAiDoc(manifest.server)}${roomsDoc(manifest.collections)}${rolesDoc(manifest)}${layoutBlock(ctx.layout, ctx.kitParts)}${styleBlock(files)}${ctx.tabBar ? tabBarBlock(manifest, ctx.tabBar === "own") : ""}
 Current files to change:
 ${files.map(block).join("\n\n")}
 ${ctx.writers?.length ? `
@@ -331,7 +337,7 @@ The app's shared components (import them from "@/components/..."):
 ${componentsText || "(none)"}
 
 ${designDocBlock(ctx.designDoc)}
-${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(ctx.manifest.server)}${serverAiDoc(ctx.manifest.server)}${roomsDoc(ctx.manifest.collections)}${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${flowsBlock(ctx.flows)}${features ? `\n${features}\n` : ""}`
+${ctx.apiSamples ? `\n${ctx.apiSamples}\n` : ""}${serverApisDoc(ctx.manifest.server)}${serverAiDoc(ctx.manifest.server)}${roomsDoc(ctx.manifest.collections)}${rolesDoc(ctx.manifest)}${ctx.design ? `\nApp art direction (every screen follows it, so the app reads as one product):\n${artDirectionLines(ctx.design)}\n` : ""}${flowsBlock(ctx.flows)}${features ? `\n${features}\n` : ""}`
   // The data goes here, not in the head: its seed records land mid-build and would change the head.
   const tail = `Data collections (use these exact names and fields):
 ${describeDataModel(ctx.data)}
@@ -339,16 +345,20 @@ ${describeDataModel(ctx.data)}
 ${ctx.styleReference ? `An already-built screen, for consistency of structure and style (do not copy its content):\n<reference>\n${ctx.styleReference}\n</reference>\n` : ""}${ctx.referenceProblems ? `That reference is a first draft still being fixed: the verifier currently rejects it for the problems below. Follow its style, but don't repeat them:\n${ctx.referenceProblems}\n` : ""}
 Screen to write: "${spec.name}" (id ${screenId}, ${spec.presentation}), file ${path}
 Purpose: ${spec.purpose}
-${screenId === entryScreenId(ctx.manifest) ? "The app opens on this screen, so nothing comes before it: no back or close button, whatever its presentation.\n" : ""}${ctx.manifest.navigation.drawer && spec.presentation === "tab" ? "It is one of the side drawer's items: the drawer's header above it already shows the menu button and the screen's title, so start with the content, with no large title of its own.\n" : ""}${spec.top || topTabsOf(ctx.manifest, screenId).length ? "It is one of the top tabs under its section's header: the tab strip above it already labels it, so start with the content, with no large title of its own.\n" : ""}${spec.layout ? `Layout: ${spec.layout} -- ${LAYOUT_ARCHETYPES[spec.layout]}\nBuild it as: ${LAYOUT_RECIPES[spec.layout]}\n` : ""}${ctx.exemplar ? `\nA hand-made screen showing the quality bar for this kind of screen. It uses inline sample data; yours reads the app's hooks and navigates with go(). Match its craft (one focal element, clear type steps, token spacing, which kit components carry the hierarchy), not its content, names or colors:\n<example>\n${ctx.exemplar.trim()}\n</example>\n\n` : ""}It must include:
+${screenId === entryScreenId(ctx.manifest) ? "The app opens on this screen, so nothing comes before it: no back or close button, whatever its presentation.\n" : ""}${ctx.manifest.navigation.drawer && spec.presentation === "tab" ? "It is one of the side drawer's items: the drawer's header above it already shows the menu button and the screen's title, so start with the content, with no large title of its own.\n" : ""}${spec.top || topTabsOf(ctx.manifest, screenId).length ? "It is one of the top tabs under its section's header: the tab strip above it already labels it, so start with the content, with no large title of its own.\n" : ""}${ctx.manifest.screens[screenId]?.roles ? `Only people with the role ${ctx.manifest.screens[screenId].roles!.join(" or ")} ever see it, so it needs no has() for what they all may do.\n` : ""}${spec.layout ? `Layout: ${spec.layout} -- ${LAYOUT_ARCHETYPES[spec.layout]}\nBuild it as: ${LAYOUT_RECIPES[spec.layout]}\n` : ""}${ctx.exemplar ? `\nA hand-made screen showing the quality bar for this kind of screen. It uses inline sample data; yours reads the app's hooks and navigates with go(). Match its craft (one focal element, clear type steps, token spacing, which kit components carry the hierarchy), not its content, names or colors:\n<example>\n${ctx.exemplar.trim()}\n</example>\n\n` : ""}It must include:
 ${spec.keyElements.map((e) => `- ${e}`).join("\n") || "- the elements its purpose needs"}
 Navigates to: ${spec.navigatesTo.map((id) => `/${id}`).join(", ") || "nothing specific"}
 ${ctx.manifest.app.currency ? `Every amount is in ${ctx.manifest.app.currency}: formatMoney(amount, "${ctx.manifest.app.currency}"), and "${currencySymbol(ctx.manifest.app.currency)}" as a PriceTag's prefix.\n` : ""}Motion level: ${ctx.motion} (see MOTION for what that calls for).
-${controlsBlock(ctx.flows, screenId)}
+${controlsBlock(ctx.flows, screenId)}${spec.account ? ACCOUNT_BLOCK : ""}
 Call write_file for "${path}", plus a new write_file call for each part you split out of a long screen (under components/${screenId}/). If this screen needs live data from a public keyless HTTP API the user gave or agreed to, also write one new hook, hooks/use<Name>.ts, that fetches it (see Data and state), and have the screen import that hook; don't ask the user whether to add it. No changes to existing files.
 
 Return the change now.`
   return [head, tail]
 }
+
+/** For the plan's account screen; gates/account-actions.ts rejects it without them. */
+const ACCOUNT_BLOCK = `This is the one screen of the app where people sign out and delete their account, so it has both, whatever else it is about. ${ACCOUNT_ACTIONS_DOC}
+`
 
 /**
  * The plan's user flows are played in the preview once every screen is built. Every screen sees all of them because a

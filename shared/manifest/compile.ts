@@ -20,6 +20,7 @@ import type { FileMap } from "@app/shared/verify/types"
 import { pushSource, withFittedNotify } from "./push"
 import { LIVE_PATH, liveSource } from "./live"
 import { ROOMS_PATH, roomsSource } from "./rooms"
+import { ROLES_MODULE, ROLES_PATH, rolesSource } from "./roles"
 import { remindersSource } from "./reminders"
 import { groupsOf, hostFolder, mainFolder, stackHosts, topFolder, topTabsOf } from "./routes"
 import type { AppManifest, ManifestScreen } from "./schema"
@@ -199,12 +200,12 @@ const TAB_LAYOUT: object = { screenLayout: tabLayout }
 ${declaration} {
   const t = useTheme()
   const keyboardOpen = useKeyboardOpen()
-  return (
+${showsHook(m)}  return (
     <NativeTabs {...TAB_LAYOUT} hidden={keyboardOpen} tintColor={t.colors.primary} backgroundColor={t.colors.surface} indicatorColor={t.colors.primarySoft} iconColor={{ default: t.colors.textMuted, selected: t.colors.primary }} labelStyle={{ default: { color: t.colors.textMuted, ...weight("body", "500") }, selected: { color: t.colors.primary, ...weight("body", "600") } }}>
 ${m.navigation.tabs
   .map((id) => {
     const i = iconOf(m.screens[id])
-    return `      <NativeTabs.Trigger name="${routeName(m, id)}" disableAutomaticContentInsets={IOS} contentStyle={{ backgroundColor: t.colors.background }}>
+    return `      <NativeTabs.Trigger name="${routeName(m, id)}"${m.screens[id].roles ? ` hidden={!shows("${id}")}` : ""} disableAutomaticContentInsets={IOS} contentStyle={{ backgroundColor: t.colors.background }}>
         <NativeTabs.Trigger.Label>${label(m, id)}</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf={{ default: "${i.sf}", selected: "${i.sfSelected}" }} md="${i.md}" />
       </NativeTabs.Trigger>`
@@ -225,7 +226,7 @@ function tabsLayoutFile(m: AppManifest): string {
   return `${GENERATED_HEADER}import * as React from "react"
 import { NativeTabs } from "expo-router/native-tabs"
 import { Keyboard, Platform } from "react-native"
-${NATIVE_TABS_IMPORTS}import { useTheme } from "@/theme"
+${NATIVE_TABS_IMPORTS}${rolesImport(m)}import { useTheme } from "@/theme"
 import { weight } from "@/kit/tokens"
 
 ${INSETS_COMMENT}
@@ -250,7 +251,7 @@ import { Tabs } from "expo-router"
 ${only ? `import { NativeTabs } from "expo-router/native-tabs"\n` : ""}import { Keyboard, Platform, View } from "react-native"
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context"
 ${only ? NATIVE_TABS_IMPORTS : `import { useMotion } from "@/motion"\n`}import AppTabBar from "@/components/AppTabBar"
-import { useTheme } from "@/theme"
+${rolesImport(m)}import { useTheme } from "@/theme"
 ${only ? `import { weight } from "@/kit/tokens"\n` : ""}
 ${only ? `${INSETS_COMMENT}\n` : ""}const IOS = Platform.OS === "ios"
 
@@ -264,7 +265,7 @@ ${only ? "function OwnTabs()" : "export default function TabsLayout()"} {
   const { reduced } = useMotion()
   const insets = useSafeAreaInsets()
   const keyboardOpen = useKeyboardOpen()
-  // A guess for the first frame, until the bar has been laid out.
+${showsHook(m)}  // A guess for the first frame, until the bar has been laid out.
   const [barHeight, setBarHeight] = React.useState(insets.bottom + 64)
   const screenInsets = { ...insets, bottom: keyboardOpen ? insets.bottom : barHeight }
   return (
@@ -275,7 +276,7 @@ ${only ? "function OwnTabs()" : "export default function TabsLayout()"} {
         const focused = state.routes[state.index]?.key
         const tabs = TABS.flatMap(({ route: name, ...tab }) => {
           const route = state.routes.find((r) => r.name === name)
-          if (!route) return []
+          if (!route${hasRoleTabs(m) ? " || !shows(tab.id)" : ""}) return []
           const active = route.key === focused
           const onPress = () => {
             // Also sent for the tab already open: its stack goes back to its first screen.
@@ -320,6 +321,11 @@ export default function TabsLayout() {
 }`
 }
 
+/** Whether a main destination is only for some people, in an app that keeps roles. */
+const hasRoleTabs = (m: AppManifest) => m.navigation.tabs.some((id) => m.screens[id].roles)
+const rolesImport = (m: AppManifest) => (hasRoleTabs(m) ? `import { useShownScreens } from "${ROLES_MODULE}"\n` : "")
+const showsHook = (m: AppManifest) => (hasRoleTabs(m) ? "  const { shows } = useShownScreens()\n" : "")
+
 /** A screen title as JSX text. */
 const label = (m: AppManifest, id: string) => m.screens[id].title.replace(/[<>{}]/g, "")
 
@@ -333,10 +339,10 @@ import { Drawer } from "expo-router/drawer"
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context"
 import { useTheme } from "@/theme"
 import { useFontsReady, weight } from "@/kit/tokens"
-${BELOW_BAR}
+${rolesImport(m)}${BELOW_BAR}
 export default function DrawerLayout() {
   const t = useTheme()
-${LOADED_FONT}
+${showsHook(m)}${LOADED_FONT}
   return (
     <Drawer
       screenLayout={({ children }) => <BelowHeader>{children}</BelowHeader>}
@@ -357,7 +363,7 @@ ${m.navigation.tabs
   .map(
     (id) => `      <Drawer.Screen
         name="${routeName(m, id)}"
-        options={{ title: ${JSON.stringify(m.screens[id].title)}, drawerIcon: ({ focused, size }) => <Ionicons name="${iconOf(m.screens[id]).ion}" color={focused ? t.colors.primary : t.colors.textMuted} size={size} /> }}
+        options={{ title: ${JSON.stringify(m.screens[id].title)}, drawerIcon: ({ focused, size }) => <Ionicons name="${iconOf(m.screens[id]).ion}" color={focused ? t.colors.primary : t.colors.textMuted} size={size} />${m.screens[id].roles ? `, drawerItemStyle: shows("${id}") ? undefined : { display: "none" }` : ""} }}
       />`
   )
   .join("\n")}
@@ -503,26 +509,31 @@ const RESTORED_HOOK = `function useSessionRestored() {
 
 function indexFile(m: AppManifest, opts: CompileOptions): string {
   const session = opts.files?.["hooks/useAuth.ts"] !== undefined ? sessionScreens(m) : undefined
+  const openTo = (id: string) => !m.screens[id]?.roles
   if (!session) {
     return `${GENERATED_HEADER}import { Redirect } from "expo-router"
 
 // The app opens on its first screen.
 export default function Index() {
-  return <Redirect href="${screenHref({ id: m.navigation.initial })}" />
+  return <Redirect href="${screenHref({ id: [m.navigation.initial, ...m.navigation.tabs].find(openTo) ?? m.navigation.initial })}" />
 }
 `
   }
+  const mains = [...new Set([session.home, ...m.navigation.tabs])]
+  const home = mains.find(openTo) ?? session.home
+  // People with different roles land on different screens: each on the first one that is theirs.
+  const byRole = m.roles && mains.some((id) => !openTo(id))
   const local = !opts.queryClientModule && opts.files?.["stores/useAuthStore.ts"] !== undefined
-  return `${GENERATED_HEADER}import { Redirect } from "expo-router"
+  return `${GENERATED_HEADER}import { Redirect${byRole ? ", type Href" : ""} } from "expo-router"
 ${local ? `import { useEffect, useState } from "react"\n` : ""}import { useAuth } from "@/hooks/useAuth"
-${local ? `import { useAuthStore } from "@/stores/useAuthStore"\n` : ""}
-const HOME = "${screenHref({ id: session.home })}"
-${local ? `\n${RESTORED_HOOK}` : ""}
+${local ? `import { useAuthStore } from "@/stores/useAuthStore"\n` : ""}${byRole ? `import { useShownScreens } from "${ROLES_MODULE}"\n` : ""}
+const HOME = "${screenHref({ id: home })}"
+${byRole ? `const MAIN_SCREENS = ${JSON.stringify(mains)}\n` : ""}${local ? `\n${RESTORED_HOOK}` : ""}
 // A signed-in person lands in the app, anyone else on the way in.
 export default function Index() {
   const { user, isLoading } = useAuth()
-${local ? `  const restored = useSessionRestored()\n  if (isLoading || !restored) return null` : `  if (isLoading) return null`}
-  return <Redirect href={user ? HOME : "${screenHref({ id: session.signedOut })}"} />
+${byRole ? "  const roles = useShownScreens()\n" : ""}${local ? `  const restored = useSessionRestored()\n  if (isLoading || !restored) return null` : `  if (isLoading) return null`}
+${byRole ? `  if (user && roles.isLoading) return null\n  const own = MAIN_SCREENS.find(roles.shows)\n` : ""}  return <Redirect href={user ? ${byRole ? '(own ? (`/${own}` as Href) : HOME)' : "HOME"} : "${screenHref({ id: session.signedOut })}"} />
 }
 `
 }
@@ -553,6 +564,7 @@ function toDataModel(m: AppManifest): DataModel {
     hash: "",
     settings: {},
     user: { name: "", email: "" },
+    ...(m.roles ? { roles: m.roles } : {}),
     collections: sortedEntries(m.collections).map(([name, c]) => toCollection(name, c, sortedEntries(c.fields))),
   }
 }
@@ -573,7 +585,7 @@ export function dataFromManifest(prev: DataModel | undefined, m: AppManifest): D
     return { ...col, seed: (old ?? col).seed.map((r) => ({ ...empty, ...r })), ...(old?.category ? { category: old.category } : {}) }
   })
   // An edit's rule may name no tap: the database sends what the root layout opens (pushSource fits them the same way).
-  return withFittedNotify({ collections: repairRelations(collections), settings: prev?.settings ?? {}, user: prev?.user ?? { name: "", email: "" }, hash: prev?.hash ?? "" }, m.screens)
+  return withFittedNotify({ collections: repairRelations(collections), ...(m.roles ? { roles: m.roles } : {}), settings: prev?.settings ?? {}, user: prev?.user ?? { name: "", email: "" }, hash: prev?.hash ?? "" }, m.screens)
 }
 
 // ---------------------------------------------------------------- entry point
@@ -591,7 +603,8 @@ export function compileManifest(m: AppManifest, opts: CompileOptions = {}): File
   const files = opts.files ?? {}
   const data = toDataModel(m)
   const live = liveSource(data, { ...opts, files })
-  const parts = [remindersSource(m, files), pushSource(m, files, opts.features), live?.part].filter((p) => p !== undefined)
+  const roles = rolesSource(m, { ...opts, files })
+  const parts = [remindersSource(m, files), pushSource(m, files, opts.features), live?.part, roles?.part].filter((p) => p !== undefined)
   const out: FileMap = {
     "app/_layout.tsx": rootLayoutFile(m, opts.queryClientModule, files["toast/index.tsx"] !== undefined, parts),
     "app/index.tsx": indexFile(m, opts),
@@ -601,6 +614,7 @@ export function compileManifest(m: AppManifest, opts: CompileOptions = {}): File
   if (live) out[LIVE_PATH] = GENERATED_HEADER + live.file
   const rooms = roomsSource(m, { features: opts.features, files })
   if (rooms) out[ROOMS_PATH] = GENERATED_HEADER + rooms
+  if (roles) out[ROLES_PATH] = GENERATED_HEADER + roles.file
   const ownBar = hasOwnTabBar(m, files)
   if (m.navigation.tabs.length) out[`${mainFolder(m)}/_layout.tsx`] = m.navigation.drawer ? drawerLayoutFile(m) : ownBar ? ownTabsLayoutFile(m) : tabsLayoutFile(m)
   // Kept while the file exists, drawer or not: it imports them.

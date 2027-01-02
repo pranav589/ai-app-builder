@@ -50,9 +50,11 @@ export type BackendFeatures = {
   live: boolean
   /** Passes on what people looking at the same record tell each other ("room"): who is there, typing, a game's moves. */
   rooms: boolean
+  /** Keeps who has which role ("roles"), and applies rules and pushes that name them. */
+  roles: boolean
 }
 
-export const NO_BACKEND_FEATURES: BackendFeatures = { push: false, serverApis: false, ai: false, live: false, rooms: false }
+export const NO_BACKEND_FEATURES: BackendFeatures = { push: false, serverApis: false, ai: false, live: false, rooms: false, roles: false }
 
 type ProviderInfo = {
   label: string;
@@ -82,7 +84,7 @@ export const BACKEND_PROVIDERS = {
       "Usage is billed to your Supabase organization. A free organization can only keep two active projects.",
     services: ["postgres", "auth", "storage"],
     required: ["postgres", "auth", "storage"],
-    features: { push: true, serverApis: true, ai: true, live: true, rooms: true },
+    features: { push: true, serverApis: true, ai: true, live: true, rooms: true, roles: true },
     reservedKeyPrefixes: ["SUPABASE_"],
     clientPaths: ["lib/supabase.ts", "lib/supabase-config.ts"],
   },

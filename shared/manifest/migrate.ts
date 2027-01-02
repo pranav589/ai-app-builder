@@ -66,8 +66,11 @@ function collectionsFrom(data: DataModel, screens: AppManifest["screens"]): AppM
 function withDataCollections(m: AppManifest, data: DataModel | undefined): AppManifest {
   const names = (xs: string[]) => [...xs].sort().join(",")
   if (!data || names(Object.keys(m.collections)) === names(data.collections.map((c) => c.name))) return m
-  return { ...m, collections: collectionsFrom(data, m.screens) }
+  return withRoles({ ...m, collections: collectionsFrom(data, m.screens) }, data)
 }
+
+/** The manifest with the data model's roles: its collections' rules name them. */
+const withRoles = (m: AppManifest, data: DataModel): AppManifest => (data.roles ? { ...m, roles: data.roles } : m)
 
 /** Builds a manifest from an existing project's plan and app document. Only screens the plan AND the doc agree exist: a screen the plan once had but that was never actually built (its build failed, or an earlier plan revision dropped it before building) must not become a manifest entry with no file behind it — nav/layout would then point at a route nothing ever wrote. */
 export function fromLegacy(plan: AppPlan, doc: AppDoc): AppManifest {
@@ -96,6 +99,7 @@ export function fromLegacy(plan: AppPlan, doc: AppDoc): AppManifest {
     screens,
     navigation: { tabs, initial },
     collections: doc.data ? collectionsFrom(doc.data, screens) : {},
+    ...(doc.data?.roles ? { roles: doc.data.roles } : {}),
     allowedPackages: [...ALLOWED_PACKAGES],
   }
 }
@@ -187,7 +191,7 @@ export function syncManifest(doc: AppDoc, plan: AppPlan): AppManifest {
   const next = added.length ? applyPatch(pruned, patchForAddedScreens(pruned, plan, added, doc.data)).doc ?? pruned : pruned
   // A rebuild may have made a new data model (a plan change that adds comments): the manifest follows it.
   const collections = doc.data ? collectionsFrom(doc.data, next.screens) : next.collections
-  const priced = withPlanCurrency({ ...next, collections }, plan)
+  const priced = withPlanCurrency(doc.data ? withRoles({ ...next, collections }, doc.data) : next, plan)
   const placed = fixDanglingInitial(withPlanPlacement(JSON.stringify(priced) === JSON.stringify(next) ? next : priced, plan))
   return withPlanServer(withHome(placed, plan.screens.map((s) => s.id)), plan, doc.backend.provider !== "local")
 }
@@ -217,9 +221,11 @@ function withPlanPlacement(manifest: AppManifest, plan: AppPlan): AppManifest {
   const planned = new Map(plan.screens.map((s) => [s.id, s]))
   const screens = Object.fromEntries(
     Object.entries(manifest.screens).map(([id, screen]) => {
-      const { within: _within, group: _group, top: _top, topLabel: _topLabel, ...rest } = screen
+      const { within: _within, group: _group, top: _top, topLabel: _topLabel, roles: _roles, ...rest } = screen
       const p = planned.get(id)
-      const placement = { within: p?.within, group: p?.group, top: p?.top, topLabel: p?.topLabel }
+      // An edit may have added roles of its own to a screen the plan says nothing about.
+      const roles = (p?.roles ?? screen.roles)?.filter((role) => manifest.roles?.[role])
+      const placement = { within: p?.within, group: p?.group, top: p?.top, topLabel: p?.topLabel, roles: roles?.length ? roles : undefined }
       const params = p?.carries && { ...rest.params, ...Object.fromEntries(p.carries.map((name) => [name, "string" as const])) }
       return [id, { ...rest, ...(params ? { params } : {}), ...Object.fromEntries(Object.entries(placement).filter(([, v]) => v !== undefined)) }]
     })

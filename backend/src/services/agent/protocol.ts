@@ -5,7 +5,9 @@ import { ELEVATION_LEVELS, LAYOUT_ARCHETYPE_IDS } from "@app/shared/agent/design
 import { FONT_PAIRING_IDS } from "@app/shared/app-project/fonts"
 import { MAX_TOP_TABS } from "@app/shared/manifest/schema"
 import { serverProblems, serverSchema, usesAi } from "@app/shared/manifest/server"
-import type { AppPlan, PlannedStep, PlanScreen, UserFlow } from "@app/shared/agent/types"
+import { rolesById } from "@app/shared/app-runtime/roles"
+import { hasSignIn } from "./sign-in"
+import type { AppPlan, PlannedStep, PlanRole, PlanScreen, UserFlow } from "@app/shared/agent/types"
 
 // The planner answers in prose and, when it proposes or revises a plan,
 // appends one <plan>{json}</plan> block. When the user clearly approves the
@@ -45,6 +47,16 @@ const screenSchema = z.object({
   top: z.string().optional().catch(undefined),
   topLabel: z.string().trim().min(1).max(24).optional().catch(undefined),
   carries: z.array(z.string()).optional().catch(undefined),
+  roles: z.array(z.string()).optional().catch(undefined),
+  account: z.boolean().optional().catch(undefined),
+})
+
+const roleSchema = z.object({
+  id: z.string(),
+  label: z.string().trim().min(1).max(30),
+  does: z.string().trim().catch(""),
+  join: z.enum(["self", "given"]).catch("given"),
+  grantedBy: z.array(z.string()).optional().catch(undefined),
 })
 
 const text = z.string().trim().min(1).max(60)
@@ -108,10 +120,38 @@ export const planSchema = z.object({
   packages: z.array(z.string()).max(MAX_PACKAGES).optional().catch(undefined),
   apis: z.array(z.string().url().regex(/^(https|wss):\/\//)).max(MAX_PLAN_APIS).optional().catch(undefined),
   together: z.array(z.string().trim().min(1)).max(6).optional().catch(undefined),
+  roles: z.array(roleSchema).optional().catch(undefined),
   currency: z.string().trim().toUpperCase().refine((code) => Intl.supportedValuesOf("currency").includes(code)).optional().catch(undefined),
   flows: z.array(z.unknown()).optional().catch(undefined),
   server: z.preprocess(decodedServer, serverSchema).optional().catch(undefined),
 })
+
+/** The plan's roles as the app can keep them, and each screen's share of them. */
+function placeRoles(raw: PlanRole[] | undefined, asked: (string[] | undefined)[], screens: PlanScreen[]): PlanRole[] | undefined {
+  // Roles belong to people who sign in; planning.ts asks again for a plan that has the one without the other.
+  const kept = raw && hasSignIn(screens) ? rolesById(raw) : undefined
+  if (!kept) return undefined
+  // A top tab shows with its section, and the way in comes before anyone has a role.
+  screens.forEach((s, i) => {
+    const roles = (asked[i] ?? []).filter((role) => kept[role])
+    if (roles.length && !s.top && !s.group) s.roles = roles
+  })
+  // Someone without a role needs somewhere to be: the first main screen then shows to everyone, its data still guarded.
+  const mains = screens.filter((s) => s.presentation === "tab")
+  if (mains.length && mains.every((s) => s.roles)) delete mains[0].roles
+  return Object.entries(kept).map(([id, role]) => ({ id, ...role, does: raw!.find((r) => r.id === id)?.does ?? "" }))
+}
+
+/**
+ * Where people sign out and delete their account, in an app they sign in to: the screen the planner chose, when everyone
+ * signed in sees it, else the last main one that everyone sees. Left to the screens, a small app had it on none of them.
+ */
+function placeAccount(asked: (boolean | undefined)[], screens: PlanScreen[]): void {
+  if (!hasSignIn(screens)) return
+  const inside = (s: PlanScreen) => !s.group && !s.roles && !hasSignIn([{ ...s, purpose: "" }])
+  const chosen = screens.find((s, i) => asked[i] && inside(s)) ?? screens.filter((s) => s.presentation === "tab" && inside(s)).at(-1) ?? screens.find((s) => s.presentation !== "modal" && inside(s))
+  if (chosen) chosen.account = true
+}
 
 /**
  * Keeps the flows that can be played and prove something: every screen named
@@ -191,6 +231,12 @@ function decodedServer(raw: unknown): unknown {
   return typeof value === "string" ? decodedPlan(withClosedBrackets(value)) : value
 }
 
+/** Whether a plan came with roles that normalizePlan had to leave out for want of a way to sign in. */
+export function rolesWithoutSignIn(raw: unknown): boolean {
+  const roles = (decodedPlan(raw) as { roles?: unknown } | null)?.roles
+  return Array.isArray(roles) && roles.length > 0 && !normalizePlan(raw)?.roles
+}
+
 /** What is wrong with the "server" a plan came with, when normalizePlan leaves it out for that; empty when it is fine or there is none. */
 export function serverIssues(raw: unknown): string[] {
   const server = decodedServer((decodedPlan(raw) as { server?: unknown } | null)?.server)
@@ -225,7 +271,7 @@ export function normalizePlan(raw: unknown): AppPlan | null {
     for (const key of [s.id, s.name]) if (key && !screenIdFor.has(slug(key))) screenIdFor.set(slug(key), id)
     return { id, name: s.name.trim(), purpose: s.purpose, keyElements: s.keyElements, navigatesTo: s.navigatesTo, presentation: s.presentation, icon: s.icon, layout: s.layout }
   })
-  const { flows: rawFlows, drawer, server, ...rest } = parsed.data
+  const { flows: rawFlows, drawer, server, roles: rawRoles, ...rest } = parsed.data
   const flows = normalizeFlows(rawFlows, screenIdFor)
   const tabs = screens.filter((s) => s.presentation === "tab").map((s) => s.id)
   // Only what the manifest accepts (schema.ts nestingIssues): a wrong placement is dropped, leaving the screen where it always was.
@@ -251,10 +297,12 @@ export function normalizePlan(raw: unknown): AppPlan | null {
     if (carries.length && screens[i].presentation !== "tab" && !screens[i].top) screens[i].carries = carries
     if (raw.topLabel && screens.some((s) => s.top === screens[i].id)) screens[i].topLabel = raw.topLabel
   })
+  const roles = placeRoles(rawRoles, parsed.data.screens.slice(0, MAX_SCREENS).map((s) => s.roles), screens)
+  placeAccount(parsed.data.screens.slice(0, MAX_SCREENS).map((s) => s.account), screens)
   const useDrawer = drawer === true && tabs.length >= 2 && tabs.length <= MAX_DRAWER_ITEMS
   // A server section the manifest would reject would block every later manifest edit, so it is left out instead.
   const apis = server && (Object.keys(server.apis).length || usesAi(server)) && !serverProblems(server).length ? { server } : {}
-  return { ...rest, ...(useDrawer ? { drawer: true } : {}), appName: parsed.data.appName.trim(), screens, ...(flows ? { flows } : {}), ...apis }
+  return { ...rest, ...(useDrawer ? { drawer: true } : {}), appName: parsed.data.appName.trim(), screens, ...(roles ? { roles } : {}), ...(flows ? { flows } : {}), ...apis }
 }
 
 const MAX_DRAWER_ITEMS = 8
@@ -493,7 +541,8 @@ export function screenBuildHash(plan: AppPlan, screen: PlanScreen) {
   const routes = [screen.id, ...screen.navigatesTo].map((id) => [id, byId.get(id)?.presentation ?? null])
   // Where a screen sits doesn't change its code (its address is "/<id>" anywhere); under a drawer's header a main screen drops its own big title,
   // and so does every top tab, the main destination's own included (top stays in the spec for that), while a top tab's label is the layout's alone.
-  const { within: _within, group: _group, topLabel: _topLabel, ...spec } = screen
+  // Nor does being the account screen count: an app planned before plans named one isn't rebuilt for it (generation rebuilds it when sign-in is new).
+  const { within: _within, group: _group, topLabel: _topLabel, account: _account, ...spec } = screen
   const underDrawer = screen.presentation === "tab" && plan.drawer ? true : undefined
   const hasTopTabs = plan.screens.some((s) => s.top === screen.id) ? true : undefined
   return hash({ s: spec, comp: componentsHash(plan), routes, c: SCREEN_CONTRACT, underDrawer, hasTopTabs })
@@ -511,6 +560,7 @@ export const dataHash = (plan: AppPlan) =>
     f: plan.coreFeatures,
     s: plan.screens.map((s) => s.id).sort(),
     ...(plan.together?.length ? { t: plan.together } : {}),
+    ...(plan.roles?.length ? { r: plan.roles } : {}),
   })
 
 export function parseFoundationJson(raw: string): { themes?: unknown; motion?: unknown; data?: unknown } | null {

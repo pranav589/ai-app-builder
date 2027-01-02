@@ -56,7 +56,7 @@ export type ReminderRule = {
  */
 export type NotifyRule = {
   on: "create" | "update"
-  /** Who: "ownerId" (the record's creator), a path over one or two relations that ends in it ("photo.ownerId"), or "members": everyone in the group, when the collection is read by a group's members. */
+  /** Who: "ownerId" (the record's creator), a path over one or two relations that ends in it ("photo.ownerId"), "members": everyone in the group, when the collection is read by a group's members, or "role:<name>": everyone with that role. */
   to: string[]
   /**
    * Only when `field` changes (to `becomes`, if given; on create, has that value), and only when it is `mutual`: the
@@ -122,8 +122,11 @@ export type MemberRule = { member: string }
  */
 export type PartyRule = { party: string }
 
-/** Who may do something with a record: anyone, any signed-in end user, only the record's creator, a group's members, both parties, or nobody. */
-export type AccessRule = "public" | "signedIn" | "owner" | "none" | MemberRule | PartyRule
+/** Only people with (one of) these roles, whoever's record it is; with `owner`, its creator too (a customer follows the order the kitchen changes). */
+export type RoleRule = { role: string | string[]; owner?: true }
+
+/** Who may do something with a record: anyone, any signed-in end user, only the record's creator, a group's members, both parties, people with a role, or nobody. */
+export type AccessRule = "public" | "signedIn" | "owner" | "none" | MemberRule | PartyRule | RoleRule
 
 export type CollectionAccess = { read: AccessRule; create: AccessRule; update: AccessRule; delete: AccessRule }
 
@@ -163,8 +166,19 @@ export type DataCollection = {
   category?: string
 }
 
+/** A kind of person in the app who sees or may do what others can't: a cook, a teacher, a guard. Someone can have several. */
+export type AppRole = {
+  /** What one such person is called, e.g. "Cook". */
+  label: string
+  /** "self": anyone may take it, in the app. "given": only the app's creator hands it out, and people with a role in `grantedBy`. */
+  join: "self" | "given"
+  grantedBy?: string[]
+}
+
 export type DataModel = {
   collections: DataCollection[]
+  /** By name ("cook"), as access rules, pushes and screens refer to them. */
+  roles?: Record<string, AppRole>
   /** Initial values for data-setting="..." toggles and inputs. */
   settings: Record<string, unknown>
   /** The signed-in person shown on profile screens before real auth exists. */

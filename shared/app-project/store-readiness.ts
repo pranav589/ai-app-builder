@@ -76,6 +76,7 @@ const isScreenCode = (path: string) => /\.tsx?$/.test(path) && path !== AUTH_HOO
 // Handlers that do nothing: `() => {}` and `() => undefined`, the stubs a model leaves behind for "later".
 const DEAD_HANDLER_RE = /\bonPress=\{\s*(?:async\s*)?\(\s*\)\s*=>\s*(?:\{\s*\}|undefined)\s*\}/
 const DELETE_ACCOUNT_CALL_RE = /\bdeleteAccount\b/
+const SIGN_OUT_CALL_RE = /\bsignOut\b/
 const REPORT_OR_BLOCK_RE = /\b(?:report|block)\b/i
 
 const importsPackage = (source: string, pkg: string) => source.includes(`"${pkg}"`) || source.includes(`'${pkg}'`)
@@ -95,6 +96,10 @@ function checkSource(files: Record<string, string>, collections: DataCollection[
   // Apple 5.1.1(v): an app that lets people create an account must let them delete it inside the app.
   if (hasAccounts && !code.some(([, source]) => DELETE_ACCOUNT_CALL_RE.test(source))) {
     items.push({ id: "deleteAccount", level: "error", message: "The app has accounts but no way to delete one. Apple rejects that: ask the AI to add a Delete account button to the profile or settings screen." })
+  }
+
+  if (hasAccounts && !code.some(([, source]) => SIGN_OUT_CALL_RE.test(source))) {
+    items.push({ id: "signOut", level: "warn", message: "People can sign in but not out, so nobody can switch accounts on one phone: ask the AI to add a Sign out button." })
   }
 
   const dead = code.filter(([, source]) => DEAD_HANDLER_RE.test(source))

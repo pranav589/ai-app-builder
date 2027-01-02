@@ -21,6 +21,7 @@ import {
 } from "lucide-react"
 import { cn } from "cn"
 
+import type { AppRole } from "@app/shared/app-runtime/data-model-types"
 import type { WebDeploymentRow } from "@app/shared/api-types"
 import { apiClient } from "@/lib/api-client"
 import { Button } from "@/components/ui/button"
@@ -38,6 +39,7 @@ import { PREVIEW_MAX_SCALE, PREVIEW_PAD, previewFrameHeight, SCREEN_WIDTH } from
 import { useDeviceErrors } from "@/hooks/use-device-errors"
 import { ExpoQrDialog } from "./expo-qr"
 import { AppPreview, useResetAppData } from "./app-preview"
+import { PreviewRoles } from "./preview-roles"
 import { PreviewReminders, type PreviewNotifications } from "./preview-reminders"
 import { PhoneFrame, type DevicePlatform } from "./screen-mock"
 import { DevicePicker } from "./device-picker"
@@ -181,6 +183,7 @@ export function PreviewPanel({
   onTabChange,
   showTabs,
   onFixDeviceError,
+  viewableRoles,
 }: {
   projectId: string
   appName: string
@@ -198,6 +201,8 @@ export function PreviewPanel({
   showTabs: boolean
   /** "Fix this error" on one of the phone's reported errors. */
   onFixDeviceError: (errorId: number, message: string) => void
+  /** The roles to switch between, for an app that can't give them to people yet. */
+  viewableRoles?: Record<string, AppRole>
 }) {
   const resetData = useResetAppData()
   const [platform, setPlatform] = React.useState<DevicePlatform>("ios")
@@ -357,6 +362,7 @@ export function PreviewPanel({
                 ))}
               </div>
               <DevicePicker device={device} phone={phone} largeText={largeText} onDevice={setDeviceId} onLargeText={setLargeText} />
+              {viewableRoles && <PreviewRoles roles={viewableRoles} />}
               {notifications && <PreviewReminders {...notifications} />}
               <DropdownMenu>
                 <DropdownMenuTrigger
