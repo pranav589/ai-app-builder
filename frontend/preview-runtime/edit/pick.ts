@@ -35,3 +35,6 @@ export function pickInside(node: EventTarget | null, selected: HTMLElement): HTM
   const layers = layersAt(node)
   return layers[layers.indexOf(selected) + 1] ?? selected
 }
+
+/** Everything a first click could select, in the order it is on the screen. */
+export const outermost = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>("[data-eid]")].filter((el) => el.getClientRects().length && parentOf(el) && targetOf(el) === el && layersAt(el)[0] === el)

@@ -8,9 +8,9 @@ import { setLook, withChanges } from "./live"
 import { idOf, record } from "./steps"
 
 /** The styles that place an element, as opposed to how it looks: the ones the codemod writes on a View around a kit component. */
-const PLACEMENT = new Set(["position", "left", "top", "zIndex", "alignSelf", "width", "flexGrow", "flexShrink", "flexBasis"])
+const PLACEMENT = new Set(["position", "left", "top", "right", "bottom", "marginInlineStart", "marginBlockStart", "zIndex", "alignSelf", "width", "flexGrow", "flexShrink", "flexBasis"])
 /** What an element goes back to when one of them is taken out. */
-const UNPLACED: Record<string, string> = { position: "relative", left: "auto", top: "auto", zIndex: "0", width: "auto", alignSelf: "auto" }
+const UNPLACED: Record<string, string> = { position: "relative", left: "auto", top: "auto", right: "auto", bottom: "auto", zIndex: "0", width: "auto", alignSelf: "auto" }
 
 /** Where a kit component's placement is saved: a View around it on the same source line, once it has been placed before (codemod.ts placementWrapper). */
 export function placedNode(el: HTMLElement): HTMLElement {
@@ -20,7 +20,8 @@ export function placedNode(el: HTMLElement): HTMLElement {
   return parent.dataset.eid === copyEid(source.replace(/[^:]+$/, "View"), copy) ? parent : el
 }
 
-const cssName = (k: string) => k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
+// react-native-web writes this one as the margin it is on screen.
+const cssName = (k: string) => k === "marginBlockStart" ? "margin-top" : k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
 // React Native style -> what the DOM preview needs. Theme colors arrive as
 // "theme:<token>:<hex>" (the hex is what shows now); shadows are several RN
 // props that react-native-web turns into one box-shadow.

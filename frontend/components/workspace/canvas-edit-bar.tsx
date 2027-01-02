@@ -8,6 +8,7 @@ const MODES = [
   { value: "layout", label: "In layout", title: "Drag to reorder: everything else makes room" },
 ]
 const HINTS = [
+  ["Shift + click", "select several"],
   ["Alt + drag", "duplicate"],
   ["Shift + drag", "straight"],
   ["Arrows", "nudge"],

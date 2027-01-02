@@ -4,7 +4,7 @@
 
 import type { ElementEdit, SlotRef } from "@app/shared/preview/protocol"
 import { arrange, arrangement, holderOf, listOf, peersOf, refOf, sameRef, slotsIn } from "./arrange"
-import { duplicate, readLayout, type Duplicate } from "./copies"
+import { duplicate, duplicateAll, readLayout, type Duplicate } from "./copies"
 import { EASE, duration, flip, settle } from "./flip"
 import { edgeScroll, lift } from "./ghost"
 import { drawInto, drawLanding, hide } from "./overlay"
@@ -211,28 +211,30 @@ export function dragCopy(tree: Tree, slot: Slot, fromX: number, fromY: number, m
   return reorder(readLayout(), c.slot, fromX, fromY, done, { before, start, edits: c.edits })
 }
 
-/** Puts a copy of an element right after it. */
-export function duplicateBeside(tree: Tree, slot: Slot, made: (copy: Duplicate) => void, done: Done) {
+/** Puts a copy of each element right after it. */
+export function duplicateBeside(els: HTMLElement[], select: (copies: HTMLElement[]) => void, done: Done) {
   const before = arrangement()
-  let copy: Duplicate | null = null
-  flip(tree, () => (copy = duplicate(tree, slot, "after")))
-  const c = copy as Duplicate | null
-  if (!c) return
-  for (const n of c.slot.nodes) n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: duration(180), easing: EASE })
-  c.slot.nodes[0].scrollIntoView({ block: "nearest", behavior: "smooth" })
+  const tree = readLayout()
+  let all: ReturnType<typeof duplicateAll> = null
+  flip(tree, () => (all = duplicateAll(els)))
+  const made = all as ReturnType<typeof duplicateAll>
+  if (!made) return
+  for (const n of made.nodes) n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: duration(180), easing: EASE })
+  made.nodes[0].scrollIntoView({ block: "nearest", behavior: "smooth" })
   const step = newStep()
   recordArrangement(before, step)
-  made(c)
-  done([...changesSince(c.tree, before), ...c.edits], step)
+  select(made.copies)
+  done([...changesSince(readLayout(), before), ...made.edits], step)
 }
 
-/** Takes an element out of the layout. */
-export function remove(tree: Tree, slot: Slot, done: Done) {
-  const holder = holderOf(peersOf(tree, slot.container), slot)
-  if (!holder) return
+/** Takes elements out of the layout. */
+export function remove(tree: Tree, slots: Slot[], done: Done) {
   const before = arrangement()
   const next = arrangement()
-  next.set(holder.eid, listOf(holder).filter((r) => !sameRef(r, refOf(slot))))
+  for (const slot of slots) {
+    const holder = holderOf(peersOf(tree, slot.container), slot)
+    if (holder) next.set(holder.eid, (next.get(holder.eid) ?? listOf(holder)).filter((r) => !sameRef(r, refOf(slot))))
+  }
   flip(tree, () => arrange(tree, next))
   const step = newStep()
   recordArrangement(before, step)

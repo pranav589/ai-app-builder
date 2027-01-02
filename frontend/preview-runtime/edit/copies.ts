@@ -8,7 +8,7 @@ import { arrange, arrangement, holderOf, listOf, refOf, peersOf, sameRef } from 
 import { moduleStore } from "../bridge"
 import { copyLook } from "./live"
 import { outermostByLine } from "./source"
-import { fileOf, readTree, type Container, type Slot, type Tree } from "./tree"
+import { fileOf, readTree, unitOf, type Container, type Slot, type Tree } from "./tree"
 
 /** One rendering of a duplicate, as the part it adds to the tree. */
 type Copy = Tree & {
@@ -168,4 +168,25 @@ export function duplicate(tree: Tree, slot: Slot, side: "before" | "after"): Dup
   const copied = nodes.get(slot.nodes[0])
   const placed = copied && layout.slotOf.get(copied)
   return placed ? { tree: layout, slot: placed, nodes, edits: [...edits.values()] } : null
+}
+
+/** Puts a copy of each element after it: the copies, the nodes they're made of and the edits they come with. Null, changing nothing, when one can't be copied. */
+export function duplicateAll(els: HTMLElement[]): { copies: HTMLElement[]; nodes: HTMLElement[]; edits: ElementEdit[] } | null {
+  const before = arrangement()
+  const out = { copies: [] as HTMLElement[], nodes: [] as HTMLElement[], edits: [] as ElementEdit[] }
+  for (const el of els) {
+    // Each copy changes the layout the next one is made in.
+    const tree = readLayout()
+    const unit = unitOf(tree, el)
+    const copy = unit && duplicate(tree, unit, "after")
+    const twin = copy?.nodes.get(el)
+    if (!copy || !twin) {
+      arrange(readLayout(), before)
+      return null
+    }
+    out.copies.push(twin)
+    out.nodes.push(...copy.slot.nodes)
+    out.edits.push(...copy.edits)
+  }
+  return out
 }

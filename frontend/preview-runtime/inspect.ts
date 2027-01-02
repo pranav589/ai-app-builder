@@ -2,20 +2,23 @@
 // to it. The gestures themselves are in edit/. Each finished change goes to
 // the host as a step, which keeps them for undo and saves them on Done.
 
-import type { ElementEdit } from "@app/shared/preview/protocol"
+import type { Align, ElementEdit, Pin, Pins } from "@app/shared/preview/protocol"
 import { handlers, moduleStore, post } from "./bridge"
 import { applyEdit } from "./edit/apply"
 import { forgetArrangement, holderOf, peersOf, slotsIn, tolerateMoves } from "./edit/arrange"
 import { forgetCopies, readLayout, type Duplicate } from "./edit/copies"
+import { aligned, around } from "./edit/align"
 import { describe, parentOf, targetOf } from "./edit/describe"
 import { freeCopy, freeMove, nudge } from "./edit/free"
 import { forgetLooks } from "./edit/live"
-import { drawGuides, drawHover, drawSelection, handleAt, hideAll, note, setScale } from "./edit/overlay"
+import { marquee } from "./edit/marquee"
+import { drawGuides, drawHover, drawMany, drawSelection, handleAt, hideAll, note, setScale } from "./edit/overlay"
 import { cancelDrag, clickEndsDrag, isDragging, pointerFromHost, trackPress } from "./edit/pointer"
 import { dragCopy, duplicateBeside, remove, reorder } from "./edit/reorder"
 import { handlesOf, hugContents, resize } from "./edit/resize"
-import { pick, pickInside } from "./edit/pick"
-import { carrierOf, isPlaced, unplace } from "./edit/place"
+import { outermost, pick, pickInside } from "./edit/pick"
+import { carrierOf, pinsOf, putAt, roomOf, seenBox, unplace } from "./edit/place"
+import { chosen, findAgain, many, postMany, select, selected, selectMany, toggle } from "./edit/selection"
 import { distances } from "./edit/snap"
 import { dragSpace, drawSpacing, gripAt } from "./edit/spacing"
 import { forgetSteps, newStep, redoStep, undoStep } from "./edit/steps"
@@ -27,23 +30,19 @@ const NUDGE_PAUSE_MS = 800
 let inspecting = false
 /** Whether a drag places things freely, or within the layout. Ctrl/Cmd does the other one. */
 let free = true
-let selected: HTMLElement | null = null
 let hovered: HTMLElement | null = null
 let label: string | undefined
 let measuring = false
 let pointer: { x: number; y: number } | null = null
 let grip: ReturnType<typeof gripAt> = null
 
-function select(el: HTMLElement | null, tapped: EventTarget | null = null) {
-  selected?.removeAttribute("data-pv-selected")
-  selected = el
-  el?.setAttribute("data-pv-selected", "")
-  if (el) post({ kind: "select", element: { ...describe(el, tapped instanceof Element ? tapped : null), placed: !!parentOf(el) && isPlaced(carrierOf(readLayout(), el)) } })
-}
+/** What a click at a node selects. */
+const pickAt = (node: EventTarget | null, e: { ctrlKey: boolean; metaKey: boolean }) => pick(node, selected ?? many.at(-1) ?? null, e.ctrlKey || e.metaKey)
 
 /** A finished change: the panel reads the element again, and the host gets the step. */
 function done(edits: ElementEdit[], step: string) {
   if (selected) select(selected)
+  else if (many.length) postMany()
   post({ kind: "edit", edits, step })
 }
 
@@ -52,23 +51,22 @@ let shownRect = ""
 function draw() {
   if (!inspecting) return
   requestAnimationFrame(draw)
-  // The app rendered again from scratch: the same element is a new node.
-  if (selected && !selected.isConnected) {
-    const again = document.querySelector<HTMLElement>(`[data-eid="${CSS.escape(selected.dataset.eid ?? "")}"]`)
-    if (again) select(again)
-  }
-  const lifted = !!selected?.closest("[data-pv-lifted]")
+  findAgain()
+  const lifted = chosen().some((el) => el.closest("[data-pv-lifted], [data-pv-unplaced]"))
   drawSelection(lifted ? null : selected, isTyping() ? [] : selected ? handlesOf(selected) : [], label)
+  const boxes = many.map((el) => boxOf([el]))
+  const all = many.length && !lifted ? around(boxes) : null
+  drawMany(boxes, all)
   drawSpacing(isTyping() || lifted ? null : selected, isDragging() ? null : pointer, grip)
   drawHover(isDragging() || isTyping() || hovered === selected ? null : hovered)
   if (!isDragging()) drawGuides(measuring && selected && hovered && hovered !== selected ? distances(boxOf([selected]), boxOf([hovered])) : [])
-  if (!selected || isDragging()) return
-  const r = selected.getBoundingClientRect()
-  const rect = { x: r.left, y: r.top, width: r.width, height: r.height }
-  const key = Object.values(rect).map(Math.round).join()
+  if (!chosen().length || isDragging()) return
+  const b = all ?? boxOf([selected!])
+  const key = [b.left, b.top, b.right, b.bottom].map(Math.round).join()
   if (key === shownRect) return
   shownRect = key
-  post({ kind: "element-rect", eid: selected.dataset.eid ?? "", rect })
+  if (all) postMany()
+  else post({ kind: "element-rect", eid: selected!.dataset.eid ?? "", rect: { x: b.left, y: b.top, width: b.right - b.left, height: b.bottom - b.top } })
 }
 
 const NOWHERE = {
@@ -90,6 +88,16 @@ function unitFor(el: HTMLElement, action: keyof typeof NOWHERE): { tree: Tree; u
   else return { tree, unit }
   return null
 }
+/** The same for several: all of them or none. */
+function unitsFor(els: HTMLElement[], action: keyof typeof NOWHERE): { tree: Tree; units: Slot[] } | null {
+  const units: Slot[] = []
+  for (const el of els) {
+    const it = unitFor(el, action)
+    if (!it) return null
+    units.push(it.unit)
+  }
+  return { tree: readLayout(), units }
+}
 
 function press(e: PointerEvent) {
   // Preventing the press's default also keeps the keyboard where it was, such as the chat box.
@@ -97,21 +105,24 @@ function press(e: PointerEvent) {
   const handle = handleAt(e.target)
   const space = gripAt(e.target)
   // Pressing inside the selection drags the selection; anywhere else, what's under the pointer.
-  const el = handle || space || (selected && e.target instanceof Node && selected.contains(e.target)) ? selected : pick(e.target, selected, e.ctrlKey || e.metaKey)
+  const held = chosen().find((o) => e.target instanceof Node && o.contains(e.target))
+  const el = handle || space ? selected : (held ?? pickAt(e.target, e))
   if (!el) return
   const at = [e.clientX, e.clientY] as const
   trackPress(e, () => {
     if (handle) return resize(el, handle, ...at, (text) => (label = text), done)
     if (space) return dragSpace(el, space, ...at, done)
     // The screen's outermost element is the screen itself: there is nowhere to move it.
-    if (!parentOf(el)) return null
-    if (el !== selected) select(el, e.target)
+    if (!parentOf(el)) return e.pointerType === "mouse" ? marquee(...at, e.shiftKey ? chosen().filter((o) => o !== el) : [], selectMany) : null
+    if (!held) select(el, e.target)
     const freely = free !== (e.ctrlKey || e.metaKey)
-    if (freely && !e.altKey) return freeMove(readLayout(), el, ...at, done)
+    if (many.length && !freely) return note("Several at once can only be moved freely. Switch to Free.", el), null
+    if (freely && !e.altKey) return freeMove(readLayout(), chosen(), ...at, done)
+    if (many.length) return unitsFor(many, "duplicate") && freeCopy(readLayout(), many, ...at, selectMany, done)
     const it = unitFor(el, e.altKey ? "duplicate" : "move")
     if (!it) return null
     const made = (copy: Duplicate) => select(copy.nodes.get(el) ?? null)
-    if (e.altKey && freely) return freeCopy(it.tree, el, ...at, made, done) ?? dragCopy(it.tree, it.unit, ...at, made, done)
+    if (e.altKey && freely) return freeCopy(it.tree, [el], ...at, selectMany, done) ?? dragCopy(it.tree, it.unit, ...at, made, done)
     if (e.altKey) return dragCopy(it.tree, it.unit, ...at, made, done)
     return reorder(it.tree, it.unit, ...at, done)
   })
@@ -121,7 +132,8 @@ const onEvent: Record<string, (e: MouseEvent) => void> = {
   pointerdown: (e) => press(e as PointerEvent),
   click: (e) => {
     if (clickEndsDrag() || handleAt(e.target) || gripAt(e.target)) return
-    const el = pick(e.target, selected, e.ctrlKey || e.metaKey)
+    const el = pickAt(e.target, e)
+    if (e.shiftKey && el && parentOf(el)) return toggle(el)
     select(el, e.target)
     if (!el) post({ kind: "deselect" })
   },
@@ -164,7 +176,7 @@ document.addEventListener(
     if (!inspecting) return
     pointer = { x: e.clientX, y: e.clientY }
     grip = gripAt(e.target)
-    hovered = handleAt(e.target) || grip ? null : pick(e.target, selected, e.ctrlKey || e.metaKey)
+    hovered = handleAt(e.target) || grip ? null : pickAt(e.target, e)
     measuring = e.altKey
   },
   true
@@ -195,7 +207,7 @@ function neighbor(el: HTMLElement, by: 1 | -1): HTMLElement | null {
 function onKey({ key, shift, mod }: Key): boolean {
   if (key === "Escape") {
     if (isDragging()) cancelDrag()
-    else if (selected) {
+    else if (chosen().length) {
       select(null)
       post({ kind: "deselect" })
     }
@@ -204,12 +216,12 @@ function onKey({ key, shift, mod }: Key): boolean {
   if (mod && key.toLowerCase() === "z") return post({ kind: shift ? "redo" : "undo" }), true
   if (mod && key.toLowerCase() === "y") return post({ kind: "redo" }), true
   if (mod && key.toLowerCase() === "d") {
-    const it = selected && !isDragging() ? unitFor(selected, "duplicate") : null
-    if (it) duplicateBeside(it.tree, it.unit, (copy) => select(copy.nodes.get(selected!) ?? null), done)
+    if (chosen().length && !isDragging() && unitsFor(chosen(), "duplicate")) duplicateBeside(chosen(), selectMany, done)
     return true
   }
-  if (!selected || mod || isDragging()) return false
-  const el = selected
+  if (mod && key.toLowerCase() === "a") return selectMany(outermost()), true
+  const [el] = chosen()
+  if (!el || mod || isDragging()) return false
   if (ARROWS[key]) {
     if (!parentOf(el)) return true
     const now = performance.now()
@@ -217,18 +229,19 @@ function onKey({ key, shift, mod }: Key): boolean {
     if (nudging.el !== el || now - nudging.at > NUDGE_PAUSE_MS) nudging.step = newStep()
     nudging = { step: nudging.step, el, at: now }
     const [dx, dy] = ARROWS[key]
-    done([nudge(readLayout(), el, dx * (shift ? 10 : 1), dy * (shift ? 10 : 1), nudging.step)], nudging.step)
+    done(chosen().map((o) => nudge(readLayout(), o, dx * (shift ? 10 : 1), dy * (shift ? 10 : 1), nudging.step)), nudging.step)
     return true
   }
   if (key === "Delete" || key === "Backspace") {
-    const it = unitFor(el, "delete")
+    const it = unitsFor(chosen(), "delete")
     if (it) {
       select(null)
       post({ kind: "deselect" })
-      remove(it.tree, it.unit, done)
+      remove(it.tree, it.units, done)
     }
     return true
   }
+  if (many.length) return false
   if (key === "Enter") {
     const text = describe(el, null).text
     const next = shift ? parentOf(el) : text ? null : targetOf([...el.querySelectorAll("[data-eid]")].find((c) => targetOf(c) === c) ?? null)
@@ -246,9 +259,19 @@ function onKey({ key, shift, mod }: Key): boolean {
 window.addEventListener("keydown", (e) => {
   if (!inspecting || isTyping()) return
   measuring = e.altKey
+  if (e.key === "Shift" && !e.repeat) post({ kind: "shift", held: true })
   if (onKey({ key: e.key, shift: e.shiftKey, mod: e.ctrlKey || e.metaKey })) e.preventDefault()
 })
-window.addEventListener("keyup", (e) => (measuring = e.altKey))
+window.addEventListener("keyup", (e) => {
+  measuring = e.altKey
+  if (inspecting && e.key === "Shift") post({ kind: "shift", held: false })
+})
+window.addEventListener("blur", () => inspecting && post({ kind: "shift", held: false }))
+
+/** What lining one element up with what it's in pins it to. */
+const TO_SIDE: Partial<Record<Align, Partial<Record<keyof Pins, Pin>>>> = {
+  left: { x: "start" }, center: { x: "center" }, right: { x: "end" }, top: { y: "start" }, middle: { y: "center" }, bottom: { y: "end" },
+}
 
 handlers.inspect = (on, scale, anywhere) => {
   setScale(scale)
@@ -277,14 +300,39 @@ handlers.unplace = () => {
   const step = newStep()
   done([unplace(carrierOf(readLayout(), selected), step)], step)
 }
+handlers.align = (how) => {
+  const carriers = chosen().filter(parentOf).map((el) => carrierOf(readLayout(), el))
+  if (!carriers.length) return
+  const boxes = carriers.map(seenBox)
+  const [one] = carriers
+  const step = newStep()
+  const edits: ElementEdit[] = []
+  if (carriers.length > 1) {
+    aligned(boxes, how).forEach((to, i) => {
+      if (Math.abs(to.left - boxes[i].left) >= 0.5 || Math.abs(to.top - boxes[i].top) >= 0.5) edits.push(putAt(carriers[i], to, false, step))
+    })
+  } else {
+    const room = roomOf(one.node)
+    const [to] = aligned(boxes, how, room)
+    const pin = TO_SIDE[how]
+    const fills = pin?.x ? boxes[0].right - boxes[0].left >= room.right - room.left - 1 : boxes[0].bottom - boxes[0].top >= room.bottom - room.top - 1
+    // Lined up with what it's in, it stays there on a phone of another size.
+    if (pin && !fills) edits.push(putAt(one, to, false, step, pinsOf(one)[pin.x ? "x" : "y"] ? pin : {}))
+  }
+  if (edits.length) done(edits, step)
+}
+handlers.pin = (axis, to) => {
+  if (!selected) return
+  const c = carrierOf(readLayout(), selected)
+  const step = newStep()
+  done([putAt(c, seenBox(c), false, step, { [axis]: to })], step)
+}
 handlers.key = onKey
 handlers.pointer = pointerFromHost
 handlers.applyEdit = applyEdit
 /** The panel reads the selection again, which may have been a duplicate that's now undone. */
 function reselect() {
-  if (!selected) return
-  select(selected.isConnected ? selected : null)
-  if (!selected) post({ kind: "deselect" })
+  if (chosen().length) selectMany(chosen().filter((el) => el.isConnected && el.getClientRects().length))
 }
 handlers.undo = (step) => {
   undoStep(step)

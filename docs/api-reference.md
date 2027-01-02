@@ -424,8 +424,8 @@ Save the Canvas inline edits made in one Edit Mode session (sent when the user c
 - **Request body**: `{ edits: Array<{ eid, text?, from?, style?, imageSrc?, props?, children? }> }` — 1 to 100
   edits, each with at least one of `text`, `style` (editable keys only), `imageSrc`, `props` or `children`.
   - `from` is the element's text as it is in the source, so a text edit targets exactly that text.
-  - `style` works on kit components too. Besides looks and sizes it takes `position`, `left`, `top`, `zIndex`
-    and `minHeight`; an empty string removes a key.
+  - `style` works on kit components too. Besides looks and sizes it takes `position`, `left`, `top`, `right`, `bottom`,
+    `marginInlineStart`, `marginBlockStart`, `zIndex` and `minHeight`; an empty string removes a key.
   - `props` sets what a kit component lets you choose (`shared/preview/kit-props.ts`): for example a Button's
     `variant`, a Badge's `tone`, or `size` (4 to 1000). Anything else is dropped.
   - `children` is `{ count, order: Array<{ eid, index }> }`: the element's children from now on. Each is

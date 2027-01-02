@@ -1,23 +1,12 @@
 import * as React from "react"
 import { AlignCenter, AlignLeft, AlignRight, Bold, Code2, ImageIcon, Magnet, SlidersHorizontal, Sparkles, SquareDashed, SwatchBook } from "lucide-react"
-import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
+import type { Align, Pin } from "@app/shared/preview/protocol"
 import { elementKind, elementName } from "@app/shared/preview/element-names"
 import { AskAI, BorderSection, ChoicesSection, ColorButton, NumberBox, Segmented, Toggle, ToolPopover, type ElementDraft } from "./element-editor/index"
-
-/** Where the element is in the canvas, and the top and bottom of the phone screen it's on. */
-export type ElementPlace = { centerX: number; top: number; bottom: number; screenTop: number; screenBottom: number }
-
-const HEIGHT = 46
-const EDGE = 8
-const GAP = 14
-/** Clears the size label, which is under the element, or above one that reaches the bottom of the screen. */
-const LABEL = 26
-/** Clears the theme menu at the top of the canvas. */
-const TOP_BAR = 60
-/** Clears the undo bar at the bottom. */
-const BOTTOM_BAR = 62
+import { FloatingToolbar, type ElementPlace } from "./floating-toolbar"
+import { PositionTools } from "./position-tools"
 
 const InkColor = ({ draft }: { draft: ElementDraft }) => <ColorButton label={draft.element.text === null ? "Color" : "Text color"} hex={draft.vals.color} token={draft.tokens.color} onPick={(c) => draft.setColor("color", c)} />
 
@@ -54,7 +43,10 @@ export function ElementToolbar({
   draft,
   place,
   hidden,
+  position,
   onUnplace,
+  onAlign,
+  onPin,
   onMore,
   onViewCode,
   onAskAI,
@@ -63,7 +55,11 @@ export function ElementToolbar({
   draft: ElementDraft
   place: ElementPlace
   hidden: boolean
+  /** Whether the position tools are open: they stay so from one change to the next. */
+  position: { open: boolean; onOpenChange: (open: boolean) => void }
   onUnplace: () => void
+  onAlign: (how: Align) => void
+  onPin: (axis: "x" | "y", to: Pin) => void
   onMore: () => void
   onViewCode: () => void
   onAskAI: (instruction: string) => void
@@ -71,36 +67,14 @@ export function ElementToolbar({
 }) {
   const { element } = draft
   const kind = elementKind(element.tag)
-  const ref = React.useRef<HTMLDivElement>(null)
-  const [width, setWidth] = React.useState(0)
-  React.useLayoutEffect(() => setWidth(ref.current?.offsetWidth ?? 0), [])
   const [ask, setAsk] = React.useState("")
 
-  const minTop = Math.max(TOP_BAR, place.screenTop)
-  const above = place.top - GAP - HEIGHT - (place.bottom + LABEL > place.screenBottom ? LABEL : 0)
-  const offScreen = place.bottom < place.screenTop || place.top > place.screenBottom
   const isImage = !element.kit && (kind === "image" || !!element.imageSrc)
   const choices = Object.keys(element.props).length > 0
   const hasMore = draft.canStyle || choices || element.text !== null
 
   return (
-    <div
-      ref={ref}
-      data-canvas-ui
-      role="toolbar"
-      aria-label={`${elementName(element.tag)} tools`}
-      // Keeps the keyboard with the screen, so its shortcuts still work after a click here.
-      onMouseDown={(e) => !(e.target as HTMLElement).closest("input, textarea, label") && e.preventDefault()}
-      className={cn(
-        "absolute z-20 flex w-max items-center gap-0.5 rounded-(--r-md) border border-border bg-background p-1 shadow-lg transition-opacity duration-150",
-        (hidden || offScreen) && "pointer-events-none opacity-0"
-      )}
-      style={{
-        height: HEIGHT,
-        left: `clamp(${EDGE}px, ${place.centerX - width / 2}px, calc(100% - ${width + EDGE}px))`,
-        top: above >= minTop ? `min(${above}px, calc(100% - ${HEIGHT + BOTTOM_BAR}px))` : `max(${minTop}px, min(${place.bottom + GAP + LABEL}px, calc(100% - ${HEIGHT + BOTTOM_BAR}px)))`,
-      }}
-    >
+    <FloatingToolbar label={`${elementName(element.tag)} tools`} place={place} hidden={hidden}>
       {choices && (
         <ToolPopover label="Style" trigger={<SwatchBook />}>
           <ChoicesSection draft={draft} />
@@ -113,6 +87,7 @@ export function ElementToolbar({
           <span className="mx-0.5 h-5 w-px bg-border" />
         </>
       )}
+      {element.parent !== null && <PositionTools {...position} pins={element.pins} onAlign={onAlign} onPin={onPin} />}
       {element.placed && <Toggle pressed={false} label="Put back in the layout" icon={Magnet} onClick={onUnplace} />}
       <ToolPopover label="Ask AI to change this" trigger={<Sparkles className="text-primary" />}>
         <AskAI value={ask} onChange={setAsk} onSend={() => onAskAI(ask.trim())} disabled={disabledAI} />
@@ -123,6 +98,6 @@ export function ElementToolbar({
           <SlidersHorizontal /> More
         </Button>
       )}
-    </div>
+    </FloatingToolbar>
   )
 }

@@ -61,16 +61,19 @@ export function drawHover(el: Element | null) {
 
 const CURSORS: Record<Handle, string> = { n: "ns", s: "ns", e: "ew", w: "ew", nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw" }
 
+/** Under the selection like a design tool's size tag, or above it when it would leave the screen. */
+function labelUnder(b: Box, text: string) {
+  const below = b.bottom + view(26) < window.innerHeight
+  const x = Math.min(window.innerWidth - view(50), Math.max(view(50), (b.left + b.right) / 2))
+  tag("label", text, x, below ? b.bottom + view(7) : Math.max(0, b.top - view(25)), SELECT, "translateX(-50%)")
+}
+
 /** The selection's outline, its name (or what a gesture is doing to it) and the handles it can be resized by. */
 export function drawSelection(el: Element | null, handles: Handle[], label?: string) {
   if (!el?.isConnected || !el.getClientRects().length) return hide("select", "label")
   const b = el.getBoundingClientRect()
   const box = show("select", b, { boxShadow: `0 0 0 ${view(1.5)}px ${SELECT}`, borderRadius: `${view(2)}px` })
-  const text = label ?? `${nameOf(el)}  ${Math.round(b.width)} × ${Math.round(b.height)}`
-  // Under the element like a design tool's size tag, or above it when it would leave the screen.
-  const below = b.bottom + view(26) < window.innerHeight
-  const x = Math.min(window.innerWidth - view(50), Math.max(view(50), (b.left + b.right) / 2))
-  tag("label", text, x, below ? b.bottom + view(7) : Math.max(0, b.top - view(25)), SELECT, "translateX(-50%)")
+  labelUnder(b, label ?? `${nameOf(el)}  ${Math.round(b.width)} × ${Math.round(b.height)}`)
 
   const wanted = handles.join()
   if (box.dataset.handles !== wanted) {
@@ -103,6 +106,24 @@ export function drawSelection(el: Element | null, handles: Handle[], label?: str
     })
   })
 }
+
+/** The outline of several selected elements, each one and around them all. */
+export function drawMany(boxes: Box[], around: Box | null) {
+  if (!around) return hide("many")
+  const all = show("many", around, { boxShadow: `0 0 0 ${view(1.5)}px ${SELECT}`, borderRadius: `${view(2)}px` })
+  while (all.children.length > boxes.length) all.lastElementChild!.remove()
+  while (all.children.length < boxes.length) all.append(document.createElement("div"))
+  boxes.forEach((b, i) =>
+    Object.assign((all.children[i] as HTMLElement).style, {
+      position: "absolute", left: `${b.left - around.left}px`, top: `${b.top - around.top}px`, width: `${b.right - b.left}px`, height: `${b.bottom - b.top}px`,
+      boxShadow: `inset 0 0 0 ${view(1)}px ${SELECT}`, opacity: ".7",
+    })
+  )
+  labelUnder(around, `${boxes.length} selected  ${Math.round(around.right - around.left)} × ${Math.round(around.bottom - around.top)}`)
+}
+
+/** The area being dragged open to select what's in it. */
+export const drawMarquee = (b: Box) => show("marquee", b, { background: "rgba(124,58,237,.10)", boxShadow: `inset 0 0 0 ${view(1)}px ${SELECT}` })
 
 export const handleAt = (t: EventTarget | null): Handle | null => (t instanceof HTMLElement ? ((t.dataset.handle as Handle | undefined) ?? null) : null)
 

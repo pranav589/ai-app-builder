@@ -5,7 +5,8 @@ import type { SelectedElement } from "@app/shared/preview/protocol"
 import type { InlineEditing } from "./canvas-panel"
 import { ElementEditor } from "./element-editor"
 import { useElementDraft, type TabId } from "./element-editor/index"
-import { ElementToolbar, type ElementPlace } from "./element-toolbar"
+import { ElementToolbar } from "./element-toolbar"
+import type { ElementPlace } from "./floating-toolbar"
 
 /** How much of the canvas the docked panel takes. */
 export const TOOLS_PANEL_WIDTH = 340
@@ -27,12 +28,15 @@ type Props = {
 export function ElementTools(props: Props) {
   // The values are read again after each change made on the screen; the person stays on the tab they had open.
   const opened = React.useRef<{ eid: string; tab: TabId } | null>(null)
-  return <Tools key={props.inline.elementKey} {...props} opened={opened} />
+  const [positioning, setPositioning] = React.useState<string | null>(null)
+  const { eid } = props.element
+  const position = { open: positioning === eid, onOpenChange: (open: boolean) => setPositioning(open ? eid : null) }
+  return <Tools key={props.inline.elementKey} {...props} opened={opened} position={position} />
 }
 
-function Tools({ element, screenName, inline, place, hidden, open, onOpenChange, isMobile, opened }: Props & { opened: React.RefObject<{ eid: string; tab: TabId } | null> }) {
+function Tools({ element, screenName, inline, place, hidden, open, onOpenChange, isMobile, opened, position }: Props & { position: { open: boolean; onOpenChange: (open: boolean) => void }; opened: React.RefObject<{ eid: string; tab: TabId } | null> }) {
   const draft = useElementDraft(element, inline.onChange)
-  if (!open) return <ElementToolbar draft={draft} place={place} hidden={hidden} onUnplace={inline.onUnplace} onMore={() => onOpenChange(true)} onViewCode={inline.onViewCode} onAskAI={inline.onAskAI} disabledAI={inline.aiDisabled} />
+  if (!open) return <ElementToolbar draft={draft} place={place} hidden={hidden} position={position} onUnplace={inline.onUnplace} onAlign={inline.onAlign} onPin={inline.onPin} onMore={() => onOpenChange(true)} onViewCode={inline.onViewCode} onAskAI={inline.onAskAI} disabledAI={inline.aiDisabled} />
   return (
     <div
       data-canvas-ui

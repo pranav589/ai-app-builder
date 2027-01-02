@@ -49,6 +49,14 @@ export type FrameConfig = {
   everyRole?: boolean
 }
 
+/** What an element keeps its distance from when the phone is another size: the left or top side, the right or bottom one, the middle, or both sides. */
+export type Pin = "start" | "center" | "end" | "stretch"
+/** Null on an axis where the layout decides. */
+export type Pins = { x: Pin | null; y: Pin | null }
+
+/** Lining elements up with each other (or one with what it's in), or putting the same space between them. */
+export type Align = "left" | "center" | "right" | "top" | "middle" | "bottom" | "spread-x" | "spread-y"
+
 /** What the inline editor learns about a picked element. */
 export type SelectedElement = {
   /** "file:line:Type", e.g. "app/(tabs)/home.tsx:42:Text". Points at the JSX in the source. */
@@ -62,6 +70,7 @@ export type SelectedElement = {
   props: Record<string, string>
   /** It was put where it is by hand, and can go back to its place in the layout. */
   placed: boolean
+  pins: Pins
   rect: { x: number; y: number; width: number; height: number }
   styles: Record<string, string>
   /** The tag of the nearest editable element around this one, or null at the top: what "select parent" would pick. */
@@ -110,9 +119,13 @@ export type FrameMessage =
   | { kind: "route"; pathname: string }
   | { kind: "error"; message: string; file?: string }
   | { kind: "select"; element: SelectedElement }
+  /** Several elements are selected, or the box around them moved. */
+  | { kind: "select-many"; count: number; rect: SelectedElement["rect"] }
   /** Edit Mode: a drag began. From here the host passes the pointer on when it leaves the frame. */
   | { kind: "drag-start" }
   | { kind: "drag-end" }
+  /** Edit Mode: Shift went down or up. The toolbar steps aside, so what's under it can be selected too. */
+  | { kind: "shift"; held: boolean }
   /** Edit Mode: a change made on the screen, which already shows it. Several with the same step are undone together. */
   | { kind: "edit"; edits: ElementEdit[]; step: string }
   /** Edit Mode: the shortcut was pressed inside the frame. */
@@ -144,6 +157,10 @@ export type HostMessage =
   | { kind: "deselect" }
   /** Gives the selected element back to the layout. */
   | { kind: "unplace" }
+  /** Lines up what's selected. */
+  | { kind: "align"; how: Align }
+  /** Changes what the selected element keeps its distance from. */
+  | { kind: "pin"; axis: "x" | "y"; to: Pin }
   /** Selects the editable element around the current selection. */
   | { kind: "select-parent" }
   /** The person tapped a notification drawn by the host. */

@@ -4,14 +4,15 @@
 // a phone only passes on touches inside the element something is in.
 
 import type { ElementEdit, SlotRef } from "@app/shared/preview/protocol"
+import { around, shifted } from "./align"
 import { applyEdit } from "./apply"
 import { arrange, arrangement, holderOf, listOf, peersOf, refOf, sameRef, slotsIn } from "./arrange"
-import { duplicate, readLayout, type Duplicate } from "./copies"
+import { duplicateAll, readLayout } from "./copies"
 import { tagOf } from "./describe"
 import { flip, settle } from "./flip"
 import { edgeScroll, lift } from "./ghost"
 import { drawGuides, drawInto, hide, note } from "./overlay"
-import { carrierOf, putAt, round, seenBox, shifted, type Carrier } from "./place"
+import { carrierOf, putAt, round, seenBox, type Carrier } from "./place"
 import type { Gesture } from "./pointer"
 import { changesSince, hostOf, recordArrangement, within, type Done } from "./reorder"
 import { snap } from "./snap"
@@ -23,7 +24,7 @@ const KEEP = 24
 /** Room left under something dropped below everything else. */
 const BELOW = 16
 
-const isScreen = (c: Container) => /:Screen$/.test(c.eid)
+const isScreen = (c: { eid: string }) => /:Screen$/.test(c.eid)
 
 /** The part of the screen something in `el` can show in: outside it, a scrolling list or a clipped card hides it. */
 function viewOf(el: HTMLElement): Box {
@@ -48,33 +49,37 @@ function keepIn(b: Box, view: Box): Box {
   return shifted(b, fit(b.left, b.right, view.left, view.right), fit(b.top, b.bottom, view.top, view.bottom))
 }
 
-/** Drags what `c` is about. A duplicate made for the drag comes with what to go back to, and where its original is. */
-function drag(tree: Tree, c: Carrier, fromX: number, fromY: number, done: Done, copied?: { before: Map<string, SlotRef[]>; original: Carrier; edits: ElementEdit[] }): Gesture {
-  const peers = c.slot && peersOf(tree, c.slot.container)
-  const holder = peers && holderOf(peers, c.slot!)
+/** One of the things being dragged. */
+type Item = { c: Carrier; start: Box; holder: Container | null; into: Container | null }
+
+/** Drags what `carriers` are about, together. Duplicates made for the drag come with what to go back to, and their originals. */
+function drag(tree: Tree, carriers: Carrier[], fromX: number, fromY: number, done: Done, copied?: { before: Map<string, SlotRef[]>; originals: Carrier[]; edits: ElementEdit[] }): Gesture {
   const before = copied?.before ?? arrangement()
-  const shown = copied?.original ?? c
-  const start = seenBox(shown)
-  const ghost = lift([shown.node], false)
-  // The original stays in sight; the copy has no place until it's dropped.
+  const shown = copied?.originals ?? carriers
+  const firstSlot = carriers[0].slot
+  const peers = firstSlot && peersOf(tree, firstSlot.container)
+  const items: Item[] = carriers.map((c, i) => ({ c, start: seenBox(shown[i]), holder: (peers && c.slot && holderOf(peers, c.slot)) ?? null, into: null }))
+  const start = around(items.map((i) => i.start))
+  const moving = new Set(carriers.map((c) => c.node))
+  const ghost = lift(shown.map((c) => c.node), false)
+  // The originals stay in sight; the copies have no place until they're dropped.
   if (copied) {
-    shown.node.removeAttribute("data-pv-lifted")
-    c.node.toggleAttribute("data-pv-unplaced", true)
+    for (const c of shown) c.node.removeAttribute("data-pv-lifted")
+    for (const n of moving) n.toggleAttribute("data-pv-unplaced", true)
   }
-  const scroll = edgeScroll(shown.node)
-  const inside = (o: Container) => c.node.contains(hostOf(o))
-  const homes = holder ? [...peers.values()].filter((o) => canHold(o) && !inside(o)) : []
-  const root = holder && homes.find((o) => o === scopeOf(holder))
+  const scroll = edgeScroll(shown[0].node)
+  const homes = peers ? [...peers.values()].filter((o) => canHold(o) && ![...moving].some((n) => n.contains(hostOf(o)))) : []
 
   let x = fromX
   let y = fromY
   let shift = false
   let want = start
-  let into: Container | null = null
   let moved = false
 
-  /** The innermost element under a point that something can be dropped on. One that only arranges others can't be told from what's around it. */
-  const under = (b: Box): Container | null => {
+  /** The innermost element under a box that `item` can be dropped on. One that only arranges others can't be told from what's around it. */
+  const under = ({ holder }: Item, b: Box): Container | null => {
+    if (!holder) return null
+    const root = homes.find((o) => o === scopeOf(holder))
     const [cx, cy] = [(b.left + b.right) / 2, (b.top + b.bottom) / 2]
     let best: Container | null = null
     for (const o of homes) {
@@ -86,6 +91,7 @@ function drag(tree: Tree, c: Carrier, fromX: number, fromY: number, done: Done, 
     if (!best && root && isScreen(root) && within(viewOf(hostOf(root).parentElement!), cx, cy)) return root
     return best
   }
+  const placeOf = (item: Item) => shifted(item.start, want.left - start.left, want.top - start.top)
 
   const show = () => {
     let dx = x - fromX
@@ -93,16 +99,19 @@ function drag(tree: Tree, c: Carrier, fromX: number, fromY: number, done: Done, 
     if (shift && Math.abs(dx) > Math.abs(dy)) dy = 0
     else if (shift) dx = 0
     const wanted = shifted(start, dx, dy)
-    into = under(wanted)
-    const host = into ? hostOf(into) : c.node.parentElement!
-    const others = into ? slotsIn(peers!, into).filter((s) => s !== c.slot && isShown(s)).flatMap((s) => s.nodes) : ([...host.children] as HTMLElement[])
-    const around = [boxOf([host]), { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }, ...others.filter((n) => n !== c.node && n.getClientRects().length).map((n) => boxOf([n]))]
-    const s = snap(wanted, around)
+    const [first] = items
+    const over = under(first, shifted(first.start, dx, dy))
+    const host = over ? hostOf(over) : first.c.node.parentElement!
+    const others = over ? slotsIn(peers!, over).filter(isShown).flatMap((s) => s.nodes) : ([...host.children] as HTMLElement[])
+    const near = [boxOf([host]), { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }, ...others.filter((n) => ![...moving].some((m) => n.contains(m)) && n.getClientRects().length).map((n) => boxOf([n]))]
+    const s = snap(wanted, near)
     const [sx, sy] = [shift && !dx ? 0 : s.dx, shift && !dy ? 0 : s.dy]
     want = keepIn(shifted(wanted, sx, sy), viewOf(host))
+    for (const item of items) item.into = under(item, placeOf(item))
     ghost.to(want.left - start.left, want.top - start.top)
     drawGuides(s.guides.filter((g) => (g.axis === "x" ? sx === s.dx : sy === s.dy)))
-    if (into && into !== holder) drawInto(boxOf([hostOf(into)]))
+    const entered = items.find((i) => i.into && i.into !== i.holder)?.into
+    if (entered) drawInto(boxOf([hostOf(entered)]))
     else hide("into")
   }
   let frame = requestAnimationFrame(function tick() {
@@ -115,7 +124,7 @@ function drag(tree: Tree, c: Carrier, fromX: number, fromY: number, done: Done, 
     cancelAnimationFrame(frame)
     drawGuides([])
     hide("into")
-    c.node.removeAttribute("data-pv-unplaced")
+    for (const n of moving) n.removeAttribute("data-pv-unplaced")
   }
   return {
     move(nx, ny, keys) {
@@ -127,59 +136,68 @@ function drag(tree: Tree, c: Carrier, fromX: number, fromY: number, done: Done, 
     end() {
       if (moved) show()
       stop()
-      if (!moved && !copied) return ghost.land(start)
+      if (!moved && !copied) return ghost.land(boxOf([...moving]))
       const step = newStep()
       const edits: ElementEdit[] = []
-      const target = into && into !== holder ? into : null
-      const put = () => edits.push(putAt(c, want, !!target || !!copied, step))
-      if (target) {
+      const entering = items.filter((i) => i.into && i.into !== i.holder)
+      // What leaves the layout goes first: the others are then measured where they'll stay.
+      const put = () => {
+        for (const i of items.filter((i) => copied || entering.includes(i))) edits.push(putAt(i.c, placeOf(i), true, step))
+        for (const i of items.filter((i) => !copied && !entering.includes(i))) edits.push(putAt(i.c, placeOf(i), false, step))
+      }
+      if (entering.length) {
         const next = arrangement()
-        const ref = refOf(c.slot!)
-        next.set(holder!.eid, listOf(holder!).filter((r) => !sameRef(r, ref)))
-        next.set(target.eid, [...listOf(target), ref])
+        const listed = (c: Container) => next.get(c.eid) ?? listOf(c)
+        for (const { c, holder, into } of entering) {
+          const ref = refOf(c.slot!)
+          next.set(holder!.eid, listed(holder!).filter((r) => !sameRef(r, ref)))
+          next.set(into!.eid, [...listed(into!), ref])
+        }
         flip(tree, () => {
           arrange(tree, next)
           put()
         })
       } else put()
-      if (target || copied) recordArrangement(before, step)
+      if (entering.length || copied) recordArrangement(before, step)
       edits.unshift(...changesSince(tree, before), ...(copied?.edits ?? []))
 
-      const at = into ?? holder
-      if (at && isScreen(at)) {
+      const onScreen = items.filter((i) => isScreen(i.into ?? i.holder ?? { eid: "" }))
+      if (onScreen.length) {
+        const at = (onScreen[0].into ?? onScreen[0].holder)!
         const host = boxOf([hostOf(at)])
-        if (want.bottom > host.bottom) {
-          const grown = { eid: at.eid, style: { minHeight: round(want.bottom - host.top + BELOW) } }
+        const bottom = Math.max(...onScreen.map((i) => placeOf(i).bottom))
+        if (bottom > host.bottom) {
+          const grown = { eid: at.eid, style: { minHeight: round(bottom - host.top + BELOW) } }
           applyEdit(grown, step)
           edits.push(grown)
         }
       }
       settle()
-      ghost.land(boxOf([c.node]))
-      if (document.querySelectorAll(`[data-eid="${CSS.escape(c.eid)}"]`).length > 1) note(`Every ${tagOf(c.el) === "Text" ? "text" : "item"} made from this moves with it`, c.el)
+      ghost.land(boxOf([...moving]))
+      const repeated = carriers.find((c) => document.querySelectorAll(`[data-eid="${CSS.escape(c.eid)}"]`).length > 1)
+      if (repeated) note(`Every ${tagOf(repeated.el) === "Text" ? "text" : "item"} made from this moves with it`, repeated.el)
       done(edits, step)
     },
     cancel() {
       stop()
       if (copied) arrange(tree, before)
-      ghost.land(start)
+      ghost.land(boxOf(shown.map((c) => c.node)))
     },
   }
 }
 
-export const freeMove = (tree: Tree, el: HTMLElement, fromX: number, fromY: number, done: Done): Gesture => drag(tree, carrierOf(tree, el), fromX, fromY, done)
+export const freeMove = (tree: Tree, els: HTMLElement[], fromX: number, fromY: number, done: Done): Gesture => drag(tree, els.map((el) => carrierOf(tree, el)), fromX, fromY, done)
 
-/** Drags a copy off an element, which stays where it is. `made` gets it before the drag starts. */
-export function freeCopy(tree: Tree, el: HTMLElement, fromX: number, fromY: number, made: (copy: Duplicate) => void, done: Done): Gesture | null {
-  const original = carrierOf(tree, el)
-  if (!original.slot) return null
+/** Drags copies off elements, which stay where they are. `select` gets the copies before the drag starts. */
+export function freeCopy(tree: Tree, els: HTMLElement[], fromX: number, fromY: number, select: (copies: HTMLElement[]) => void, done: Done): Gesture | null {
+  const originals = els.map((el) => carrierOf(tree, el))
+  if (originals.some((o) => !o.slot)) return null
   const before = arrangement()
-  const copy = duplicate(tree, original.slot, "after")
-  const twin = copy?.nodes.get(el)
-  if (!copy || !twin) return null
-  made(copy)
+  const made = duplicateAll(els)
+  if (!made) return null
+  select(made.copies)
   const now = readLayout()
-  return drag(now, carrierOf(now, twin), fromX, fromY, done, { before, original, edits: copy.edits })
+  return drag(now, made.copies.map((el) => carrierOf(now, el)), fromX, fromY, done, { before, originals, edits: made.edits })
 }
 
 export function nudge(tree: Tree, el: HTMLElement, dx: number, dy: number, step: string): ElementEdit {

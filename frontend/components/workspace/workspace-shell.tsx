@@ -10,7 +10,7 @@ import { ChatPanel } from "./chat-panel"
 import type { BackendConfig } from "@app/shared/app-runtime/app-doc"
 import { homeScreenId } from "@app/shared/manifest/compile"
 import { canViewAs } from "@app/shared/manifest/roles"
-import { AppRuntimeProvider, type FrameHandle } from "./app-runtime"
+import { AppRuntimeProvider, type FrameHandle, type SelectedGroup } from "./app-runtime"
 import { appFileTree } from "./app-files"
 import { SCREEN_GAP, SCREEN_WIDTH } from "./dummy-data"
 import { PreviewPanel, type PreviewTab } from "./preview-panel"
@@ -173,6 +173,8 @@ export function WorkspaceShell({
   const [editingId, setEditingId] = React.useState<string | null>(null)
   const [element, setElement] = React.useState<SelectedElement | null>(null)
   const [elementKey, setElementKey] = React.useState(0)
+  /** Several elements selected at once, in place of one. */
+  const [group, setGroup] = React.useState<SelectedGroup | null>(null)
   const frameRef = React.useRef<FrameHandle>(null)
   const sendToFrame = React.useCallback((msg: HostMessage) => frameRef.current?.send(msg), [])
   const [advanced, setAdvanced] = React.useState(false)
@@ -184,6 +186,7 @@ export function WorkspaceShell({
 
   const deselect = React.useCallback(() => {
     setElement(null)
+    setGroup(null)
     sendToFrame({ kind: "deselect" })
   }, [sendToFrame])
 
@@ -238,6 +241,7 @@ export function WorkspaceShell({
   const toggleEdit = React.useCallback(
     async (screen: ScreenNode) => {
       setElement(null)
+      setGroup(null)
       // Done on this screen, or Edit on another: either way the open edits are finished.
       if (!(await saveEdits(editingId))) return
       setEditingId(editingId === screen.id ? null : screen.id)
@@ -247,7 +251,12 @@ export function WorkspaceShell({
   )
   const selectElement = React.useCallback((_screenId: string, el: SelectedElement) => {
     setElement(el)
+    setGroup(null)
     setElementKey((k) => k + 1)
+  }, [])
+  const selectGroup = React.useCallback((g: SelectedGroup) => {
+    setElement(null)
+    setGroup(g)
   }, [])
   const moveElement = React.useCallback(
     (eid: string, rect: SelectedElement["rect"]) => setElement((el) => (el && el.eid === eid ? { ...el, rect } : el)),
@@ -260,6 +269,7 @@ export function WorkspaceShell({
       clearEdits()
       setEditingId(null)
       setElement(null)
+      setGroup(null)
     }
   }, [editingId, editingScreen?.state, clearEdits])
   React.useEffect(() => {
@@ -299,6 +309,8 @@ export function WorkspaceShell({
     screenId: editingId,
     element,
     elementKey,
+    group,
+    onSelectMany: selectGroup,
     frameRef,
     advanced,
     onAdvancedChange: setAdvanced,
@@ -307,6 +319,9 @@ export function WorkspaceShell({
     onDeselect: deselect,
     onSelectParent: () => sendToFrame({ kind: "select-parent" }),
     onUnplace: () => sendToFrame({ kind: "unplace" }),
+    onAlign: (how) => sendToFrame({ kind: "align", how }),
+    onPin: (axis, to) => sendToFrame({ kind: "pin", axis, to }),
+    onKey: (key, mod = false) => sendToFrame({ kind: "key", key, shift: false, mod }),
     onRect: moveElement,
     onChange: canvasEdits.change,
     onScreenEdits: canvasEdits.add,

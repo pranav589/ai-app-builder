@@ -1,7 +1,7 @@
 // The frame's side of the host connection, plus the small stores the
 // shims read from (theme, data, compiled modules).
 
-import { BRIDGE_TAG, EVERY_ROLE_FLAG, type FrameConfig, type FrameMessage, type HostMessage, type PlannedRoute, type RuntimeSnapshot } from "@app/shared/preview/protocol"
+import { BRIDGE_TAG, EVERY_ROLE_FLAG, type Align, type FrameConfig, type FrameMessage, type HostMessage, type Pin, type PlannedRoute, type RuntimeSnapshot } from "@app/shared/preview/protocol"
 import { defaultDevice, deviceMetrics } from "@app/shared/preview/devices"
 import type { AppTheme } from "@app/shared/app-runtime/theme"
 
@@ -104,6 +104,8 @@ type Handlers = {
   reset?: (route: string) => void
   inspect?: (enabled: boolean, scale: number, free: boolean) => void
   unplace?: () => void
+  align?: (how: Align) => void
+  pin?: (axis: "x" | "y", to: Pin) => void
   deselect?: () => void
   selectParent?: () => void
   key?: (key: { key: string; shift: boolean; mod: boolean }) => void
@@ -166,6 +168,12 @@ window.addEventListener("message", (e) => {
       break
     case "unplace":
       handlers.unplace?.()
+      break
+    case "align":
+      handlers.align?.(m.how)
+      break
+    case "pin":
+      handlers.pin?.(m.axis, m.to)
       break
     case "select-parent":
       handlers.selectParent?.()

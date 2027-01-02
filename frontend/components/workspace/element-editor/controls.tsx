@@ -277,9 +277,9 @@ export function ColorButton(props: ColorProps) {
 }
 
 /** A toolbar button that opens a small popover. */
-export function ToolPopover({ label, trigger, children }: { label: string; trigger: React.ReactNode; children: React.ReactNode }) {
+export function ToolPopover({ label, trigger, children, ...state }: { label: string; trigger: React.ReactNode; children: React.ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void }) {
   return (
-    <Popover>
+    <Popover {...state}>
       <PopoverTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label={label} title={label} />}>{trigger}</PopoverTrigger>
       <PopoverContent data-canvas-ui side="top" sideOffset={10} className="max-h-[min(24rem,60dvh)] overflow-y-auto p-3">
         {children}

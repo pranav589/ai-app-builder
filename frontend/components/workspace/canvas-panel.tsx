@@ -6,12 +6,13 @@ import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
 import { useIsMobile } from "@/hooks/use-mobile"
-import type { ElementEdit, SelectedElement } from "@app/shared/preview/protocol"
+import type { Align, ElementEdit, Pin, SelectedElement } from "@app/shared/preview/protocol"
 import { DEVICE_HEIGHT, DEVICE_WIDTH, SCREEN_HEIGHT, SCREEN_WIDTH } from "./dummy-data"
 import { CanvasEditBar } from "./canvas-edit-bar"
 import { ElementTools, TOOLS_PANEL_WIDTH } from "./element-tools"
 import { PhoneFrame, ScreenView } from "./screen-mock"
-import type { FrameHandle, FrameHandlers } from "./app-runtime"
+import type { FrameHandle, FrameHandlers, SelectedGroup } from "./app-runtime"
+import { GroupToolbar } from "./group-toolbar"
 import { ThemeSwitcher } from "./theme-switcher"
 import type { ThemePackage } from "@app/shared/app-runtime/theme"
 import type { ScreenNode } from "./types"
@@ -41,6 +42,9 @@ export type InlineEditing = {
   element: SelectedElement | null
   /** Changes when `element` was read from the screen again, so the panel starts from what it shows now. */
   elementKey: number
+  /** Several elements selected at once; then `element` is null. */
+  group: SelectedGroup | null
+  onSelectMany: (group: SelectedGroup) => void
   frameRef: React.RefObject<FrameHandle | null>
   advanced: boolean
   onAdvancedChange: (advanced: boolean) => void
@@ -50,6 +54,12 @@ export type InlineEditing = {
   onSelectParent: () => void
   /** Puts the selected element back in the layout after it was placed by hand. */
   onUnplace: () => void
+  /** Lines up what's selected. */
+  onAlign: (how: Align) => void
+  /** Changes what the selected element keeps its distance from. */
+  onPin: (axis: "x" | "y", to: Pin) => void
+  /** A shortcut of the screen in Edit Mode, used by a button. */
+  onKey: (key: string, mod?: boolean) => void
   onRect: (eid: string, rect: SelectedElement["rect"]) => void
   /** Shows an element change in the screen now and queues it to be saved on Done. */
   onChange: (edit: ElementEdit) => void
@@ -193,7 +203,7 @@ export function CanvasPanel({
   // What the screen in Edit Mode reports back, each routed to that screen.
   const editingId = inline.screenId
   const editingScreen = screens.find((s) => s.id === editingId)
-  const { onSelectElement, onDeselect, onRect, onScreenEdits, history } = inline
+  const { onSelectElement, onSelectMany, onDeselect, onRect, onScreenEdits, history } = inline
   const panelShown = panelOpen && !!editingScreen && !!inline.element
   const docked = panelShown && !isMobile
   // The panel takes room from the canvas: bring the screen back in view if that hid part of it.
@@ -209,17 +219,22 @@ export function CanvasPanel({
   }, [docked, editedX])
   // The toolbar steps back while something is being dragged.
   const [elementDragging, setElementDragging] = React.useState(false)
+  // And while Shift is held, so what's under it can be added to the selection.
+  const [shiftHeld, setShiftHeld] = React.useState(false)
+  const toolsHidden = !!drag || elementDragging || shiftHeld
   const frameHandlers = React.useMemo<FrameHandlers>(
     () => ({
       onSelectElement: (el) => editingId && onSelectElement(editingId, el),
+      onSelectMany,
       onDeselectElement: onDeselect,
       onElementRect: onRect,
       onElementDrag: setElementDragging,
+      onShift: setShiftHeld,
       onElementEdits: onScreenEdits,
       onUndo: history.undo,
       onRedo: history.redo,
     }),
-    [editingId, onSelectElement, onDeselect, onRect, onScreenEdits, history.undo, history.redo]
+    [editingId, onSelectElement, onSelectMany, onDeselect, onRect, onScreenEdits, history.undo, history.redo]
   )
 
   // On a phone, fitting every screen shrinks each to a thumbnail, so it opens on one screen (pan for the rest);
@@ -297,6 +312,9 @@ export function CanvasPanel({
   React.useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (isTyping(e.target)) return
+      if (e.key === "Shift") setShiftHeld(true)
+      // That closes the toolbar's popover, not the selection it's about.
+      if (e.key === "Escape" && document.querySelector('[data-slot="popover-content"]')) return
       const inCanvas = !!viewportRef.current?.contains(document.activeElement)
       if (e.code === "Space" && inCanvas) {
         e.preventDefault()
@@ -306,7 +324,7 @@ export function CanvasPanel({
       if (inlineRef.current.screenId) {
         const mod = e.metaKey || e.ctrlKey
         const undoes = mod && /^[zy]$/i.test(e.key)
-        const edits = (mod ? e.key.toLowerCase() === "d" : EDIT_KEYS.has(e.key)) && (inCanvas || document.activeElement === document.body)
+        const edits = (mod ? /^[da]$/i.test(e.key) : EDIT_KEYS.has(e.key)) && (inCanvas || document.activeElement === document.body)
         if (undoes) (e.key.toLowerCase() === "y" || e.shiftKey ? inlineRef.current.history.redo : inlineRef.current.history.undo)()
         else if (edits) inlineRef.current.frameRef.current?.send({ kind: "key", key: e.key, shift: e.shiftKey, mod })
         if (undoes || edits) return e.preventDefault()
@@ -317,7 +335,10 @@ export function CanvasPanel({
       if (e.key === "Escape") onSelect(null)
       if (e.key === "!" || (e.shiftKey && e.code === "Digit1")) fit(true)
     }
-    const up = (e: KeyboardEvent) => e.code === "Space" && setSpaceHeld(false)
+    const up = (e: KeyboardEvent) => {
+      if (e.code === "Space") setSpaceHeld(false)
+      if (e.key === "Shift") setShiftHeld(false)
+    }
     window.addEventListener("keydown", down)
     window.addEventListener("keyup", up)
     return () => {
@@ -568,13 +589,16 @@ export function CanvasPanel({
       </p>
     </div>
 
+      {editingScreen && inline.group && (
+        <GroupToolbar key={String(inline.group.count > 2)} group={inline.group} place={placeIn(cam, editingScreen, inline.group.rect)} hidden={toolsHidden} onAlign={inline.onAlign} onKey={inline.onKey} />
+      )}
       {editingScreen && inline.element && (
         <ElementTools
           element={inline.element}
           screenName={editingScreen.name}
           inline={inline}
           place={placeIn(cam, editingScreen, inline.element.rect)}
-          hidden={!!drag || elementDragging}
+          hidden={toolsHidden}
           open={panelOpen}
           onOpenChange={setPanelOpen}
           isMobile={isMobile}

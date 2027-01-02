@@ -311,6 +311,15 @@ describe("moving an element", () => {
     expect(applyElementEdit(out, { line: 4, tag: "Button" }, { style: { left: "30px", fontSize: "22px" } })).toContain(`<View style={{ position: "absolute", left: 30, zIndex: 1 }}><Button style={{ backgroundColor: "#ff0000", fontSize: 22 }}`)
   })
 
+  it("writes what a placed element holds on to, and takes out what it no longer does", () => {
+    const at = { line: 4, tag: "Button" }
+    const right = applyElementEdit(screen(`<Button label="Save" />`), at, { style: { position: "absolute", left: "", top: "12px", right: "20px" } })!
+    expect(right).toContain(`<View style={{ position: "absolute", top: 12, right: 20 }}><Button`)
+    const middle = applyElementEdit(right, at, { style: { right: "", left: "50%", marginInlineStart: "-64px" } })!
+    expect(middle).toContain(`left: "50%", marginInlineStart: -64`)
+    expect(middle).not.toContain("right:")
+  })
+
   it("refuses a look on a platform component that takes none", () => {
     expect(applyElementEdit(`import { Sheet } from "@/motion"\nexport const A = () => <Sheet />`, { line: 2, tag: "Sheet" }, { style: { color: "#ff0000" } })).toBeNull()
   })

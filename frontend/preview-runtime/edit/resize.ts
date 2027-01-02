@@ -7,11 +7,13 @@ import { hasSizeProp, takesStyle } from "@app/shared/preview/kit-props"
 import type { ElementEdit } from "@app/shared/preview/protocol"
 import { applyEdit, placedNode, sizeOf } from "./apply"
 import { parentOf, tagOf } from "./describe"
-import { px, round, type Style } from "./place"
+import { shifted } from "./align"
+import { readLayout } from "./copies"
+import { carrierOf, isPlaced, pinsOf, putAt, px, roomOf, round, seenBox, type Style } from "./place"
 import { drawGuides, view, type Guide, type Handle } from "./overlay"
 import type { Gesture } from "./pointer"
 import { dropStep, newStep } from "./steps"
-import { boxOf, type Box } from "./tree"
+import { boxOf } from "./tree"
 
 const CORNERS: Handle[] = ["nw", "ne", "sw", "se"]
 const MIN_FONT = 8
@@ -48,14 +50,6 @@ function fixedSize(node: HTMLElement, side: "width" | "height"): Style {
   const cs = getComputedStyle(node)
   const main = node.parentElement && getComputedStyle(node.parentElement).flexDirection.startsWith("row") ? "width" : "height"
   return main === side && (px(cs.flexGrow) > 0 || cs.flexBasis !== "auto") ? { flexGrow: "0", flexShrink: "0", flexBasis: "auto" } : {}
-}
-
-/** The inside of the element `node` is in: as wide as it can get. */
-function roomOf(node: HTMLElement): Box {
-  const parent = node.parentElement!
-  const b = boxOf([parent])
-  const cs = getComputedStyle(parent)
-  return { left: b.left + px(cs.paddingLeft), right: b.right - px(cs.paddingRight), top: b.top, bottom: b.bottom }
 }
 
 type Result = { edit: Omit<ElementEdit, "eid">; label: string; guides?: Guide[] }
@@ -99,8 +93,10 @@ function boxResizer(el: HTMLElement, handle: Handle): Resizer {
   const width = box.right - box.left
   const height = box.bottom - box.top
   const room = roomOf(node)
-  // Up to the edge of the screen.
-  const widest = Math.max(width, window.innerWidth - box.left)
+  // Up to the edge of the screen, on the side it grows to.
+  const c = carrierOf(readLayout(), el)
+  const growsLeft = handle.includes("w") && (isPlaced(c) || pinsOf(c).x === "end")
+  const widest = Math.max(width, growsLeft ? box.right : window.innerWidth - box.left)
   const row = getComputedStyle(node.parentElement!).flexDirection.startsWith("row")
   const neighbors = [...(node.parentElement?.children ?? [])].filter((c) => c !== node && c.getClientRects().length).map((c) => boxOf([c]))
   const sizesX = /[ew]/.test(handle)
@@ -154,12 +150,21 @@ export function resize(el: HTMLElement, handle: Handle, fromX: number, fromY: nu
   // Pulling a left or top handle outward makes it bigger too.
   const signX = handle.includes("w") ? -1 : handle.includes("e") ? 1 : 0
   const signY = handle.includes("n") ? -1 : handle.includes("s") ? 1 : 0
+  const c = carrierOf(readLayout(), el)
+  const placed = isPlaced(c)
+  const from = seenBox(c)
   let last: ElementEdit | null = null
   return {
     move(x, y, { shift }) {
       const r = at((x - fromX) * signX, (y - fromY) * signY, shift)
       last = { eid: el.dataset.eid ?? "", ...r.edit }
       applyEdit(last, step)
+      if (placed) {
+        // Placed by hand, its opposite side stays where it is, whatever it's pinned to.
+        const now = seenBox(c)
+        const kept = putAt(c, shifted(now, signX < 0 ? from.right - now.right : from.left - now.left, signY < 0 ? from.bottom - now.bottom : from.top - now.top), false, step)
+        last = { ...last, style: { ...last.style, ...kept.style } }
+      }
       show(r.label)
       drawGuides(r.guides ?? [])
     },

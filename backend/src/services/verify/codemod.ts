@@ -13,7 +13,7 @@ import { isPlatformOwned } from "@app/shared/verify/ownership"
 
 /** Style properties the inline editor may write into source (the key is written as code, so it's a closed list). */
 export const EDITABLE_STYLE_KEYS: ReadonlySet<string> = new Set([
-  "color", "backgroundColor", "fontSize", "fontWeight", "fontStyle", "textAlign", "lineHeight", "letterSpacing", "textDecorationLine", "position", "left", "top", "zIndex",
+  "color", "backgroundColor", "fontSize", "fontWeight", "fontStyle", "textAlign", "lineHeight", "letterSpacing", "textDecorationLine", "position", "left", "top", "right", "bottom", "marginInlineStart", "marginBlockStart", "zIndex",
   "borderRadius", "borderWidth", "borderColor", "borderStyle", "opacity", "width", "height", "minHeight", "gap",
   "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
   "margin", "marginTop", "marginRight", "marginBottom", "marginLeft",
@@ -23,7 +23,7 @@ export const EDITABLE_STYLE_KEYS: ReadonlySet<string> = new Set([
 ])
 
 /** What moving and resizing on the canvas writes: a kit component takes these on a View around it (placementWrapper). */
-const PLACEMENT_KEYS: ReadonlySet<string> = new Set(["position", "left", "top", "zIndex", "alignSelf", "width", "flexGrow", "flexShrink", "flexBasis"])
+const PLACEMENT_KEYS: ReadonlySet<string> = new Set(["position", "left", "top", "right", "bottom", "marginInlineStart", "marginBlockStart", "zIndex", "alignSelf", "width", "flexGrow", "flexShrink", "flexBasis"])
 
 /** Properties whose value may be a theme color: written as `theme.colors.<token>`. */
 const COLOR_KEYS: ReadonlySet<string> = new Set(["color", "backgroundColor", "borderColor", "shadowColor"])
@@ -31,7 +31,7 @@ const TOKENS: ReadonlySet<string> = new Set(THEME_COLOR_KEYS)
 
 /** Written as bare numbers: React Native takes no units. */
 const RN_NUMERIC_KEYS: ReadonlySet<string> = new Set([
-  "fontSize", "borderRadius", "borderWidth", "lineHeight", "letterSpacing", "opacity", "gap", "left", "top", "zIndex", "minHeight",
+  "fontSize", "borderRadius", "borderWidth", "lineHeight", "letterSpacing", "opacity", "gap", "left", "top", "right", "bottom", "marginInlineStart", "marginBlockStart", "zIndex", "minHeight",
   "flexGrow", "flexShrink", "shadowOpacity", "shadowRadius", "elevation",
   "borderTopLeftRadius", "borderTopRightRadius", "borderBottomLeftRadius", "borderBottomRightRadius",
   "padding", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",

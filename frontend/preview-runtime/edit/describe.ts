@@ -85,7 +85,7 @@ function inkOf(el: HTMLElement): Element {
   return leaves.find((n) => !/Ionicons/.test(getComputedStyle(n).fontFamily)) ?? leaves[0] ?? el
 }
 
-export function describe(el: HTMLElement, tapped: Element | null): Omit<SelectedElement, "placed"> {
+export function describe(el: HTMLElement, tapped: Element | null): Omit<SelectedElement, "placed" | "pins"> {
   const r = el.getBoundingClientRect()
   const cs = getComputedStyle(el)
   const eid = el.dataset.eid ?? ""

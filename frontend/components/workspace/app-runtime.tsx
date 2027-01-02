@@ -40,13 +40,18 @@ export type FrameHandlers = {
   onRoute?: (pathname: string) => void
   onError?: (message: string, file?: string) => void
   onSelectElement?: (el: SelectedElement) => void
+  onSelectMany?: (group: SelectedGroup) => void
   onDeselectElement?: () => void
   onElementDrag?: (dragging: boolean) => void
+  onShift?: (held: boolean) => void
   onElementEdits?: (edits: ElementEdit[], step: string) => void
   onUndo?: () => void
   onRedo?: () => void
   onElementRect?: (eid: string, rect: SelectedElement["rect"]) => void
 }
+
+/** Several elements selected together, and the box around them. */
+export type SelectedGroup = { count: number; rect: SelectedElement["rect"] }
 
 type Entry = { handlers: React.RefObject<FrameHandlers>; mode: PreviewMode }
 
@@ -462,6 +467,9 @@ export function AppRuntimeProvider({
         case "select":
           entry.handlers.current?.onSelectElement?.(msg.element)
           break
+        case "select-many":
+          entry.handlers.current?.onSelectMany?.({ count: msg.count, rect: msg.rect })
+          break
         case "drag-start":
           stopForwarding.current()
           stopForwarding.current = forwardPointer(win, post)
@@ -470,6 +478,9 @@ export function AppRuntimeProvider({
         case "drag-end":
           stopForwarding.current()
           entry.handlers.current?.onElementDrag?.(false)
+          break
+        case "shift":
+          entry.handlers.current?.onShift?.(msg.held)
           break
         case "edit":
           entry.handlers.current?.onElementEdits?.(msg.edits, msg.step)
